@@ -212,7 +212,7 @@ export function renderAttributionMD(entry: PapercraftStyleEntry): string {
     `- Style: ${entry.cn} / ${entry.en} (\`${SourceID}/${entry.slug}\`)`,
     `- Upstream: \`${UpstreamRepo}\` v${UpstreamVersion} (commit \`${PinnedCommit}\`)`,
     `- License: ${LicenseName} License (Copyright (c) 2026 Shikhar, see \`LICENSE\`)`,
-    '- Modifications: removed optional `performance.now()` profiling in `paperkit-2d.js`, excluded `paper-sound.js` and `paper-music.js` (OnSet scenes are silent), and added deterministic HyperFrames seek adapters.',
+    '- Modifications: removed optional `performance.now()` profiling in `paperkit-2d.js`, enhanced `paper-life.js` `reset()`/`sync()` for deterministic out-of-order seeking, excluded `paper-sound.js` and `paper-music.js` (OnSet scenes are silent), and added deterministic HyperFrames seek adapters.',
   ];
   if (entry.mode === '3d') {
     lines.push(

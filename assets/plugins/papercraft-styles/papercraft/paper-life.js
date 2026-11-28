@@ -68,7 +68,7 @@ const radialTexture = (soft = 0.55, asAlphaMap = false) => {
  * box: the volume (in H) around the update centre in which weather and air live and wrap (default ~2x the frame).
  * groundY: optional (x, z) => y terrain height callback for undulating/multi-altitude worlds (defaults to 0).
  */
-export function createLife({ scene, camera, heroHeight = 3.6, seed = 1, wind = [0.94, 0.34], box = { w: 34, d: 30, h: 7.5 }, groundY = null } = {}) {
+export function createLife({ scene, camera, heroHeight = 3.6, seed = 1, wind = [0.94, 0.34], box = { w: 34, d: 30, h: 7.5 }, groundY = null, night: initNight = 0 } = {}) {
   const H = heroHeight, wl = Math.hypot(wind[0], wind[1]) || 1, WX = wind[0] / wl, WZ = wind[1] / wl;
   const BW = box.w * H, BD = box.d * H, BH = box.h * H;
   const group = new THREE.Group(); group.name = 'life'; scene.add(group);
@@ -76,7 +76,7 @@ export function createLife({ scene, camera, heroHeight = 3.6, seed = 1, wind = [
     _s = new THREE.Vector3(), _e = new THREE.Euler(), _o = new THREE.Object3D(), _c = new THREE.Color(), _w = new THREE.Vector3(), _up = new THREE.Vector3();
   // the ground's height under (x, z); a callback that returns nothing (off the terrain) counts as 0
   const gy = (x, z) => { const y = groundY ? groundY(x, z) : 0; return Number.isFinite(y) ? y : 0; };
-  let night = 0, time = 0, nKind = 0;
+  let initialNight = Math.min(1, Math.max(0, Number(initNight) || 0)), night = initialNight, playbackStarted = false, time = 0, nKind = 0;
   const factor = (k) => lerp(k.day ?? 1, k.night ?? 1, night);
   const pool = (geo, n, { glow = 0, map = null } = {}) => {
     // Dead-matte Lambert (no GGX specular sheen, matching SKILL.md law 2) or unlit emissive for glowing fireflies/embers
@@ -107,11 +107,13 @@ export function createLife({ scene, camera, heroHeight = 3.6, seed = 1, wind = [
         const n = (mesh.count = Math.round(count * factor(this))), r = this.r;
         for (let i = 0; i < n; i++) {
           const o = i * 9;
-          if (S[o + 7] < 0) {
-            S[o + 1] -= S[o + 3] * dt; S[o + 4] += dt * (1.1 + (i % 5) * 0.12); S[o + 6] += tumble * dt * (S[o + 8] < 0.5 ? 1 : -1);
-            S[o] += WX * ws * H * dt; S[o + 2] += WZ * ws * H * dt;
-            if (S[o + 1] <= ground + 0.004 * H) { S[o + 1] = ground + 0.004 * H; S[o + 7] = 0; if (streak) S[o + 7] = land; }
-          } else if ((S[o + 7] += dt) >= land) spawn(r, i, true);
+          if (dt > 0) {
+            if (S[o + 7] < 0) {
+              S[o + 1] -= S[o + 3] * dt; S[o + 4] += dt * (1.1 + (i % 5) * 0.12); S[o + 6] += tumble * dt * (S[o + 8] < 0.5 ? 1 : -1);
+              S[o] += WX * ws * H * dt; S[o + 2] += WZ * ws * H * dt;
+              if (S[o + 1] <= ground + 0.004 * H) { S[o + 1] = ground + 0.004 * H; S[o + 7] = 0; if (streak) S[o + 7] = land; }
+            } else if ((S[o + 7] += dt) >= land) spawn(r, i, true);
+          }
           S[o] = wrap(S[o], centre.x, BW); S[o + 2] = wrap(S[o + 2], centre.z, BD);
           const landed = S[o + 7] >= 0, k = landed ? Math.max(0, 1 - S[o + 7] / land) : 1;
           const x = S[o] + (landed ? 0 : sway * H * Math.sin(S[o + 4])), z = S[o + 2] + (landed ? 0 : sway * 0.6 * H * Math.cos(S[o + 4] * 0.7));
@@ -132,10 +134,13 @@ export function createLife({ scene, camera, heroHeight = 3.6, seed = 1, wind = [
       update(dt) {
         const n = (mesh.count = Math.round(count * factor(this))), lo = height[0] * H, hi = height[1] * H;
         for (let i = 0; i < n; i++) {
-          const o = i * 7; S[o + 3] += Math.sin(time * 0.7 + i) * 0.6 * dt; S[o + 6] += dt;
-          S[o] = wrap(S[o] + (Math.cos(S[o + 3]) * S[o + 4] + WX * 0.15 * H) * dt, centre.x, BW);
-          S[o + 2] = wrap(S[o + 2] + (Math.sin(S[o + 3]) * S[o + 4] + WZ * 0.15 * H) * dt, centre.z, BD);
-          S[o + 1] += (rise * H + Math.sin(S[o + 6] * 1.3) * 0.08 * H) * dt; if (S[o + 1] > hi) S[o + 1] = lo; if (S[o + 1] < lo) S[o + 1] = hi;
+          const o = i * 7;
+          if (dt > 0) {
+            S[o + 3] += Math.sin(time * 0.7 + i) * 0.6 * dt; S[o + 6] += dt;
+            S[o] = wrap(S[o] + (Math.cos(S[o + 3]) * S[o + 4] + WX * 0.15 * H) * dt, centre.x, BW);
+            S[o + 2] = wrap(S[o + 2] + (Math.sin(S[o + 3]) * S[o + 4] + WZ * 0.15 * H) * dt, centre.z, BD);
+            S[o + 1] += (rise * H + Math.sin(S[o + 6] * 1.3) * 0.08 * H) * dt; if (S[o + 1] > hi) S[o + 1] = lo; if (S[o + 1] < lo) S[o + 1] = hi;
+          }
           _p.set(S[o], gy(S[o], S[o + 2]) + S[o + 1], S[o + 2]);
           const fade = smooth(near * 0.5 * H, near * H, _p.distanceTo(camera.position));      // never a fat blur near the lens
           _s.setScalar(S[o + 5] * fade); mesh.setMatrixAt(i, _m.compose(_p, camera.quaternion, _s));
@@ -185,9 +190,9 @@ export function createLife({ scene, camera, heroHeight = 3.6, seed = 1, wind = [
     const A = pool(shapeGeo(cut), size), B = pool(shapeGeo(cut, true), size);
     let dir = 0, start = 0, ox = 0, oz = 0, go = false, began = false;
     return add({ day, night: nt, reset(r) { this.r = r; colourAll(A, size, colors, r); colourAll(B, size, colors, rngOf(this.seed)); start = every * (0.15 + 0.35 * r()); dir = r() * 6.28; go = r() < factor(this); began = false; },
-      update() {
+      update(dt) {
         const r = this.r;
-        if (time > start + cross) { start += every * lerp(0.8, 1.2, r()); dir = r() * 6.28; go = r() < factor(this); began = false; }  // at night only some crossings happen
+        if (dt > 0 && time > start + cross) { start += every * lerp(0.8, 1.2, r()); dir = r() * 6.28; go = r() < factor(this); began = false; }  // at night only some crossings happen
         const u = (time - start) / cross;
         if (u >= 0 && !began) { began = true; ox = centre.x; oz = centre.z; }
         const vis = go && u >= 0 && u <= 1;
@@ -265,15 +270,17 @@ export function createLife({ scene, camera, heroHeight = 3.6, seed = 1, wind = [
         const dr = Math.exp(-drag * dt); let shown = 0;
         for (const p of slots) {
           if (!p.on) continue;
-          p.age += dt;
-          if (p.age >= p.life) { p.on = false; continue; }
+          if (dt > 0) {
+            p.age += dt;
+            if (p.age >= p.life) { p.on = false; continue; }
+            p.vx *= dr; p.vz *= dr; p.vy -= gravity * H * dt;
+            p.x += (p.vx + Math.sin(p.age * 7.5 + p.ph) * 0.14 * H) * dt;
+            p.y += p.vy * dt; p.z += p.vz * dt;
+            const floor = gy(p.x, p.z) + 0.04 * H;
+            if (p.y < floor) { p.y = floor; p.vy *= -0.15; p.vx *= 0.6; p.vz *= 0.6; }
+            p.ax += p.rx * dt; p.ay += p.ry * dt; p.az += p.rz * dt;
+          }
           const u = p.age / p.life;
-          p.vx *= dr; p.vz *= dr; p.vy -= gravity * H * dt;
-          p.x += (p.vx + Math.sin(p.age * 7.5 + p.ph) * 0.14 * H) * dt;
-          p.y += p.vy * dt; p.z += p.vz * dt;
-          const floor = gy(p.x, p.z) + 0.04 * H;
-          if (p.y < floor) { p.y = floor; p.vy *= -0.15; p.vx *= 0.6; p.vz *= 0.6; }
-          p.ax += p.rx * dt; p.ay += p.ry * dt; p.az += p.rz * dt;
           const popIn = u < 0.1 ? u / 0.1 : 1, shrink = u > 0.62 ? Math.max(0, 1 - ((u - 0.62) / 0.38) ** 2) : 1;
           _p.set(p.x, p.y, p.z); _e.set(p.ax, p.ay, p.az); _q.setFromEuler(_e); _s.setScalar(Math.max(1e-3, p.s0 * popIn * shrink));
           mesh.setMatrixAt(shown, _m.compose(_p, _q, _s));
@@ -319,11 +326,13 @@ export function createLife({ scene, camera, heroHeight = 3.6, seed = 1, wind = [
   function critter(node, { behaviour = 'graze', home = null, roam = 1.2, speed = 0.7, run = 4.5, walk = null, hero = null, card = node, notice = 2.2, scatter = 1.25, hop = 0.03, rock = 0.06, step = 0.28, solid = 0 } = {}) {
     const h0 = home ? new THREE.Vector3(home[0], node.position.y, home[1]) : node.position.clone();
     const baseSX = Math.abs(card.scale.x) || 1;
+    const baseRZ = card.rotation.z;
     const sol = walk && solid > 0 ? { x: h0.x, z: h0.z, r: solid * H, base: -Infinity, top: Infinity } : null;
     if (sol) walk.solids.push(sol);   // a moving solid: its position follows the creature every step
     const st = { mode: 'idle', t: 0, tx: h0.x, tz: h0.z, sp: speed, face: 1, flip: 1, ph: 0, ang: 0 };
-    return add({ reset(r) { this.r = r; node.position.copy(h0); if (sol) { sol.x = h0.x; sol.z = h0.z; } st.mode = 'idle'; st.t = r() * 3; st.face = st.flip = 1; st.ph = 0; st.ang = r() * 6.28; card.scale.x = baseSX; },
+    return add({ reset(r) { this.r = r; node.position.copy(h0); if (sol) { sol.x = h0.x; sol.z = h0.z; } st.mode = 'idle'; st.t = r() * 3; st.face = st.flip = 1; st.ph = 0; st.ang = r() * 6.28; card.scale.x = baseSX; card.rotation.z = baseRZ; },
       update(dt) {
+        if (dt <= 0) return;
         const r = this.r, p = node.position, dh = hero ? Math.hypot(hero.x - p.x, hero.z - p.z) / H : 1e9;
         // his own height above the ground stays (an owl on a stump, a cat on a fence), over rising ground too
         const baseY = h0.y + (groundY ? gy(p.x, p.z) - gy(h0.x, h0.z) : 0);
@@ -375,14 +384,27 @@ export function createLife({ scene, camera, heroHeight = 3.6, seed = 1, wind = [
   }
 
   const camRight = new THREE.Vector3(1, 0, 0);
+  function sync(at = null) {
+    if (at) centre.copy(at);
+    camRight.set(1, 0, 0).applyQuaternion(camera.quaternion).setY(0).normalize();
+    for (const k of kinds) k.update(0);
+  }
   function update(dt, at = null) {
+    playbackStarted = true;
     if (at) centre.copy(at);
     camRight.set(1, 0, 0).applyQuaternion(camera.quaternion).setY(0).normalize();
     time += dt; for (const k of kinds) k.update(dt);
   }
-  function reset(at = null) { if (at) centre.copy(at); time = 0; for (const k of kinds) k.reset(rngOf(k.seed)); }
-  return { group, fallers, motes, flyers, flock, puffs, mist, cloudShadows, bursts, critter, update, reset,
+  function reset(at = null) {
+    playbackStarted = true;
+    night = initialNight;
+    if (at) centre.copy(at);
+    time = 0;
+    for (const k of kinds) k.reset(rngOf(k.seed));
+    sync();
+  }
+  return { group, fallers, motes, flyers, flock, puffs, mist, cloudShadows, bursts, critter, update, reset, sync,
     /** 0 = day, 1 = night (dusk ~0.5): each kind's counts / opacity blend between its day and night factors. */
-    setNight(k) { night = Math.min(1, Math.max(0, k)); },
+    setNight(k) { const clamped = Math.min(1, Math.max(0, k)); night = clamped; if (!playbackStarted) initialNight = clamped; },
     get time() { return time; } };
 }

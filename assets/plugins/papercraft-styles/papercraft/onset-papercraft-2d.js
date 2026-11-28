@@ -140,6 +140,8 @@ export function createWorld2D({
   let groundSheet = null;
   let groundLayer = null;
   let groundCamKey = '';
+  let initialGroundSheet = null;
+  let initialStateCaptured = false;
 
   function printGround(draw, { seed = 31 } = {}) {
     const rnd = P2.rng(seed);
@@ -202,6 +204,7 @@ export function createWorld2D({
     x.fillRect(0, 0, W, H);
     groundSheet = c;
     groundLayer = null;
+    groundCamKey = '';
   }
 
   function buildGroundLayer() {
@@ -251,7 +254,15 @@ export function createWorld2D({
     groundCamKey = `${CAM.x.toFixed(4)},${CAM.z.toFixed(4)},${CAM.zoom.toFixed(4)}`;
   }
 
-  let rnd = P2.rng(31);
+  let rndSeed = 31;
+  let rndCalls = 0;
+  let rndRaw = P2.rng(rndSeed);
+  const rnd = () => {
+    rndCalls += 1;
+    return rndRaw();
+  };
+  let initialRndSeed = rndSeed;
+  let initialRndCalls = 0;
   const pieces = [];
   const decks = [];
   const walk = new WalkField(walkOpts);
@@ -584,7 +595,26 @@ export function createWorld2D({
   }
 
   function restart() {
+    if (!initialStateCaptured) {
+      initialStateCaptured = true;
+      initialGroundSheet = groundSheet;
+      initialRndSeed = rndSeed;
+      initialRndCalls = rndCalls;
+    } else {
+      if (groundSheet !== initialGroundSheet) {
+        groundSheet = initialGroundSheet;
+        groundLayer = null;
+        groundCamKey = '';
+      }
+      if (rndSeed !== initialRndSeed || rndCalls !== initialRndCalls) {
+        rndSeed = initialRndSeed;
+        rndCalls = initialRndCalls;
+        rndRaw = P2.rng(initialRndSeed);
+        for (let i = 0; i < initialRndCalls; i++) rndRaw();
+      }
+    }
     t = 0;
+    openState = false;
     CAM.x = 0;
     CAM.z = 0;
     CAM.zoom = 1;
@@ -603,6 +633,12 @@ export function createWorld2D({
       hero.y = 0;
       hero.face = hero.flip = 1;
       hero.walked = hero.gait = 0;
+      for (const d of hero.parts) {
+        d.p.x = hero.x + d.dx;
+        d.p.z = hero.z + d.dz;
+        d.p.y = hero.y + d.dy;
+        d.p.flip = 1;
+      }
     }
     for (const fn of restartHooks) fn();
     if (autoOpen) setOpen(true);
@@ -659,7 +695,9 @@ export function createWorld2D({
       return rnd;
     },
     reseed: (n) => {
-      rnd = P2.rng(n);
+      rndSeed = n;
+      rndCalls = 0;
+      rndRaw = P2.rng(n);
       return rnd;
     },
     get time() {

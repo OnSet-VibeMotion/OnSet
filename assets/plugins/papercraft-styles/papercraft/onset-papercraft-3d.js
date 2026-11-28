@@ -548,6 +548,7 @@ export function createWorld3D({
   const cues = [];
   const stepHooks = [];
   const restartHooks = [];
+  const postRestartHooks = [];
   let cameraController = null;
   const shadowAt = target.clone();
   let time = 0;
@@ -616,6 +617,7 @@ export function createWorld3D({
     } else {
       placeOn(camera, target, view.yaw, view.pitch);
     }
+    for (const fn of postRestartHooks) fn();
   }
 
   /** 确定性跳转：每次从 t=0 以固定步长重放至目标时刻，同步渲染并 flush WebGL 缓冲。 */
@@ -634,6 +636,7 @@ export function createWorld3D({
     const life = createLife({ scene, camera, heroHeight, ...opts });
     stepHooks.push((_t, dt) => life.update(dt, target));
     restartHooks.push(() => life.reset(target));
+    postRestartHooks.push(() => life.sync(target));
     return life;
   }
 

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import * as determinism from '../../determinism';
 import * as filmstyle from '../../filmstyle';
@@ -202,5 +203,81 @@ describe('papercraft-styles install, runtimeAssets mounting, determinism & engin
     expect(contract.ok, JSON.stringify(contract.errors)).toBe(true);
     expect(contract.errors).toEqual([]);
     expect(contract.style_key).toBe('papercraft/popup-3d');
+  });
+
+  it('restores paper-life initial night state and frame-0 InstancedMesh transforms on reset/sync', async () => {
+    const tmp = tempDir();
+    const { sceneDir } = setupProjectWithStyle('popup-3d');
+    const threeURL = pathToFileURL(path.join(sceneDir, 'papercraft', 'vendor', 'three', 'three.module.js')).href;
+    const lifeSrc = fs
+      .readFileSync(path.join(sceneDir, 'papercraft', 'paper-life.js'), 'utf8')
+      .replace("from 'three'", `from ${JSON.stringify(threeURL)}`);
+    const lifeModulePath = path.join(tmp, 'paper-life.mjs');
+    fs.writeFileSync(lifeModulePath, lifeSrc);
+
+    const THREE = (await import(threeURL)) as {
+      Scene: new () => unknown;
+      PerspectiveCamera: new (
+        fov: number,
+        aspect: number,
+        near: number,
+        far: number,
+      ) => {
+        position: { set: (x: number, y: number, z: number) => void };
+        lookAt: (x: number, y: number, z: number) => void;
+        updateMatrixWorld: () => void;
+      };
+    };
+    const { createLife } = (await import(pathToFileURL(lifeModulePath).href)) as {
+      createLife: (opts: Record<string, unknown>) => {
+        fallers: (opts: Record<string, unknown>) => {
+          mesh: { count: number; instanceMatrix: { array: Float32Array } };
+        };
+        setNight: (k: number) => void;
+        reset: (at?: unknown) => void;
+        sync: (at?: unknown) => void;
+        update: (dt: number, at?: unknown) => void;
+        time: number;
+      };
+    };
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(26, 16 / 9, 5, 600);
+    camera.position.set(0, 30, 50);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld();
+
+    const life = createLife({ scene, camera, heroHeight: 3.6, seed: 7 });
+    const leaves = life.fallers({ count: 20, day: 1, night: 0 });
+    // 启动回放前设定的初始夜晚权重应在后续 reset() 中保持，而不被回放过程中的 cue 覆盖。
+    life.setNight(0.25);
+
+    life.reset();
+    expect(life.time).toBe(0);
+    expect(leaves.mesh.count).toBe(15);
+    const frame0Matrices = Array.from(leaves.mesh.instanceMatrix.array);
+
+    // 零步长 sync 不推进时间也不污染第 0 帧状态
+    life.sync();
+    expect(life.time).toBe(0);
+    expect(Array.from(leaves.mesh.instanceMatrix.array)).toEqual(frame0Matrices);
+
+    // 模拟回放前进到 t=1s 且 cue 改写 night=1，再倒回 t=0s（prewarmSeconds=0）
+    for (let i = 0; i < 60; i++) life.update(1 / 60);
+    life.setNight(1);
+    life.update(1 / 60);
+    expect(leaves.mesh.count).toBe(0);
+    expect(Array.from(leaves.mesh.instanceMatrix.array)).not.toEqual(frame0Matrices);
+
+    life.reset();
+    expect(life.time).toBe(0);
+    expect(leaves.mesh.count).toBe(15);
+    expect(Array.from(leaves.mesh.instanceMatrix.array)).toEqual(frame0Matrices);
+
+    // 模拟 t=0 cue 改写 night 后通过 sync() 立即刷新第 0 帧计数
+    life.setNight(0.5);
+    life.sync();
+    expect(life.time).toBe(0);
+    expect(leaves.mesh.count).toBe(10);
   });
 });
