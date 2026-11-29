@@ -37,8 +37,10 @@ export interface QAFrameStats {
 
 /** 一次 QA 探针运行的完整机器可读报告。 */
 export interface QAProbeReport {
+  schema: number;
   schema_version: number;
   ok: boolean;
+  passed: boolean;
   scene_dir: string;
   entry: string;
   frames_checked: number[];

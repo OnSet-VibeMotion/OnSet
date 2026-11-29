@@ -210,9 +210,12 @@ export function buildQAProbeReport(
 ): QAProbeReport {
   const errors = issues.filter((i) => i.severity === 'error');
   const warnings = issues.filter((i) => i.severity === 'warn');
+  const passed = errors.length === 0;
   return {
+    schema: QAProbeSchemaVersion,
     schema_version: QAProbeSchemaVersion,
-    ok: errors.length === 0,
+    ok: passed,
+    passed,
     scene_dir: sceneDir,
     entry,
     frames_checked: framesChecked,

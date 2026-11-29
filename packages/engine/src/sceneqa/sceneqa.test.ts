@@ -396,8 +396,12 @@ describe('sceneqa static server & CDP pipe protocol', () => {
     const dest = path.join(dir, 'qa-report.json');
     writeQAProbeReportJSON(report, dest);
     const saved = JSON.parse(fs.readFileSync(dest, 'utf8'));
+    expect(saved.schema).toBe(1);
     expect(saved.schema_version).toBe(1);
     expect(saved.ok).toBe(false);
+    expect(saved.passed).toBe(false);
+    expect(saved.frames_checked).toEqual([0]);
+    expect(typeof saved.elapsed_ms).toBe('number');
   });
 
   it('builds report splitting errors and warnings cleanly', () => {
@@ -409,7 +413,9 @@ describe('sceneqa static server & CDP pipe protocol', () => {
       [{ code: 'qa.frustum_clip', severity: 'warn', frame: 0, message: 'clipped' }],
       [],
     );
+    expect(r.schema).toBe(1);
     expect(r.ok).toBe(true);
+    expect(r.passed).toBe(true);
     expect(r.warnings).toHaveLength(1);
     expect(r.errors).toHaveLength(0);
   });
