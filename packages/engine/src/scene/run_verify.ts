@@ -4,6 +4,7 @@ import * as determinism from '../determinism';
 import { atomicWrite } from '../fsutil';
 import { formatFixed, goRound } from '../gofmt';
 import * as mediaprobe from '../mediaprobe';
+import { formatQAIssue, probeScene, type QAProbeReport } from '../sceneqa';
 import { AgyMcpFile, agyMcpJSON, McodeMcpFile, type McpServer, mcodeMcpJSON } from '../tools';
 import { blockValue } from './block';
 import { CheckOutputFrames, CheckOutputOther, classifyOutputProblem, DeterminismCheckPrefix } from './checks';
@@ -72,11 +73,23 @@ export function verifyDesign(s: Scene): void {
  * 刻意不查编码和像素格式：PROMPT 第八阶段明确允许镜头产物规格不一致，
  * 由拼接前的规范化副本统一，在这里拦下会和那条既定流程打架。
  */
+/** verifyOutput 的可选扩展项（向后兼容老调用方）。 */
+export interface VerifyOutputOptions {
+  /**
+   * 是否对成品 MP4 第 0 帧执行空白帧兜底检查（遵循 mediaprobe flatStdDev < 2.0 极保守口径）。
+   * 缺省时仅对存在 HTML 合成入口且非修接缝的真实 MP4 产物启用，避免误伤无 HTML 的纯视频测试桩。
+   */
+  checkFrameZeroBlank?: boolean;
+  /** 若调用方已执行游戏引擎级 QA 探针，可传入报告把阻断级问题并入 VerificationError。 */
+  qaReport?: QAProbeReport | null;
+}
+
 export function verifyOutput(
   s: Scene,
   baseEnv: Record<string, string>,
   tolerance: number,
   checkComponents = false,
+  options: VerifyOutputOptions = {},
 ): void {
   if (!Number.isFinite(tolerance) || tolerance < 0) throw new Error('tolerance 必须是有限且非负的数字');
   const file = outputPath(s);
@@ -141,8 +154,67 @@ export function verifyOutput(
     problems.push(determinism.formatEngineContractIssue(issue));
     checks.push(CheckOutputOther);
   }
+  // 第 0 帧空白帧兜底：仅在存在真实视频流与 ffmpeg 可用时执行（flatStdDev < 2.0，绝不误杀暗底封面）。
+  const shouldCheckBlank = options.checkFrameZeroBlank ?? (scan.entries.length > 0 && !s.seam);
+  if (shouldCheckBlank && media.video !== null && stat.size >= 128) {
+    let hasFfmpeg = false;
+    try {
+      toolchain.ffmpegPath();
+      hasFfmpeg = true;
+    } catch {
+      // 环境仅装了 ffprobe（如单测假工具）时不阻断规格校验。
+    }
+    if (hasFfmpeg) {
+      try {
+        const stats = toolchain.frameStats(file, 0);
+        if (mediaprobe.isBlank(stats)) {
+          problems.push(
+            `第 0 帧为空白/纯色帧（灰度均值 ${formatFixed(stats.mean, 1)}、标准差 ${formatFixed(stats.stddev, 2)} < 2.0）`,
+          );
+          checks.push('qa.blank_frame');
+        }
+      } catch {
+        // 非法或模拟测试文件跳过像素解码，由前面规格检查兜底。
+      }
+    }
+  }
+  if (options.qaReport && !options.qaReport.ok) {
+    for (const issue of options.qaReport.errors) {
+      problems.push(formatQAIssue(issue));
+      checks.push(issue.code);
+    }
+  }
   if (problems.length > 0) throw new VerificationError(s.output, problems, checks);
   if (checkComponents) verifyComponentReferences(s, scan.files);
+}
+
+/**
+ * 异步兜底核验：经原生 CDP 探针检查第 0 帧（或指定帧）的黑帧、未捕获异常与几何/视锥硬伤，
+ * 发现阻断项统一抛 VerificationError（交由 schedule.fatal 终止无效重试）。
+ */
+export async function verifyOutputQA(
+  s: Scene,
+  baseEnv: Record<string, string>,
+  opts: { frames?: number[]; signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<QAProbeReport> {
+  const canvas = sceneCanvas(s);
+  const report = await probeScene({
+    sceneDir: s.directory,
+    frames: opts.frames ?? [0],
+    fps: canvas.fps,
+    widthPx: canvas.widthPx,
+    heightPx: canvas.heightPx,
+    durationSeconds: s.duration_seconds,
+    env: baseEnv,
+    signal: opts.signal,
+    timeoutMs: opts.timeoutMs,
+  });
+  if (!report.ok) {
+    const problems = report.errors.map(formatQAIssue);
+    const checks = report.errors.map((issue) => issue.code);
+    throw new VerificationError(s.output, problems, checks);
+  }
+  return report;
 }
 
 function isOursMcpConfig(text: string, serverName: string): boolean {

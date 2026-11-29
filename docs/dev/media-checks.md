@@ -21,6 +21,8 @@
 
 `scene.verifyOutput` 还会跑 `packages/engine/src/determinism` 的源码扫描：从合成入口沿本地引用展开，只扫渲染真正加载的文件，命中同样抛 `VerificationError`。规则只收「上游禁令里有、HyperFrames lint 不查、几乎没有合法用途」的写法；`setTimeout` 刻意不收，等字体就绪的代码里太常见。新增规则前先拿内置技能与上游技能的示例跑一遍——`determinism/scan.test.ts` 的「embedded viewer template passes」钉着 algorithmic-art 的 viewer 模板，它的交互路径靠逐行 `onset-allow-nondeterministic` 豁免。误判一次，这道门就没人信了。
 
+几何与视锥运行时探针（`packages/engine/src/sceneqa`，`scene_qa_probe` 与 `scene_preview_check` 内嵌）零外部依赖，通过原生 CDP 管道驱动已有 `onset-browser` / `chrome-headless-shell` 与 `127.0.0.1:0` 只读静态服务，在采样帧上检查四类硬伤：① DOM 文字 AABB 重叠（`qa.text_overlap`，正文 >12% / 正文压字幕 >2%）；② `window.ONSET_SCENE.safe_area` 像素溢出（`qa.safe_area_overflow`，4px 容差）；③ 可选 `window.__onsetQA` 的 3D 视锥投影与包围盒（`qa.frustum_out` / `qa.frustum_clip` / `qa.nan_transform`，普通 2D 镜头无此全局对象静默跳过）；④ 黑帧（严格沿用 `mediaprobe` `flatStdDev < 2.0`，防误杀暗底封面）与运行时未捕获异常 / `webglcontextlost`（`qa.runtime_error`）。`scene_qa_probe` 归入 `scene` 类但不进 `CompactCoreOps`，渲染端直接并入 `scene_preview_check` 与预览缓存，顶层 MCP Schema 零增量。
+
 `@font-face` 只判两种确定的错误：`src` 指向镜头目录里不存在的文件，以及 `font-display` 显式写成 `swap` / `fallback` / `optional`。没写 `font-display` 不判（Chrome 的 `auto` 按 `block` 处理），`local()` 不判（常见写法是 `local()` 后接 `url()` 兜底）。
 
 成片级检查有两条：`onset review` 比对音视频流时长、总帧数与镜头帧数之和、镜头交界帧并出联系表，并解码成片实测积分响度与真峰（只进 hints：平台响度规范各不相同，frame.md 的目标是缺省建议）；`onset audio check` 用能量包络独立校验字幕时间轴。两者把切黑转场、字幕延长停留这类「机器分不清有意还是事故」的情况放进 hints，不改变退出码。
