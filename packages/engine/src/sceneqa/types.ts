@@ -1,0 +1,167 @@
+// 游戏引擎级几何 / 视锥 / 黑帧 / 运行时异常 QA 探针的数据模型与常量。
+
+/** 探针报告结构版本。 */
+export const QAProbeSchemaVersion = 1;
+
+/** 探针规则 ID，与 VerificationError.checks 与渲染记忆聚类对齐。 */
+export type QAIssueCode =
+  | 'qa.text_overlap'
+  | 'qa.safe_area_overflow'
+  | 'qa.frustum_out'
+  | 'qa.frustum_clip'
+  | 'qa.nan_transform'
+  | 'qa.blank_frame'
+  | 'qa.runtime_error';
+
+export type QASeverity = 'error' | 'warn';
+
+/** 单条探针命中问题。 */
+export interface QAProbeIssue {
+  code: QAIssueCode;
+  severity: QASeverity;
+  frame: number;
+  selector?: string;
+  message: string;
+  metric?: Record<string, number | string | boolean>;
+}
+
+/** 帧级灰度统计（口径与 mediaprobe/model.ts 一致）。 */
+export interface QAFrameStats {
+  frame: number;
+  at_seconds: number;
+  mean: number;
+  stddev: number;
+  blank: boolean;
+  dark: boolean;
+}
+
+/** 一次 QA 探针运行的完整机器可读报告。 */
+export interface QAProbeReport {
+  schema: number;
+  schema_version: number;
+  ok: boolean;
+  passed: boolean;
+  scene_dir: string;
+  entry: string;
+  frames_checked: number[];
+  elapsed_ms: number;
+  issues: QAProbeIssue[];
+  errors: QAProbeIssue[];
+  warnings: QAProbeIssue[];
+  frame_stats: QAFrameStats[];
+}
+
+/** 浏览器内采集的可见文本叶子元素边界框。 */
+export interface RawTextBox {
+  node_id: number;
+  ancestor_ids: number[];
+  selector: string;
+  text: string;
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+  is_subtitle: boolean;
+  subtitle_group?: string;
+}
+
+/** 画布坐标系下的安全区矩形（left/top/right/bottom 均为距左上角像素）。 */
+export interface SafeAreaRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** 浏览器内读取的 window.ONSET_SCENE.safe_area 归一化结构。 */
+export interface RawSafeArea {
+  width_px: number;
+  height_px: number;
+  critical_text?: SafeAreaRect;
+  main_content?: SafeAreaRect;
+  subtitles?: SafeAreaRect;
+}
+
+/** 浏览器内采集的单个 3D 主角包围盒与相机视图投影矩阵。 */
+export interface RawHeroSample {
+  id: string;
+  nan_transform: boolean;
+  hidden?: boolean;
+  box_min?: [number, number, number];
+  box_max?: [number, number, number];
+  /** 4x4 列主序 projectionMatrix * matrixWorldInverse。 */
+  view_projection?: number[];
+}
+
+/** 浏览器内记录的运行时异常或 WebGL 上下文丢失事件。 */
+export interface RawRuntimeError {
+  kind: 'exception' | 'unhandledrejection' | 'webglcontextlost';
+  message: string;
+  source?: string;
+}
+
+/** 单帧由浏览器探针脚本采集的原始快照。 */
+export interface RawFrameSample {
+  frame: number;
+  at_seconds: number;
+  texts: RawTextBox[];
+  safe_area: RawSafeArea | null;
+  heroes: RawHeroSample[];
+  runtime_errors: RawRuntimeError[];
+}
+
+/** 规则判定阈值常量。 */
+export const QAThresholds = {
+  /** 正文之间 AABB 重叠面积占较小元素比例阈值（>12% 报 error）。 */
+  bodyOverlapRatio: 0.12,
+  /** 正文压住字幕框重叠比例阈值（>2% 直接报 error）。 */
+  subtitleOverlapRatio: 0.02,
+  /** 安全区像素溢出容差（防字体渲染 subpixel 误报）。 */
+  safeAreaTolerancePx: 4,
+  /** 3D 主体投影占屏幕面积下限（<0.5% 报 frustum_out error）。 */
+  minHeroScreenRatio: 0.005,
+  /** 3D 主体被视口边缘裁切比例上限（>35% 报 frustum_clip warn）。 */
+  maxHeroClipRatio: 0.35,
+} as const;
+
+/** CDP 连接抽象（便于真实浏览器管道与单测假管道共用主流程）。 */
+export interface CDPTransport {
+  send(method: string, params?: Record<string, unknown>, sessionId?: string): Promise<Record<string, unknown>>;
+  onEvent(listener: (method: string, params: Record<string, unknown>, sessionId?: string) => void): () => void;
+  close(): Promise<void>;
+}
+
+/** 执行一次场景 QA 探针的选项。 */
+export interface QAProbeOptions {
+  sceneDir: string;
+  /** 相对 sceneDir 的入口 HTML；缺省自动按 determinism.findEntries 发现。 */
+  entry?: string;
+  /** 要采样的镜头本地帧号；缺省取 0、25%、50%、75%、末帧。 */
+  frames?: number[];
+  fps?: number;
+  widthPx?: number;
+  heightPx?: number;
+  durationSeconds?: number;
+  env?: Record<string, string | undefined>;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  /** 显式跳过截屏黑帧检测（默认开启）。 */
+  skipBlankCheck?: boolean;
+  /** 覆盖自动解析的浏览器可执行路径（测试用）。 */
+  browserPath?: string;
+  /** 注入自定义 CDP 通道（测试假 CDP 管道用）。 */
+  connect?: (url: string, widthPx: number, heightPx: number, signal?: AbortSignal) => Promise<CDPTransport>;
+}
+
+/**
+ * 浏览器环境不可用或不支持 CDP 管道（如测试桩 fakeBrowser 或缺少浏览器）。
+ * scene_qa_probe 直接向外抛出；scene_preview_check 可据此在测试桩环境中安全降级。
+ */
+export class QAProbeUnavailableError extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'QAProbeUnavailableError';
+  }
+}
