@@ -8,6 +8,7 @@ import * as baseassets from '@onset/engine/baseassets';
 import * as freesound from '@onset/engine/freesound';
 import { formatFixed } from '@onset/engine/gofmt';
 import { currentEnvironment } from './cli';
+import './foley_cmd';
 import { defineGroup } from './ops/cli';
 import { bool, num, projectRoot, str, strs } from './ops/common';
 import { defineOp, isParamProvided, ParamError } from './ops/op';

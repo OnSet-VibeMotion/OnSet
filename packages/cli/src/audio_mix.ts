@@ -47,7 +47,7 @@ defineOp({
   summary: '按已确认的声音 cue 混音并校验候选成片',
   description: `读取静音母版、配音、时长报告与 cue-sheet.json，以 48kHz 双声道输出 music.wav、sfx.wav、premaster.wav 与 candidate.mp4。
 cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","start_frame":0,"duration_frames":240,"gain_db":-18,"fade_in_frames":12,"fade_out_frames":24}]}。
-空 cues 只保留人声。音效 kind 用 sfx，可以 event_id、phrase_id 或 anchor_id / anchor_frame + peak_seconds 绑定：按峰值时刻自动反推入点，负入点自动截断至 0 并换算起播位置。可从 source_start_frame 或 trim_start_seconds 开始剪取素材。
+空 cues 只保留人声。音效 kind 用 sfx，可以 event_id、phrase_id 或 anchor_id / anchor_frame + peak_seconds 绑定：按峰值时刻自动反推入点，负入点自动截断至 0 并换算起播位置；也可对 sfx_render_events 生成的全片程序化拟音音床（如 production/audio/foley-bed.wav）设 bed: true 与 start_frame: 0 直接全片贴合。可从 source_start_frame 或 trim_start_seconds 开始剪取素材。
 自动压低人声下的音乐、单条 cue 入轨真峰值防削波夹取、两遍响度串联末端 alimiter 砖墙限幅、检查 AAC 解码真峰与采样数。相同输入复用校验通过的候选。不同输入要显式 replace=true，原候选会归档。`,
   examples: ['audio_mix()', 'audio_mix({"replace":true})'],
   params: {
