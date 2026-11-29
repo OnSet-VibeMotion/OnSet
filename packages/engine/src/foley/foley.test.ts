@@ -505,4 +505,26 @@ describe('multi-scene foley mixer', () => {
     expect(res.report.skipped_event_count).toBe(1);
     expect(res.report.events[1].status).toBe('out_of_range');
   });
+
+  it('reports per-event peak_sample and peak_offset_ms independently of louder overlapping events', () => {
+    const quietLong = { id: 'ev-a', frame: 0, preset: 'chime' as const, duration_s: 1.0, gain_db: -18, seed: 11 };
+    const loudMid = { id: 'ev-b', frame: 15, preset: 'impact' as const, duration_s: 0.4, gain_db: 3, seed: 22 };
+
+    const solo = renderFoleyBed({
+      fps: 30,
+      total_frames: 45,
+      scenes: [{ scene_id: 's1', start_frame: 0, end_frame_exclusive: 45, events: [quietLong] }],
+    });
+    const overlapped = renderFoleyBed({
+      fps: 30,
+      total_frames: 45,
+      scenes: [{ scene_id: 's1', start_frame: 0, end_frame_exclusive: 45, events: [quietLong, loudMid] }],
+    });
+
+    const aSolo = solo.report.events.find((e) => e.id === 'ev-a')!;
+    const aOver = overlapped.report.events.find((e) => e.id === 'ev-a')!;
+    expect(aOver.peak_sample).toBe(aSolo.peak_sample);
+    expect(aOver.peak_offset_ms).toBe(aSolo.peak_offset_ms);
+    expect(aOver.peak_sample).toBeLessThan(15 * 1600);
+  });
 });

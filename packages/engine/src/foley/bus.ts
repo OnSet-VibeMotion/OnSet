@@ -66,7 +66,7 @@ export function removeDcAndFadeActiveSpans(
   }
 }
 
-/** 按 M/S 等功率声像将立体声片段叠加到目标总线指定采样偏移处，仅在存在非零贡献时返回活跃区间。 */
+/** 按 M/S 等功率声像将立体声片段叠加到目标总线指定采样偏移处，仅在存在非零贡献时返回活跃区间与事件自身峰值采样点。 */
 export function mixIntoBus(
   bus: StereoBuffer,
   clip: StereoBuffer,
@@ -74,7 +74,7 @@ export function mixIntoBus(
   gainLinear: number,
   pan: number,
   sampleRate: number,
-): { written: number; activeSpan: SampleSpan | null } {
+): { written: number; activeSpan: SampleSpan | null; peakSample?: number } {
   const totalSamples = bus[0].length;
   if (startSample >= totalSamples || clip[0].length === 0) return { written: 0, activeSpan: null };
   const endSample = Math.min(totalSamples, startSample + clip[0].length);
@@ -92,6 +92,8 @@ export function mixIntoBus(
   const [busL, busR] = bus;
   const [clipL, clipR] = clip;
   let hasSignal = false;
+  let maxMag = 0;
+  let peakSample: number | undefined;
   for (let i = 0; i < count; i++) {
     let fade = 1;
     if (tailFade > 0 && i >= count - tailFade) {
@@ -106,9 +108,14 @@ export function mixIntoBus(
       hasSignal = true;
       busL[startSample + i] += addL;
       busR[startSample + i] += addR;
+      const mag = Math.max(Math.abs(addL), Math.abs(addR));
+      if (mag > maxMag) {
+        maxMag = mag;
+        peakSample = startSample + i;
+      }
     }
   }
-  return { written: count, activeSpan: hasSignal ? [startSample, startSample + count] : null };
+  return { written: count, activeSpan: hasSignal ? [startSample, startSample + count] : null, peakSample };
 }
 
 /** 软饱和总线保护、活跃区间加权去直流与淡变、4× Sinc 真峰值限幅，编码为 48kHz 16-bit PCM WAV。 */

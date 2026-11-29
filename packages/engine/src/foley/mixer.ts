@@ -105,23 +105,6 @@ export interface RenderFoleyBedResult {
 const MaxWavStereoSamples = Math.floor((0xffffffff - 36) / 4);
 const sha256Hex = (buf: Uint8Array): string => crypto.createHash('sha256').update(buf).digest('hex');
 
-/** 在最终渲染后的立体声总线上定位指定事件窗口内的实际峰值采样点。 */
-function findLocalPeakSample(bus: StereoBuffer, startSample: number, count: number): number | undefined {
-  const [left, right] = bus;
-  const end = Math.min(left.length, startSample + count);
-  if (startSample < 0 || end <= startSample) return undefined;
-  let maxMag = 0;
-  let peakIdx = startSample;
-  for (let i = startSample; i < end; i++) {
-    const mag = Math.max(Math.abs(left[i]), Math.abs(right[i]));
-    if (mag > maxMag) {
-      maxMag = mag;
-      peakIdx = i;
-    }
-  }
-  return maxMag > 0 ? peakIdx : undefined;
-}
-
 /** 合成单条拟音事件的 48kHz 立体声原始片段。 */
 export function synthesizeFoleyEvent(event: SfxEvent, sampleRate: number, seed: number): StereoBuffer {
   const opts = { sampleRate, seed, pitch: event.pitch ?? 1, durationSeconds: event.duration_s };
@@ -193,7 +176,6 @@ export function renderFoleyBed(opts: RenderFoleyBedOptions): RenderFoleyBedResul
   );
 
   const traces: FoleyEventTrace[] = [];
-  const renderedSignalFlags: boolean[] = [];
   const sceneSummaries: FoleySceneSummary[] = [];
   let renderedCount = 0;
   let skippedCount = 0;
@@ -225,20 +207,17 @@ export function renderFoleyBed(opts: RenderFoleyBedOptions): RenderFoleyBedResul
         startSample < totalSamples;
 
       let written = 0;
-      let hasSignal = false;
+      let peakSample: number | undefined;
       if (inRange) {
         const clip = synthesizeFoleyEvent(ev, sampleRate, seed);
         const mixed = mixIntoBus(foleyBus, clip, startSample, 10 ** (gainDb / 20), pan, sampleRate);
         written = mixed.written;
-        if (mixed.activeSpan) {
-          foleySpans.push(mixed.activeSpan);
-          hasSignal = true;
-        }
+        if (mixed.activeSpan) foleySpans.push(mixed.activeSpan);
+        peakSample = mixed.peakSample;
         renderedCount++;
       } else {
         skippedCount++;
       }
-      renderedSignalFlags.push(hasSignal);
       traces.push({
         scene_id: scene.scene_id,
         index: idx,
@@ -249,6 +228,12 @@ export function renderFoleyBed(opts: RenderFoleyBedOptions): RenderFoleyBedResul
         start_sample: startSample,
         target_sample: startSample,
         duration_samples: written,
+        ...(peakSample !== undefined
+          ? {
+              peak_sample: peakSample,
+              peak_offset_ms: Number(formatFixed(((peakSample - startSample) / sampleRate) * 1000, 3)),
+            }
+          : {}),
         gain_db: gainDb,
         pan,
         pitch,
@@ -293,16 +278,6 @@ export function renderFoleyBed(opts: RenderFoleyBedOptions): RenderFoleyBedResul
   const foleyOut = finalizeBusToWav(foleyBus, foleySpans, sampleRate, ceilingDb, true);
   const ambienceOut =
     ambienceBus && hasAmbience ? finalizeBusToWav(ambienceBus, ambienceSpans, sampleRate, ceilingDb, false) : undefined;
-
-  for (let i = 0; i < traces.length; i++) {
-    const trace = traces[i];
-    if (trace.status !== 'rendered' || !renderedSignalFlags[i] || trace.duration_samples <= 0) continue;
-    const peakSample = findLocalPeakSample(foleyBus, trace.target_sample, trace.duration_samples);
-    if (peakSample !== undefined) {
-      trace.peak_sample = peakSample;
-      trace.peak_offset_ms = Number(formatFixed(((peakSample - trace.target_sample) / sampleRate) * 1000, 3));
-    }
-  }
 
   const foleySha = sha256Hex(foleyOut.wav);
   const elapsedMs = Number(formatFixed(Math.max(0, performance.now() - startedAt), 2));
