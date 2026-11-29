@@ -223,15 +223,21 @@ function renderDataBlip(sr: number, seed: number, pitch: number, dur?: number): 
   const right = new Float64Array(n);
   const rand = createPrng(seed ^ 0x44415441);
   const stepFrame = Math.floor(n * 0.42);
+  const noteFadeOut = Math.min(Math.floor(stepFrame / 2), Math.max(2, goRound(sr * 0.003)));
   const fA = clamp((760 + rand() * 80) * pitch, 160, sr * 0.4);
   const fB = clamp(fA * 1.3348, 200, sr * 0.42);
   let phase = 0;
   for (let i = 0; i < n; i++) {
     const sec = i / sr;
-    const freq = i < stepFrame ? fA : fB;
+    const isFirst = i < stepFrame;
+    const freq = isFirst ? fA : fB;
     phase += (TwoPi * freq) / sr;
-    const segSec = i < stepFrame ? sec : (i - stepFrame) / sr;
-    const env = Math.min(1, segSec / 0.003) * Math.exp(-segSec * 22);
+    const segSec = isFirst ? sec : (i - stepFrame) / sr;
+    let env = Math.min(1, segSec / 0.003) * Math.exp(-segSec * 22);
+    if (isFirst && i >= stepFrame - noteFadeOut) {
+      const k = (stepFrame - 1 - i) / Math.max(1, noteFadeOut - 1);
+      env *= 0.5 * (1 - Math.cos(Math.PI * k));
+    }
     const wave = Math.sin(phase) * 0.78 + Math.tanh(Math.sin(phase * 2) * 1.4) * 0.16;
     left[i] = wave * env * 0.7;
     right[i] = wave * env * 0.68;

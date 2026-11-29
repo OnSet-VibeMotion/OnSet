@@ -1,14 +1,16 @@
-import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { BaseSfxBitDepth, BaseSfxChannels, BaseSfxSampleRate, measurePcm16Metrics } from '../baseassets/sfx';
+import { envMap } from '../envutil';
 import { removeTree } from '../fsutil';
-import { newToolchain } from '../mediaprobe';
+import { marshal } from '../gojson';
+import { newToolchain, type Toolchain } from '../mediaprobe';
 import {
   AmbiencePresetIds,
+  createPrng,
   PaperPresetIds,
   parseSfxEvents,
   readSfxEventsFile,
@@ -20,7 +22,17 @@ import {
   UiPresetIds,
 } from './index';
 
-const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0 && spawnSync('ffprobe', ['-version']).status === 0;
+function resolveMediaToolchain(): Toolchain | null {
+  try {
+    const tc = newToolchain(envMap());
+    tc.ffmpegPath();
+    return tc;
+  } catch {
+    return null;
+  }
+}
+
+const mediaToolchain = resolveMediaToolchain();
 const tempDirs: string[] = [];
 
 function makeTempDir(): string {
@@ -50,9 +62,17 @@ describe('sfx-events.json schema validation', () => {
         {
           frame: 24,
           preset: 'zzfx',
-          params: { volume: 1, frequency: 520, attack: 0.01, release: 0.18, shape: 'triangle', slide: 4, filter: 2400 },
+          params: {
+            volume: 1,
+            frequency: 520,
+            attack: 0.01,
+            release: 0.18,
+            shape: 'triangle',
+            slide: 4,
+            filter: 2400,
+          },
         },
-        { frame: 30, preset: 'zzfx', params: [1, 0.05, 440, 0.01, 0.05, 0.15, 0, 1, 2] },
+        { frame: 30, preset: 'zzfx', params: [1, 0.05, 440, 0.01, 0.05, 0.15, null, 1, 2] },
       ],
     });
     expect(doc.schema).toBe(1);
@@ -60,7 +80,7 @@ describe('sfx-events.json schema validation', () => {
     expect(doc.ambience?.preset).toBe('paper-breeze');
   });
 
-  it('rejects malformed schema, unknown keys, missing/ambiguous timing, and bad presets', () => {
+  it('rejects malformed schema, unknown keys, missing/ambiguous timing, bad presets, and out-of-range array shape', () => {
     expect(() => parseSfxEvents({ schema: 2, events: [] })).toThrow(/schema: 1/);
     expect(() => parseSfxEvents({ schema: 1, events: [], bogus: true })).toThrow(/未知字段/);
     expect(() => parseSfxEvents({ schema: 1, events: [{ preset: 'ui-pop' }] })).toThrow(/frame 或 time_s/);
@@ -70,6 +90,9 @@ describe('sfx-events.json schema validation', () => {
     expect(() => parseSfxEvents({ schema: 1, events: [{ frame: -1, preset: 'ui-pop' }] })).toThrow(/不能小于 0/);
     expect(() => parseSfxEvents({ schema: 1, events: [{ frame: 0, preset: 'laser-beam' }] })).toThrow(/preset 无效/);
     expect(() => parseSfxEvents({ schema: 1, events: [{ frame: 0, preset: 'zzfx' }] })).toThrow(/必须提供 params/);
+    expect(() =>
+      parseSfxEvents({ schema: 1, events: [{ frame: 0, preset: 'zzfx', params: [1, 0, 440, 0, 0, 0.1, 6] }] }),
+    ).toThrow(/不能大于 5/);
     expect(() =>
       parseSfxEvents({ schema: 1, events: [{ frame: 0, preset: 'ui-click', params: { frequency: 400 } }] }),
     ).toThrow(/仅 preset="zzfx"/);
@@ -82,76 +105,116 @@ describe('sfx-events.json schema validation', () => {
   it('reads and validates sfx-events.json from disk', () => {
     const dir = makeTempDir();
     const file = path.join(dir, 'sfx-events.json');
-    fs.writeFileSync(
-      file,
-      JSON.stringify({ schema: 1, events: [{ frame: 4, preset: 'paper-snap', gain_db: -3 }] }),
-      'utf8',
-    );
+    fs.writeFileSync(file, marshal({ schema: 1, events: [{ frame: 4, preset: 'paper-snap', gain_db: -3 }] }), 'utf8');
     const loaded = readSfxEventsFile(file);
     expect(loaded.events[0].preset).toBe('paper-snap');
   });
 });
 
-describe('synthesizers: ZzFX, UI presets, papercraft presets, and ambience beds', () => {
-  it('renders deterministic finite ZzFX audio across object and array forms', () => {
-    const a = synthesizeZzfx(
-      {
-        volume: 1,
-        randomness: 0.1,
-        frequency: 480,
-        attack: 0.005,
-        decay: 0.03,
-        sustain: 0.05,
-        release: 0.14,
-        shape: 'saw',
-        slide: -6,
-        pitch_jump: 180,
-        pitch_jump_time: 0.04,
-        bit_crush: 0.2,
-        delay: 0.05,
-        tremolo: 0.25,
-        filter: 2600,
-      },
-      { seed: 1337 },
-    );
-    const b = synthesizeZzfx(
-      {
-        volume: 1,
-        randomness: 0.1,
-        frequency: 480,
-        attack: 0.005,
-        decay: 0.03,
-        sustain: 0.05,
-        release: 0.14,
-        shape: 'saw',
-        slide: -6,
-        pitch_jump: 180,
-        pitch_jump_time: 0.04,
-        bit_crush: 0.2,
-        delay: 0.05,
-        tremolo: 0.25,
-        filter: 2600,
-      },
-      { seed: 1337 },
-    );
+describe('synthesizers: PRNG, ZzFX, UI presets, papercraft presets, and ambience beds', () => {
+  it('produces identical output sequences from separate createPrng instances with the same seed', () => {
+    const a = createPrng(0x20261129);
+    const b = createPrng(0x20261129);
+    const seqA = Array.from({ length: 32 }, () => a());
+    const seqB = Array.from({ length: 32 }, () => b());
+    expect(seqA).toEqual(seqB);
+    expect(new Set(seqA).size).toBeGreaterThan(20);
+  });
+
+  it('renders deterministic ZzFX with correct filter polarity, repeat-scoped pitch jump, and decaying delay at high volume', () => {
+    const spec = {
+      volume: 1,
+      randomness: 0.1,
+      frequency: 480,
+      attack: 0.005,
+      decay: 0.03,
+      sustain: 0.05,
+      release: 0.14,
+      shape: 'saw' as const,
+      slide: -6,
+      pitch_jump: 180,
+      pitch_jump_time: 0.04,
+      bit_crush: 0.2,
+      delay: 0.05,
+      tremolo: 0.25,
+      filter: 2600,
+    };
+    const a = synthesizeZzfx(spec, { seed: 1337 });
+    const b = synthesizeZzfx(spec, { seed: 1337 });
     expect(a.length).toBeGreaterThan(2000);
     expect(Buffer.from(a.buffer).equals(Buffer.from(b.buffer))).toBe(true);
     expect(a[0]).toBe(0);
     expect(a[a.length - 1]).toBe(0);
 
-    const arr = synthesizeZzfx(
-      [1, 0.05, 620, 0.01, 0.04, 0.12, 1, 1.2, 3, 0, 0, 0, 0, 0.1, 0, 0, 0, 0.7, 0.02, 0, -300],
-      {
-        seed: 99,
-      },
-    );
-    let maxAbs = 0;
-    for (let i = 0; i < arr.length; i++) {
-      expect(Number.isFinite(arr[i])).toBe(true);
-      const abs = Math.abs(arr[i]);
-      if (abs > maxAbs) maxAbs = abs;
-    }
-    expect(maxAbs).toBeGreaterThan(0.05);
+    // 标准 ZzFX 数组滤波方向：+2400 高通（衰减 150Hz 基频）、-2400 低通（保留 150Hz 基频）、0 关闭
+    const rms = (buf: Float64Array) => {
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+      return Math.sqrt(sum / buf.length);
+    };
+    const arrHp = synthesizeZzfx([1, 0, 150, 0.005, 0.08, 0.02, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 2400], {
+      seed: 1,
+    });
+    const arrLp = synthesizeZzfx([1, 0, 150, 0.005, 0.08, 0.02, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, -2400], {
+      seed: 1,
+    });
+    const arrOff = synthesizeZzfx([1, 0, 150, 0.005, 0.08, 0.02, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0], {
+      seed: 1,
+    });
+    expect(rms(arrHp)).toBeLessThan(rms(arrLp) * 0.35);
+    expect(rms(arrLp)).toBeGreaterThan(rms(arrOff) * 0.7);
+
+    // 具名对象滤波方向：+2400 低通、-2400 高通、0 关闭
+    const objLp = synthesizeZzfx({ frequency: 150, randomness: 0, sustain: 0.08, release: 0.02, filter: 2400 });
+    const objHp = synthesizeZzfx({ frequency: 150, randomness: 0, sustain: 0.08, release: 0.02, filter: -2400 });
+    expect(rms(objHp)).toBeLessThan(rms(objLp) * 0.35);
+
+    // repeat_time=0.2 与 pitch_jump_time=0.05：第二轮在 0.21s..0.24s 仍处于低频，直到 0.25s 之后才跳音
+    const rep = synthesizeZzfx({
+      frequency: 200,
+      randomness: 0,
+      attack: 0.001,
+      sustain: 0.35,
+      release: 0.01,
+      repeat_time: 0.2,
+      pitch_jump: 600,
+      pitch_jump_time: 0.05,
+    });
+    const countZeroCrossings = (buf: Float64Array, startSec: number, endSec: number) => {
+      const s = Math.floor(startSec * BaseSfxSampleRate);
+      const e = Math.floor(endSec * BaseSfxSampleRate);
+      let crossings = 0;
+      for (let i = s + 1; i < e; i++) {
+        if ((buf[i - 1] <= 0 && buf[i] > 0) || (buf[i - 1] >= 0 && buf[i] < 0)) crossings++;
+      }
+      return crossings;
+    };
+    const cycle2BeforeJump = countZeroCrossings(rep, 0.21, 0.24);
+    const cycle2AfterJump = countZeroCrossings(rep, 0.26, 0.29);
+    expect(cycle2AfterJump).toBeGreaterThan(cycle2BeforeJump * 2.5);
+
+    // 高 volume=4 搭配 delay=0.02：干声结束后的回声必须严格衰减，不得反向放大
+    const delayed = synthesizeZzfx({
+      volume: 4,
+      randomness: 0,
+      frequency: 440,
+      attack: 0.001,
+      sustain: 0.015,
+      release: 0.004,
+      delay: 0.02,
+    });
+    // 干声在 ~0.02s 结束，检查 0.022..0.036s 对比 0.005..0.015s 的尾音幅值确实衰减
+    const peakWindow = (buf: Float64Array, sSec: number, eSec: number) => {
+      let peak = 0;
+      const s = Math.floor(sSec * BaseSfxSampleRate);
+      const e = Math.min(buf.length, Math.floor(eSec * BaseSfxSampleRate));
+      for (let i = s; i < e; i++) peak = Math.max(peak, Math.abs(buf[i]));
+      return peak;
+    };
+    const dryPeak = peakWindow(delayed, 0.002, 0.018);
+    const echoPeak = peakWindow(delayed, 0.024, 0.038);
+    expect(echoPeak).toBeGreaterThan(0.1);
+    expect(echoPeak).toBeLessThan(dryPeak);
   });
 
   it('synthesizes all 10 UI presets, 6 papercraft presets, and 5 ambience presets cleanly', () => {
@@ -190,59 +253,50 @@ describe('synthesizers: ZzFX, UI presets, papercraft presets, and ambience beds'
 });
 
 describe('multi-scene foley mixer', () => {
-  it('renders byte-identical WAV across runs with exact sample length, zero DC, zero boundary clicks, and true peak <= -1.5 dBTP', () => {
-    const options = {
-      fps: 30,
-      total_frames: 120, // 4.0s -> 192,000 samples
-      ambience: { preset: 'paper-breeze' as const, gain_db: -26, fade_in_s: 0.25, fade_out_s: 0.35 },
-      scenes: [
-        {
-          scene_id: 'scene-002',
-          start_frame: 60,
-          end_frame_exclusive: 120,
-          events: [
-            { id: 'pop', frame: 6, preset: 'ui-pop' as const, gain_db: -2, pan: 0.6 },
-            {
-              id: 'custom-zzfx',
-              time_s: 0.5,
-              preset: 'zzfx' as const,
-              pan: -0.4,
-              params: {
-                volume: 1.1,
-                frequency: 660,
-                attack: 0.005,
-                release: 0.2,
-                shape: 'triangle' as const,
-                slide: 3,
-              },
-            },
-          ],
-        },
-        {
-          scene_id: 'scene-001',
-          start_frame: 0,
-          end_frame_exclusive: 60,
-          events: [
-            { id: 'fold', frame: 3, preset: 'paper-fold' as const, gain_db: 0, pan: -0.25 },
-            { id: 'snap', frame: 24, preset: 'paper-snap' as const, gain_db: 1, pan: 0.2 },
-          ],
-        },
-      ],
-    };
+  const sampleMixOptions = {
+    fps: 30,
+    total_frames: 120,
+    ambience: { preset: 'paper-breeze' as const, gain_db: -26, fade_in_s: 0.25, fade_out_s: 0.35 },
+    scenes: [
+      {
+        scene_id: 'scene-002',
+        start_frame: 60,
+        end_frame_exclusive: 120,
+        events: [
+          { id: 'pop', frame: 6, preset: 'ui-pop' as const, gain_db: -2, pan: 0.6 },
+          {
+            id: 'custom-zzfx',
+            time_s: 0.5,
+            preset: 'zzfx' as const,
+            pan: -0.4,
+            params: { volume: 1.1, frequency: 660, attack: 0.005, release: 0.2, shape: 'triangle' as const, slide: 3 },
+          },
+        ],
+      },
+      {
+        scene_id: 'scene-001',
+        start_frame: 0,
+        end_frame_exclusive: 60,
+        events: [
+          { id: 'fold', frame: 3, preset: 'paper-fold' as const, gain_db: 0, pan: -0.25 },
+          { id: 'snap', frame: 24, preset: 'paper-snap' as const, gain_db: 1, pan: 0.2 },
+        ],
+      },
+    ],
+  };
 
-    const runA = renderFoleyBed(options);
-    const runB = renderFoleyBed(options);
+  it('renders byte-identical WAV across runs with exact sample length, zero DC, zero boundary clicks, and true peak <= -1.5 dBTP', () => {
+    const runA = renderFoleyBed(sampleMixOptions);
+    const runB = renderFoleyBed(sampleMixOptions);
 
     expect(runA.report.foley_sha256).toBe(runB.report.foley_sha256);
     expect(sha256(runA.foleyWav)).toBe(runA.report.foley_sha256);
     expect(runA.foleyWav.equals(runB.foleyWav)).toBe(true);
 
-    // 场景自动按 start_frame 排序：scene-001 (0..60) 在前，scene-002 (60..120) 在后
     expect(runA.report.scenes.map((s) => s.scene_id)).toEqual(['scene-001', 'scene-002']);
     expect(runA.report.total_samples).toBe(192_000);
     expect(runA.foleyWav.length).toBe(44 + 192_000 * 4);
 
-    // 精确校验全局帧换算（30fps 下每帧 1600 采样点）
     const evSnap = runA.report.events.find((e) => e.id === 'snap')!;
     const evPop = runA.report.events.find((e) => e.id === 'pop')!;
     const evZzfx = runA.report.events.find((e) => e.id === 'custom-zzfx')!;
@@ -250,17 +304,15 @@ describe('multi-scene foley mixer', () => {
     expect(evSnap.start_sample).toBe(24 * 1600);
     expect(evPop.global_frame).toBe(66);
     expect(evPop.start_sample).toBe(66 * 1600);
-    expect(evZzfx.local_frame).toBe(15); // frameOf(0.5, 30) = 15
+    expect(evZzfx.local_frame).toBe(15);
     expect(evZzfx.global_frame).toBe(75);
     expect(evZzfx.start_sample).toBe(75 * 1600);
 
-    // 首末样本归零
     expect(runA.foleyWav.readInt16LE(44)).toBe(0);
     expect(runA.foleyWav.readInt16LE(46)).toBe(0);
     expect(runA.foleyWav.readInt16LE(runA.foleyWav.length - 4)).toBe(0);
     expect(runA.foleyWav.readInt16LE(runA.foleyWav.length - 2)).toBe(0);
 
-    // 音频规格、去直流与真峰值门禁
     const m = measurePcm16Metrics(runA.foleyWav);
     expect(m.sample_rate).toBe(BaseSfxSampleRate);
     expect(m.channels).toBe(BaseSfxChannels);
@@ -269,19 +321,83 @@ describe('multi-scene foley mixer', () => {
     expect(m.dc_offset).toBeLessThan(0.001);
     expect(m.true_peak_dbtp).toBeLessThanOrEqual(-1.5);
     expect(m.sample_peak_db).toBeLessThanOrEqual(-1.5);
+  });
 
-    if (hasFfmpeg) {
-      const dir = makeTempDir();
-      const wavPath = path.join(dir, 'foley-bed.wav');
-      fs.writeFileSync(wavPath, runA.foleyWav);
-      const tc = newToolchain(process.env as Record<string, string>);
-      const loud = tc.measureProgramLoudness(wavPath);
-      expect(loud.true_peak_dbtp).toBeLessThanOrEqual(-1.0);
+  it.skipIf(!mediaToolchain)('passes external ITU-R BS.1770 loudnorm true peak check via mediaprobe toolchain', () => {
+    const run = renderFoleyBed(sampleMixOptions);
+    const dir = makeTempDir();
+    const wavPath = path.join(dir, 'foley-bed.wav');
+    fs.writeFileSync(wavPath, run.foleyWav);
+    const loud = mediaToolchain!.measureProgramLoudness(wavPath);
+    expect(loud.true_peak_dbtp).toBeLessThanOrEqual(-1.0);
+  });
+
+  it('preserves exact zero silence before and after unipolar DC events while removing DC offset', () => {
+    const res = renderFoleyBed({
+      fps: 30,
+      total_frames: 60, // 2.0s = 96,000 samples
+      scenes: [
+        {
+          scene_id: 's1',
+          start_frame: 0,
+          end_frame_exclusive: 60,
+          events: [
+            {
+              frame: 30, // starts at 1.0s (sample 48,000)
+              preset: 'zzfx',
+              params: { frequency: 10, randomness: 0, shape: 'square', sustain: 0.04, release: 0.005 },
+            },
+          ],
+        },
+      ],
+    });
+    expect(res.report.foley_metrics.dc_offset).toBeLessThan(0.001);
+    // 事件前（0..47,999）与事件结束后（55,000..95,999）必须严格保持 0 静音
+    for (let sample = 0; sample < 47_990; sample += 500) {
+      expect(res.foleyWav.readInt16LE(44 + sample * 4)).toBe(0);
+      expect(res.foleyWav.readInt16LE(44 + sample * 4 + 2)).toBe(0);
+    }
+    for (let sample = 56_000; sample < 96_000; sample += 500) {
+      expect(res.foleyWav.readInt16LE(44 + sample * 4)).toBe(0);
+      expect(res.foleyWav.readInt16LE(44 + sample * 4 + 2)).toBe(0);
     }
   });
 
+  it('enforces scene half-open start boundaries while allowing valid tails to ring across cuts, and guards WAV max size', () => {
+    // WAV 4GB 上限预检：必须立即拒绝而不分配巨型缓冲
+    expect(() =>
+      renderFoleyBed({
+        fps: 30,
+        total_frames: 671_089,
+        scenes: [],
+      }),
+    ).toThrow(/WAV 上限/);
+
+    // 镜头 A [0, 30)：frame=30 越界被跳过；frame=29 合法且 0.14s 尾音可自然跨入镜头 B
+    const res = renderFoleyBed({
+      fps: 30,
+      total_frames: 60,
+      scenes: [
+        {
+          scene_id: 'scene-a',
+          start_frame: 0,
+          end_frame_exclusive: 30,
+          events: [
+            { id: 'tail-ok', frame: 29, preset: 'ui-pop' },
+            { id: 'spill-reject', frame: 30, preset: 'ui-click' },
+          ],
+        },
+        { scene_id: 'scene-b', start_frame: 30, end_frame_exclusive: 60, events: [] },
+      ],
+    });
+    const okEv = res.report.events.find((e) => e.id === 'tail-ok')!;
+    const badEv = res.report.events.find((e) => e.id === 'spill-reject')!;
+    expect(okEv.status).toBe('rendered');
+    expect(okEv.duration_samples).toBeGreaterThan(1600); // 超过单帧 1600 采样，尾音自然跨过第 30 帧
+    expect(badEv.status).toBe('out_of_range');
+  });
+
   it('prevents clipping when many loud events stack on the exact same frame and supports constant-power pan', () => {
-    // 10 条 +6dB impact 叠在同一帧：必须经软饱和与真峰值限幅压回 ≤ -1.5 dBTP
     const stackedEvents = Array.from({ length: 10 }, (_, idx) => ({
       id: `hit-${idx}`,
       frame: 10,
@@ -297,7 +413,6 @@ describe('multi-scene foley mixer', () => {
     expect(stacked.report.foley_metrics.true_peak_dbtp).toBeLessThanOrEqual(-1.5);
     expect(stacked.report.foley_metrics.dc_offset).toBeLessThan(0.001);
 
-    // 硬左声像 pan=-1：右声道能量应接近 0
     const panned = renderFoleyBed({
       fps: 30,
       total_frames: 30,

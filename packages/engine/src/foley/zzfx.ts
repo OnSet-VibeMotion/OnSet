@@ -4,7 +4,7 @@
  * 借鉴 ZzFX（MIT）经典 20 参数微合成范式并补全固定种子 Mulberry32 PRNG 与可选共振滤波器：
  * - 支持正弦 / 三角 / 锯齿 / 软饱和方波(tan) / 噪声 / 标准方波；
  * - 支持频率滑音与加速度、音高跳变、周期重复、相位调制、噪声调制、位深压缩、延迟回声、颤音与低/高通滤波；
- * - 零 Math.random()、零外部依赖，相同参数与种子在任意平台产出逐比特一致的浮点波形。
+ * - 零 Math.random()、零外部依赖，相同参数与种子在同一运行环境中产出逐比特一致的浮点波形。
  */
 import { BaseSfxSampleRate } from '../baseassets/sfx';
 import { goRound } from '../gofmt';
@@ -104,7 +104,8 @@ export function normalizeZzfxParams(input: ZzfxParamsInput): NormalizedZzfxParam
       sustain_volume: input[17] ?? undefined,
       decay: input[18] ?? undefined,
       tremolo: input[19] ?? undefined,
-      filter: input[20] ?? undefined,
+      // 标准 ZzFX v1.4.0 数组末项 filter > 0 表示高通、< 0 表示低通；具名对象相反（> 0 低通、< 0 高通），这里转换符号以保持标准数组兼容。
+      filter: input[20] !== undefined && input[20] !== null ? -input[20] : undefined,
     };
   } else {
     obj = input as ZzfxParamsObject;
@@ -190,6 +191,8 @@ export function synthesizeZzfx(input: ZzfxParamsInput, opts: ZzfxSynthesizeOptio
   );
 
   const out = new Float64Array(totalSamples);
+  // 保存施加 volume 之前的延迟反馈缓冲，避免高 volume 在反馈环内被反复放大。
+  const dryBuf = delaySamples > 0 ? new Float64Array(totalSamples) : null;
   const slideStart = (p.slide * 500 * TwoPi) / (sr * sr);
   const deltaSlide = (p.delta_slide * 500 * TwoPi) / (sr * sr * sr);
   const startFreqRad = (baseFreq * TwoPi) / sr;
@@ -231,6 +234,7 @@ export function synthesizeZzfx(input: ZzfxParamsInput, opts: ZzfxSynthesizeOptio
   let phase = 0;
   let jumpApplied = false;
   let repeatCounter = 0;
+  let cycleStart = 0;
   let heldSample = 0;
   let fx1 = 0;
   let fx2 = 0;
@@ -241,11 +245,12 @@ export function synthesizeZzfx(input: ZzfxParamsInput, opts: ZzfxSynthesizeOptio
   for (let i = 0; i < totalSamples; i++) {
     if (repeatAt > 0 && ++repeatCounter >= repeatAt) {
       repeatCounter = 0;
+      cycleStart = i;
       freq = startFreqRad;
       slide = slideStart;
       jumpApplied = false;
     }
-    if (!jumpApplied && pitchJumpAt > 0 && i >= pitchJumpAt) {
+    if (!jumpApplied && pitchJumpAt > 0 && i - cycleStart >= pitchJumpAt) {
       freq += pitchJumpRad;
       jumpApplied = true;
     }
@@ -284,8 +289,8 @@ export function synthesizeZzfx(input: ZzfxParamsInput, opts: ZzfxSynthesizeOptio
       phase += freq;
     }
 
-    if (delaySamples > 0 && i >= delaySamples) {
-      sample += out[i - delaySamples] * 0.45;
+    if (dryBuf && i >= delaySamples) {
+      sample += dryBuf[i - delaySamples] * 0.45;
     }
 
     if (useFilter) {
@@ -297,6 +302,7 @@ export function synthesizeZzfx(input: ZzfxParamsInput, opts: ZzfxSynthesizeOptio
       sample = filtered;
     }
 
+    if (dryBuf) dryBuf[i] = sample;
     out[i] = Math.tanh(sample * p.volume * 0.85);
   }
 

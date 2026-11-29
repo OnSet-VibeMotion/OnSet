@@ -214,6 +214,8 @@ function parseZzfxParams(raw: unknown, label: string): ZzfxParamsInput {
       const item = raw[i];
       if (item === null || item === undefined) {
         out.push(undefined);
+      } else if (i === 6) {
+        out.push(expectSafeInt(item, `${label}[6]`, 0, 5));
       } else if (typeof item === 'number' && Number.isFinite(item)) {
         out.push(item);
       } else {

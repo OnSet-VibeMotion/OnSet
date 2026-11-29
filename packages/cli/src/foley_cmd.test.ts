@@ -124,6 +124,27 @@ describe('sfx_render_events MCP exposure and bed cue parsing', () => {
 
     expect(() =>
       renderOp.run(
+        normalizeParams(renderOp, {
+          project_root: root,
+          output: 'production/audio/same.wav',
+          report: 'production/audio/same.wav',
+        }),
+        ctx(),
+      ),
+    ).toThrow(/不能指向同一路径/);
+
+    expect(() =>
+      renderOp.run(
+        normalizeParams(renderOp, {
+          project_root: root,
+          report: 'production/audio/cue-sheet.json',
+        }),
+        ctx(),
+      ),
+    ).toThrow(/不能指向同一路径/);
+
+    expect(() =>
+      renderOp.run(
         normalizeParams(renderOp, { project_root: root, ambience_output: 'production/audio/ambience-bed.wav' }),
         ctx(),
       ),
@@ -153,6 +174,36 @@ describe('sfx_render_events MCP exposure and bed cue parsing', () => {
       bed: true,
       asset: 'production/audio/ambience-bed.wav',
     });
+
+    // 切换回合并氛围输出：旧的 ambience-bed cue 必须移除，无关 music cue 保留
+    await renderOp.run(
+      normalizeParams(renderOp, {
+        project_root: root,
+        ambience: 'room-tone-warm',
+      }),
+      ctx(),
+    );
+    const mergedSheet = JSON.parse(fs.readFileSync(path.join(audio, 'cue-sheet.json'), 'utf8')) as {
+      cues: Array<Record<string, unknown>>;
+    };
+    expect(mergedSheet.cues).toHaveLength(2);
+    expect(mergedSheet.cues.map((c) => c.id ?? c.kind)).toEqual(['music', 'foley-bed']);
+
+    // 再切回独立输出后取消氛围：旧 ambience-bed cue 必须移除，music 与 foley-bed 保留
+    await renderOp.run(
+      normalizeParams(renderOp, {
+        project_root: root,
+        ambience: 'room-tone-warm',
+        ambience_output: 'production/audio/ambience-bed.wav',
+      }),
+      ctx(),
+    );
+    await renderOp.run(normalizeParams(renderOp, { project_root: root }), ctx());
+    const clearedSheet = JSON.parse(fs.readFileSync(path.join(audio, 'cue-sheet.json'), 'utf8')) as {
+      cues: Array<Record<string, unknown>>;
+    };
+    expect(clearedSheet.cues).toHaveLength(2);
+    expect(clearedSheet.cues.map((c) => c.id ?? c.kind)).toEqual(['music', 'foley-bed']);
   });
 });
 

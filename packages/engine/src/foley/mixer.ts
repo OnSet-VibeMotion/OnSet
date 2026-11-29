@@ -3,8 +3,8 @@
  *
  * 将各镜 `sfx-events.json` 的局部帧/时间按 `scene.timing.start_frame` 精确换算到全片采样点
  * `goRound((globalFrame / fps) * 48000)`，应用等功率立体声声像（constant-power pan）累加到单条
- * 48kHz 16-bit 立体声总线，经软饱和 `tanh(x * 0.85) / 0.85` 防叠加削波、去直流、Hann 淡入淡出与
- * 4× 加窗 Sinc 真峰值限幅（≤ -1.5 dBTP），产出 `foley-bed.wav`（及可选独立 `ambience-bed.wav`）与报告。
+ * 48kHz 16-bit 立体声总线，经软饱和 `tanh(x * 0.85) / 0.85` 防叠加削波、保留静音区间的去直流、
+ * Hann 淡入淡出与 4× 加窗 Sinc 真峰值限幅（≤ -1.5 dBTP），产出 `foley-bed.wav`（及可选独立 `ambience-bed.wav`）。
  */
 import crypto from 'node:crypto';
 import {
@@ -46,14 +46,10 @@ export interface RenderFoleyBedOptions {
   fps: number;
   total_frames: number;
   scenes: readonly SceneFoleyInput[];
-  /** 可选：项目级全片氛围音床（覆盖镜头级氛围设置）。 */
   ambience?: SfxAmbienceConfig;
-  /** 可选：将氛围音床单独输出，不混入 foley-bed.wav（默认 false，直接混入 foley-bed.wav）。 */
   separate_ambience?: boolean;
   sample_rate?: number;
-  /** 真峰值上限（dBTP，默认 -1.5）。 */
   true_peak_ceiling_db?: number;
-  /** 可选：全局确定性种子基准。 */
   seed?: number;
 }
 
@@ -107,44 +103,45 @@ export interface RenderFoleyBedResult {
   report: FoleyRenderReport;
 }
 
+type SampleSpan = [start: number, end: number];
+
+const MaxWavStereoSamples = Math.floor((0xffffffff - 36) / 4);
 const sha256Hex = (buf: Uint8Array): string => crypto.createHash('sha256').update(buf).digest('hex');
+
+/** 合并重叠/相邻的活跃采样区间，仅对有声音的区间去直流，严格保留事件之外的零静音样本。 */
+function removeDcOnActiveSpans(bus: StereoBuffer, spans: readonly SampleSpan[], sampleRate: number): void {
+  if (spans.length === 0) return;
+  const sorted = [...spans].sort((a, b) => a[0] - b[0]);
+  const merged: SampleSpan[] = [sorted[0].slice() as SampleSpan];
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = merged[merged.length - 1];
+    if (sorted[i][0] <= prev[1]) prev[1] = Math.max(prev[1], sorted[i][1]);
+    else merged.push([sorted[i][0], sorted[i][1]]);
+  }
+  const edge = Math.max(2, goRound(sampleRate * 0.001));
+  for (const [start, end] of merged) {
+    if (end <= start) continue;
+    const sub: StereoBuffer = [bus[0].subarray(start, end), bus[1].subarray(start, end)];
+    removeDcOffset(sub);
+    const f = Math.min(edge, Math.floor((end - start) / 2));
+    if (f >= 2) applyFadeEnvelope(sub, f, f);
+  }
+}
 
 /** 合成单条拟音事件的 48kHz 立体声原始片段。 */
 export function synthesizeFoleyEvent(event: SfxEvent, sampleRate: number, seed: number): StereoBuffer {
-  const pitch = event.pitch ?? 1;
+  const opts = { sampleRate, seed, pitch: event.pitch ?? 1, durationSeconds: event.duration_s };
   if (event.preset === ZzfxPresetId) {
     if (!event.params) throw new Error('zzfx 事件缺少 params');
-    const mono = synthesizeZzfx(event.params, {
-      sampleRate,
-      seed,
-      pitch,
-      durationSeconds: event.duration_s,
-    });
+    const mono = synthesizeZzfx(event.params, opts);
     return [mono, new Float64Array(mono)];
   }
-  if (isUiPreset(event.preset)) {
-    return renderUiPreset(event.preset, {
-      sampleRate,
-      seed,
-      pitch,
-      durationSeconds: event.duration_s,
-    });
-  }
-  if (isPaperPreset(event.preset)) {
-    return renderPaperPreset(event.preset, {
-      sampleRate,
-      seed,
-      pitch,
-      durationSeconds: event.duration_s,
-    });
-  }
+  if (isUiPreset(event.preset)) return renderUiPreset(event.preset, opts);
+  if (isPaperPreset(event.preset)) return renderPaperPreset(event.preset, opts);
   throw new Error(`不支持的拟音预设：${String(event.preset)}`);
 }
 
-/**
- * 将立体声片段按 M/S 等功率声像（constant-power pan）叠加到目标总线指定采样偏移处。
- * pan=0 原样保持立体声宽度；pan=±1 等功率收拢到左/右声道。
- */
+/** 按 M/S 等功率声像将立体声片段叠加到目标总线指定采样偏移处。 */
 function mixIntoBus(
   bus: StereoBuffer,
   clip: StereoBuffer,
@@ -155,16 +152,15 @@ function mixIntoBus(
 ): number {
   const totalSamples = bus[0].length;
   if (startSample >= totalSamples || clip[0].length === 0) return 0;
-
   const endSample = Math.min(totalSamples, startSample + clip[0].length);
   const count = endSample - startSample;
   if (count <= 0) return 0;
 
-  const p = (Math.max(-1, Math.min(1, pan)) + 1) * 0.5;
+  const clampedPan = Math.max(-1, Math.min(1, pan));
+  const p = (clampedPan + 1) * 0.5;
   const gL = Math.cos(p * Math.PI * 0.5) * Math.SQRT2;
   const gR = Math.sin(p * Math.PI * 0.5) * Math.SQRT2;
-  const width = 1 - Math.abs(Math.max(-1, Math.min(1, pan)));
-
+  const width = 1 - Math.abs(clampedPan);
   const truncated = endSample === totalSamples && startSample + clip[0].length > totalSamples;
   const tailFade = truncated ? Math.min(count, Math.max(2, goRound(sampleRate * 0.004))) : 0;
 
@@ -173,8 +169,7 @@ function mixIntoBus(
   for (let i = 0; i < count; i++) {
     let fade = 1;
     if (tailFade > 0 && i >= count - tailFade) {
-      const k = (count - 1 - i) / Math.max(1, tailFade - 1);
-      fade = 0.5 * (1 - Math.cos(Math.PI * k));
+      fade = 0.5 * (1 - Math.cos((Math.PI * (count - 1 - i)) / Math.max(1, tailFade - 1)));
     }
     const mid = (clipL[i] + clipR[i]) * 0.5;
     const side = (clipL[i] - clipR[i]) * 0.5 * width;
@@ -185,12 +180,36 @@ function mixIntoBus(
   return count;
 }
 
-/**
- * 施加软饱和总线保护、去直流、Hann 首尾淡变与 4× Sinc 真峰值限幅，编码为 48kHz 16-bit PCM WAV。
- * 仅在真峰值超过上限时执行等比限幅衰减，保持低电平氛围与细微拟音的真实相对响度。
- */
+function addAmbienceWindow(
+  bus: StereoBuffer,
+  spans: SampleSpan[],
+  cfg: SfxAmbienceConfig,
+  start: number,
+  length: number,
+  sampleRate: number,
+  seed: number,
+): void {
+  if (length <= 0) return;
+  const amb = renderAmbienceBed({
+    preset: cfg.preset,
+    totalSamples: length,
+    sampleRate,
+    seed,
+    gainDb: cfg.gain_db,
+    fadeInSeconds: cfg.fade_in_s,
+    fadeOutSeconds: cfg.fade_out_s,
+  });
+  for (let i = 0; i < length; i++) {
+    bus[0][start + i] += amb[0][i];
+    bus[1][start + i] += amb[1][i];
+  }
+  spans.push([start, start + length]);
+}
+
+/** 软饱和总线保护、活跃区间去直流、Hann 首尾淡变与 4× Sinc 真峰值限幅，编码为 48kHz 16-bit PCM WAV。 */
 function finalizeBusToWav(
   bus: StereoBuffer,
+  spans: readonly SampleSpan[],
   sampleRate: number,
   ceilingDb: number,
   applySoftSaturation: boolean,
@@ -200,33 +219,24 @@ function finalizeBusToWav(
     const drive = 0.85;
     const invDrive = 1 / drive;
     for (const ch of bus) {
-      for (let i = 0; i < n; i++) {
-        ch[i] = Math.tanh(ch[i] * drive) * invDrive;
-      }
+      for (let i = 0; i < n; i++) ch[i] = Math.tanh(ch[i] * drive) * invDrive;
     }
   }
-
-  removeDcOffset(bus);
+  removeDcOnActiveSpans(bus, spans, sampleRate);
   const fadeSamples = Math.min(Math.floor(n / 2), Math.max(2, goRound(sampleRate * 0.005)));
   applyFadeEnvelope(bus, fadeSamples, fadeSamples);
 
-  // 预留 0.02 dB 量化余量，确保 16-bit PCM 编码后再测真峰值严格 ≤ ceilingDb。
   const effectiveCeilingDb = ceilingDb - 0.02;
-  const targetLinear = 10 ** (effectiveCeilingDb / 20);
-  const peak = estimateTruePeakLinear(bus);
-  if (peak > targetLinear) {
+  if (estimateTruePeakLinear(bus) > 10 ** (effectiveCeilingDb / 20)) {
     normalizeToTruePeakCeiling(bus, effectiveCeilingDb);
   }
-
   const wav = encodeWavPcm16(bus, sampleRate);
-  const metrics = measurePcm16Metrics(wav);
-  return { wav, metrics };
+  return { wav, metrics: measurePcm16Metrics(wav) };
 }
 
 /** 将全片多镜 sfx-events 与可选氛围音床离线合成为确定性 48kHz 16-bit 立体声 WAV 与报告。 */
 export function renderFoleyBed(opts: RenderFoleyBedOptions): RenderFoleyBedResult {
-  const fps = opts.fps;
-  const totalFrames = opts.total_frames;
+  const { fps, total_frames: totalFrames } = opts;
   const sampleRate = opts.sample_rate ?? BaseSfxSampleRate;
   const ceilingDb = opts.true_peak_ceiling_db ?? BaseSfxTargetTruePeakDB;
 
@@ -235,16 +245,21 @@ export function renderFoleyBed(opts: RenderFoleyBedOptions): RenderFoleyBedResul
   if (!Number.isSafeInteger(sampleRate) || sampleRate < 8000) throw new Error('sample_rate 必须是有效采样率');
 
   const totalSamples = goRound((totalFrames / fps) * sampleRate);
+  if (!Number.isSafeInteger(totalSamples) || totalSamples < 1 || totalSamples > MaxWavStereoSamples) {
+    throw new Error(`总采样数超出 16-bit 立体声 WAV 上限（最大 ${MaxWavStereoSamples}，收到 ${totalSamples}）`);
+  }
+
   const foleyBus: StereoBuffer = [new Float64Array(totalSamples), new Float64Array(totalSamples)];
+  const foleySpans: SampleSpan[] = [];
   const separateAmbience = Boolean(opts.separate_ambience);
   const ambienceBus: StereoBuffer | undefined = separateAmbience
     ? [new Float64Array(totalSamples), new Float64Array(totalSamples)]
     : undefined;
+  const ambienceSpans: SampleSpan[] = [];
 
-  const sortedScenes = [...opts.scenes].sort((a, b) => {
-    if (a.start_frame !== b.start_frame) return a.start_frame - b.start_frame;
-    return compareBytes(a.scene_id, b.scene_id);
-  });
+  const sortedScenes = [...opts.scenes].sort((a, b) =>
+    a.start_frame !== b.start_frame ? a.start_frame - b.start_frame : compareBytes(a.scene_id, b.scene_id),
+  );
 
   const traces: FoleyEventTrace[] = [];
   const sceneSummaries: FoleySceneSummary[] = [];
@@ -270,30 +285,22 @@ export function renderFoleyBed(opts: RenderFoleyBedOptions): RenderFoleyBedResul
       const pitch = ev.pitch ?? 1;
       const seed =
         ev.seed ?? hashSeed(`${opts.seed ?? 0}:${scene.scene_id}:${idx}:${ev.preset}:${globalFrame}:${ev.id ?? ''}`);
+      const inRange =
+        globalFrame >= scene.start_frame &&
+        globalFrame < scene.end_frame_exclusive &&
+        globalFrame >= 0 &&
+        globalFrame < totalFrames &&
+        startSample < totalSamples;
 
-      if (globalFrame < 0 || globalFrame >= totalFrames || startSample >= totalSamples) {
+      let written = 0;
+      if (inRange) {
+        const clip = synthesizeFoleyEvent(ev, sampleRate, seed);
+        written = mixIntoBus(foleyBus, clip, startSample, 10 ** (gainDb / 20), pan, sampleRate);
+        if (written > 0) foleySpans.push([startSample, startSample + written]);
+        renderedCount++;
+      } else {
         skippedCount++;
-        traces.push({
-          scene_id: scene.scene_id,
-          index: idx,
-          ...(ev.id ? { id: ev.id } : {}),
-          preset: ev.preset,
-          local_frame: localFrame,
-          global_frame: globalFrame,
-          start_sample: startSample,
-          duration_samples: 0,
-          gain_db: gainDb,
-          pan,
-          pitch,
-          seed,
-          status: 'out_of_range',
-        });
-        continue;
       }
-
-      const clip = synthesizeFoleyEvent(ev, sampleRate, seed);
-      const written = mixIntoBus(foleyBus, clip, startSample, 10 ** (gainDb / 20), pan, sampleRate);
-      renderedCount++;
       traces.push({
         scene_id: scene.scene_id,
         index: idx,
@@ -307,60 +314,46 @@ export function renderFoleyBed(opts: RenderFoleyBedOptions): RenderFoleyBedResul
         pan,
         pitch,
         seed,
-        status: 'rendered',
+        status: inRange ? 'rendered' : 'out_of_range',
       });
     }
   }
 
-  // 合成氛围音床：项目级优先；否则逐镜按其全局帧窗口叠加。
   let hasAmbience = false;
   let ambienceScope: 'project' | 'scene' | undefined;
   const targetAmbienceBus = ambienceBus ?? foleyBus;
+  const targetAmbienceSpans = ambienceBus ? ambienceSpans : foleySpans;
 
   if (opts.ambience) {
     hasAmbience = true;
     ambienceScope = 'project';
-    const amb = renderAmbienceBed({
-      preset: opts.ambience.preset,
-      totalSamples,
-      sampleRate,
-      seed: opts.ambience.seed ?? hashSeed(`${opts.seed ?? 0}:project:${opts.ambience.preset}`),
-      gainDb: opts.ambience.gain_db,
-      fadeInSeconds: opts.ambience.fade_in_s,
-      fadeOutSeconds: opts.ambience.fade_out_s,
-    });
-    for (let i = 0; i < totalSamples; i++) {
-      targetAmbienceBus[0][i] += amb[0][i];
-      targetAmbienceBus[1][i] += amb[1][i];
-    }
+    const seed = opts.ambience.seed ?? hashSeed(`${opts.seed ?? 0}:project:${opts.ambience.preset}`);
+    addAmbienceWindow(targetAmbienceBus, targetAmbienceSpans, opts.ambience, 0, totalSamples, sampleRate, seed);
   } else {
     for (const scene of sortedScenes) {
       if (!scene.ambience) continue;
       const sStart = Math.max(0, goRound((scene.start_frame / fps) * sampleRate));
       const sEnd = Math.min(totalSamples, goRound((scene.end_frame_exclusive / fps) * sampleRate));
-      const len = sEnd - sStart;
-      if (len <= 0) continue;
+      if (sEnd <= sStart) continue;
       hasAmbience = true;
       ambienceScope = 'scene';
-      const amb = renderAmbienceBed({
-        preset: scene.ambience.preset,
-        totalSamples: len,
+      const seed =
+        scene.ambience.seed ?? hashSeed(`${opts.seed ?? 0}:scene:${scene.scene_id}:${scene.ambience.preset}`);
+      addAmbienceWindow(
+        targetAmbienceBus,
+        targetAmbienceSpans,
+        scene.ambience,
+        sStart,
+        sEnd - sStart,
         sampleRate,
-        seed: scene.ambience.seed ?? hashSeed(`${opts.seed ?? 0}:scene:${scene.scene_id}:${scene.ambience.preset}`),
-        gainDb: scene.ambience.gain_db,
-        fadeInSeconds: scene.ambience.fade_in_s,
-        fadeOutSeconds: scene.ambience.fade_out_s,
-      });
-      for (let i = 0; i < len; i++) {
-        targetAmbienceBus[0][sStart + i] += amb[0][i];
-        targetAmbienceBus[1][sStart + i] += amb[1][i];
-      }
+        seed,
+      );
     }
   }
 
-  const foleyOut = finalizeBusToWav(foleyBus, sampleRate, ceilingDb, true);
+  const foleyOut = finalizeBusToWav(foleyBus, foleySpans, sampleRate, ceilingDb, true);
   const ambienceOut =
-    ambienceBus && hasAmbience ? finalizeBusToWav(ambienceBus, sampleRate, ceilingDb, false) : undefined;
+    ambienceBus && hasAmbience ? finalizeBusToWav(ambienceBus, ambienceSpans, sampleRate, ceilingDb, false) : undefined;
 
   const report: FoleyRenderReport = {
     schema: 1,
@@ -386,9 +379,5 @@ export function renderFoleyBed(opts: RenderFoleyBedOptions): RenderFoleyBedResul
     events: traces,
   };
 
-  return {
-    foleyWav: foleyOut.wav,
-    ...(ambienceOut ? { ambienceWav: ambienceOut.wav } : {}),
-    report,
-  };
+  return { foleyWav: foleyOut.wav, ...(ambienceOut ? { ambienceWav: ambienceOut.wav } : {}), report };
 }

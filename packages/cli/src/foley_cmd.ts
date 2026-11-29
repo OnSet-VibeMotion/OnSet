@@ -97,6 +97,7 @@ function resolveTotalFrames(
 function upsertBedCue(
   sheetPath: string,
   entries: readonly { id: string; asset: string; durationFrames: number; gainDb: number }[],
+  removeIds: readonly string[] = [],
 ): void {
   let sheet: Record<string, unknown> = { schema: 1, cues: [] };
   if (fs.existsSync(sheetPath)) {
@@ -109,7 +110,10 @@ function upsertBedCue(
     }
     sheet = { ...loaded, cues: [...loaded.cues] };
   }
-  const cues = sheet.cues as Record<string, unknown>[];
+  const removeSet = new Set(removeIds);
+  const cues = (sheet.cues as Record<string, unknown>[]).filter(
+    (item) => !(item && typeof item === 'object' && typeof item.id === 'string' && removeSet.has(item.id)),
+  );
   for (const entry of entries) {
     const nextCue: Record<string, unknown> = {
       id: entry.id,
@@ -129,6 +133,7 @@ function upsertBedCue(
       cues.push(nextCue);
     }
   }
+  sheet.cues = cues;
   fs.mkdirSync(path.dirname(sheetPath), { recursive: true });
   atomicWrite(sheetPath, `${marshalIndent(sheet, '  ', false)}\n`, 0o644);
 }
@@ -186,16 +191,25 @@ defineOp({
     const ambOutRaw = str(p.ambience_output).trim();
     const ambOutRef = ambOutRaw ? resolveProjectFile(root, ambOutRaw, 'ambience_output') : undefined;
     const cueSheetRef = resolveProjectFile(root, str(p.cue_sheet) || 'production/audio/cue-sheet.json', 'cue_sheet');
-    if (ReservedMixOutputs.has(outputRef.rel)) {
-      throw new ParamError(`output 不能覆盖 audio_mix 保留产物：${outputRef.rel}`);
+    const shouldUpdateCueSheet = isParamProvided(p, 'update_cue_sheet') ? bool(p.update_cue_sheet) : true;
+    const writeTargets: Array<{ name: string; rel: string }> = [
+      { name: 'output', rel: outputRef.rel },
+      { name: 'report', rel: reportRef.rel },
+      ...(ambOutRef ? [{ name: 'ambience_output', rel: ambOutRef.rel }] : []),
+      ...(shouldUpdateCueSheet ? [{ name: 'cue_sheet', rel: cueSheetRef.rel }] : []),
+    ];
+    for (const target of writeTargets) {
+      if (ReservedMixOutputs.has(target.rel)) {
+        throw new ParamError(`${target.name} 不能覆盖 audio_mix 保留产物：${target.rel}`);
+      }
     }
-    if (ambOutRef) {
-      if (ambOutRef.rel === outputRef.rel) {
-        throw new ParamError('output 与 ambience_output 不能指向同一路径');
+    const seenPaths = new Map<string, string>();
+    for (const target of writeTargets) {
+      const prev = seenPaths.get(target.rel);
+      if (prev) {
+        throw new ParamError(`${prev} 与 ${target.name} 不能指向同一路径：${target.rel}`);
       }
-      if (ReservedMixOutputs.has(ambOutRef.rel)) {
-        throw new ParamError(`ambience_output 不能覆盖 audio_mix 保留产物：${ambOutRef.rel}`);
-      }
+      seenPaths.set(target.rel, target.name);
     }
 
     const foleyGainDb = isParamProvided(p, 'foley_gain_db') ? num(p.foley_gain_db) : 0;
@@ -289,16 +303,16 @@ defineOp({
     fs.mkdirSync(path.dirname(reportRef.abs), { recursive: true });
     atomicWrite(reportRef.abs, `${marshalIndent(rendered.report, '  ', false)}\n`, 0o644);
 
-    const shouldUpdateCueSheet = isParamProvided(p, 'update_cue_sheet') ? bool(p.update_cue_sheet) : true;
     let cueSheetUpdated = false;
     if (shouldUpdateCueSheet) {
+      const hasSeparateAmbience = Boolean(ambOutRef && rendered.ambienceWav);
       const bedEntries = [
         { id: 'foley-bed', asset: outputRef.rel, durationFrames: totalFrames, gainDb: foleyGainDb },
-        ...(ambOutRef && rendered.ambienceWav
-          ? [{ id: 'ambience-bed', asset: ambOutRef.rel, durationFrames: totalFrames, gainDb: 0 }]
+        ...(hasSeparateAmbience
+          ? [{ id: 'ambience-bed', asset: ambOutRef!.rel, durationFrames: totalFrames, gainDb: 0 }]
           : []),
       ];
-      upsertBedCue(cueSheetRef.abs, bedEntries);
+      upsertBedCue(cueSheetRef.abs, bedEntries, hasSeparateAmbience ? [] : ['ambience-bed']);
       cueSheetUpdated = true;
     }
 
