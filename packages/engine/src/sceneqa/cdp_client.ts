@@ -13,6 +13,24 @@ import { type CDPTransport, QAProbeUnavailableError } from './types';
 export { PipeCDPTransport, WebSocketCDPTransport } from './cdp_transport';
 export { resolveServedFile, type StaticSceneServer, startSceneStaticServer } from './static_server';
 
+/** 仅在 Linux 确需关闭沙箱时（root、容器无 userns、或 AppArmor 禁用非特权 userns）返回 true。 */
+function linuxNeedsNoSandbox(): boolean {
+  if (process.platform !== 'linux') return false;
+  if (typeof process.getuid === 'function' && process.getuid() === 0) return true;
+  if (process.env.CI === 'true' || process.env.GITHUB_ACTIONS === 'true') return true;
+  try {
+    if (fs.readFileSync('/proc/sys/kernel/unprivileged_userns_clone', 'utf8').trim() === '0') return true;
+  } catch {
+    // 非 Debian 内核无此 sysctl
+  }
+  try {
+    if (fs.readFileSync('/proc/sys/kernel/apparmor_restrict_unprivileged_userns', 'utf8').trim() === '1') return true;
+  } catch {
+    // 非 AppArmor 限制环境
+  }
+  return false;
+}
+
 /** 构造浏览器启动参数，兼容 onset-browser、chrome-headless-shell 与 Chromium。 */
 function browserLaunchArgs(
   browser: string,
@@ -35,29 +53,72 @@ function browserLaunchArgs(
     '--autoplay-policy=no-user-gesture-required',
     '--mute-audio',
   );
-  if (process.platform === 'linux') {
+  if (linuxNeedsNoSandbox()) {
     args.push('--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage');
   }
   return args;
 }
 
+function childExited(child: ChildProcess): boolean {
+  return child.exitCode !== null || child.signalCode !== null;
+}
+
+function waitForExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
+  if (childExited(child)) return Promise.resolve(true);
+  return new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => {
+      child.off('exit', onExit);
+      resolve(childExited(child));
+    }, timeoutMs);
+    const onExit = () => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    child.once('exit', onExit);
+  });
+}
+
+/** 共享单一清理 Promise：严格等待子进程退出（SIGTERM → SIGKILL）后再删除临时 profile 目录。 */
 function killAndCleanup(child: ChildProcess, userDataDir: string): () => Promise<void> {
-  return async () => {
-    if (child.exitCode === null && !child.killed) {
-      child.kill('SIGTERM');
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(() => {
-          if (child.exitCode === null) child.kill('SIGKILL');
-          resolve();
-        }, 1500);
-        child.once('exit', () => {
-          clearTimeout(timer);
-          resolve();
-        });
-      });
-    }
-    fs.rmSync(userDataDir, { recursive: true, force: true });
+  let promise: Promise<void> | null = null;
+  return () => {
+    if (promise) return promise;
+    promise = (async () => {
+      if (!childExited(child)) {
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          // 进程可能刚退出
+        }
+        const exitedGracefully = await waitForExit(child, 1500);
+        if (!exitedGracefully && !childExited(child)) {
+          try {
+            child.kill('SIGKILL');
+          } catch {
+            // ignore
+          }
+          await waitForExit(child, 1500);
+        }
+      }
+      fs.rmSync(userDataDir, { recursive: true, force: true });
+    })();
+    return promise;
   };
+}
+
+function abortRace(signal?: AbortSignal): { promise: Promise<never>; dispose: () => void } {
+  if (!signal) return { promise: new Promise<never>(() => {}), dispose: () => {} };
+  let onAbort = () => {};
+  const promise = new Promise<never>((_, reject) => {
+    const fail = () => reject(signal.reason ?? new Error('浏览器启动已中断'));
+    if (signal.aborted) {
+      fail();
+      return;
+    }
+    onAbort = fail;
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  return { promise, dispose: () => signal.removeEventListener('abort', onAbort) };
 }
 
 /**
@@ -111,13 +172,10 @@ async function launchFdPipeBrowser(
   const reader = child.stdio[4] as Readable;
   const cleanup = killAndCleanup(child, userDataDir);
   const transport = new PipeCDPTransport(writer, reader, cleanup);
-
-  const onAbort = () => {
-    void cleanup();
-  };
-  signal?.addEventListener('abort', onAbort, { once: true });
+  const aborted = abortRace(signal);
   try {
     await Promise.race([
+      aborted.promise,
       transport.send('Browser.getVersion').catch((err) => {
         const detail = (stdoutHead + '\n' + stderrTail).trim();
         throw new QAProbeUnavailableError(
@@ -137,10 +195,10 @@ async function launchFdPipeBrowser(
     ]);
     return transport;
   } catch (err) {
-    await cleanup();
+    await transport.close().catch(() => {});
     throw err;
   } finally {
-    signal?.removeEventListener('abort', onAbort);
+    aborted.dispose();
   }
 }
 
@@ -157,89 +215,118 @@ async function launchHookPipeBrowser(
     process.platform === 'win32'
       ? `\\\\.\\pipe\\onset-qa-${token}`
       : path.join(os.tmpdir(), `onset-qa-${token.slice(0, 16)}.sock`);
-  let child: ChildProcess | null = null;
+  let childCleanup: (() => Promise<void>) | null = null;
+  const pendingSockets = new Set<net.Socket>();
+  let handedOffSocket: net.Socket | null = null;
+  let cleanupPromise: Promise<void> | null = null;
   const server = net.createServer();
-  const socketPromise = new Promise<net.Socket>((resolve, reject) => {
-    server.on('error', reject);
-    server.on('connection', (socket) => {
-      let head = Buffer.alloc(0);
-      const onData = (chunk: Buffer) => {
-        head = Buffer.concat([head, chunk]);
-        const nl = head.indexOf(10);
-        if (nl < 0) {
-          if (head.length > 128) socket.destroy();
-          return;
-        }
-        socket.off('data', onData);
-        if (head.subarray(0, nl).toString('latin1') !== token) {
-          socket.destroy();
-          return;
-        }
-        server.close();
-        const rest = head.subarray(nl + 1);
-        if (rest.length > 0) socket.unshift(rest);
-        resolve(socket);
-      };
-      socket.on('data', onData);
-    });
-  });
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(address, () => {
-      server.off('error', reject);
-      resolve();
-    });
-  });
 
-  const childEnv: Record<string, string | undefined> = {
-    ...env,
-    ONSET_BROWSER_MODE: '1',
-    ONSET_BROWSER_PIPE: address,
-    ONSET_BROWSER_TOKEN: token,
+  const cleanup = (): Promise<void> => {
+    if (cleanupPromise) return cleanupPromise;
+    cleanupPromise = (async () => {
+      server.close();
+      for (const s of pendingSockets) {
+        if (s !== handedOffSocket) s.destroy();
+      }
+      pendingSockets.clear();
+      if (childCleanup) await childCleanup();
+      else fs.rmSync(userDataDir, { recursive: true, force: true });
+    })();
+    return cleanupPromise;
   };
-  delete childEnv.ELECTRON_RUN_AS_NODE;
-  const appArg = env[BrowserAppArgEnv] ?? '';
-  const args = browserLaunchArgs(browser, userDataDir, widthPx, heightPx, true).filter(
-    (a) => !/^--(remote-debugging-pipe|remote-debugging-port=.*|headless(=.*)?|single-process)$/.test(a),
-  );
-  child = spawn(browser, appArg ? [appArg, ...args] : args, {
-    stdio: ['ignore', 'ignore', 'pipe'],
-    env: childEnv as NodeJS.ProcessEnv,
-  });
-  const cleanup = async () => {
-    server.close();
-    if (child) await killAndCleanup(child, userDataDir)();
-    else fs.rmSync(userDataDir, { recursive: true, force: true });
-  };
-  const onAbort = () => {
-    void cleanup();
-  };
-  signal?.addEventListener('abort', onAbort, { once: true });
+
+  const aborted = abortRace(signal);
   try {
+    const socketPromise = new Promise<net.Socket>((resolve, reject) => {
+      server.on('error', reject);
+      server.on('connection', (socket) => {
+        pendingSockets.add(socket);
+        socket.on('close', () => pendingSockets.delete(socket));
+        let head = Buffer.alloc(0);
+        const onData = (chunk: Buffer) => {
+          head = Buffer.concat([head, chunk]);
+          const nl = head.indexOf(10);
+          if (nl < 0) {
+            if (head.length > 128) socket.destroy();
+            return;
+          }
+          socket.off('data', onData);
+          if (head.subarray(0, nl).toString('latin1') !== token) {
+            socket.destroy();
+            return;
+          }
+          server.close();
+          const rest = head.subarray(nl + 1);
+          if (rest.length > 0) socket.unshift(rest);
+          handedOffSocket = socket;
+          pendingSockets.delete(socket);
+          resolve(socket);
+        };
+        socket.on('data', onData);
+      });
+    });
+
+    await Promise.race([
+      aborted.promise,
+      new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(address, () => {
+          server.off('error', reject);
+          resolve();
+        });
+      }),
+    ]);
+
+    const childEnv: Record<string, string | undefined> = {
+      ...env,
+      ONSET_BROWSER_MODE: '1',
+      ONSET_BROWSER_PIPE: address,
+      ONSET_BROWSER_TOKEN: token,
+    };
+    delete childEnv.ELECTRON_RUN_AS_NODE;
+    const appArg = env[BrowserAppArgEnv] ?? '';
+    const args = browserLaunchArgs(browser, userDataDir, widthPx, heightPx, true).filter(
+      (a) => !/^--(remote-debugging-pipe|remote-debugging-port=.*|headless(=.*)?|single-process)$/.test(a),
+    );
+    const child = spawn(browser, appArg ? [appArg, ...args] : args, {
+      stdio: ['ignore', 'ignore', 'pipe'],
+      env: childEnv as NodeJS.ProcessEnv,
+    });
+    childCleanup = killAndCleanup(child, userDataDir);
+
     const socket = await Promise.race([
+      aborted.promise,
       socketPromise,
       new Promise<never>((_, reject) => {
-        child!.once('error', (err) =>
+        child.once('error', (err) =>
           reject(new QAProbeUnavailableError(`启动浏览器失败：${err.message}`, { cause: err })),
         );
-        child!.once('exit', (code) =>
+        child.once('exit', (code) =>
           reject(new QAProbeUnavailableError(`浏览器未连上 CDP 命名管道即退出（code=${code ?? 'signal'}）`)),
         );
       }),
     ]);
     const transport = new PipeCDPTransport(socket, socket, cleanup);
-    await transport.send('Browser.getVersion').catch((err) => {
-      throw new QAProbeUnavailableError(
-        `浏览器 CDP 命名管道握手失败：${err instanceof Error ? err.message : String(err)}`,
-        { cause: err },
-      );
-    });
-    return transport;
+    try {
+      await Promise.race([
+        aborted.promise,
+        transport.send('Browser.getVersion').catch((err) => {
+          throw new QAProbeUnavailableError(
+            `浏览器 CDP 命名管道握手失败：${err instanceof Error ? err.message : String(err)}`,
+            { cause: err },
+          );
+        }),
+      ]);
+      return transport;
+    } catch (err) {
+      await transport.close().catch(() => {});
+      throw err;
+    }
   } catch (err) {
     await cleanup();
     throw err;
   } finally {
-    signal?.removeEventListener('abort', onAbort);
+    aborted.dispose();
   }
 }
 
@@ -257,37 +344,46 @@ async function launchWebSocketBrowser(
     env: env as NodeJS.ProcessEnv,
   });
   const cleanup = killAndCleanup(child, userDataDir);
-  const onAbort = () => {
-    void cleanup();
-  };
-  signal?.addEventListener('abort', onAbort, { once: true });
+  const aborted = abortRace(signal);
+  let ws: WebSocket | null = null;
   try {
-    const wsUrl = await new Promise<string>((resolve, reject) => {
-      let stderr = '';
-      child.stderr?.on('data', (chunk: Buffer) => {
-        stderr += chunk.toString('utf8');
-        const m = /DevTools listening on (ws:\/\/[^\s]+)/.exec(stderr);
-        if (m?.[1]) resolve(m[1]);
-      });
-      child.once('error', (err) =>
-        reject(new QAProbeUnavailableError(`启动浏览器失败：${err.message}`, { cause: err })),
-      );
-      child.once('exit', (code) =>
-        reject(new QAProbeUnavailableError(`浏览器未暴露 CDP 端口即退出（code=${code ?? 'signal'}）`)),
-      );
-    });
-    const ws = new WebSocket(wsUrl);
-    await new Promise<void>((resolve, reject) => {
-      ws.addEventListener('open', () => resolve(), { once: true });
-      ws.addEventListener('error', () => reject(new QAProbeUnavailableError('连接浏览器 CDP WebSocket 失败')), {
-        once: true,
-      });
-    });
+    const wsUrl = await Promise.race([
+      aborted.promise,
+      new Promise<string>((resolve, reject) => {
+        let stderr = '';
+        child.stderr?.on('data', (chunk: Buffer) => {
+          stderr += chunk.toString('utf8');
+          const m = /DevTools listening on (ws:\/\/[^\s]+)/.exec(stderr);
+          if (m?.[1]) resolve(m[1]);
+        });
+        child.once('error', (err) =>
+          reject(new QAProbeUnavailableError(`启动浏览器失败：${err.message}`, { cause: err })),
+        );
+        child.once('exit', (code) =>
+          reject(new QAProbeUnavailableError(`浏览器未暴露 CDP 端口即退出（code=${code ?? 'signal'}）`)),
+        );
+      }),
+    ]);
+    ws = new WebSocket(wsUrl);
+    await Promise.race([
+      aborted.promise,
+      new Promise<void>((resolve, reject) => {
+        ws!.addEventListener('open', () => resolve(), { once: true });
+        ws!.addEventListener('error', () => reject(new QAProbeUnavailableError('连接浏览器 CDP WebSocket 失败')), {
+          once: true,
+        });
+      }),
+    ]);
     return new WebSocketCDPTransport(ws, cleanup);
   } catch (err) {
+    try {
+      ws?.close();
+    } catch {
+      // ignore
+    }
     await cleanup();
     throw err;
   } finally {
-    signal?.removeEventListener('abort', onAbort);
+    aborted.dispose();
   }
 }

@@ -224,8 +224,21 @@ describe('scene_qa_probe CLI & preview integration', () => {
       const second = await runIn(dir, ['scene', 'preview-check', '--frames', '0,15']);
       expect(second.code, second.out).toBe(0);
       expect(second.out).toContain('几何/视锥探针：通过（命中缓存）');
-      const launches = fs.readFileSync(path.join(browserDir, 'cdp-calls.log'), 'utf8').trim().split('\n');
+      let launches = fs.readFileSync(path.join(browserDir, 'cdp-calls.log'), 'utf8').trim().split('\n');
       expect(launches).toHaveLength(1);
+
+      // 请求未覆盖的新帧（--zoom-frame 25）时重新执行 QA 并扩展缓存覆盖集，再次请求同一帧则命中缓存。
+      const uncovered = await runIn(dir, ['scene', 'preview-check', '--zoom-frame', '25']);
+      expect(uncovered.code, uncovered.out).toBe(0);
+      expect(uncovered.out).toContain('几何/视锥探针：通过（');
+      expect(uncovered.out).not.toContain('命中缓存');
+      launches = fs.readFileSync(path.join(browserDir, 'cdp-calls.log'), 'utf8').trim().split('\n');
+      expect(launches).toHaveLength(2);
+      const coveredAgain = await runIn(dir, ['scene', 'preview-check', '--zoom-frame', '25']);
+      expect(coveredAgain.code, coveredAgain.out).toBe(0);
+      expect(coveredAgain.out).toContain('几何/视锥探针：通过（命中缓存）');
+      launches = fs.readFileSync(path.join(browserDir, 'cdp-calls.log'), 'utf8').trim().split('\n');
+      expect(launches).toHaveLength(2);
 
       // 探针发现阻断级叠字时，在 snapshot 之前直接打回渲染器。
       const badDir = setupSceneFixture().dir;

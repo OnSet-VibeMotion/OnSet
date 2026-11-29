@@ -170,7 +170,7 @@ export interface CachedArtifact {
 
 export interface PreviewCache {
   check?: CachedArtifact & { warnings: string[]; passed?: string[] };
-  qa?: CachedArtifact & { errors: string[]; warnings: string[] };
+  qa?: CachedArtifact & { errors: string[]; warnings: string[]; frames?: number[] };
   frames: Record<string, CachedArtifact>;
   sheets: Record<string, CachedArtifact>;
   details?: Record<string, CachedArtifact>;

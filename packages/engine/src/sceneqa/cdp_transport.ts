@@ -15,7 +15,8 @@ type EventListener = (method: string, params: Record<string, unknown>, sessionId
 
 abstract class BaseCDPTransport implements CDPTransport {
   private nextId = 1;
-  protected closed = false;
+  private accepting = true;
+  private cleanupPromise: Promise<void> | null = null;
   private readonly pending = new Map<
     number,
     { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void }
@@ -45,14 +46,23 @@ abstract class BaseCDPTransport implements CDPTransport {
     }
   }
 
+  /** 停止接收新请求、拒绝所有在途请求，并确保底层资源清理只执行一次。 */
   protected failAll(err: Error): void {
-    this.closed = true;
+    this.accepting = false;
     for (const waiter of this.pending.values()) waiter.reject(err);
     this.pending.clear();
+    void this.ensureCleanedUp();
+  }
+
+  private ensureCleanedUp(): Promise<void> {
+    if (!this.cleanupPromise) {
+      this.cleanupPromise = this.closeTransport().catch(() => {});
+    }
+    return this.cleanupPromise;
   }
 
   send(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<Record<string, unknown>> {
-    if (this.closed) return Promise.reject(new Error('CDP 通道已关闭'));
+    if (!this.accepting) return Promise.reject(new Error('CDP 通道已关闭'));
     const id = this.nextId++;
     const payload: Record<string, unknown> = { id, method, params };
     if (sessionId) payload.sessionId = sessionId;
@@ -62,7 +72,9 @@ abstract class BaseCDPTransport implements CDPTransport {
         this.writeRaw(JSON.stringify(payload));
       } catch (err) {
         this.pending.delete(id);
-        reject(err instanceof Error ? err : new Error(String(err)));
+        const error = err instanceof Error ? err : new Error(String(err));
+        this.failAll(error);
+        reject(error);
       }
     });
   }
@@ -73,15 +85,17 @@ abstract class BaseCDPTransport implements CDPTransport {
   }
 
   async close(): Promise<void> {
-    if (this.closed) return;
-    try {
-      await Promise.race([this.send('Browser.close').catch(() => {}), new Promise((r) => setTimeout(r, 800))]);
-    } catch {
-      // 忽略关闭期错误
+    if (this.accepting) {
+      try {
+        await Promise.race([this.send('Browser.close').catch(() => {}), new Promise((r) => setTimeout(r, 800))]);
+      } catch {
+        // 忽略关闭期错误
+      }
+      this.accepting = false;
+      for (const waiter of this.pending.values()) waiter.reject(new Error('CDP 通道已关闭'));
+      this.pending.clear();
     }
-    this.closed = true;
-    this.failAll(new Error('CDP 通道已关闭'));
-    await this.closeTransport();
+    await this.ensureCleanedUp();
   }
 }
 
@@ -105,7 +119,7 @@ export class PipeCDPTransport extends BaseCDPTransport {
     });
     this.reader.on('close', () => this.failAll(new Error('CDP 管道已关闭')));
     this.reader.on('error', (err) => this.failAll(err));
-    this.writer.on('error', () => {});
+    this.writer.on('error', (err) => this.failAll(err instanceof Error ? err : new Error(String(err))));
   }
 
   protected writeRaw(payload: string): void {
@@ -113,7 +127,11 @@ export class PipeCDPTransport extends BaseCDPTransport {
   }
 
   protected async closeTransport(): Promise<void> {
-    this.writer.end();
+    try {
+      this.writer.end();
+    } catch {
+      // ignore
+    }
     await this.onClose();
   }
 }

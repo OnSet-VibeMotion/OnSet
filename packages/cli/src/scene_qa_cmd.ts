@@ -118,8 +118,14 @@ export async function runPreviewQA(opts: {
 }): Promise<PreviewQASummary> {
   const { s, frames, fps, widthPx, heightPx, env, artifacts, key, cache, outputDir, signal } = opts;
   const cachedFile = cachedArtifact(artifacts, cache.qa);
+  const cachedFrames = Array.isArray(cache.qa?.frames)
+    ? cache.qa.frames.filter((item): item is number => Number.isInteger(item))
+    : [];
+  const cachedFrameSet = new Set(cachedFrames);
+  const coversRequested = cachedFrames.length > 0 && frames.every((frame) => cachedFrameSet.has(frame));
   if (
     cachedFile !== '' &&
+    coversRequested &&
     Array.isArray(cache.qa?.errors) &&
     Array.isArray(cache.qa?.warnings) &&
     cache.qa.errors.every((item) => typeof item === 'string') &&
@@ -130,10 +136,11 @@ export async function runPreviewQA(opts: {
     }
     return { available: true, reused: true, warnings: cache.qa.warnings, reportPath: cachedFile };
   }
+  const mergedFrames = [...new Set([...cachedFrames, ...frames])].sort((a, b) => a - b);
   try {
     const report = await probeScene({
       sceneDir: s.directory,
-      frames,
+      frames: mergedFrames,
       fps,
       widthPx,
       heightPx,
@@ -148,7 +155,9 @@ export async function runPreviewQA(opts: {
     if (errors.length > 0) {
       throw new Error(`几何/视锥 QA 探针未通过：\n  - ${errors.join('\n  - ')}\n完整探针报告：${reportPath}`);
     }
-    if (key) cache.qa = { ...rememberArtifact(artifacts, reportPath), errors, warnings };
+    if (key) {
+      cache.qa = { ...rememberArtifact(artifacts, reportPath), errors, warnings, frames: report.frames_checked };
+    }
     return { available: true, reused: false, warnings, reportPath };
   } catch (err) {
     if (err instanceof QAProbeUnavailableError) {

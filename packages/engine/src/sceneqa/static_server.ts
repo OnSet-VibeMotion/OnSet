@@ -32,9 +32,10 @@ function findResourcesPool(realSceneDir: string): string {
   let dir = realSceneDir;
   for (let i = 0; i < 8; i++) {
     if (fs.existsSync(path.join(dir, 'onset.conf'))) {
-      const pool = path.join(dir, '.onset', 'resources');
       try {
-        return fs.realpathSync(pool);
+        const realProject = fs.realpathSync(dir);
+        const realPool = fs.realpathSync(path.join(realProject, '.onset', 'resources'));
+        return isInside(realProject, realPool) ? realPool : '';
       } catch {
         return '';
       }
@@ -56,6 +57,18 @@ export interface StaticSceneServer {
  * 允许项目内 .onset/resources 共享内容池的相对软链接。
  */
 export function resolveServedFile(realRoot: string, poolDir: string, urlPath: string): string | null {
+  const resolved = resolveServedTarget(realRoot, poolDir, urlPath);
+  return resolved ? resolved.realPath : null;
+}
+
+interface ResolvedTarget {
+  /** 已规范化的相对请求路径（用于决定 MIME 扩展名，避免无扩展名的内容池文件丢掉 .js 类型）。 */
+  requestPath: string;
+  /** 通过根目录边界与父目录防逃逸校验后的真实文件路径。 */
+  realPath: string;
+}
+
+function resolveServedTarget(realRoot: string, poolDir: string, urlPath: string): ResolvedTarget | null {
   let pathname: string;
   try {
     pathname = decodeURIComponent(urlPath.split(/[?#]/)[0] ?? '/');
@@ -87,9 +100,29 @@ export function resolveServedFile(realRoot: string, poolDir: string, urlPath: st
   const allowed = isInside(realRoot, resolved) || (poolDir !== '' && isInside(poolDir, resolved));
   if (!allowed) return null;
   try {
-    return fs.statSync(resolved).isFile() ? resolved : null;
+    return fs.statSync(resolved).isFile() ? { requestPath: cleaned, realPath: resolved } : null;
   } catch {
     return null;
+  }
+}
+
+/** 打开已授权文件、在同一句柄上复核常规文件身份并读出字节，消除校验后二次按路径打开。 */
+function readVerifiedFile(realRoot: string, poolDir: string, target: ResolvedTarget): Buffer {
+  const expected = fs.statSync(target.realPath, { bigint: true });
+  if (!expected.isFile()) throw Object.assign(new Error('not a regular file'), { code: 'ENOENT' });
+  const fd = fs.openSync(target.realPath, fs.constants.O_RDONLY);
+  try {
+    const opened = fs.fstatSync(fd, { bigint: true });
+    if (!opened.isFile() || opened.dev !== expected.dev || opened.ino !== expected.ino) {
+      throw Object.assign(new Error('file identity changed during open'), { code: 'EACCES' });
+    }
+    const rechecked = fs.realpathSync(target.realPath);
+    if (!isInside(realRoot, rechecked) && !(poolDir !== '' && isInside(poolDir, rechecked))) {
+      throw Object.assign(new Error('file escaped allowed roots'), { code: 'EACCES' });
+    }
+    return fs.readFileSync(fd);
+  } finally {
+    fs.closeSync(fd);
   }
 }
 
@@ -102,21 +135,29 @@ export async function startSceneStaticServer(sceneDir: string): Promise<StaticSc
       res.writeHead(405).end();
       return;
     }
-    const target = resolveServedFile(realRoot, poolDir, req.url ?? '/');
+    const target = resolveServedTarget(realRoot, poolDir, req.url ?? '/');
     if (!target) {
       res.writeHead(404).end();
       return;
     }
-    const ext = path.extname(target).toLowerCase();
+    const ext = path.extname(target.requestPath).toLowerCase();
     const contentType = mimeTypes[ext] ?? 'application/octet-stream';
-    const body = fs.readFileSync(target);
-    res.writeHead(200, {
-      'Content-Type': contentType,
-      'Content-Length': String(body.length),
-      'Cache-Control': 'no-store',
-    });
-    if (req.method === 'HEAD') res.end();
-    else res.end(body);
+    try {
+      const body = readVerifiedFile(realRoot, poolDir, target);
+      res.writeHead(200, {
+        'Content-Type': contentType,
+        'Content-Length': String(body.length),
+        'Cache-Control': 'no-store',
+      });
+      if (req.method === 'HEAD') res.end();
+      else res.end(body);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      const status = code === 'EACCES' || code === 'EPERM' ? 403 : code === 'ENOENT' ? 404 : 500;
+      const message = err instanceof Error ? err.message : String(err);
+      res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(req.method === 'HEAD' ? undefined : `static read error (${code ?? 'IO'}): ${message}`);
+    }
   });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);

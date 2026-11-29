@@ -1,6 +1,7 @@
 // QA 探针规则判定与阈值过滤（纯函数，无浏览器/IO 副作用）。
 import { formatFixed } from '../gofmt';
 import { type FrameStats, isBlank, isDark } from '../mediaprobe';
+import { evaluateHeroFrustum } from './frustum';
 import {
   type QAFrameStats,
   type QAProbeIssue,
@@ -8,11 +9,13 @@ import {
   QAProbeSchemaVersion,
   QAThresholds,
   type RawFrameSample,
-  type RawHeroSample,
+  type RawRuntimeError,
   type RawSafeArea,
   type RawTextBox,
   type SafeAreaRect,
 } from './types';
+
+export { evaluateHeroFrustum, projectBoxToClip } from './frustum';
 
 function isAncestor(a: RawTextBox, b: RawTextBox): boolean {
   return a.ancestor_ids.includes(b.node_id) || b.ancestor_ids.includes(a.node_id);
@@ -21,7 +24,6 @@ function isAncestor(a: RawTextBox, b: RawTextBox): boolean {
 function isSameSubtitleGroup(a: RawTextBox, b: RawTextBox): boolean {
   if (!a.is_subtitle || !b.is_subtitle) return false;
   if (a.subtitle_group && b.subtitle_group && a.subtitle_group === b.subtitle_group) return true;
-  // 同一条字幕容器内同行/多行文本互相不判重叠。
   const yOverlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
   const minH = Math.min(a.height, b.height);
   return minH > 0 && yOverlap / minH > 0.5;
@@ -114,154 +116,6 @@ export function evaluateSafeAreaOverflow(
   return issues;
 }
 
-/** 计算 Box3 8 个角点并经列主序 4×4 viewProjection 矩阵投到裁剪空间。 */
-export function projectBoxToClip(
-  min: readonly [number, number, number],
-  max: readonly [number, number, number],
-  m: readonly number[],
-): Array<[number, number, number, number]> | null {
-  if (m.length !== 16 || !m.every(Number.isFinite)) return null;
-  if (!min.every(Number.isFinite) || !max.every(Number.isFinite)) return null;
-  const xs = [min[0], max[0]];
-  const ys = [min[1], max[1]];
-  const zs = [min[2], max[2]];
-  const corners: Array<[number, number, number, number]> = [];
-  for (const x of xs) {
-    for (const y of ys) {
-      for (const z of zs) {
-        const cx = m[0]! * x + m[4]! * y + m[8]! * z + m[12]!;
-        const cy = m[1]! * x + m[5]! * y + m[9]! * z + m[13]!;
-        const cz = m[2]! * x + m[6]! * y + m[10]! * z + m[14]!;
-        const cw = m[3]! * x + m[7]! * y + m[11]! * z + m[15]!;
-        if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(cz) || !Number.isFinite(cw)) {
-          return null;
-        }
-        corners.push([cx, cy, cz, cw]);
-      }
-    }
-  }
-  return corners;
-}
-
-/** 3. 3D 视锥与主体包围盒判定（frustum_out / frustum_clip / nan_transform）。 */
-export function evaluateHeroFrustum(frame: number, heroes: readonly RawHeroSample[]): QAProbeIssue[] {
-  const issues: QAProbeIssue[] = [];
-  for (const hero of heroes) {
-    const selector = `3d:${hero.id}`;
-    if (hero.nan_transform) {
-      issues.push({
-        code: 'qa.nan_transform',
-        severity: 'error',
-        frame,
-        selector,
-        message: `3D 主体 ${hero.id} 或相机矩阵含 NaN/Infinity`,
-        metric: { hero: hero.id },
-      });
-      continue;
-    }
-    if (hero.hidden) continue;
-    if (!hero.box_min || !hero.box_max || !hero.view_projection) continue;
-    const clip = projectBoxToClip(hero.box_min, hero.box_max, hero.view_projection);
-    if (!clip) {
-      issues.push({
-        code: 'qa.nan_transform',
-        severity: 'error',
-        frame,
-        selector,
-        message: `3D 主体 ${hero.id} 投影矩阵或包围盒含非有限数值`,
-        metric: { hero: hero.id },
-      });
-      continue;
-    }
-
-    // 任一裁剪平面把 8 个顶点全部挡在外侧，或全部位于相机背后（w <= 0）→ 彻底出画。
-    const allLeft = clip.every(([x, , , w]) => x < -w);
-    const allRight = clip.every(([x, , , w]) => x > w);
-    const allBottom = clip.every(([, y, , w]) => y < -w);
-    const allTop = clip.every(([, y, , w]) => y > w);
-    const allNear = clip.every(([, , z, w]) => z < -w);
-    const allFar = clip.every(([, , z, w]) => z > w);
-    const allBehind = clip.every(([, , , w]) => w <= 0);
-    if (allLeft || allRight || allBottom || allTop || allNear || allFar || allBehind) {
-      issues.push({
-        code: 'qa.frustum_out',
-        severity: 'error',
-        frame,
-        selector,
-        message: `3D 主体 ${hero.id} 8 个包围盒顶点全部在相机视锥外（彻底出画）`,
-        metric: { hero: hero.id, screen_ratio: 0 },
-      });
-      continue;
-    }
-
-    const frontCorners = clip.filter(([, , , w]) => w > 1e-6);
-    const crossesNear = frontCorners.length < clip.length || clip.some(([, , z, w]) => z < -w);
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    let insideCount = 0;
-    for (const [cx, cy, cz, cw] of frontCorners) {
-      const nx = cx / cw;
-      const ny = cy / cw;
-      const nz = cz / cw;
-      if (nx < minX) minX = nx;
-      if (nx > maxX) maxX = nx;
-      if (ny < minY) minY = ny;
-      if (ny > maxY) maxY = ny;
-      if (Math.abs(nx) <= 1 && Math.abs(ny) <= 1 && Math.abs(nz) <= 1) insideCount++;
-    }
-    const projW = Math.max(0, maxX - minX);
-    const projH = Math.max(0, maxY - minY);
-    const projArea = projW * projH;
-    const visW = Math.max(0, Math.min(1, maxX) - Math.max(-1, minX));
-    const visH = Math.max(0, Math.min(1, maxY) - Math.max(-1, minY));
-    const visArea = visW * visH;
-    const screenRatio = visArea / 4.0;
-    const clipRatio = projArea > 0 ? Math.max(0, 1 - visArea / projArea) : 1;
-
-    if (visArea <= 0 || (insideCount === 0 && !crossesNear && screenRatio === 0)) {
-      issues.push({
-        code: 'qa.frustum_out',
-        severity: 'error',
-        frame,
-        selector,
-        message: `3D 主体 ${hero.id} 投影完全落在画幅外`,
-        metric: { hero: hero.id, screen_ratio: 0 },
-      });
-      continue;
-    }
-    if (screenRatio < QAThresholds.minHeroScreenRatio) {
-      issues.push({
-        code: 'qa.frustum_out',
-        severity: 'error',
-        frame,
-        selector,
-        message: `3D 主体 ${hero.id} 屏幕投影占比仅 ${formatFixed(screenRatio * 100, 2)}%（低于 0.5%，过小或已出画）`,
-        metric: { hero: hero.id, screen_ratio: Number(formatFixed(screenRatio, 5)) },
-      });
-      continue;
-    }
-    if (crossesNear || clipRatio > QAThresholds.maxHeroClipRatio) {
-      const reason = crossesNear ? '穿越相机近裁剪面' : `被画幅边缘裁切 ${formatFixed(clipRatio * 100, 1)}%`;
-      issues.push({
-        code: 'qa.frustum_clip',
-        severity: 'warn',
-        frame,
-        selector,
-        message: `3D 主体 ${hero.id} ${reason}`,
-        metric: {
-          hero: hero.id,
-          screen_ratio: Number(formatFixed(screenRatio, 4)),
-          clip_ratio: Number(formatFixed(clipRatio, 4)),
-          crosses_near: crossesNear,
-        },
-      });
-    }
-  }
-  return issues;
-}
-
 /** 4. 黑帧 / 空白帧判定：严格复用 mediaprobe/model.ts 的 isBlank (flatStdDev < 2.0)。 */
 export function evaluateBlankFrame(
   frame: number,
@@ -298,14 +152,11 @@ function normalizeErrorKey(kind: string, message: string): string {
   return `${kind}:${cleaned}`;
 }
 
-/** 汇总单帧全部探针样本与可选截图统计。 */
-export function evaluateFrameSample(
-  sample: RawFrameSample,
-  screenshotStats: FrameStats | null,
-): { issues: QAProbeIssue[]; frameStats: QAFrameStats | null } {
+/** 把运行时异常或 WebGL 上下文丢失事件去重并转为探针阻断问题。 */
+export function evaluateRuntimeErrors(frame: number, errors: readonly RawRuntimeError[]): QAProbeIssue[] {
   const issues: QAProbeIssue[] = [];
   const seenErrors = new Set<string>();
-  for (const err of sample.runtime_errors) {
+  for (const err of errors) {
     const key = normalizeErrorKey(err.kind, err.message);
     if (seenErrors.has(key)) continue;
     seenErrors.add(key);
@@ -313,15 +164,26 @@ export function evaluateFrameSample(
     issues.push({
       code: 'qa.runtime_error',
       severity: 'error',
-      frame: sample.frame,
+      frame,
       selector: err.source || undefined,
       message: `${label}：${err.message.slice(0, 240)}`,
       metric: { kind: err.kind },
     });
   }
-  issues.push(...evaluateTextOverlaps(sample.frame, sample.texts));
-  issues.push(...evaluateSafeAreaOverflow(sample.frame, sample.texts, sample.safe_area));
-  issues.push(...evaluateHeroFrustum(sample.frame, sample.heroes));
+  return issues;
+}
+
+/** 汇总单帧全部探针样本与可选截图统计。 */
+export function evaluateFrameSample(
+  sample: RawFrameSample,
+  screenshotStats: FrameStats | null,
+): { issues: QAProbeIssue[]; frameStats: QAFrameStats | null } {
+  const issues: QAProbeIssue[] = [
+    ...evaluateRuntimeErrors(sample.frame, sample.runtime_errors),
+    ...evaluateTextOverlaps(sample.frame, sample.texts),
+    ...evaluateSafeAreaOverflow(sample.frame, sample.texts, sample.safe_area),
+    ...evaluateHeroFrustum(sample.frame, sample.heroes),
+  ];
   let frameStats: QAFrameStats | null = null;
   if (screenshotStats) {
     const blankRes = evaluateBlankFrame(sample.frame, screenshotStats);

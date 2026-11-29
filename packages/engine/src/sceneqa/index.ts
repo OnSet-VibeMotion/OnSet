@@ -5,10 +5,10 @@ import * as determinism from '../determinism';
 import { atomicWrite } from '../fsutil';
 import { goRound } from '../gofmt';
 import { marshalIndent } from '../gojson';
-import { launchCDPBrowser, startSceneStaticServer } from './cdp_client';
-import { buildQAProbeReport, evaluateFrameSample, formatQAIssue } from './evaluate';
+import { launchCDPBrowser, resolveServedFile, type StaticSceneServer, startSceneStaticServer } from './cdp_client';
+import { buildQAProbeReport, evaluateFrameSample, evaluateRuntimeErrors, formatQAIssue } from './evaluate';
 import { decodePngGrayStats } from './png_stats';
-import { buildFrameProbeScript, initProbeScript, waitReadyScript } from './probe_browser_script';
+import { buildFrameProbeScript, buildWaitReadyScript, initProbeScript } from './probe_browser_script';
 import type {
   CDPTransport,
   QAFrameStats,
@@ -25,13 +25,14 @@ export {
   evaluateBlankFrame,
   evaluateFrameSample,
   evaluateHeroFrustum,
+  evaluateRuntimeErrors,
   evaluateSafeAreaOverflow,
   evaluateTextOverlaps,
   formatQAIssue,
   projectBoxToClip,
 } from './evaluate';
 export { decodePngGrayStats } from './png_stats';
-export { buildFrameProbeScript, initProbeScript, waitReadyScript } from './probe_browser_script';
+export { buildFrameProbeScript, buildWaitReadyScript, initProbeScript, waitReadyScript } from './probe_browser_script';
 export * from './types';
 
 /** 默认采样 5 帧：0、25%、50%、75%、末帧（去重排序）。 */
@@ -46,12 +47,17 @@ export function writeQAProbeReportJSON(report: QAProbeReport, dest: string): voi
   atomicWrite(dest, marshalIndent(report) + '\n', 0o644);
 }
 
-/** 解析相对路径入口 HTML，优先用显式 entry，否则按 determinism.scan 发现主入口。 */
+/** 解析相对路径入口 HTML：显式 entry 须为镜头目录内可由静态服务提供的 HTML 常规文件。 */
 function resolveEntry(sceneDir: string, explicit?: string): string {
+  const realRoot = fs.realpathSync(sceneDir);
   if (explicit && explicit.trim() !== '') {
-    const clean = explicit.replace(/\\/g, '/').replace(/^\/+/, '');
-    if (!fs.existsSync(path.join(sceneDir, clean))) {
-      throw new Error(`找不到指定的合成入口：${clean}`);
+    const clean = explicit.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+    const ext = path.posix.extname(clean).toLowerCase();
+    if (ext !== '.html' && ext !== '.htm') {
+      throw new Error(`指定的合成入口必须是 HTML 文件：${clean}`);
+    }
+    if (!resolveServedFile(realRoot, '', '/' + clean)) {
+      throw new Error(`找不到指定的合法合成入口文件：${clean}`);
     }
     return clean;
   }
@@ -60,6 +66,44 @@ function resolveEntry(sceneDir: string, explicit?: string): string {
     throw new Error(`镜头目录里找不到 index.html 或顶层 .html 合成入口：${sceneDir}`);
   }
   return scan.entries[0]!;
+}
+
+/** 受总超时/取消信号约束的 Promise 竞争：进入等待前先检查信号已取消，并在结束后卸载监听。 */
+function raceWithSignal<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
+  if (signal.aborted) {
+    work.catch(() => {});
+    return Promise.reject(signal.reason ?? new Error('QA 探针已中断'));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new Error('QA 探针已中断'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(
+      (val) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
+function sendCdp(
+  transport: CDPTransport,
+  signal: AbortSignal,
+  method: string,
+  params: Record<string, unknown> = {},
+  sessionId?: string,
+): Promise<Record<string, unknown>> {
+  return raceWithSignal(signal, transport.send(method, params, sessionId));
+}
+
+function formatExceptionDetails(details: unknown): string {
+  const d = details as { text?: string; exception?: { description?: string } } | undefined;
+  const raw = d?.exception?.description || d?.text || 'Runtime.evaluate failed';
+  return raw.split('\n')[0] ?? raw;
 }
 
 /**
@@ -88,23 +132,31 @@ export async function probeScene(options: QAProbeOptions): Promise<QAProbeReport
   }
   const timer = setTimeout(() => ac.abort(new Error(`QA 探针超时（>${timeoutMs}ms）`)), timeoutMs);
 
-  const server = await startSceneStaticServer(sceneDir);
-  const url = `${server.baseUrl}/${entry.split('/').map(encodeURIComponent).join('/')}`;
+  let server: StaticSceneServer | null = null;
   let transport: CDPTransport | null = null;
 
   try {
     ac.signal.throwIfAborted();
-    transport = options.connect
-      ? await options.connect(url, widthPx, heightPx, ac.signal)
-      : await launchCDPBrowser(options.env ?? process.env, widthPx, heightPx, options.browserPath, ac.signal);
+    server = await raceWithSignal(ac.signal, startSceneStaticServer(sceneDir));
+    const url = `${server.baseUrl}/${entry.split('/').map(encodeURIComponent).join('/')}`;
+    transport = await raceWithSignal(
+      ac.signal,
+      options.connect
+        ? options.connect(url, widthPx, heightPx, ac.signal)
+        : launchCDPBrowser(options.env ?? process.env, widthPx, heightPx, options.browserPath, ac.signal),
+    );
 
-    const { targetId } = (await transport.send('Target.createTarget', { url: 'about:blank' })) as { targetId: string };
-    const { sessionId } = (await transport.send('Target.attachToTarget', {
+    const { targetId } = (await sendCdp(transport, ac.signal, 'Target.createTarget', { url: 'about:blank' })) as {
+      targetId: string;
+    };
+    const { sessionId } = (await sendCdp(transport, ac.signal, 'Target.attachToTarget', {
       targetId,
       flatten: true,
     })) as { sessionId: string };
 
     const cdpErrors: RawRuntimeError[] = [];
+    let mainFrameId = '';
+    let docFailMessage = '';
     let loadResolve: (() => void) | null = null;
     const loadPromise = new Promise<void>((resolve) => {
       loadResolve = resolve;
@@ -115,43 +167,79 @@ export async function probeScene(options: QAProbeOptions): Promise<QAProbeReport
         loadResolve?.();
         return;
       }
+      if (method === 'Network.responseReceived') {
+        const type = String(params.type ?? '');
+        const frameId = String(params.frameId ?? '');
+        const status = Number((params.response as { status?: number } | undefined)?.status ?? 200);
+        if (type === 'Document' && (!mainFrameId || frameId === mainFrameId) && status >= 400) {
+          docFailMessage = `合成入口加载失败：HTTP ${status} (${entry})`;
+        }
+        return;
+      }
+      if (method === 'Network.loadingFailed') {
+        const type = String(params.type ?? '');
+        const frameId = String(params.frameId ?? '');
+        if (type === 'Document' && (!mainFrameId || frameId === mainFrameId)) {
+          docFailMessage = `合成入口加载失败：${String(params.errorText ?? 'unknown')} (${entry})`;
+        }
+        return;
+      }
       if (method === 'Runtime.exceptionThrown') {
         const details = params.exceptionDetails as
           | { text?: string; url?: string; lineNumber?: number; exception?: { description?: string } }
           | undefined;
-        const msg = details?.exception?.description || details?.text || 'Uncaught runtime exception';
+        const msg = formatExceptionDetails(details);
         const src = details?.url
           ? `${details.url}${details.lineNumber !== undefined ? `:${details.lineNumber + 1}` : ''}`
           : '';
-        cdpErrors.push({ kind: 'exception', message: msg.split('\n')[0] ?? msg, source: src });
+        cdpErrors.push({ kind: 'exception', message: msg, source: src });
       }
     });
 
     try {
-      await transport.send('Page.enable', {}, sessionId);
-      await transport.send('Runtime.enable', {}, sessionId);
-      await transport.send(
+      await sendCdp(transport, ac.signal, 'Page.enable', {}, sessionId);
+      await sendCdp(transport, ac.signal, 'Runtime.enable', {}, sessionId);
+      await sendCdp(transport, ac.signal, 'Network.enable', {}, sessionId).catch(() => {});
+      await sendCdp(
+        transport,
+        ac.signal,
         'Emulation.setDeviceMetricsOverride',
         { width: widthPx, height: heightPx, deviceScaleFactor: 1, mobile: false },
         sessionId,
       );
-      await transport.send('Page.addScriptToEvaluateOnNewDocument', { source: initProbeScript }, sessionId);
-      await transport.send('Page.navigate', { url }, sessionId);
-
-      await Promise.race([
-        loadPromise,
-        new Promise<never>((_, reject) => {
-          ac.signal.addEventListener('abort', () => reject(ac.signal.reason ?? new Error('QA 探针已中断')), {
-            once: true,
-          });
-        }),
-      ]);
-
-      await transport.send(
-        'Runtime.evaluate',
-        { expression: waitReadyScript, awaitPromise: true, returnByValue: true },
+      await sendCdp(
+        transport,
+        ac.signal,
+        'Page.addScriptToEvaluateOnNewDocument',
+        { source: initProbeScript },
         sessionId,
       );
+      const navRes = await sendCdp(transport, ac.signal, 'Page.navigate', { url }, sessionId);
+      if (typeof navRes.frameId === 'string') mainFrameId = navRes.frameId;
+      if (typeof navRes.errorText === 'string' && navRes.errorText !== '') {
+        throw new Error(`合成入口导航失败：${navRes.errorText} (${entry})`);
+      }
+
+      await raceWithSignal(ac.signal, loadPromise);
+      if (docFailMessage) throw new Error(docFailMessage);
+
+      const readyBudget = Math.max(1000, timeoutMs - (Date.now() - startedAt) - 1000);
+      const readyRes = await sendCdp(
+        transport,
+        ac.signal,
+        'Runtime.evaluate',
+        { expression: buildWaitReadyScript(readyBudget), awaitPromise: true, returnByValue: true },
+        sessionId,
+      );
+      if (readyRes.exceptionDetails) {
+        throw new Error(`等待合成就绪失败：${formatExceptionDetails(readyRes.exceptionDetails)}`);
+      }
+      const readyVal = (
+        readyRes.result as { value?: { ok?: boolean; timedOut?: boolean; reason?: string } } | undefined
+      )?.value;
+      if (readyVal && readyVal.timedOut) {
+        throw new Error(readyVal.reason || '合成初始化等待超时');
+      }
 
       const allIssues: QAProbeIssue[] = [];
       const allStats: QAFrameStats[] = [];
@@ -159,27 +247,43 @@ export async function probeScene(options: QAProbeOptions): Promise<QAProbeReport
       for (const frame of frames) {
         ac.signal.throwIfAborted();
         const atSeconds = frame / fps;
-        const evalRes = await transport.send(
+        const evalRes = await sendCdp(
+          transport,
+          ac.signal,
           'Runtime.evaluate',
           { expression: buildFrameProbeScript(frame, atSeconds), awaitPromise: true, returnByValue: true },
           sessionId,
         );
-        const resultObj = evalRes.result as { value?: RawFrameSample } | undefined;
-        const sample: RawFrameSample = resultObj?.value ?? {
-          frame,
-          at_seconds: atSeconds,
-          texts: [],
-          safe_area: null,
-          heroes: [],
-          runtime_errors: [],
-        };
+        const resultVal = (evalRes.result as { value?: RawFrameSample } | undefined)?.value;
+        let sample: RawFrameSample;
+        if (evalRes.exceptionDetails || !resultVal || typeof resultVal !== 'object') {
+          const reason = evalRes.exceptionDetails
+            ? formatExceptionDetails(evalRes.exceptionDetails)
+            : '探针求值未返回有效帧快照';
+          sample = {
+            frame,
+            at_seconds: atSeconds,
+            texts: [],
+            safe_area: null,
+            heroes: [],
+            runtime_errors: [{ kind: 'exception', message: `探针执行异常：${reason}`, source: 'probe' }],
+          };
+        } else {
+          sample = resultVal;
+        }
         if (cdpErrors.length > 0) {
           sample.runtime_errors = [...cdpErrors.splice(0), ...sample.runtime_errors];
         }
 
         let screenshotStats = null;
         if (!options.skipBlankCheck) {
-          const shot = await transport.send('Page.captureScreenshot', { format: 'png', fromSurface: true }, sessionId);
+          const shot = await sendCdp(
+            transport,
+            ac.signal,
+            'Page.captureScreenshot',
+            { format: 'png', fromSurface: true },
+            sessionId,
+          );
           if (typeof shot.data === 'string' && shot.data.length > 0) {
             screenshotStats = decodePngGrayStats(Buffer.from(shot.data, 'base64'), atSeconds);
           }
@@ -189,7 +293,11 @@ export async function probeScene(options: QAProbeOptions): Promise<QAProbeReport
         if (evaluated.frameStats) allStats.push(evaluated.frameStats);
       }
 
-      await transport.send('Target.closeTarget', { targetId }).catch(() => {});
+      await sendCdp(transport, ac.signal, 'Target.closeTarget', { targetId }).catch(() => {});
+      if (cdpErrors.length > 0) {
+        const tailFrame = frames[frames.length - 1] ?? 0;
+        allIssues.push(...evaluateRuntimeErrors(tailFrame, cdpErrors.splice(0)));
+      }
       return buildQAProbeReport(sceneDir, entry, frames, Date.now() - startedAt, allIssues, allStats);
     } finally {
       off();
@@ -198,7 +306,7 @@ export async function probeScene(options: QAProbeOptions): Promise<QAProbeReport
     clearTimeout(timer);
     options.signal?.removeEventListener('abort', onParentAbort);
     if (transport) await transport.close().catch(() => {});
-    await server.close().catch(() => {});
+    if (server) await server.close().catch(() => {});
   }
 }
 

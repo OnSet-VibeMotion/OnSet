@@ -29,11 +29,16 @@ export const initProbeScript = `(() => {
 
 /**
  * 构造等待合成初始化就绪的异步脚本（字体 + window.__hf.buildReady）。
+ * 在总预算内等待 buildReady；预算耗尽时显式返回 timedOut，由外层中止探针流程而非产出假通过报告。
  */
-export const waitReadyScript = `(async () => {
+export function buildWaitReadyScript(budgetMs = 8000): string {
+  const cap = Math.max(500, Math.floor(budgetMs));
+  return `(async () => {
+  const deadline = Date.now() + ${cap};
+  const remaining = () => Math.max(50, deadline - Date.now());
   try {
     if (document.fonts && document.fonts.ready) {
-      await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 3000))]);
+      await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, Math.min(3000, remaining())))]);
     }
   } catch (_) {}
   try {
@@ -41,7 +46,14 @@ export const waitReadyScript = `(async () => {
     if (readyMap && typeof readyMap === 'object') {
       const list = Object.values(readyMap).filter((p) => p && typeof p.then === 'function');
       if (list.length > 0) {
-        await Promise.race([Promise.all(list), new Promise((r) => setTimeout(r, 8000))]);
+        const timeoutToken = Symbol('ready-timeout');
+        const res = await Promise.race([
+          Promise.all(list),
+          new Promise((r) => setTimeout(() => r(timeoutToken), remaining())),
+        ]);
+        if (res === timeoutToken) {
+          return { ok: false, timedOut: true, reason: 'window.__hf.buildReady 等待超时（>' + ${cap} + 'ms）' };
+        }
       }
     }
   } catch (err) {
@@ -50,8 +62,11 @@ export const waitReadyScript = `(async () => {
     }
   }
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-  return true;
+  return { ok: true, timedOut: false };
 })()`;
+}
+
+export const waitReadyScript = buildWaitReadyScript(8000);
 
 /**
  * 构造按指定帧与时刻 seek 并采集 DOM 文字框、安全区、3D 主角包围盒与运行时异常的脚本。
@@ -60,12 +75,8 @@ export function buildFrameProbeScript(frame: number, atSeconds: number): string 
   const payload = JSON.stringify({ frame, atSeconds });
   return `(async () => {
   const { frame, atSeconds } = ${payload};
-  const drainErrors = () => {
-    const list = Array.isArray(window.__onsetQAErrors) ? window.__onsetQAErrors.splice(0) : [];
-    return list;
-  };
+  const drainErrors = () => (Array.isArray(window.__onsetQAErrors) ? window.__onsetQAErrors.splice(0) : []);
   try {
-    // 1. 驱动所有已知的 HyperFrames 时间轴与自定义 seek 监听。
     if (window.__timelines && typeof window.__timelines === 'object') {
       for (const tl of Object.values(window.__timelines)) {
         if (!tl) continue;
@@ -74,12 +85,8 @@ export function buildFrameProbeScript(frame: number, atSeconds: number): string 
         else if (typeof tl.time === 'function') tl.time(atSeconds);
       }
     }
-    if (window.__hf && typeof window.__hf.seek === 'function') {
-      await window.__hf.seek(atSeconds);
-    }
-    if (window.__player && typeof window.__player.seek === 'function') {
-      await window.__player.seek(atSeconds);
-    }
+    if (window.__hf && typeof window.__hf.seek === 'function') await window.__hf.seek(atSeconds);
+    if (window.__player && typeof window.__player.seek === 'function') await window.__player.seek(atSeconds);
     const pending = [];
     window.dispatchEvent(new CustomEvent('hf-seek', {
       detail: { time: atSeconds, frame, waitUntil: (p) => { if (p && typeof p.then === 'function') pending.push(p); } },
@@ -103,7 +110,7 @@ export function buildFrameProbeScript(frame: number, atSeconds: number): string 
 
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
-  // 2. 收集可见非空文字叶子元素。
+  // 2. 收集可见非空文字节点：使用 Range.getClientRects() 精确量取实际字形行矩形，避免容器留白制造误报。
   const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'META', 'LINK', 'TITLE', 'TEMPLATE', 'HEAD']);
   const nodeIds = new WeakMap();
   let nextId = 1;
@@ -136,12 +143,34 @@ export function buildFrameProbeScript(frame: number, atSeconds: number): string 
     }
     return true;
   };
-  const directText = (el) => {
-    let out = '';
+  const directTextRects = (el) => {
+    const segments = [];
     for (let n = el.firstChild; n; n = n.nextSibling) {
-      if (n.nodeType === 3 && n.nodeValue) out += n.nodeValue;
+      if (n.nodeType !== 3 || !n.nodeValue || !n.nodeValue.trim()) continue;
+      const txt = n.nodeValue.trim();
+      let rects = [];
+      try {
+        const range = document.createRange();
+        range.selectNodeContents(n);
+        rects = Array.from(range.getClientRects()).filter((r) => r.width >= 1 && r.height >= 1);
+      } catch (_) {}
+      if (rects.length === 0) {
+        const fb = el.getBoundingClientRect();
+        if (fb.width >= 1 && fb.height >= 1) rects = [fb];
+      }
+      if (rects.length > 0) {
+        // 合并同一文本节点的字形矩形包络（保留多行文本作为单一逻辑文字块，避免元素自身折行互判重叠）。
+        let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+        for (const r of rects) {
+          if (r.left < left) left = r.left;
+          if (r.top < top) top = r.top;
+          if (r.right > right) right = r.right;
+          if (r.bottom > bottom) bottom = r.bottom;
+        }
+        segments.push({ text: txt, left, top, right, bottom, width: right - left, height: bottom - top });
+      }
     }
-    return out.trim();
+    return segments;
   };
 
   const texts = [];
@@ -150,26 +179,29 @@ export function buildFrameProbeScript(frame: number, atSeconds: number): string 
     const walk = (el, ancestors) => {
       if (!el || el.nodeType !== 1 || SKIP_TAGS.has(el.tagName)) return;
       const myId = idOf(el);
-      const txt = directText(el);
-      if (txt.length > 0 && effectiveVisible(el)) {
-        const r = el.getBoundingClientRect();
-        if (r.width >= 1 && r.height >= 1) {
-          const subContainer = el.closest ? el.closest('.scene-kit-captions, .scene-kit-caption, [data-qa-role="subtitle"]') : null;
-          texts.push({
-            node_id: myId,
-            ancestor_ids: ancestors.slice(),
-            selector: cssSelector(el),
-            text: txt,
-            left: r.left,
-            top: r.top,
-            right: r.right,
-            bottom: r.bottom,
-            width: r.width,
-            height: r.height,
-            is_subtitle: Boolean(subContainer),
-            subtitle_group: subContainer ? 'sub-' + idOf(subContainer) : undefined,
-          });
+      const segs = effectiveVisible(el) ? directTextRects(el) : [];
+      if (segs.length > 0) {
+        const subContainer = el.closest ? el.closest('.scene-kit-captions, .scene-kit-caption, [data-qa-role="subtitle"]') : null;
+        let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+        const parts = [];
+        for (const s of segs) {
+          parts.push(s.text);
+          if (s.left < left) left = s.left;
+          if (s.top < top) top = s.top;
+          if (s.right > right) right = s.right;
+          if (s.bottom > bottom) bottom = s.bottom;
         }
+        texts.push({
+          node_id: myId,
+          ancestor_ids: ancestors.slice(),
+          selector: cssSelector(el),
+          text: parts.join(' '),
+          left, top, right, bottom,
+          width: right - left,
+          height: bottom - top,
+          is_subtitle: Boolean(subContainer),
+          subtitle_group: subContainer ? 'sub-' + idOf(subContainer) : undefined,
+        });
       }
       const nextAncestors = ancestors.concat(myId);
       for (let c = el.firstElementChild; c; c = c.nextElementSibling) {
