@@ -93,17 +93,32 @@ describe('sceneqa robustness & CodeRabbit regressions', () => {
     reader.end();
   });
 
-  it('handles frustum empty straddling intersection and near-plane clipping (~24% visible screen area)', () => {
-    const vp = perspectiveViewProj(0, 90, 1, 1, 100);
-    // 跨越近裁剪面但整体位于视锥右侧外侧：在 z=-2 处 x∈[3,5] > |z|=2，与视锥交集为空 -> frustum_out。
+  it('handles frustum empty straddling intersection, enclosing box, and near-plane clipping (~24% visible screen area)', () => {
+    // near=1, far=10, fov=90, aspect=1 -> 视锥内 z∈[-10,-1] 且 |x|<=|z|, |y|<=|z|。
+    const vp = perspectiveViewProj(0, 90, 1, 1, 10);
+    // straddle-out：角点 (11,-1,-15) 通过右平面 (x=11<=15)，角点 (11,-1,-5) 通过远平面 (z=-5>=-10)，
+    // 6 个单平面都有角点通过，但无任何点同时满足右平面与远平面，必须靠联合多面体裁剪判空 -> frustum_out。
     const emptyStraddle = evaluateHeroFrustum(0, [
-      { id: 'straddle-out', nan_transform: false, box_min: [3, -1, -2], box_max: [5, 1, 1], view_projection: vp },
+      { id: 'straddle-out', nan_transform: false, box_min: [11, -1, -15], box_max: [13, 1, -5], view_projection: vp },
     ]);
     expect(emptyStraddle).toHaveLength(1);
     expect(emptyStraddle[0]).toMatchObject({ code: 'qa.frustum_out', severity: 'error' });
 
-    // 穿越近裁剪面 z=-1：x∈[0, 1], y∈[0, 1], z∈[-2, 0]；在近面 z=-1 处 NDC x∈[0,1], y∈[0,1]，
-    // 占画幅约 25%（~24%-25%）-> 应报 frustum_clip (warn) 而非 frustum_out。
+    // 包围盒完全包围整个相机视锥：逐平面裁剪生成封闭截面后完整覆盖 [-1,1]^2 (screen_ratio = 1.0) -> frustum_clip 而非 frustum_out。
+    const enclosing = evaluateHeroFrustum(0, [
+      {
+        id: 'enclosing-room',
+        nan_transform: false,
+        box_min: [-50, -50, -50],
+        box_max: [50, 50, 50],
+        view_projection: vp,
+      },
+    ]);
+    expect(enclosing).toHaveLength(1);
+    expect(enclosing[0]).toMatchObject({ code: 'qa.frustum_clip', severity: 'warn' });
+    expect(Number(enclosing[0]?.metric?.screen_ratio)).toBeCloseTo(1, 2);
+
+    // 穿越近裁剪面 z=-1：x∈[0, 0.98], y∈[0, 0.98], z∈[-2, 0.5] -> 近面截面占画幅 ~24% -> frustum_clip (warn)。
     const nearClipped = evaluateHeroFrustum(0, [
       { id: 'near-hero', nan_transform: false, box_min: [0, 0, -2], box_max: [0.98, 0.98, 0.5], view_projection: vp },
     ]);
@@ -113,9 +128,9 @@ describe('sceneqa robustness & CodeRabbit regressions', () => {
     expect(Number(nearClipped[0]?.metric?.screen_ratio)).toBeLessThan(0.3);
   });
 
-  it('detects thin horizontal bars falling between 128x128 sample centers via cell area averaging', () => {
-    // 256px 高图像：第 1 行（单元格 0 的非中心行）画白色细横条，纯点采样若只取中心行可能漏掉；单元格面积均值必能检出。
-    const png = makePng(64, 256, (_x, y) => (y === 0 || y === 1 || y === 2 || y === 3 ? [255, 255, 255] : [0, 0, 0]));
+  it('detects a 1px horizontal white line at high resolution avoiding old 128-grid center rows', () => {
+    // 512px 高：旧 128 网格中心行在 y=2, 6, 10, ...；在 y=1 放单行白线，旧点采样全黑 (stddev=0)，全像素统计准确检出非空白。
+    const png = makePng(64, 512, (_x, y) => (y === 1 ? [255, 255, 255] : [0, 0, 0]));
     const stats = decodePngGrayStats(png, 0);
     expect(stats.stddev).toBeGreaterThan(2.0);
     expect(evaluateBlankFrame(0, stats).entry.blank).toBe(false);
@@ -174,6 +189,7 @@ describe('sceneqa robustness & CodeRabbit regressions', () => {
     const dir = makeTempDir('onset-qa-edge-');
     fs.mkdirSync(path.join(dir, 'subdir.html'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'index.html'), '<html></html>');
+    fs.writeFileSync(path.join(dir, 'title#v2.html'), '<html><body>v2</body></html>');
     await expect(probeScene({ sceneDir: dir, entry: 'subdir.html', skipBlankCheck: true })).rejects.toThrow(
       '找不到指定的合法合成入口',
     );
@@ -289,5 +305,26 @@ describe('sceneqa robustness & CodeRabbit regressions', () => {
     });
     expect(lateErr.ok).toBe(false);
     expect(lateErr.errors.some((e) => e.message.includes('late tail error'))).toBe(true);
+
+    // 含 # 的特殊入口文件名（title#v2.html）与普通 index.html 均使用同一段编码校验与导航，并在报告中保留原始文件名。
+    const hashReport = await probeScene({
+      sceneDir: dir,
+      entry: 'title#v2.html',
+      frames: [0],
+      skipBlankCheck: true,
+      connect: makeMockConnect({}),
+    });
+    expect(hashReport.ok).toBe(true);
+    expect(hashReport.entry).toBe('title#v2.html');
+
+    const indexReport = await probeScene({
+      sceneDir: dir,
+      entry: 'index.html',
+      frames: [0],
+      skipBlankCheck: true,
+      connect: makeMockConnect({}),
+    });
+    expect(indexReport.ok).toBe(true);
+    expect(indexReport.entry).toBe('index.html');
   });
 });

@@ -47,8 +47,8 @@ export function writeQAProbeReportJSON(report: QAProbeReport, dest: string): voi
   atomicWrite(dest, marshalIndent(report) + '\n', 0o644);
 }
 
-/** 解析相对路径入口 HTML：显式 entry 须为镜头目录内可由静态服务提供的 HTML 常规文件。 */
-function resolveEntry(sceneDir: string, explicit?: string): string {
+/** 解析相对路径入口 HTML：显式 entry 须为镜头目录内可由静态服务提供的 HTML 常规文件，并统一按路径段编码。 */
+function resolveEntry(sceneDir: string, explicit?: string): { entry: string; encodedPath: string } {
   const realRoot = fs.realpathSync(sceneDir);
   if (explicit && explicit.trim() !== '') {
     const clean = explicit.trim().replace(/\\/g, '/').replace(/^\/+/, '');
@@ -56,16 +56,18 @@ function resolveEntry(sceneDir: string, explicit?: string): string {
     if (ext !== '.html' && ext !== '.htm') {
       throw new Error(`指定的合成入口必须是 HTML 文件：${clean}`);
     }
-    if (!resolveServedFile(realRoot, '', '/' + clean)) {
+    const encodedPath = clean.split('/').map(encodeURIComponent).join('/');
+    if (!resolveServedFile(realRoot, '', '/' + encodedPath)) {
       throw new Error(`找不到指定的合法合成入口文件：${clean}`);
     }
-    return clean;
+    return { entry: clean, encodedPath };
   }
   const scan = determinism.scan(sceneDir);
   if (scan.entries.length === 0) {
     throw new Error(`镜头目录里找不到 index.html 或顶层 .html 合成入口：${sceneDir}`);
   }
-  return scan.entries[0]!;
+  const entry = scan.entries[0]!;
+  return { entry, encodedPath: entry.split('/').map(encodeURIComponent).join('/') };
 }
 
 /** 受总超时/取消信号约束的 Promise 竞争：进入等待前先检查信号已取消，并在结束后卸载监听。 */
@@ -112,7 +114,7 @@ function formatExceptionDetails(details: unknown): string {
 export async function probeScene(options: QAProbeOptions): Promise<QAProbeReport> {
   const startedAt = Date.now();
   const sceneDir = path.resolve(options.sceneDir);
-  const entry = resolveEntry(sceneDir, options.entry);
+  const { entry, encodedPath } = resolveEntry(sceneDir, options.entry);
   const fps = options.fps && options.fps > 0 ? options.fps : 30;
   const widthPx = options.widthPx && options.widthPx > 0 ? options.widthPx : 1920;
   const heightPx = options.heightPx && options.heightPx > 0 ? options.heightPx : 1080;
@@ -138,7 +140,7 @@ export async function probeScene(options: QAProbeOptions): Promise<QAProbeReport
   try {
     ac.signal.throwIfAborted();
     server = await raceWithSignal(ac.signal, startSceneStaticServer(sceneDir));
-    const url = `${server.baseUrl}/${entry.split('/').map(encodeURIComponent).join('/')}`;
+    const url = `${server.baseUrl}/${encodedPath}`;
     transport = await raceWithSignal(
       ac.signal,
       options.connect
@@ -156,30 +158,62 @@ export async function probeScene(options: QAProbeOptions): Promise<QAProbeReport
 
     const cdpErrors: RawRuntimeError[] = [];
     let mainFrameId = '';
+    let mainLoaderId = '';
+    let mainDocRequestId = '';
+    const docRequests = new Map<string, { frameId: string; loaderId: string; url: string }>();
     let docFailMessage = '';
     let loadResolve: (() => void) | null = null;
     const loadPromise = new Promise<void>((resolve) => {
       loadResolve = resolve;
     });
+    const isMainDocRequest = (reqId: string): boolean => {
+      if (!reqId) return false;
+      if (mainDocRequestId !== '') return reqId === mainDocRequestId;
+      const info = docRequests.get(reqId);
+      if (!info) return false;
+      if (mainLoaderId && info.loaderId && info.loaderId !== mainLoaderId) return false;
+      if (mainFrameId && info.frameId && info.frameId !== mainFrameId) return false;
+      return true;
+    };
     const off = transport.onEvent((method, params, sid) => {
       if (sid && sid !== sessionId) return;
       if (method === 'Page.loadEventFired') {
         loadResolve?.();
         return;
       }
+      if (method === 'Network.requestWillBeSent') {
+        if (String(params.type ?? '') === 'Document') {
+          const reqId = String(params.requestId ?? '');
+          const frameId = String(params.frameId ?? '');
+          const loaderId = String(params.loaderId ?? '');
+          const reqUrl = String((params.request as { url?: string } | undefined)?.url ?? '');
+          if (reqId) {
+            docRequests.set(reqId, { frameId, loaderId, url: reqUrl });
+            if (
+              mainDocRequestId === '' &&
+              (!mainFrameId || frameId === mainFrameId) &&
+              (!mainLoaderId || !loaderId || loaderId === mainLoaderId) &&
+              (reqUrl === '' || reqUrl === url)
+            ) {
+              mainDocRequestId = reqId;
+            }
+          }
+        }
+        return;
+      }
       if (method === 'Network.responseReceived') {
+        const reqId = String(params.requestId ?? '');
         const type = String(params.type ?? '');
-        const frameId = String(params.frameId ?? '');
         const status = Number((params.response as { status?: number } | undefined)?.status ?? 200);
-        if (type === 'Document' && (!mainFrameId || frameId === mainFrameId) && status >= 400) {
+        if (type === 'Document' && isMainDocRequest(reqId) && status >= 400) {
           docFailMessage = `合成入口加载失败：HTTP ${status} (${entry})`;
         }
         return;
       }
       if (method === 'Network.loadingFailed') {
+        const reqId = String(params.requestId ?? '');
         const type = String(params.type ?? '');
-        const frameId = String(params.frameId ?? '');
-        if (type === 'Document' && (!mainFrameId || frameId === mainFrameId)) {
+        if ((type === '' || type === 'Document') && isMainDocRequest(reqId)) {
           docFailMessage = `合成入口加载失败：${String(params.errorText ?? 'unknown')} (${entry})`;
         }
         return;
@@ -216,6 +250,7 @@ export async function probeScene(options: QAProbeOptions): Promise<QAProbeReport
       );
       const navRes = await sendCdp(transport, ac.signal, 'Page.navigate', { url }, sessionId);
       if (typeof navRes.frameId === 'string') mainFrameId = navRes.frameId;
+      if (typeof navRes.loaderId === 'string') mainLoaderId = navRes.loaderId;
       if (typeof navRes.errorText === 'string' && navRes.errorText !== '') {
         throw new Error(`合成入口导航失败：${navRes.errorText} (${entry})`);
       }
@@ -294,6 +329,7 @@ export async function probeScene(options: QAProbeOptions): Promise<QAProbeReport
       }
 
       await sendCdp(transport, ac.signal, 'Target.closeTarget', { targetId }).catch(() => {});
+      ac.signal.throwIfAborted();
       if (cdpErrors.length > 0) {
         const tailFrame = frames[frames.length - 1] ?? 0;
         allIssues.push(...evaluateRuntimeErrors(tailFrame, cdpErrors.splice(0)));

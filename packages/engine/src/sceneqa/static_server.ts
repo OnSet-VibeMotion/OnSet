@@ -34,8 +34,11 @@ function findResourcesPool(realSceneDir: string): string {
     if (fs.existsSync(path.join(dir, 'onset.conf'))) {
       try {
         const realProject = fs.realpathSync(dir);
-        const realPool = fs.realpathSync(path.join(realProject, '.onset', 'resources'));
-        return isInside(realProject, realPool) ? realPool : '';
+        const dotOnset = path.join(realProject, '.onset');
+        const poolPath = path.join(dotOnset, 'resources');
+        if (fs.lstatSync(dotOnset).isSymbolicLink() || fs.lstatSync(poolPath).isSymbolicLink()) return '';
+        const realPool = fs.realpathSync(poolPath);
+        return realPool !== realProject && isInside(realProject, realPool) ? realPool : '';
       } catch {
         return '';
       }

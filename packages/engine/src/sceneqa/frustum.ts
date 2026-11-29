@@ -1,17 +1,20 @@
-// 3D 包围盒视锥裁剪与投影评估：在齐次裁剪空间用 Sutherland-Hodgman 对 6 个面执行精确视锥求交。
+// 3D 包围盒视锥裁剪与投影评估：在齐次裁剪空间对完整凸多面体逐平面裁剪并封闭截面，求取精确可见交集。
 import { formatFixed } from '../gofmt';
 import { type QAProbeIssue, QAThresholds, type RawHeroSample } from './types';
 
 export type ClipVec4 = [number, number, number, number];
 
-/** 立方体 8 个顶点的顺序：index = (ix << 2) | (iy << 1) | iz，6 个面的顶点索引。 */
+/**
+ * 立方体 8 个顶点顺序：index = (ix << 2) | (iy << 1) | iz。
+ * 6 个面按从外侧观察为逆时针（CCW）排列，保证逐平面裁剪时交线方向一致以构造封闭截面。
+ */
 const boxFaces: readonly (readonly [number, number, number, number])[] = [
-  [0, 1, 3, 2], // x = min
-  [4, 6, 7, 5], // x = max
-  [0, 4, 5, 1], // y = min
-  [2, 3, 7, 6], // y = max
-  [0, 2, 6, 4], // z = min
-  [1, 5, 7, 3], // z = max
+  [0, 1, 3, 2], // x = min (-X)
+  [4, 6, 7, 5], // x = max (+X)
+  [0, 4, 5, 1], // y = min (-Y)
+  [2, 3, 7, 6], // y = max (+Y)
+  [0, 2, 6, 4], // z = min (-Z)
+  [1, 5, 7, 3], // z = max (+Z)
 ];
 
 /** 齐次裁剪空间 6 个视锥内侧半空间判别函数 f(v) >= 0。 */
@@ -53,9 +56,25 @@ export function projectBoxToClip(
   return corners;
 }
 
-function clipPolygonByPlane(poly: ClipVec4[], evalPlane: (v: ClipVec4) => number): ClipVec4[] {
-  if (poly.length === 0) return [];
+function sameVec4(a: ClipVec4, b: ClipVec4): boolean {
+  const scale = Math.max(1, Math.abs(a[0]), Math.abs(a[1]), Math.abs(a[2]), Math.abs(a[3]));
+  const eps = 1e-5 * scale;
+  return (
+    Math.abs(a[0] - b[0]) <= eps &&
+    Math.abs(a[1] - b[1]) <= eps &&
+    Math.abs(a[2] - b[2]) <= eps &&
+    Math.abs(a[3] - b[3]) <= eps
+  );
+}
+
+function clipFaceByPlane(
+  poly: ClipVec4[],
+  evalPlane: (v: ClipVec4) => number,
+): { face: ClipVec4[]; capEdge: [ClipVec4, ClipVec4] | null } {
+  if (poly.length < 3) return { face: [], capEdge: null };
   const out: ClipVec4[] = [];
+  let exitPt: ClipVec4 | null = null;
+  let enterPt: ClipVec4 | null = null;
   let prev = poly[poly.length - 1]!;
   let prevD = evalPlane(prev);
   for (const curr of poly) {
@@ -65,30 +84,86 @@ function clipPolygonByPlane(poly: ClipVec4[], evalPlane: (v: ClipVec4) => number
     if (currIn !== prevIn) {
       const denom = prevD - currD;
       const t = Math.abs(denom) > 1e-12 ? prevD / denom : 0;
-      out.push([
+      const hit: ClipVec4 = [
         prev[0] + (curr[0] - prev[0]) * t,
         prev[1] + (curr[1] - prev[1]) * t,
         prev[2] + (curr[2] - prev[2]) * t,
         prev[3] + (curr[3] - prev[3]) * t,
-      ]);
+      ];
+      out.push(hit);
+      if (prevIn) exitPt = hit;
+      else enterPt = hit;
     }
     if (currIn) out.push(curr);
     prev = curr;
     prevD = currD;
   }
-  return out;
+  // 去除相邻重复交点。
+  const dedup: ClipVec4[] = [];
+  for (const pt of out) {
+    if (dedup.length === 0 || !sameVec4(dedup[dedup.length - 1]!, pt)) dedup.push(pt);
+  }
+  if (dedup.length > 1 && sameVec4(dedup[0]!, dedup[dedup.length - 1]!)) dedup.pop();
+  // 在原面上新建边为 exitPt -> enterPt，因此在截面上方向相反（enterPt -> exitPt）以保持外法向一致。
+  const capEdge: [ClipVec4, ClipVec4] | null =
+    enterPt && exitPt && !sameVec4(enterPt, exitPt) ? [enterPt, exitPt] : null;
+  return { face: dedup.length >= 3 ? dedup : [], capEdge };
 }
 
-/** 返回包围盒 6 个面经 6 个视锥裁剪面裁切后的全部保留顶点（NDC 坐标）；为空表示包围盒与视锥无交集。 */
-function clipBoxFacesToNDC(corners: readonly ClipVec4[]): Array<[number, number]> {
-  const ndcPoints: Array<[number, number]> = [];
-  for (const [a, b, c, d] of boxFaces) {
-    let poly: ClipVec4[] = [corners[a]!, corners[b]!, corners[c]!, corners[d]!];
-    for (const plane of clipPlanes) {
-      poly = clipPolygonByPlane(poly, plane);
-      if (poly.length === 0) break;
+/** 把各面在裁剪平面上产生的有向交线首尾相接，拼出封闭的新截面多边形。 */
+function buildCapFace(edges: Array<[ClipVec4, ClipVec4]>): ClipVec4[] {
+  if (edges.length < 3) return [];
+  const used = new Uint8Array(edges.length);
+  const loop: ClipVec4[] = [edges[0]![0]];
+  let current = edges[0]![1];
+  used[0] = 1;
+  for (let step = 1; step < edges.length; step++) {
+    let best = -1;
+    let bestDist = Infinity;
+    for (let i = 0; i < edges.length; i++) {
+      if (used[i]) continue;
+      const s = edges[i]![0];
+      const d =
+        Math.abs(current[0] - s[0]) +
+        Math.abs(current[1] - s[1]) +
+        Math.abs(current[2] - s[2]) +
+        Math.abs(current[3] - s[3]);
+      if (d < bestDist) {
+        bestDist = d;
+        best = i;
+      }
     }
-    for (const [cx, cy, , cw] of poly) {
+    if (best < 0) break;
+    used[best] = 1;
+    if (!sameVec4(loop[loop.length - 1]!, current)) loop.push(current);
+    current = edges[best]![1];
+  }
+  if (loop.length > 1 && sameVec4(loop[0]!, loop[loop.length - 1]!)) loop.pop();
+  return loop.length >= 3 ? loop : [];
+}
+
+/**
+ * 对完整 3D 包围盒凸多面体逐平面裁剪并保留每次产生的封闭截面，
+ * 返回完整交集多面体的全部可见顶点（NDC 坐标）；为空表示包围盒与视锥无交集。
+ */
+function clipBoxPolyhedronToNDC(corners: readonly ClipVec4[]): Array<[number, number]> {
+  let faces: ClipVec4[][] = boxFaces.map(([a, b, c, d]) => [corners[a]!, corners[b]!, corners[c]!, corners[d]!]);
+  for (const plane of clipPlanes) {
+    const nextFaces: ClipVec4[][] = [];
+    const capEdges: Array<[ClipVec4, ClipVec4]> = [];
+    for (const face of faces) {
+      const { face: clipped, capEdge } = clipFaceByPlane(face, plane);
+      if (clipped.length >= 3) nextFaces.push(clipped);
+      if (capEdge) capEdges.push(capEdge);
+    }
+    const cap = buildCapFace(capEdges);
+    if (cap.length >= 3) nextFaces.push(cap);
+    faces = nextFaces;
+    if (faces.length === 0) return [];
+  }
+  const ndcPoints: Array<[number, number]> = [];
+  for (const face of faces) {
+    for (const [cx, cy, , cw] of face) {
       if (cw <= 1e-9) continue;
       const nx = Math.max(-1, Math.min(1, cx / cw));
       const ny = Math.max(-1, Math.min(1, cy / cw));
@@ -129,8 +204,7 @@ export function evaluateHeroFrustum(frame: number, heroes: readonly RawHeroSampl
       continue;
     }
 
-    // 用 6 面精确视锥求交判定可见交集（覆盖斜跨视锥无交集与近面裁切产生新顶点的全部情形）。
-    const visiblePts = clipBoxFacesToNDC(clip);
+    const visiblePts = clipBoxPolyhedronToNDC(clip);
     if (visiblePts.length === 0) {
       issues.push({
         code: 'qa.frustum_out',

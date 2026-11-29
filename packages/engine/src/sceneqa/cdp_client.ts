@@ -237,10 +237,12 @@ async function launchHookPipeBrowser(
 
   const aborted = abortRace(signal);
   try {
-    const socketPromise = new Promise<net.Socket>((resolve, reject) => {
+    const socketPromise = new Promise<{ socket: net.Socket; onEarlyError: () => void }>((resolve, reject) => {
       server.on('error', reject);
       server.on('connection', (socket) => {
         pendingSockets.add(socket);
+        const onEarlyError = () => socket.destroy();
+        socket.on('error', onEarlyError);
         socket.on('close', () => pendingSockets.delete(socket));
         let head = Buffer.alloc(0);
         const onData = (chunk: Buffer) => {
@@ -260,7 +262,7 @@ async function launchHookPipeBrowser(
           if (rest.length > 0) socket.unshift(rest);
           handedOffSocket = socket;
           pendingSockets.delete(socket);
-          resolve(socket);
+          resolve({ socket, onEarlyError });
         };
         socket.on('data', onData);
       });
@@ -294,7 +296,7 @@ async function launchHookPipeBrowser(
     });
     childCleanup = killAndCleanup(child, userDataDir);
 
-    const socket = await Promise.race([
+    const { socket, onEarlyError } = await Promise.race([
       aborted.promise,
       socketPromise,
       new Promise<never>((_, reject) => {
@@ -307,6 +309,7 @@ async function launchHookPipeBrowser(
       }),
     ]);
     const transport = new PipeCDPTransport(socket, socket, cleanup);
+    socket.off('error', onEarlyError);
     try {
       await Promise.race([
         aborted.promise,
