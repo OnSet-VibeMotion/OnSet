@@ -172,10 +172,26 @@ export function readMixCues(
       throw new Error(label + ' trim_start_seconds 与 source_start_frame 不一致');
     }
 
+    if (cue.bed !== undefined && typeof cue.bed !== 'boolean') {
+      throw new Error(label + ' bed 必须是布尔值');
+    }
+    const isBed = cue.bed === true;
+
     let start: number;
     let sourceStartFrame = baseSourceStart;
     let trimmedFrames = 0;
     if (cue.kind === 'music') {
+      start = expectFrame(cue.start_frame ?? 0, label + ' start_frame');
+    } else if (isBed) {
+      if (
+        cue.event_id !== undefined ||
+        cue.phrase_id !== undefined ||
+        cue.anchor_id !== undefined ||
+        cue.anchor_frame !== undefined ||
+        cue.peak_seconds !== undefined
+      ) {
+        throw new Error(label + ' bed: true 的拟音音床不能同时绑定 event_id / phrase_id / anchor / peak_seconds');
+      }
       start = expectFrame(cue.start_frame ?? 0, label + ' start_frame');
     } else {
       const target = resolveSfxTarget(cue, label);
@@ -189,12 +205,16 @@ export function readMixCues(
       throw new Error(label + ' start_frame 与绑定的事件不一致');
     }
 
-    const rawLength = expectFrame(cue.duration_frames, label + ' duration_frames', 1);
+    const rawLength =
+      isBed && cue.duration_frames === undefined
+        ? expectFrame(frames - start, label + ' duration_frames', 1)
+        : expectFrame(cue.duration_frames, label + ' duration_frames', 1);
     const length = rawLength - trimmedFrames;
     if (length < 1) throw new Error(label + ' 反推入点截断后剩余帧数不足 1 帧');
     if (start + length > frames) throw new Error(label + ' 越过节目终点');
 
-    const gain = cue.gain_db ?? (cue.kind === 'music' ? -18 : -12);
+    const defaultGain = cue.kind === 'music' ? -18 : isBed ? 0 : -12;
+    const gain = cue.gain_db ?? defaultGain;
     if (typeof gain !== 'number' || !Number.isFinite(gain) || gain < -90 || gain > 12) {
       throw new Error(label + ' gain_db 必须在 -90 到 12 之间');
     }
