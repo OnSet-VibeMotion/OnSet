@@ -290,6 +290,10 @@ describe('multi-scene foley mixer', () => {
     const runB = renderFoleyBed(sampleMixOptions);
 
     expect(runA.report.foley_sha256).toBe(runB.report.foley_sha256);
+    expect(runA.report.sha256).toBe(runA.report.foley_sha256);
+    expect(runA.report.true_peak_dbtp).toBe(runA.report.foley_metrics.true_peak_dbtp);
+    expect(runA.report.dc_offset).toBe(runA.report.foley_metrics.dc_offset);
+    expect(runA.report.synth_elapsed_ms).toBeGreaterThanOrEqual(0);
     expect(sha256(runA.foleyWav)).toBe(runA.report.foley_sha256);
     expect(runA.foleyWav.equals(runB.foleyWav)).toBe(true);
 
@@ -302,11 +306,17 @@ describe('multi-scene foley mixer', () => {
     const evZzfx = runA.report.events.find((e) => e.id === 'custom-zzfx')!;
     expect(evSnap.global_frame).toBe(24);
     expect(evSnap.start_sample).toBe(24 * 1600);
+    expect(evSnap.target_sample).toBe(24 * 1600);
+    expect(evSnap.peak_sample).toBeGreaterThanOrEqual(evSnap.target_sample);
+    expect(evSnap.peak_sample).toBeLessThan(evSnap.target_sample + evSnap.duration_samples);
+    expect(evSnap.peak_offset_ms).toBeGreaterThanOrEqual(0);
     expect(evPop.global_frame).toBe(66);
     expect(evPop.start_sample).toBe(66 * 1600);
+    expect(evPop.target_sample).toBe(66 * 1600);
     expect(evZzfx.local_frame).toBe(15);
     expect(evZzfx.global_frame).toBe(75);
     expect(evZzfx.start_sample).toBe(75 * 1600);
+    expect(evZzfx.target_sample).toBe(75 * 1600);
 
     expect(runA.foleyWav.readInt16LE(44)).toBe(0);
     expect(runA.foleyWav.readInt16LE(46)).toBe(0);

@@ -301,13 +301,37 @@ describe('sfx_render_events -> audio_mix end-to-end integration', () => {
       expect(sha256File(bedPath)).toBe(shaFirst);
       expect(second.sha256).toBe(shaFirst);
 
-      // WAV 物理指标门禁
+      // WAV 物理指标门禁与 foley-report.json 结构化遥测校验
       const metrics = measurePcm16Metrics(fs.readFileSync(bedPath));
       expect(metrics.sample_rate).toBe(BaseSfxSampleRate);
       expect(metrics.channels).toBe(2);
       expect(metrics.bit_depth).toBe(16);
       expect(metrics.dc_offset).toBeLessThan(0.001);
       expect(metrics.true_peak_dbtp).toBeLessThanOrEqual(-1.5);
+
+      const report = JSON.parse(fs.readFileSync(path.join(audio, 'foley-report.json'), 'utf8')) as {
+        schema: number;
+        sample_rate: number;
+        total_samples: number;
+        event_count: number;
+        synth_elapsed_ms: number;
+        true_peak_dbtp: number;
+        dc_offset: number;
+        sha256: string;
+        events: Array<{ target_sample: number; peak_sample?: number; peak_offset_ms?: number }>;
+      };
+      expect(report.schema).toBe(1);
+      expect(report.sample_rate).toBe(BaseSfxSampleRate);
+      expect(report.total_samples).toBe(144_000);
+      expect(report.event_count).toBe(4);
+      expect(report.synth_elapsed_ms).toBeGreaterThanOrEqual(0);
+      expect(report.true_peak_dbtp).toBe(metrics.true_peak_dbtp);
+      expect(report.dc_offset).toBe(metrics.dc_offset);
+      expect(report.sha256).toBe(shaFirst);
+      expect(
+        report.events.every((ev) => typeof ev.target_sample === 'number' && typeof ev.peak_sample === 'number'),
+      ).toBe(true);
+      expect(report.events.every((ev) => typeof ev.peak_offset_ms === 'number' && ev.peak_offset_ms >= 0)).toBe(true);
 
       // cue-sheet.json 已自动写入单条 bed: true cue
       const sheet = JSON.parse(fs.readFileSync(path.join(audio, 'cue-sheet.json'), 'utf8')) as {
