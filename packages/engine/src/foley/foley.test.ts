@@ -332,7 +332,8 @@ describe('multi-scene foley mixer', () => {
     expect(loud.true_peak_dbtp).toBeLessThanOrEqual(-1.0);
   });
 
-  it('preserves exact zero silence before and after unipolar DC events while removing DC offset', () => {
+  it('preserves exact zero silence before and after unipolar DC events (even with silent events) and keeps short faded clips DC-free', () => {
+    // 组合场景：frame=0 有一条全零静音事件（volume: 0, duration_s: 2），frame=30 有短正半周方波
     const res = renderFoleyBed({
       fps: 30,
       total_frames: 60, // 2.0s = 96,000 samples
@@ -343,6 +344,14 @@ describe('multi-scene foley mixer', () => {
           end_frame_exclusive: 60,
           events: [
             {
+              id: 'silent-pad',
+              frame: 0,
+              preset: 'zzfx',
+              duration_s: 2,
+              params: { volume: 0, frequency: 220, randomness: 0 },
+            },
+            {
+              id: 'unipolar-sq',
               frame: 30, // starts at 1.0s (sample 48,000)
               preset: 'zzfx',
               params: { frequency: 10, randomness: 0, shape: 'square', sustain: 0.04, release: 0.005 },
@@ -352,7 +361,6 @@ describe('multi-scene foley mixer', () => {
       ],
     });
     expect(res.report.foley_metrics.dc_offset).toBeLessThan(0.001);
-    // 事件前（0..47,999）与事件结束后（55,000..95,999）必须严格保持 0 静音
     for (let sample = 0; sample < 47_990; sample += 500) {
       expect(res.foleyWav.readInt16LE(44 + sample * 4)).toBe(0);
       expect(res.foleyWav.readInt16LE(44 + sample * 4 + 2)).toBe(0);
@@ -361,6 +369,31 @@ describe('multi-scene foley mixer', () => {
       expect(res.foleyWav.readInt16LE(44 + sample * 4)).toBe(0);
       expect(res.foleyWav.readInt16LE(44 + sample * 4 + 2)).toBe(0);
     }
+
+    // 极短 10ms（480 采样）单极性事件叠加局部+全片淡变：加权去直流后最终 dc_offset 必须 < 0.001 且首尾归零
+    const shortClip = renderFoleyBed({
+      fps: 100,
+      total_frames: 1,
+      scenes: [
+        {
+          scene_id: 's-short',
+          start_frame: 0,
+          end_frame_exclusive: 1,
+          events: [
+            {
+              frame: 0,
+              preset: 'zzfx',
+              params: { frequency: 10, randomness: 0, shape: 'square', attack: 0.005, release: 0.005 },
+            },
+          ],
+        },
+      ],
+    });
+    expect(shortClip.report.foley_metrics.dc_offset).toBeLessThan(0.001);
+    expect(shortClip.foleyWav.readInt16LE(44)).toBe(0);
+    expect(shortClip.foleyWav.readInt16LE(46)).toBe(0);
+    expect(shortClip.foleyWav.readInt16LE(shortClip.foleyWav.length - 4)).toBe(0);
+    expect(shortClip.foleyWav.readInt16LE(shortClip.foleyWav.length - 2)).toBe(0);
   });
 
   it('enforces scene half-open start boundaries while allowing valid tails to ring across cuts, and guards WAV max size', () => {
