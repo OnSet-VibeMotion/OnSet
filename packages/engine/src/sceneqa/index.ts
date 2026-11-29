@@ -171,8 +171,8 @@ export async function probeScene(options: QAProbeOptions): Promise<QAProbeReport
       if (mainDocRequestId !== '') return reqId === mainDocRequestId;
       const info = docRequests.get(reqId);
       if (!info) return false;
-      if (mainLoaderId && info.loaderId && info.loaderId !== mainLoaderId) return false;
       if (mainFrameId && info.frameId && info.frameId !== mainFrameId) return false;
+      if (mainLoaderId && info.loaderId && info.loaderId !== mainLoaderId) return false;
       return true;
     };
     const off = transport.onEvent((method, params, sid) => {
@@ -189,13 +189,10 @@ export async function probeScene(options: QAProbeOptions): Promise<QAProbeReport
           const reqUrl = String((params.request as { url?: string } | undefined)?.url ?? '');
           if (reqId) {
             docRequests.set(reqId, { frameId, loaderId, url: reqUrl });
-            if (
-              mainDocRequestId === '' &&
-              (!mainFrameId || frameId === mainFrameId) &&
-              (!mainLoaderId || !loaderId || loaderId === mainLoaderId) &&
-              (reqUrl === '' || reqUrl === url)
-            ) {
+            const isMainFrame = mainFrameId !== '' ? frameId === mainFrameId : reqUrl === '' || reqUrl === url;
+            if (isMainFrame) {
               mainDocRequestId = reqId;
+              docFailMessage = '';
             }
           }
         }
