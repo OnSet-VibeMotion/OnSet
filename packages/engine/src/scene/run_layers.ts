@@ -10,7 +10,7 @@ import { fingerprint, type Inputs, writeRecord } from './record';
 import { type RepairContext, verifyRepair } from './repair';
 import { CodeDoneMessage, RenderHandoffMessage, RenderRepairMessage, type ResumeState, resumePrompt } from './resume';
 import { RendererFailure, RenderLogError, renderComposition, spawnRenderer } from './run_process';
-import { designLog, renderStage, verifyDesign, verifyOutput, type Writer } from './run_verify';
+import { designLog, finalizeStageHandoff, renderStage, verifyDesign, verifyOutput, type Writer } from './run_verify';
 import { contained, outputPath, type Scene, sceneCanvas, stderrLog, streamLog, userLog } from './scene';
 import { verifySeam } from './seam';
 import { VerificationError } from './verification';
@@ -96,6 +96,7 @@ export async function executeRender(ctx: RenderExecutionContext): Promise<void> 
   async function verifyRendered(candidate: Scene): Promise<void> {
     verifyResources(s.directory);
     verifyOutput(candidate, baseEnv, tolerance, true);
+    if (!s.seam && s.stage) await finalizeStageHandoff(s, baseEnv, { signal });
     // 修接缝：第 0 帧要接上前一镜的末帧、后面的画面不许变（seam.ts）。
     if (s.seam) verifySeam(candidate, s.seam, mediaprobe.newToolchain(baseEnv), sceneCanvas(s).fps);
     if (repair) {

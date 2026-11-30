@@ -5,12 +5,29 @@ import { atomicWrite } from '../fsutil';
 import { formatFixed, goRound } from '../gofmt';
 import * as mediaprobe from '../mediaprobe';
 import { formatQAIssue, probeScene, type QAProbeReport } from '../sceneqa';
+import {
+  extractStageExitState,
+  resolveSceneStageSha256,
+  type StageExitState,
+  StageMountDir,
+  stageExitStatePath,
+  stageExportRel,
+} from '../stage';
 import { AgyMcpFile, agyMcpJSON, McodeMcpFile, type McpServer, mcodeMcpJSON } from '../tools';
 import { blockValue } from './block';
 import { CheckOutputFrames, CheckOutputOther, classifyOutputProblem, DeterminismCheckPrefix } from './checks';
 import { verifyComponentReferences } from './component-plan';
 import type { RepairContext } from './repair';
-import { contained, DesignFile, evalSymlinks, outputPath, relPath, type Scene, sceneCanvas } from './scene';
+import {
+  contained,
+  DesignFile,
+  evalSymlinks,
+  findProjectRoot,
+  outputPath,
+  relPath,
+  type Scene,
+  sceneCanvas,
+} from './scene';
 import { VerificationError } from './verification';
 
 /** 写给用户看的输出（Go 的 io.Writer）。 */
@@ -25,7 +42,13 @@ const complexVisualRe =
 export function isSimpleScene(s: Scene): boolean {
   if (s.duration_seconds > 6 || s.text.length > 60) return false;
   if (s.components.length > 0 || s.plugin_skills.length > 0) return false;
-  if (blockValue(s, 'cast') !== null || blockValue(s, 'song') !== null || blockValue(s, 'beat') !== null) return false;
+  if (
+    blockValue(s, 'cast') !== null ||
+    blockValue(s, 'song') !== null ||
+    blockValue(s, 'beat') !== null ||
+    blockValue(s, 'stage') !== null
+  )
+    return false;
   try {
     const promptPath = contained(s.directory, 'prompt.md', 'prompt.md');
     if (fs.existsSync(promptPath)) {
@@ -186,6 +209,57 @@ export function verifyOutput(
   }
   if (problems.length > 0) throw new VerificationError(s.output, problems, checks);
   if (checkComponents) verifyComponentReferences(s, scan.files);
+  verifyStageReferences(s, scan.files, checkComponents);
+}
+
+/** 校验共享舞台镜头是否实际从 stage/（或主镜 export/stage-<id>/）导入舞台入口。 */
+export function verifyStageReferences(s: Scene, files: readonly string[], checkMasterExport = false): void {
+  const cfg = s.stage;
+  if (!cfg) return;
+  const prefix =
+    cfg.role === 'shot' ? `${StageMountDir}/` : checkMasterExport ? `${stageExportRel(cfg.stage_id)}/` : '';
+  if (prefix && !files.some((f) => f.startsWith(prefix))) {
+    const msg =
+      cfg.role === 'shot'
+        ? `多机位镜头必须从 ${prefix} 实际导入共享舞台入口，不得另建场景`
+        : `主舞台镜头必须从 ${prefix} 实际导入其导出的共享舞台入口`;
+    throw new VerificationError(s.output, [msg], ['stage.reference']);
+  }
+}
+
+/** 渲染验收后对带 stage 块的镜头自动抽取末帧确定性状态快照 state-exit.json 供下游机位承接。 */
+export async function finalizeStageHandoff(
+  s: Scene,
+  baseEnv: Record<string, string>,
+  opts: { signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<StageExitState | null> {
+  const cfg = s.stage;
+  if (!cfg || s.seam) return null;
+  const canvas = sceneCanvas(s);
+  const lastFrame = Math.max(0, goRound(s.duration_seconds * canvas.fps) - 1);
+  const stageSha256 = resolveSceneStageSha256(findProjectRoot(s.directory), s.directory, cfg);
+  try {
+    return await extractStageExitState({
+      sceneDir: s.directory,
+      frame: lastFrame,
+      fps: canvas.fps,
+      widthPx: canvas.widthPx,
+      heightPx: canvas.heightPx,
+      stageId: cfg.stage_id,
+      stageSha256,
+      sceneId: s.id,
+      outputPath: stageExitStatePath(s.directory),
+      env: baseEnv,
+      signal: opts.signal,
+      timeoutMs: opts.timeoutMs,
+    });
+  } catch (err) {
+    throw new VerificationError(
+      s.output,
+      [`共享舞台末帧状态抽取失败：${(err as Error).message}`],
+      ['stage.state_export'],
+    );
+  }
 }
 
 /**

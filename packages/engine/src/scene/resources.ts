@@ -5,6 +5,7 @@ import { assetsBase } from '../assets';
 import * as filmstyle from '../filmstyle';
 import { compareBytes } from '../gojson';
 import * as renderassets from '../renderassets';
+import { stageResourceMounts, stageWaitingMessage } from '../stage';
 import { missingComponents, sceneComponentPlan } from './component-plan';
 import { componentMounts } from './components';
 import { contained, findProjectRoot, type Scene } from './scene';
@@ -63,6 +64,7 @@ export function resourceFiles(s: Scene, resolved: Record<string, string>): rende
       : s.film_style === filmstyle.NoFilmStyle
         ? ''
         : (resolved[FilmStyleOwnKey] ?? '');
+  const mountedRuntimes = new Set<string>();
   if (style) {
     const manifest = filmstyle.readManifest(path.join(style, filmstyle.ManifestFile));
     const source = manifest ? filmstyle.sourceByID(manifest.source) : undefined;
@@ -72,9 +74,11 @@ export function resourceFiles(s: Scene, resolved: Record<string, string>): rende
       if (fs.existsSync(path.join(style, rt.to))) continue;
       const from = path.join(assetsBase(), 'assets', 'runtime', rt.id);
       if (!fs.existsSync(from)) throw new Error(`共享离线运行时缺失：${rt.id}（期望目录 ${from}）`);
+      mountedRuntimes.add(`${rt.id}=>${rt.to}`);
       mounts.push({ from, to: rt.to });
     }
   }
+  mounts.push(...stageResourceMounts(root, s.stage ?? null, mountedRuntimes));
   return renderassets.collect(mounts);
 }
 
@@ -84,16 +88,8 @@ export const FontsCSSFile = 'onset-fonts.css';
 const fontExtRe = /^assets\/fonts\/([^\r\n/`]+)\.(woff2|woff|ttf|otf)$/i;
 
 function fontFormat(ext: string): string {
-  switch (ext.toLowerCase()) {
-    case 'woff2':
-      return 'woff2';
-    case 'woff':
-      return 'woff';
-    case 'otf':
-      return 'opentype';
-    default:
-      return 'truetype';
-  }
+  const low = ext.toLowerCase();
+  return low === 'woff2' ? 'woff2' : low === 'woff' ? 'woff' : low === 'otf' ? 'opentype' : 'truetype';
 }
 
 const namedFontWeights: ReadonlyArray<[RegExp, string]> = [
@@ -188,6 +184,8 @@ export function prepareResources(s: Scene, resolved: Record<string, string>): Re
       ),
     );
   }
+  const stageWait = stageWaitingMessage(s.id, s.stage ?? null, findProjectRoot(s.directory));
+  if (stageWait) throw new VerificationError(s.directory, [stageWait], ['stage.waiting']);
   const files = resourceFiles(s, resolved);
   if (files.length > 0) renderassets.prepare(findProjectRoot(s.directory), s.directory, files);
   renderassets.verify(s.directory);

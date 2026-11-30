@@ -53,6 +53,7 @@ describe('builtin plugins', () => {
       'shader3d-styles',
       'skins',
       'song',
+      'stage',
       'text-to-lottie',
     ];
     expect(loadStations().stations.map((s) => s.manifest.id)).toEqual(all);

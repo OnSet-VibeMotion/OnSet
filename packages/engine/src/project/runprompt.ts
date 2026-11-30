@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { assetsBase } from '../assets';
 import { envMap } from '../envutil';
 import * as flow from '../flow';
 import * as preset from '../preset';
 import { substituteCanvas } from '../preset/gen/gen';
 import * as series from '../series';
+import { StagePlanFile } from '../stage';
 
 export interface RunPromptResult {
   prompt: Buffer;
@@ -79,6 +81,12 @@ export function runPrompt(root: string, override: string, focus?: string): RunPr
   }
   const { text, name, warnings } = composeProjectPrompt(root, focus);
   const seriesBrief = series.seriesPromptBrief(series.defaultDir(envMap()), root);
-  const full = seriesBrief.text !== '' ? `${text}\n\n---\n\n${seriesBrief.text}` : text;
+  let full = seriesBrief.text !== '' ? `${text}\n\n---\n\n${seriesBrief.text}` : text;
+  if (fs.existsSync(path.join(root, StagePlanFile))) {
+    const guideFile = path.join(assetsBase(), 'assets', 'plugins', 'stage', 'sections', 'stage-guide.md');
+    if (fs.existsSync(guideFile)) {
+      full = `${full}\n\n---\n\n${fs.readFileSync(guideFile, 'utf8').trimEnd()}`;
+    }
+  }
   return { prompt: Buffer.from(full), path: '', label: `${name}流程`, warnings };
 }

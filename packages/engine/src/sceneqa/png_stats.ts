@@ -13,11 +13,19 @@ function paeth(a: number, b: number, c: number): number {
   return pb <= pc ? b : c;
 }
 
+/** 解码后的 PNG 帧像素与灰度统计（RGB 裸字节供相邻帧像素差比较）。 */
+export interface DecodedPngFrame {
+  stats: FrameStats;
+  width: number;
+  height: number;
+  rgb: Uint8Array;
+}
+
 /**
- * 解析 8-bit 非交错 PNG（灰度 / RGB / RGBA），基于整帧逐像素计算 BT.601 灰度均值与标准差。
+ * 解析 8-bit 非交错 PNG（灰度 / RGB / RGBA），同步返回 BT.601 灰度统计与 3 通道 RGB 裸像素。
  * 全像素统计避免降采样点选或网格平均抹掉高分辨率画面中的细横线与稀疏标题。
  */
-export function decodePngGrayStats(png: Buffer, atSeconds: number): FrameStats {
+export function decodePngFrame(png: Buffer, atSeconds: number): DecodedPngFrame {
   if (png.length < 33 || !png.subarray(0, 8).equals(pngSignature)) {
     throw new Error('无效的 PNG 截图数据');
   }
@@ -62,6 +70,8 @@ export function decodePngGrayStats(png: Buffer, atSeconds: number): FrameStats {
 
   let prev = new Uint8Array(rowBytes);
   let curr = new Uint8Array(rowBytes);
+  const rgb = new Uint8Array(width * height * 3);
+  let rgbOffset = 0;
   let totalPixels = 0;
   let lumaSum = 0;
   let lumaSumSq = 0;
@@ -83,10 +93,13 @@ export function decodePngGrayStats(png: Buffer, atSeconds: number): FrameStats {
     }
     for (let x = 0; x < width; x++) {
       const px = x * channels;
-      const luma =
-        channels === 1 || channels === 2
-          ? curr[px]!
-          : 0.299 * curr[px]! + 0.587 * curr[px + 1]! + 0.114 * curr[px + 2]!;
+      const r = curr[px]!;
+      const g = channels === 1 || channels === 2 ? r : curr[px + 1]!;
+      const b = channels === 1 || channels === 2 ? r : curr[px + 2]!;
+      rgb[rgbOffset++] = r;
+      rgb[rgbOffset++] = g;
+      rgb[rgbOffset++] = b;
+      const luma = channels === 1 || channels === 2 ? r : 0.299 * r + 0.587 * g + 0.114 * b;
       lumaSum += luma;
       lumaSumSq += luma * luma;
       totalPixels += 1;
@@ -96,8 +109,13 @@ export function decodePngGrayStats(png: Buffer, atSeconds: number): FrameStats {
     curr = swap;
   }
 
-  if (totalPixels === 0) return { at_seconds: atSeconds, mean: 0, stddev: 0 };
+  if (totalPixels === 0) return { stats: { at_seconds: atSeconds, mean: 0, stddev: 0 }, width, height, rgb };
   const mean = lumaSum / totalPixels;
   const variance = Math.max(0, lumaSumSq / totalPixels - mean * mean);
-  return { at_seconds: atSeconds, mean, stddev: Math.sqrt(variance) };
+  return { stats: { at_seconds: atSeconds, mean, stddev: Math.sqrt(variance) }, width, height, rgb };
+}
+
+/** 仅返回 BT.601 灰度均值与标准差（兼容已有调用方）。 */
+export function decodePngGrayStats(png: Buffer, atSeconds: number): FrameStats {
+  return decodePngFrame(png, atSeconds).stats;
 }

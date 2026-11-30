@@ -115,15 +115,15 @@ describe('sceneqa robustness & CodeRabbit regressions', () => {
       },
     ]);
     expect(enclosing).toHaveLength(1);
-    expect(enclosing[0]).toMatchObject({ code: 'qa.frustum_clip', severity: 'warn' });
+    expect(enclosing[0]).toMatchObject({ code: 'qa.frustum_clip', severity: 'error' });
     expect(Number(enclosing[0]?.metric?.screen_ratio)).toBeCloseTo(1, 2);
 
-    // 穿越近裁剪面 z=-1：x∈[0, 0.98], y∈[0, 0.98], z∈[-2, 0.5] -> 近面截面占画幅 ~24% -> frustum_clip (warn)。
+    // 穿越近裁剪面 z=-1：x∈[0, 0.98], y∈[0, 0.98], z∈[-2, 0.5] -> 近面截面占画幅 ~24% -> frustum_clip (error)。
     const nearClipped = evaluateHeroFrustum(0, [
       { id: 'near-hero', nan_transform: false, box_min: [0, 0, -2], box_max: [0.98, 0.98, 0.5], view_projection: vp },
     ]);
     expect(nearClipped).toHaveLength(1);
-    expect(nearClipped[0]).toMatchObject({ code: 'qa.frustum_clip', severity: 'warn' });
+    expect(nearClipped[0]).toMatchObject({ code: 'qa.frustum_clip', severity: 'error' });
     expect(Number(nearClipped[0]?.metric?.screen_ratio)).toBeGreaterThan(0.2);
     expect(Number(nearClipped[0]?.metric?.screen_ratio)).toBeLessThan(0.3);
   });

@@ -10,8 +10,8 @@ import { runIn, setenv, tempDir } from './testutil';
 import { describeToolCatalog, describeTools } from './toolsmcp';
 import { CompactCoreOps, toolCategory } from './toolsmcp_policy';
 
-// 2x2 黑白棋盘 PNG（灰度标准差 ≈ 127.5 >> 2.0，不触发黑帧）。
-function makeCheckerboardPngBase64(): string {
+// 2x2 黑白棋盘 PNG（灰度标准差 ≈ 127.5 >> 2.0，不触发黑帧；invert 可构造帧间运动变化）。
+function makeCheckerboardPngBase64(invert = false): string {
   const crcTable = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {
     let c = n;
@@ -30,7 +30,9 @@ function makeCheckerboardPngBase64(): string {
     return Buffer.concat([len, body, crc]);
   };
   const ihdr = Buffer.from([0, 0, 0, 2, 0, 0, 0, 2, 8, 2, 0, 0, 0]);
-  const raw = Buffer.from([0, 0, 0, 0, 255, 255, 255, 0, 255, 255, 255, 0, 0, 0]);
+  const a = invert ? 255 : 0;
+  const b = invert ? 0 : 255;
+  const raw = Buffer.from([0, a, a, a, b, b, b, 0, b, b, b, a, a, a]);
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk('IHDR', ihdr),
@@ -39,10 +41,11 @@ function makeCheckerboardPngBase64(): string {
   ]).toString('base64');
 }
 
-const patternedPngBase64 = makeCheckerboardPngBase64();
+const patternedPngBase64 = makeCheckerboardPngBase64(false);
+const patternedPngAltBase64 = makeCheckerboardPngBase64(true);
 
-/** 写出一个遵循 onset-browser fd 3/4 NUL 分隔 CDP 管道协议的假浏览器，支持注入成功或故障样本。 */
-function writeFakeCdpBrowser(dir: string, mode: 'clean' | 'overlap'): string {
+/** 写出一个遵循 onset-browser fd 3/4 NUL 分隔 CDP 管道协议的假浏览器，支持注入成功、重叠或静止样本。 */
+function writeFakeCdpBrowser(dir: string, mode: 'clean' | 'overlap' | 'static'): string {
   const script = path.join(dir, 'fake-cdp-browser.cjs');
   const logFile = path.join(dir, 'cdp-calls.log');
   const texts =
@@ -99,6 +102,7 @@ fs.appendFileSync(${JSON.stringify(logFile)}, 'launch\\n');
 const reader = new net.Socket({ fd: 3, readable: true, writable: false });
 const writer = new net.Socket({ fd: 4, readable: false, writable: true });
 const send = (obj) => writer.write(JSON.stringify(obj) + '\\0');
+let shotIdx = 0;
 let buf = Buffer.alloc(0);
 reader.on('data', (chunk) => {
   buf = Buffer.concat([buf, chunk]);
@@ -116,7 +120,11 @@ reader.on('data', (chunk) => {
       if (expr.includes('buildReady')) send({ id: msg.id, result: { result: { value: true } } });
       else send({ id: msg.id, result: { result: { value: { frame: 0, at_seconds: 0, texts: ${JSON.stringify(texts)}, safe_area: { width_px: 1920, height_px: 1080, critical_text: { left: 160, top: 96, right: 1760, bottom: 880 }, subtitles: { left: 240, top: 840, right: 1680, bottom: 990 } }, heroes: [], runtime_errors: [] } } } });
     } else if (msg.method === 'Page.captureScreenshot') {
-      send({ id: msg.id, result: { data: ${JSON.stringify(patternedPngBase64)} } });
+      const data = ${JSON.stringify(mode)} === 'static' || shotIdx % 2 === 0
+        ? ${JSON.stringify(patternedPngBase64)}
+        : ${JSON.stringify(patternedPngAltBase64)};
+      shotIdx++;
+      send({ id: msg.id, result: { data } });
     } else if (msg.method === 'Browser.close') {
       send({ id: msg.id, result: {} });
       setImmediate(() => process.exit(0));
@@ -207,6 +215,13 @@ describe('scene_qa_probe CLI & preview integration', () => {
     expect(failRes.code).toBe(1);
     expect(failRes.out).toContain('qa.text_overlap');
     expect(JSON.parse(fs.readFileSync(reportFile, 'utf8')).ok).toBe(false);
+
+    setenv('ONSET_BROWSER', writeFakeCdpBrowser(browserDir, 'static'));
+    const staticFail = await runIn(dir, ['scene', 'qa-probe', '.', '--frames', '0,10,20', '--report-json', reportFile]);
+    expect(staticFail.code).toBe(1);
+    expect(staticFail.out).toContain('qa.static_frame');
+    const staticAllowed = await runIn(dir, ['scene', 'qa-probe', '.', '--frames', '0,10,20', '--allow-static']);
+    expect(staticAllowed.code, staticAllowed.out).toBe(0);
   });
 
   it.skipIf(process.platform === 'win32')(

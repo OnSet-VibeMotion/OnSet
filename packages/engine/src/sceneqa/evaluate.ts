@@ -7,6 +7,7 @@ import {
   type QAProbeIssue,
   type QAProbeReport,
   QAProbeSchemaVersion,
+  type QASeverity,
   QAThresholds,
   type RawFrameSample,
   type RawRuntimeError,
@@ -16,6 +17,10 @@ import {
 } from './types';
 
 export { evaluateHeroFrustum, projectBoxToClip } from './frustum';
+
+export interface SafeAreaEvalOptions {
+  strictBroadcast?: boolean;
+}
 
 function isAncestor(a: RawTextBox, b: RawTextBox): boolean {
   return a.ancestor_ids.includes(b.node_id) || b.ancestor_ids.includes(a.node_id);
@@ -82,38 +87,108 @@ function measureOverflow(box: RawTextBox, rect: SafeAreaRect, tolerance: number)
   return dirs;
 }
 
-/** 2. 安全框溢出判定（字幕对 subtitles，正文对 critical_text 或 main_content，4px 容差）。 */
+function rectOverlapRatio(a: SafeAreaRect, b: SafeAreaRect): number {
+  const areaA = Math.max(0, a.right - a.left) * Math.max(0, a.bottom - a.top);
+  const areaB = Math.max(0, b.right - b.left) * Math.max(0, b.bottom - b.top);
+  const minArea = Math.min(areaA, areaB);
+  if (minArea <= 0) return 0;
+  const ix = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+  const iy = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+  return (ix * iy) / minArea;
+}
+
+function hasTextOrSubtitleCollision(box: RawTextBox, boxes: readonly RawTextBox[], safeArea: RawSafeArea): boolean {
+  if (!box.is_subtitle && safeArea.subtitles) {
+    if (rectOverlapRatio(box, safeArea.subtitles) > QAThresholds.subtitleOverlapRatio) return true;
+  }
+  for (const other of boxes) {
+    if (other.node_id === box.node_id || other.width <= 0 || other.height <= 0) continue;
+    if (isAncestor(box, other) || isSameSubtitleGroup(box, other)) continue;
+    const limit =
+      box.is_subtitle !== other.is_subtitle ? QAThresholds.subtitleOverlapRatio : QAThresholds.bodyOverlapRatio;
+    if (rectOverlapRatio(box, other) > limit) return true;
+  }
+  return false;
+}
+
+/**
+ * 2. 安全框溢出与视口裁切判定：
+ * - 越出视口边界（< 0 或 > width/height）、字幕越界、正文压字幕或左右底安全区溢出保持 error；
+ * - 仅越过顶部广电安全边距（如 top_px=48/96）但仍在视口内且无碰撞的页眉默认归类为 warn（strictBroadcast 时为 error）。
+ */
 export function evaluateSafeAreaOverflow(
   frame: number,
   boxes: readonly RawTextBox[],
   safeArea: RawSafeArea | null,
+  options?: SafeAreaEvalOptions,
 ): QAProbeIssue[] {
   if (!safeArea) return [];
   const issues: QAProbeIssue[] = [];
   const tol = QAThresholds.safeAreaTolerancePx;
+  const strictBroadcast = options?.strictBroadcast === true;
+  const viewportRect: SafeAreaRect = { left: 0, top: 0, right: safeArea.width_px, bottom: safeArea.height_px };
   for (const box of boxes) {
     if (box.width <= 0 || box.height <= 0) continue;
+    const vpDirs = measureOverflow(box, viewportRect, tol);
+    const viewportClipped = vpDirs.length > 0;
     const targetName = box.is_subtitle ? 'subtitles' : safeArea.critical_text ? 'critical_text' : 'main_content';
     const rect = box.is_subtitle ? safeArea.subtitles : (safeArea.critical_text ?? safeArea.main_content);
-    if (!rect) continue;
-    const dirs = measureOverflow(box, rect, tol);
-    if (dirs.length === 0) continue;
-    const summary = dirs.map(([side, px]) => `${side} +${px}px`).join(', ');
-    const maxPx = Math.max(...dirs.map(([, px]) => px));
+    const dirs = rect ? measureOverflow(box, rect, tol) : [];
+    if (!viewportClipped && dirs.length === 0) continue;
+    const effectiveDirs = dirs.length > 0 ? dirs : vpDirs;
+    const summary = effectiveDirs.map(([side, px]) => `${side} +${px}px`).join(', ');
+    const maxPx = Math.max(...effectiveDirs.map(([, px]) => px));
+    const onlyTopMargin = !box.is_subtitle && !viewportClipped && dirs.length === 1 && dirs[0]![0] === 'top';
+    const broadcastHeaderWarn = onlyTopMargin && !strictBroadcast && !hasTextOrSubtitleCollision(box, boxes, safeArea);
+    const severity: QASeverity = broadcastHeaderWarn ? 'warn' : 'error';
+    const vpSummary = vpDirs.map(([side, px]) => `${side} +${px}px`).join(', ');
+    const message = broadcastHeaderWarn
+      ? `页眉超出顶部安全边距 ${targetName}（${summary}，仍在视口内且无碰撞，内容 "${truncateText(box.text)}"）`
+      : viewportClipped
+        ? `文字越出视口边界（${vpSummary}，内容 "${truncateText(box.text)}"）`
+        : `文字超出安全区 ${targetName}（${summary}，内容 "${truncateText(box.text)}"）`;
     issues.push({
       code: 'qa.safe_area_overflow',
-      severity: 'error',
+      severity,
       frame,
       selector: box.selector,
-      message: `文字超出安全区 ${targetName}（${summary}，内容 "${truncateText(box.text)}"）`,
+      message,
       metric: {
-        safe_area: targetName,
+        safe_area: dirs.length > 0 ? targetName : 'viewport',
         max_overflow_px: maxPx,
         overflow: summary,
+        viewport_clip: viewportClipped,
+        broadcast_header_margin: broadcastHeaderWarn,
       },
     });
   }
   return issues;
+}
+
+/** 5. 时序静止帧判定：多帧动态镜头（总帧数 > 1 且采样含 >=2 个非初始时间点）最大相邻帧平均像素差 < 0.25 报 error。 */
+export function evaluateStaticFrames(input: {
+  totalFrames: number;
+  frames: readonly number[];
+  adjacentDiffs: readonly number[];
+  allowStatic?: boolean;
+}): QAProbeIssue | null {
+  if (input.allowStatic || input.totalFrames <= 1) return null;
+  const nonInitialCount = input.frames.filter((f) => f > 0).length;
+  if (nonInitialCount < 2 || input.adjacentDiffs.length === 0) return null;
+  const maxDiff = Math.max(...input.adjacentDiffs);
+  if (maxDiff >= QAThresholds.minMotionFrameDiff) return null;
+  const lastFrame = input.frames[input.frames.length - 1] ?? 0;
+  return {
+    code: 'qa.static_frame',
+    severity: 'error',
+    frame: lastFrame,
+    message: `多帧动态镜头全段画面几乎静止（最大相邻采样帧平均像素差 ${formatFixed(maxDiff, 3)} < ${QAThresholds.minMotionFrameDiff}）`,
+    metric: {
+      max_frame_diff: Number(formatFixed(maxDiff, 4)),
+      threshold: QAThresholds.minMotionFrameDiff,
+      pairs_checked: input.adjacentDiffs.length,
+    },
+  };
 }
 
 /** 4. 黑帧 / 空白帧判定：严格复用 mediaprobe/model.ts 的 isBlank (flatStdDev < 2.0)。 */
@@ -177,11 +252,12 @@ export function evaluateRuntimeErrors(frame: number, errors: readonly RawRuntime
 export function evaluateFrameSample(
   sample: RawFrameSample,
   screenshotStats: FrameStats | null,
+  options?: SafeAreaEvalOptions,
 ): { issues: QAProbeIssue[]; frameStats: QAFrameStats | null } {
   const issues: QAProbeIssue[] = [
     ...evaluateRuntimeErrors(sample.frame, sample.runtime_errors),
     ...evaluateTextOverlaps(sample.frame, sample.texts),
-    ...evaluateSafeAreaOverflow(sample.frame, sample.texts, sample.safe_area),
+    ...evaluateSafeAreaOverflow(sample.frame, sample.texts, sample.safe_area, options),
     ...evaluateHeroFrustum(sample.frame, sample.heroes),
   ];
   let frameStats: QAFrameStats | null = null;

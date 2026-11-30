@@ -5,9 +5,16 @@ import * as determinism from '../determinism';
 import { atomicWrite } from '../fsutil';
 import { goRound } from '../gofmt';
 import { marshalIndent } from '../gojson';
+import { meanAbsoluteDifference } from '../mediaprobe';
 import { launchCDPBrowser, resolveServedFile, type StaticSceneServer, startSceneStaticServer } from './cdp_client';
-import { buildQAProbeReport, evaluateFrameSample, evaluateRuntimeErrors, formatQAIssue } from './evaluate';
-import { decodePngGrayStats } from './png_stats';
+import {
+  buildQAProbeReport,
+  evaluateFrameSample,
+  evaluateRuntimeErrors,
+  evaluateStaticFrames,
+  formatQAIssue,
+} from './evaluate';
+import { type DecodedPngFrame, decodePngFrame } from './png_stats';
 import { buildFrameProbeScript, buildWaitReadyScript, initProbeScript } from './probe_browser_script';
 import type {
   CDPTransport,
@@ -27,11 +34,13 @@ export {
   evaluateHeroFrustum,
   evaluateRuntimeErrors,
   evaluateSafeAreaOverflow,
+  evaluateStaticFrames,
   evaluateTextOverlaps,
   formatQAIssue,
   projectBoxToClip,
+  type SafeAreaEvalOptions,
 } from './evaluate';
-export { decodePngGrayStats } from './png_stats';
+export { type DecodedPngFrame, decodePngFrame, decodePngGrayStats } from './png_stats';
 export { buildFrameProbeScript, buildWaitReadyScript, initProbeScript, waitReadyScript } from './probe_browser_script';
 export * from './types';
 
@@ -275,6 +284,10 @@ export async function probeScene(options: QAProbeOptions): Promise<QAProbeReport
 
       const allIssues: QAProbeIssue[] = [];
       const allStats: QAFrameStats[] = [];
+      let prevPng: DecodedPngFrame | null = null;
+      const adjacentDiffs: number[] = [];
+      const diffFrames: number[] = [];
+      let declaredStatic = Boolean(options.allowStatic);
 
       for (const frame of frames) {
         ac.signal.throwIfAborted();
@@ -303,6 +316,7 @@ export async function probeScene(options: QAProbeOptions): Promise<QAProbeReport
         } else {
           sample = resultVal;
         }
+        if (sample.is_static) declaredStatic = true;
         if (cdpErrors.length > 0) {
           sample.runtime_errors = [...cdpErrors.splice(0), ...sample.runtime_errors];
         }
@@ -317,13 +331,27 @@ export async function probeScene(options: QAProbeOptions): Promise<QAProbeReport
             sessionId,
           );
           if (typeof shot.data === 'string' && shot.data.length > 0) {
-            screenshotStats = decodePngGrayStats(Buffer.from(shot.data, 'base64'), atSeconds);
+            const decoded = decodePngFrame(Buffer.from(shot.data, 'base64'), atSeconds);
+            screenshotStats = decoded.stats;
+            if (prevPng && prevPng.width === decoded.width && prevPng.height === decoded.height) {
+              adjacentDiffs.push(meanAbsoluteDifference(prevPng.rgb, decoded.rgb));
+            }
+            prevPng = decoded;
+            diffFrames.push(frame);
           }
         }
-        const evaluated = evaluateFrameSample(sample, screenshotStats);
+        const evaluated = evaluateFrameSample(sample, screenshotStats, { strictBroadcast: options.strictBroadcast });
         allIssues.push(...evaluated.issues);
         if (evaluated.frameStats) allStats.push(evaluated.frameStats);
       }
+
+      const staticIssue = evaluateStaticFrames({
+        totalFrames: Math.max(totalFrames, (frames[frames.length - 1] ?? 0) + 1),
+        frames: diffFrames,
+        adjacentDiffs,
+        allowStatic: declaredStatic,
+      });
+      if (staticIssue) allIssues.push(staticIssue);
 
       await sendCdp(transport, ac.signal, 'Target.closeTarget', { targetId }).catch(() => {});
       ac.signal.throwIfAborted();
