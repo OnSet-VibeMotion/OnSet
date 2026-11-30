@@ -129,7 +129,7 @@ export const ToolCategories: readonly ToolCategorySpec[] = [
   {
     id: 'delivery',
     label: '拼接与导出',
-    keywords: ['拼接', '导出', '导入', '归档', '成片', 'concat', 'export'],
+    keywords: ['拼接', '导出', '导入', '归档', '成片', '拆分', '分集', '多集', 'concat', 'export', 'split'],
   },
   { id: 'film_style', label: '整片风格', keywords: ['风格', '整片风格', '画风', '参考图', 'style'] },
   { id: 'motion_effect', label: '动效目录', keywords: ['动效', '动画', '转场', '特效', 'motion'] },
@@ -174,6 +174,7 @@ export function toolCategory(name: string, external?: boolean): ToolCategorySpec
   if (
     name === 'concat' ||
     name === 'archive' ||
+    name.startsWith('split_') ||
     name.startsWith('project_export_') ||
     name.startsWith('project_import_')
   ) {

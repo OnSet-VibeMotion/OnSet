@@ -42,6 +42,7 @@ import './seams_cmd';
 import './scene_cues';
 import './series_cmd';
 import './sfx_cmd';
+import './split_cmd';
 import './station_cmd';
 import './usage_cmd';
 import './validate_cmd';
