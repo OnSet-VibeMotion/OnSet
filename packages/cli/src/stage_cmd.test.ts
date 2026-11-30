@@ -1,12 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as scene from '@onset/engine/scene';
+import * as schedule from '@onset/engine/schedule';
 import {
   finalizeStageExitState,
   StageContractFile,
   StageExitStateFile,
   StagePlanFile,
   StageReadmeFile,
+  stageDir,
+  stageTreeSha256,
   writeStageExitState,
 } from '@onset/engine/stage';
 import { describe, expect, it } from 'vitest';
@@ -68,6 +71,21 @@ describe('stage ops, scene_prepare stages & scene_run_all stage_waiting', () => 
     expect(prep.code, prep.out).toBe(0);
     expect(fs.existsSync(path.join(root, StagePlanFile))).toBe(true);
 
+    // 相同 stages 配置重复 scene_prepare 应继续成功
+    const prepRepeat = await runIn(root, ['scene', 'prepare', '--project-root', root]);
+    expect(prepRepeat.code, prepRepeat.out).toBe(0);
+
+    // 修改已有镜头的 stages 计划与保留的 scene.json.stage 不一致时必须拒绝发布新计划
+    const briefsPath = path.join(root, 'production', 'scene-briefs.json');
+    const origBriefs = fs.readFileSync(briefsPath, 'utf8');
+    const conflictBriefs = JSON.parse(origBriefs);
+    conflictBriefs.stages[0].shots[1].camera = 'orbit';
+    fs.writeFileSync(briefsPath, JSON.stringify(conflictBriefs));
+    const prepConflict = await runIn(root, ['scene', 'prepare', '--project-root', root]);
+    expect(prepConflict.code).toBe(1);
+    expect(prepConflict.out).toContain('scene.json.stage 配置与清单中的 stages 计划不一致');
+    fs.writeFileSync(briefsPath, origBriefs);
+
     const s1 = scene.load(path.join(root, 'scenes', 'scene-001'));
     const s2 = scene.load(path.join(root, 'scenes', 'scene-002'));
     const s3 = scene.load(path.join(root, 'scenes', 'scene-003'));
@@ -128,17 +146,35 @@ describe('stage ops, scene_prepare stages & scene_run_all stage_waiting', () => 
     expect(w1.unstarted.has('scene-002')).toBe(true);
     expect(w1.unstarted.has('scene-003')).toBe(true);
 
-    // 写入 scene-001 的 state-exit.json 后，s2 解锁，s3 继续等待 s2
+    // 写入 scene-001 的 state-exit.json（绑定当前舞台版本）后，s2 解锁，s3 继续等待 s2
+    const stageSha = stageTreeSha256(stageDir(root, 'lab'));
     const exit1 = finalizeStageExitState(
       {
         camera: { id: 'wide', position: [0, 4, 12], target: [0, 1, 0], fov: 45 },
         actors: { hero: { id: 'hero', position: [0, 0, 0] } },
         lighting: {},
       },
-      { frame: 29, atSeconds: 29 / 30, stageId: 'lab', sceneId: 'scene-001', elapsedMs: 5 },
+      { frame: 29, atSeconds: 29 / 30, stageId: 'lab', stageSha256: stageSha, sceneId: 'scene-001', elapsedMs: 5 },
     );
     writeStageExitState(exit1, path.join(root, 'scenes', 'scene-001', StageExitStateFile));
     const w2 = collectWaitingScenes([s1, s2, s3], { write: () => {} });
     expect(w2.stageWaiting.map((w) => w.scene_id)).toEqual(['scene-003']);
+
+    // 批量重渲时（如 force=true，s1 不在可复用集合 initial 中），s2 不得与 s1 并发挂载旧状态，必须延后至 stage_waiting
+    const { deferDependentStageShots } = await import('./scene_waiting');
+    const forceInitial = new Map<string, schedule.OutcomeError>();
+    deferDependentStageShots([s1, s2, s3], w2, forceInitial, { write: () => {} });
+    expect(w2.unstarted.has('scene-001')).toBe(false);
+    expect(w2.unstarted.has('scene-002')).toBe(true);
+    expect(w2.unstarted.has('scene-003')).toBe(true);
+
+    // 当 s1 可复用（initial 中状态为 Skipped）时，s2 直接派发
+    const w3 = collectWaitingScenes([s1, s2, s3], { write: () => {} });
+    const reuseInitial = new Map<string, schedule.OutcomeError>([
+      ['scene-001', schedule.outcome(schedule.Skipped, 'reused')],
+    ]);
+    deferDependentStageShots([s1, s2, s3], w3, reuseInitial, { write: () => {} });
+    expect(w3.unstarted.has('scene-002')).toBe(false);
+    expect(w3.unstarted.has('scene-003')).toBe(true);
   });
 });

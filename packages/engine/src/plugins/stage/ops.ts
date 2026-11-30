@@ -13,6 +13,7 @@ import {
   loadStagePlan,
   MaxStageBytes,
   promoteStage,
+  resolveSceneStageSha256,
   StageExportPrefix,
   StagePlanFile,
   StagesDir,
@@ -169,6 +170,8 @@ export function stageOps(ctx: PluginContext): void {
       const timeoutNs = positiveDuration(p.timeout, 'timeout');
       const effectiveSignal = withTimeoutSignal(signal, timeoutNs);
       const outFile = str(p.output).trim() ? path.resolve(str(p.output)) : stageExitStatePath(s.directory);
+      const root = scene.findProjectRoot(s.directory);
+      const stageSha256 = resolveSceneStageSha256(root, s.directory, s.stage ?? null);
       const state = await extractStageExitState({
         sceneDir: s.directory,
         frame,
@@ -176,6 +179,7 @@ export function stageOps(ctx: PluginContext): void {
         widthPx,
         heightPx,
         stageId: s.stage?.stage_id,
+        stageSha256,
         sceneId: s.id,
         entry: str(p.entry) || undefined,
         outputPath: outFile,

@@ -7,11 +7,18 @@
  * - 若 production/stage-plan.json 已规划该舞台，仅允许指定的 source_scene 登记；
  * - 已有同名舞台且内容不同时须传 replace: true，先写入临时目录再原子换位，失败自动回滚。
  */
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { scan } from '../determinism';
-import { listStageFiles, StagesDir, stageDir, stageExportRel, validateStageDirectory, verifyStageId } from './contract';
+import {
+  listStageFiles,
+  StagesDir,
+  stageDir,
+  stageExportRel,
+  stageTreeSha256,
+  validateStageDirectory,
+  verifyStageId,
+} from './contract';
 import { loadStagePlan } from './plan';
 
 export interface PromoteStageResult {
@@ -23,16 +30,6 @@ export interface PromoteStageResult {
   replaced: boolean;
   unchanged: boolean;
   sha256: string;
-}
-
-function digestStageFiles(dir: string, files: readonly string[]): string {
-  const hash = crypto.createHash('sha256');
-  for (const rel of files) {
-    hash.update(rel + '\0');
-    hash.update(fs.readFileSync(path.join(dir, rel)));
-    hash.update('\0');
-  }
-  return hash.digest('hex');
 }
 
 function sameStageTree(source: string, files: readonly string[], target: string): boolean {
@@ -101,7 +98,7 @@ export function promoteStage(
     }
   }
 
-  const sha256 = digestStageFiles(realSource, files);
+  const sha256 = stageTreeSha256(realSource, files);
   const existed = fs.existsSync(target);
   const relTarget = `${StagesDir}/${stageId}`;
   if (existed && sameStageTree(realSource, files, target)) {

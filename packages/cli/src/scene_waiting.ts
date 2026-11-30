@@ -62,6 +62,56 @@ export function collectWaitingScenes(
   return { unstarted, componentWaiting, stageWaiting };
 }
 
+/**
+ * 若上游镜头（enter_state_from 或同一舞台主镜头）也在本批队列中且非可复用（将重渲、过期或本身在等待），
+ * 必须把下游镜头延后至 stage_waiting，避免并发执行时下游先挂载旧版 state-exit.json。
+ */
+export function deferDependentStageShots(
+  scenes: readonly scene.Scene[],
+  waiting: WaitingSummary,
+  initial: Map<string, schedule.OutcomeError>,
+  out: { write(s: string): unknown },
+): void {
+  const inBatch = new Set(scenes.map((s) => s.id));
+  const masterByStage = new Map<string, string>();
+  for (const s of scenes) {
+    if (s.stage?.role === 'master') masterByStage.set(s.stage.stage_id, s.id);
+  }
+  const isReusableNow = (id: string): boolean => {
+    if (!inBatch.has(id)) return true;
+    if (waiting.unstarted.has(id)) return false;
+    return initial.get(id)?.status === schedule.Skipped;
+  };
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const s of scenes) {
+      if (waiting.unstarted.has(s.id) || !s.stage) continue;
+      const masterId = s.stage.role === 'shot' ? (masterByStage.get(s.stage.stage_id) ?? '') : '';
+      const waitingMaster = masterId !== '' && !isReusableNow(masterId);
+      const upstream = s.stage.enter_state_from;
+      const waitingUpstream = upstream !== '' && !isReusableNow(upstream);
+      if (!waitingMaster && !waitingUpstream) continue;
+
+      initial.delete(s.id);
+      waiting.stageWaiting.push({
+        scene_id: s.id,
+        stage_id: s.stage.stage_id,
+        ...(waitingMaster ? { source_scene: masterId } : {}),
+        waiting_for_stage: waitingMaster,
+        ...(waitingUpstream ? { waiting_for_state_from: upstream } : {}),
+      });
+      const parts: string[] = [];
+      if (waitingMaster) parts.push(`主镜头 ${masterId} 完成本批重渲并登记舞台`);
+      if (waitingUpstream) parts.push(`上游镜头 ${upstream} 完成本批渲染并提交新 state-exit.json`);
+      const reason = `等待本批上游重渲：${parts.join('、')}`;
+      out.write(`[${s.id}] ${reason}\n`);
+      waiting.unstarted.set(s.id, schedule.newSceneResult({ scene_id: s.id, status: schedule.Skipped, reason }));
+      changed = true;
+    }
+  }
+}
+
 export function attachWaitingToReport(
   report: schedule.RunReport,
   waiting: WaitingSummary,

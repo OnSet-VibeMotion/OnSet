@@ -116,16 +116,23 @@ describe('stage builtin plugin integration', () => {
     );
     fs.writeFileSync(path.join(exp, StageReadmeFile), '# Lab Stage\n');
     fs.writeFileSync(path.join(exp, 'stage.mjs'), 'export function createStage() { return {}; }\n');
-    promoteStage(root, s1Dir, 'lab');
+    const promoted = promoteStage(root, s1Dir, 'lab');
 
-    // 写入 scene-001 和 scene-002 的确定性 state-exit.json
+    // 写入 scene-001 和 scene-002 的确定性 state-exit.json（绑定当前舞台版本 sha256）
     const exit1 = finalizeStageExitState(
       {
         camera: { id: 'wide', position: [0, 4, 12], target: [0, 1, 0], fov: 45 },
         actors: { core: { id: 'core', position: [0, 1, 0], visible: true } },
         lighting: { preset: 'studio' },
       },
-      { frame: 59, atSeconds: 59 / 30, stageId: 'lab', sceneId: 'scene-001', elapsedMs: 10 },
+      {
+        frame: 59,
+        atSeconds: 59 / 30,
+        stageId: 'lab',
+        stageSha256: promoted.sha256,
+        sceneId: 'scene-001',
+        elapsedMs: 10,
+      },
     );
     writeStageExitState(exit1, path.join(s1Dir, StageExitStateFile));
 
@@ -135,7 +142,14 @@ describe('stage builtin plugin integration', () => {
         actors: { core: { id: 'core', position: [0, 1.5, 0], visible: true } },
         lighting: { preset: 'studio' },
       },
-      { frame: 59, atSeconds: 59 / 30, stageId: 'lab', sceneId: 'scene-002', elapsedMs: 12 },
+      {
+        frame: 59,
+        atSeconds: 59 / 30,
+        stageId: 'lab',
+        stageSha256: promoted.sha256,
+        sceneId: 'scene-002',
+        elapsedMs: 12,
+      },
     );
     writeStageExitState(exit2, path.join(s2Dir, StageExitStateFile));
 
@@ -165,9 +179,30 @@ describe('stage builtin plugin integration', () => {
     expect(scene.fingerprint(scene.load(s2Dir), 'claude', {}).fingerprint).toBe(fp2Before);
     expect(scene.fingerprint(scene.load(s3Dir), 'claude', {}).fingerprint).not.toBe(fp3Before);
 
-    // 替换 stage 资产后，shot2 与 shot3 指纹同时变化
+    // 仅改变上游 state-exit.json 的 extract_elapsed_ms 不得改变下游指纹
+    writeStageExitState({ ...exit1, extract_elapsed_ms: 999 }, path.join(s1Dir, StageExitStateFile));
+    expect(scene.fingerprint(scene.load(s2Dir), 'claude', {}).fingerprint).toBe(fp2Before);
+
+    // 替换 stage 资产后，旧舞台的 state-exit.json 被拒绝复用；更新上游状态为新舞台版本后，shot2 指纹变化
     fs.writeFileSync(path.join(exp, 'stage.mjs'), 'export function createStage() { return { v: 2 }; }\n');
-    promoteStage(root, s1Dir, 'lab', '', true);
+    const promotedV2 = promoteStage(root, s1Dir, 'lab', '', true);
+    expect(() => scene.verifyBlockInputs(scene.load(s2Dir))).toThrow('舞台版本已过期');
+    const exit1V2 = finalizeStageExitState(
+      {
+        camera: { id: 'wide', position: [0, 4, 12], target: [0, 1, 0], fov: 45 },
+        actors: { core: { id: 'core', position: [0, 1, 0], visible: true } },
+        lighting: { preset: 'studio' },
+      },
+      {
+        frame: 59,
+        atSeconds: 59 / 30,
+        stageId: 'lab',
+        stageSha256: promotedV2.sha256,
+        sceneId: 'scene-001',
+        elapsedMs: 11,
+      },
+    );
+    writeStageExitState(exit1V2, path.join(s1Dir, StageExitStateFile));
     expect(scene.fingerprint(scene.load(s2Dir), 'claude', {}).fingerprint).not.toBe(fp2Before);
   });
 });

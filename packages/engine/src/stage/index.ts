@@ -23,11 +23,12 @@ export {
   stageDir,
   stageExitStatePath,
   stageExportRel,
+  stageTreeSha256,
   type Vec3,
   validateStageDirectory,
   verifyStageId,
 } from './contract';
-export { stageResourceMounts, stageWaitingForScene, stageWaitingMessage } from './mounts';
+export { resolveSceneStageSha256, stageResourceMounts, stageWaitingForScene, stageWaitingMessage } from './mounts';
 export {
   loadStagePlan,
   parseStagePlan,
@@ -51,5 +52,6 @@ export {
   type StageExitState,
   StageExitStateSchema,
   type StageLightingState,
+  type StageStateExpected,
   writeStageExitState,
 } from './state_handoff';

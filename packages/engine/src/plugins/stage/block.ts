@@ -20,6 +20,7 @@ import {
   stageDir,
   stageExitStatePath,
   stageExportRel,
+  stageTreeSha256,
   verifyStageId,
 } from '../../stage';
 
@@ -202,12 +203,17 @@ export function verifyStageInputs(s: Scene): void {
   }
   if (cfg.enter_state_from) {
     const exitFile = stageExitStatePath(path.join(root, 'scenes', cfg.enter_state_from));
+    const currentStageSha = stageTreeSha256(dir);
     try {
-      loadStageExitState(exitFile);
+      loadStageExitState(exitFile, {
+        stageId: cfg.stage_id,
+        sceneId: cfg.enter_state_from,
+        stageSha256: currentStageSha,
+      });
     } catch (err) {
       throw new VerificationError(
         s.output,
-        [`上游镜头 ${cfg.enter_state_from} 的交接状态无效或缺失：${(err as Error).message}`],
+        [`上游镜头 ${cfg.enter_state_from} 的交接状态无效或已过期：${(err as Error).message}`],
         ['stage.enter_state'],
       );
     }
@@ -273,7 +279,12 @@ export function stageFingerprintParts(s: Scene, cfg: StageSceneConfig): Record<s
   if (cfg.enter_state_from) {
     const upstream = stageExitStatePath(path.join(root, 'scenes', cfg.enter_state_from));
     if (fs.existsSync(upstream)) {
-      parts.stage_enter_state = digestFile(upstream);
+      try {
+        // 使用状态载荷确定性 sha256（不含 extract_elapsed_ms 墙钟耗时），避免重抽同状态触发无意义 Stale。
+        parts.stage_enter_state = loadStageExitState(upstream).sha256;
+      } catch {
+        parts.stage_enter_state = digestFile(upstream);
+      }
     }
   }
   return parts;

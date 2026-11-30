@@ -7,6 +7,7 @@ import * as mediaprobe from '../mediaprobe';
 import { formatQAIssue, probeScene, type QAProbeReport } from '../sceneqa';
 import {
   extractStageExitState,
+  resolveSceneStageSha256,
   type StageExitState,
   StageMountDir,
   stageExitStatePath,
@@ -17,7 +18,16 @@ import { blockValue } from './block';
 import { CheckOutputFrames, CheckOutputOther, classifyOutputProblem, DeterminismCheckPrefix } from './checks';
 import { verifyComponentReferences } from './component-plan';
 import type { RepairContext } from './repair';
-import { contained, DesignFile, evalSymlinks, outputPath, relPath, type Scene, sceneCanvas } from './scene';
+import {
+  contained,
+  DesignFile,
+  evalSymlinks,
+  findProjectRoot,
+  outputPath,
+  relPath,
+  type Scene,
+  sceneCanvas,
+} from './scene';
 import { VerificationError } from './verification';
 
 /** 写给用户看的输出（Go 的 io.Writer）。 */
@@ -206,26 +216,14 @@ export function verifyOutput(
 export function verifyStageReferences(s: Scene, files: readonly string[], checkMasterExport = false): void {
   const cfg = s.stage;
   if (!cfg) return;
-  if (cfg.role === 'shot') {
-    const prefix = `${StageMountDir}/`;
-    if (!files.some((f) => f.startsWith(prefix))) {
-      throw new VerificationError(
-        s.output,
-        [`多机位镜头必须从 ${prefix} 实际导入共享舞台入口，不得另建场景`],
-        ['stage.reference'],
-      );
-    }
-    return;
-  }
-  if (checkMasterExport) {
-    const prefix = `${stageExportRel(cfg.stage_id)}/`;
-    if (!files.some((f) => f.startsWith(prefix))) {
-      throw new VerificationError(
-        s.output,
-        [`主舞台镜头必须从 ${prefix} 实际导入其导出的共享舞台入口`],
-        ['stage.reference'],
-      );
-    }
+  const prefix =
+    cfg.role === 'shot' ? `${StageMountDir}/` : checkMasterExport ? `${stageExportRel(cfg.stage_id)}/` : '';
+  if (prefix && !files.some((f) => f.startsWith(prefix))) {
+    const msg =
+      cfg.role === 'shot'
+        ? `多机位镜头必须从 ${prefix} 实际导入共享舞台入口，不得另建场景`
+        : `主舞台镜头必须从 ${prefix} 实际导入其导出的共享舞台入口`;
+    throw new VerificationError(s.output, [msg], ['stage.reference']);
   }
 }
 
@@ -239,6 +237,7 @@ export async function finalizeStageHandoff(
   if (!cfg || s.seam) return null;
   const canvas = sceneCanvas(s);
   const lastFrame = Math.max(0, goRound(s.duration_seconds * canvas.fps) - 1);
+  const stageSha256 = resolveSceneStageSha256(findProjectRoot(s.directory), s.directory, cfg);
   try {
     return await extractStageExitState({
       sceneDir: s.directory,
@@ -247,6 +246,7 @@ export async function finalizeStageHandoff(
       widthPx: canvas.widthPx,
       heightPx: canvas.heightPx,
       stageId: cfg.stage_id,
+      stageSha256,
       sceneId: s.id,
       outputPath: stageExitStatePath(s.directory),
       env: baseEnv,

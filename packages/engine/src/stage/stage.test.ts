@@ -323,5 +323,109 @@ describe('stage state handoff determinism & CDP extraction', () => {
     const tampered = { ...first, frame: 60 };
     writeStageExitState(tampered, outFile);
     expect(() => loadStageExitState(outFile)).toThrow('校验和不匹配');
+
+    // 缺失/清空/非字符串 sha256 必须拒收
+    const rawNoSha = JSON.parse(fs.readFileSync(outFile, 'utf8')) as Record<string, unknown>;
+    delete rawNoSha.sha256;
+    fs.writeFileSync(outFile, JSON.stringify(rawNoSha));
+    expect(() => loadStageExitState(outFile)).toThrow('sha256');
+    fs.writeFileSync(outFile, JSON.stringify({ ...rawNoSha, sha256: 123 }));
+    expect(() => loadStageExitState(outFile)).toThrow('sha256');
+
+    // stage_id / scene_id / stage_sha256 绑定核对
+    const bound = finalizeStageExitState(rawGood, {
+      frame: 59,
+      atSeconds: 59 / 30,
+      stageId: 'lab',
+      stageSha256: 'abc123',
+      sceneId: 'scene-001',
+      elapsedMs: 10,
+    });
+    writeStageExitState(bound, outFile);
+    expect(loadStageExitState(outFile, { stageId: 'lab', sceneId: 'scene-001', stageSha256: 'abc123' }).sha256).toBe(
+      bound.sha256,
+    );
+    expect(() => loadStageExitState(outFile, { stageId: 'other' })).toThrow('stage_id');
+    expect(() => loadStageExitState(outFile, { sceneId: 'scene-999' })).toThrow('scene_id');
+    expect(() => loadStageExitState(outFile, { stageSha256: 'new-ver' })).toThrow('舞台版本已过期');
+
+    // 就绪检查 timedOut 时拒绝抽取且不写出交接文件
+    const timedOutFile = path.join(sceneDir, 'should-not-exist.json');
+    await expect(
+      extractStageExitState({
+        sceneDir,
+        frame: 59,
+        fps: 30,
+        outputPath: timedOutFile,
+        connect: async () => {
+          const toFake = new PassThrough();
+          const fromFake = new PassThrough();
+          let buf = '';
+          toFake.on('data', (chunk: Buffer) => {
+            buf += chunk.toString('utf8');
+            for (let end = buf.indexOf('\0'); end !== -1; end = buf.indexOf('\0')) {
+              const msg = JSON.parse(buf.slice(0, end)) as {
+                id: number;
+                method: string;
+                params?: { expression?: string };
+              };
+              buf = buf.slice(end + 1);
+              const send = (payload: Record<string, unknown>) => fromFake.write(JSON.stringify(payload) + '\0');
+              if (msg.method === 'Target.createTarget') send({ id: msg.id, result: { targetId: 't1' } });
+              else if (msg.method === 'Target.attachToTarget') send({ id: msg.id, result: { sessionId: 's1' } });
+              else if (msg.method === 'Page.navigate') {
+                send({ id: msg.id, result: { frameId: 'f1' } });
+                setImmediate(() => send({ method: 'Page.loadEventFired', sessionId: 's1', params: {} }));
+              } else if (msg.method === 'Runtime.evaluate') {
+                send({
+                  id: msg.id,
+                  result: { result: { value: { ok: false, timedOut: true, reason: 'buildReady timeout' } } },
+                });
+              } else {
+                send({ id: msg.id, result: {} });
+              }
+            }
+          });
+          return new PipeCDPTransport(toFake, fromFake, async () => {
+            toFake.end();
+            fromFake.end();
+          });
+        },
+      }),
+    ).rejects.toThrow('buildReady timeout');
+    expect(fs.existsSync(timedOutFile)).toBe(false);
+
+    // 预取消信号在启动前即中止
+    const preAborted = new AbortController();
+    preAborted.abort(new Error('already cancelled'));
+    await expect(extractStageExitState({ sceneDir, frame: 0, signal: preAborted.signal })).rejects.toThrow(
+      'already cancelled',
+    );
+
+    // loadStageContract 拒绝符号链接父目录与符号链接嵌套入口目录
+    if (process.platform !== 'win32') {
+      const realStage = tempDir('onset-stage-real-');
+      fs.mkdirSync(path.join(realStage, 'sub'), { recursive: true });
+      fs.writeFileSync(path.join(realStage, 'sub', 'entry.mjs'), 'export function createStage() {}\n');
+      fs.writeFileSync(
+        path.join(realStage, StageContractFile),
+        JSON.stringify(sampleContract('lab', { entry: 'sub/entry.mjs' })),
+      );
+      expect(loadStageContract(realStage, 'lab').entry).toBe('sub/entry.mjs');
+
+      const linkStage = path.join(tempDir('onset-stage-link-'), 'linked');
+      fs.symlinkSync(realStage, linkStage);
+      expect(() => loadStageContract(linkStage, 'lab')).toThrow('符号链接');
+
+      const escapedSub = tempDir('onset-stage-esc-');
+      fs.writeFileSync(path.join(escapedSub, 'entry.mjs'), 'export function createStage() {}\n');
+      const sneakyStage = tempDir('onset-stage-sneak-');
+      fs.symlinkSync(escapedSub, path.join(sneakyStage, 'sub'));
+      fs.writeFileSync(
+        path.join(sneakyStage, StageContractFile),
+        JSON.stringify(sampleContract('lab', { entry: 'sub/entry.mjs' })),
+      );
+      expect(() => loadStageContract(sneakyStage, 'lab')).toThrow('符号链接');
+    }
   });
 });

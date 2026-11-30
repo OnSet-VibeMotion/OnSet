@@ -6,10 +6,11 @@
  * - `entry` 指定的纯 ESM 入口文件（导出 `createStage({ canvas, sceneData, enterState })`）
  * - `README.md`（写清舞台接口、可用机位与可覆盖角色属性）
  */
-import fs from 'node:fs';
 import path from 'node:path';
 import * as filmstyle from '../filmstyle';
 import { goQuote } from '../gofmt';
+
+export { listStageFiles, loadStageContract, stageTreeSha256, validateStageDirectory } from './contract_fs';
 
 export const StageContractSchema = 1;
 export const StagesDir = 'production/stages';
@@ -300,68 +301,4 @@ export function parseStageContract(raw: unknown, expectedId?: string): StageCont
     lighting,
     ...(sharedRuntimes ? { shared_runtimes: sharedRuntimes } : {}),
   };
-}
-
-/** 递归列出舞台目录内的普通文件（跳过点开头，拒收符号链接与其他特殊文件）。 */
-export function listStageFiles(dir: string, prefix = ''): string[] {
-  const out: string[] = [];
-  for (const name of fs.readdirSync(path.join(dir, prefix)).sort()) {
-    if (name.startsWith('.')) continue;
-    const rel = prefix ? `${prefix}/${name}` : name;
-    const info = fs.lstatSync(path.join(dir, rel));
-    if (info.isSymbolicLink()) throw new Error(`共享舞台里不能包含符号链接：${rel}`);
-    if (info.isDirectory()) out.push(...listStageFiles(dir, rel));
-    else if (info.isFile()) out.push(rel);
-    else throw new Error(`共享舞台里只能包含普通文件：${rel}`);
-  }
-  return out;
-}
-
-/** 读取并校验舞台目录的 stage.json 与入口文件存在性。 */
-export function loadStageContract(stageDirectory: string, expectedId?: string): StageContract {
-  const contractFile = path.join(stageDirectory, StageContractFile);
-  const info = fs.lstatSync(contractFile, { throwIfNoEntry: false });
-  if (!info) throw new Error(`找不到共享舞台契约：${contractFile}`);
-  if (info.isSymbolicLink() || !info.isFile()) throw new Error(`${StageContractFile} 必须是普通文件：${contractFile}`);
-  let raw: unknown;
-  try {
-    raw = JSON.parse(fs.readFileSync(contractFile, 'utf8'));
-  } catch (err) {
-    throw new Error(`解析 ${StageContractFile} 失败：${(err as Error).message}`, { cause: err });
-  }
-  const contract = parseStageContract(raw, expectedId);
-  const entryPath = path.join(stageDirectory, contract.entry);
-  const entryInfo = fs.lstatSync(entryPath, { throwIfNoEntry: false });
-  if (!entryInfo || entryInfo.isSymbolicLink() || !entryInfo.isFile()) {
-    throw new Error(`共享舞台缺少入口文件 ${contract.entry}：${stageDirectory}`);
-  }
-  return contract;
-}
-
-/** 完整校验舞台目录（普通文件、无符号链接、stage.json、README.md、入口 JS 与 10MB 上限）。 */
-export function validateStageDirectory(
-  stageDirectory: string,
-  expectedId?: string,
-): { contract: StageContract; files: string[]; bytes: number } {
-  const stat = fs.lstatSync(stageDirectory, { throwIfNoEntry: false });
-  if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) {
-    throw new Error(`共享舞台必须是一个普通目录：${stageDirectory}`);
-  }
-  const files = listStageFiles(stageDirectory);
-  if (!files.includes(StageContractFile)) {
-    throw new Error(`共享舞台目录缺少 ${StageContractFile}：${stageDirectory}`);
-  }
-  if (!files.includes(StageReadmeFile)) {
-    throw new Error(`共享舞台目录缺少 ${StageReadmeFile}：${stageDirectory}`);
-  }
-  const contract = loadStageContract(stageDirectory, expectedId);
-  if (!files.includes(contract.entry)) {
-    throw new Error(`共享舞台入口 ${contract.entry} 不在目录普通文件清单中：${stageDirectory}`);
-  }
-  let bytes = 0;
-  for (const rel of files) bytes += fs.statSync(path.join(stageDirectory, rel)).size;
-  if (bytes > MaxStageBytes) {
-    throw new Error(`共享舞台体积超限（${bytes} 字节，上限 ${MaxStageBytes} 字节）：请将大模型或贴图精简后再登记`);
-  }
-  return { contract, files, bytes };
 }

@@ -25,6 +25,7 @@ export {
   type StageExitState,
   StageExitStateSchema,
   type StageLightingState,
+  type StageStateExpected,
   writeStageExitState,
 } from './state_validate';
 
@@ -35,6 +36,7 @@ export interface ExtractStageStateOptions {
   widthPx?: number;
   heightPx?: number;
   stageId?: string;
+  stageSha256?: string;
   sceneId?: string;
   entry?: string;
   outputPath?: string;
@@ -140,18 +142,32 @@ export async function extractStageExitState(options: ExtractStageStateOptions): 
     else options.signal.addEventListener('abort', onParentAbort, { once: true });
   }
   const timer = setTimeout(() => ac.abort(new Error(`舞台状态抽取超时（>${timeoutMs}ms）`)), timeoutMs);
-  const server = await raceWithSignal(ac.signal, startSceneStaticServer(sceneDir));
+  let server: Awaited<ReturnType<typeof startSceneStaticServer>> | null = null;
   let transport: CDPTransport | null = null;
+  let closed = false;
 
   try {
     ac.signal.throwIfAborted();
-    const url = `${server.baseUrl}/${encodedPath}`;
-    transport = await raceWithSignal(
-      ac.signal,
-      options.connect
-        ? options.connect(url, widthPx, heightPx, ac.signal)
-        : launchCDPBrowser(options.env ?? process.env, widthPx, heightPx, options.browserPath, ac.signal),
+    const serverStart = startSceneStaticServer(sceneDir);
+    serverStart.then(
+      (started) => {
+        if (closed) started.close().catch(() => {});
+      },
+      () => {},
     );
+    server = await raceWithSignal(ac.signal, serverStart);
+    ac.signal.throwIfAborted();
+    const url = `${server.baseUrl}/${encodedPath}`;
+    const transportStart = options.connect
+      ? options.connect(url, widthPx, heightPx, ac.signal)
+      : launchCDPBrowser(options.env ?? process.env, widthPx, heightPx, options.browserPath, ac.signal);
+    transportStart.then(
+      (started) => {
+        if (closed) started.close().catch(() => {});
+      },
+      () => {},
+    );
+    transport = await raceWithSignal(ac.signal, transportStart);
 
     const { targetId } = (await sendCdp(transport, ac.signal, 'Target.createTarget', { url: 'about:blank' })) as {
       targetId: string;
@@ -200,6 +216,12 @@ export async function extractStageExitState(options: ExtractStageStateOptions): 
         sessionId,
       );
       if (readyRes.exceptionDetails) throw new Error('等待共享舞台初始化就绪失败');
+      const readyVal = (
+        readyRes.result as { value?: { ok?: boolean; timedOut?: boolean; reason?: string } } | undefined
+      )?.value;
+      if (!readyVal || readyVal.ok !== true || readyVal.timedOut) {
+        throw new Error(readyVal?.reason || '等待共享舞台初始化就绪未通过');
+      }
       const evalRes = await sendCdp(
         transport,
         ac.signal,
@@ -222,6 +244,7 @@ export async function extractStageExitState(options: ExtractStageStateOptions): 
         frame,
         atSeconds,
         stageId: options.stageId,
+        stageSha256: options.stageSha256,
         sceneId: options.sceneId,
         elapsedMs: Date.now() - startedAt,
       });
@@ -232,9 +255,10 @@ export async function extractStageExitState(options: ExtractStageStateOptions): 
       off();
     }
   } finally {
+    closed = true;
     clearTimeout(timer);
     options.signal?.removeEventListener('abort', onParentAbort);
     if (transport) await transport.close().catch(() => {});
-    await server.close().catch(() => {});
+    if (server) await server.close().catch(() => {});
   }
 }

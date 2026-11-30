@@ -91,14 +91,6 @@ export function scenePrepare(
     const directory = `scenes/${id}`;
     const sceneFile = path.join(root, directory, 'scene.json');
     rejectSymlinkPath(root, sceneFile);
-    if (fs.existsSync(sceneFile)) {
-      const existingScene = load(path.dirname(sceneFile));
-      if (existingScene.id !== id) throw new Error(`已有镜头目录的 id 不符：${id}`);
-      if (existingScene.motion_effects.length > 0) motionAssigned++;
-      existing++;
-      continue;
-    }
-    if (motion_effects.length > 0) motionAssigned++;
     const plannedStage = stageShotByScene.get(id);
     const stageBlock = plannedStage
       ? {
@@ -130,6 +122,35 @@ export function scenePrepare(
             : null,
         }
       : null;
+    if (fs.existsSync(sceneFile)) {
+      const existingScene = load(path.dirname(sceneFile));
+      if (existingScene.id !== id) throw new Error(`已有镜头目录的 id 不符：${id}`);
+      if (stagePlan !== undefined) {
+        const expected = marshalIndent(
+          sceneToJSON(
+            newScene({
+              id,
+              text,
+              duration_seconds: 1,
+              output: 'out.mp4',
+              transcript: 'transcription.srt',
+              ...(stageBlock ? { stage: stageBlock } : {}),
+            }),
+          ),
+        );
+        const existingJson = JSON.parse(marshalIndent(sceneToJSON(existingScene))) as { stage?: unknown };
+        const expectedJson = JSON.parse(expected) as { stage?: unknown };
+        if (JSON.stringify(existingJson.stage ?? null) !== JSON.stringify(expectedJson.stage ?? null)) {
+          throw new Error(
+            `已有镜头 ${id} 的 scene.json.stage 配置与清单中的 stages 计划不一致；请先同步更新该镜头的 scene.json 或保持 stages 计划一致后再执行 scene_prepare()`,
+          );
+        }
+      }
+      if (existingScene.motion_effects.length > 0) motionAssigned++;
+      existing++;
+      continue;
+    }
+    if (motion_effects.length > 0) motionAssigned++;
     const scene = newScene({
       id,
       text,

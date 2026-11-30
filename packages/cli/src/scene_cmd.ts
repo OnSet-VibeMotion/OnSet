@@ -23,7 +23,7 @@ import { defineGroup } from './ops/cli';
 import { bool, num, str, strs } from './ops/common';
 import { defineOp } from './ops/op';
 import { reuseDecision } from './reuse';
-import { attachWaitingToReport, collectWaitingScenes } from './scene_waiting';
+import { attachWaitingToReport, collectWaitingScenes, deferDependentStageShots } from './scene_waiting';
 // 镜头组里的其余操作（frames、cues、lint、usage）在各自的模块里登记。
 import './components_cmd';
 import './inputs_cmd';
@@ -275,6 +275,7 @@ strict_coverage 让它在渲染前直接失败——漏掉一镜要等全部渲�
         initial.set(item.id, schedule.outcome(status, reason));
       }
     }
+    deferDependentStageShots(scenes, waiting, initial, out);
     // 已跳过的镜头不占渲染并发，worker 按真正要渲染的镜头数分。
     // 并发镜头往同一个 out 写阶段消息：Node 单线程，每次 write 是整行，不会互相切开。
     const cpus = os.availableParallelism(),

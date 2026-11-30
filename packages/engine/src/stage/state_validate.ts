@@ -48,6 +48,7 @@ export interface StageLightingState {
 export interface StageExitState {
   schema: 1;
   stage_id?: string;
+  stage_sha256?: string;
   scene_id?: string;
   frame: number;
   at_seconds: number;
@@ -56,6 +57,12 @@ export interface StageExitState {
   lighting: StageLightingState;
   sha256: string;
   extract_elapsed_ms: number;
+}
+
+export interface StageStateExpected {
+  stageId?: string;
+  sceneId?: string;
+  stageSha256?: string;
 }
 
 function assertFiniteNum(val: unknown, label: string, min = -maxCoordAbs, max = maxCoordAbs): number {
@@ -188,7 +195,14 @@ export function computeStageStateSha256(payload: Omit<StageExitState, 'sha256' |
 /** 校验原始浏览器导出的状态并补齐 schema、确定性 sha256 与提取耗时。 */
 export function finalizeStageExitState(
   raw: unknown,
-  meta: { frame: number; atSeconds: number; stageId?: string; sceneId?: string; elapsedMs: number },
+  meta: {
+    frame: number;
+    atSeconds: number;
+    stageId?: string;
+    stageSha256?: string;
+    sceneId?: string;
+    elapsedMs: number;
+  },
 ): StageExitState {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('window.__onsetStage.exportState() 必须返回有效状态对象');
@@ -196,9 +210,12 @@ export function finalizeStageExitState(
   const o = raw as Record<string, unknown>;
   const frame = Number.isInteger(meta.frame) && meta.frame >= 0 ? meta.frame : 0;
   const atSeconds = assertFiniteNum(meta.atSeconds, 'at_seconds', 0, 1e6);
+  const stageSha =
+    meta.stageSha256 ?? (typeof o.stage_sha256 === 'string' && o.stage_sha256 ? o.stage_sha256 : undefined);
   const base: Omit<StageExitState, 'sha256' | 'extract_elapsed_ms'> = {
     schema: StageExitStateSchema,
     ...(meta.stageId ? { stage_id: meta.stageId } : typeof o.stage_id === 'string' ? { stage_id: o.stage_id } : {}),
+    ...(stageSha ? { stage_sha256: stageSha } : {}),
     ...(meta.sceneId ? { scene_id: meta.sceneId } : typeof o.scene_id === 'string' ? { scene_id: o.scene_id } : {}),
     frame,
     at_seconds: Number(atSeconds.toFixed(6)),
@@ -215,8 +232,8 @@ export function writeStageExitState(state: StageExitState, dest: string): void {
   atomicWrite(dest, marshalIndent(state) + '\n', 0o644);
 }
 
-/** 读取并校验已落盘的 state-exit.json（含确定性 SHA-256 完整性核对）。 */
-export function loadStageExitState(filePath: string): StageExitState {
+/** 读取并校验已落盘的 state-exit.json（强制非空 SHA-256 与可选舞台/镜头/版本绑定核对）。 */
+export function loadStageExitState(filePath: string, expected?: StageStateExpected): StageExitState {
   const info = fs.lstatSync(filePath, { throwIfNoEntry: false });
   if (!info || info.isSymbolicLink() || !info.isFile()) {
     throw new Error(`找不到合法的状态交接文件：${filePath}`);
@@ -225,6 +242,9 @@ export function loadStageExitState(filePath: string): StageExitState {
   if (raw?.schema !== StageExitStateSchema) throw new Error(`state-exit.json 的 schema 必须为 ${StageExitStateSchema}`);
   const frame = typeof raw.frame === 'number' && Number.isInteger(raw.frame) && raw.frame >= 0 ? raw.frame : -1;
   if (frame < 0) throw new Error('state-exit.json 的 frame 必须是非负整数');
+  if (typeof raw.sha256 !== 'string' || raw.sha256.trim() === '') {
+    throw new Error('state-exit.json 缺少有效的非空 sha256 校验和');
+  }
   const atSeconds = assertFiniteNum(raw.at_seconds, 'at_seconds', 0, 1e6);
   const elapsedMs =
     typeof raw.extract_elapsed_ms === 'number' && Number.isFinite(raw.extract_elapsed_ms) ? raw.extract_elapsed_ms : 0;
@@ -232,11 +252,27 @@ export function loadStageExitState(filePath: string): StageExitState {
     frame,
     atSeconds,
     stageId: typeof raw.stage_id === 'string' ? raw.stage_id : undefined,
+    stageSha256: typeof raw.stage_sha256 === 'string' ? raw.stage_sha256 : undefined,
     sceneId: typeof raw.scene_id === 'string' ? raw.scene_id : undefined,
     elapsedMs,
   });
-  if (typeof raw.sha256 === 'string' && raw.sha256 !== '' && raw.sha256 !== validated.sha256) {
+  if (raw.sha256 !== validated.sha256) {
     throw new Error(`state-exit.json 校验和不匹配（记录 ${raw.sha256}，实算 ${validated.sha256}）`);
+  }
+  if (expected?.stageId && validated.stage_id !== expected.stageId) {
+    throw new Error(
+      `state-exit.json 的 stage_id 不匹配（期望 ${expected.stageId}，实际 ${validated.stage_id ?? '空'}）`,
+    );
+  }
+  if (expected?.sceneId && validated.scene_id !== expected.sceneId) {
+    throw new Error(
+      `state-exit.json 的 scene_id 不匹配（期望 ${expected.sceneId}，实际 ${validated.scene_id ?? '空'}）`,
+    );
+  }
+  if (expected?.stageSha256 && validated.stage_sha256 !== expected.stageSha256) {
+    throw new Error(
+      `state-exit.json 绑定的舞台版本已过期（记录 ${validated.stage_sha256 ?? '无'}，当前舞台 ${expected.stageSha256}）：请重渲或重新抽取上游镜头状态`,
+    );
   }
   return validated;
 }
