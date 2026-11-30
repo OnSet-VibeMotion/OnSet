@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Isometric Low-Poly Dither 3D</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #0d1524; }
+  #root { position: relative; width: __W__px; height: __H__px; overflow: hidden; }
+  #c { display: block; width: 100%; height: 100%; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three/three.module.js",
+    "three/addons/": "./vendor/three/addons/",
+    "onset-fx/": "./vendor/onset-fx/"
+  }
+}
+</script>
+</head>
+<body>
+<!-- 若本镜头只用 Three.js Canvas（无 GSAP 时间轴），保留 data-no-timeline；若叠加 SceneKit.captions 或 GSAP 时间轴，请移除它并注册 window.__timelines -->
+<div id="root" data-composition-id="main" data-start="0" data-duration="__DUR__" data-width="__W__" data-height="__H__" data-no-timeline>
+  <canvas id="c" width="__W__" height="__H__"></canvas>
+</div>
+<script src="./onset-scene.js"></script>
+<script src="./scene-kit.js"></script>
+<script type="module">
+import * as THREE from 'three';
+import { applyVertexAO, createLowPolyFacetMaterial } from 'onset-fx/materials.js';
+import { createParticleEmitter } from 'onset-fx/vfx.js';
+import { createStageHost, playStage } from 'onset-fx/stage-host.js';
+
+playStage(() => {
+  const stage = createStageHost({
+    canvas: document.getElementById('c'),
+    background: '#162238',
+    cameraType: 'orthographic',
+    orthoSize: 6.2,
+    near: 0.1,
+    far: 120,
+    cameraPosition: [18, 15.2, 18],
+    cameraTarget: [0, 1.35, 0],
+    post: {
+      preset: 'iso-dither',
+      ditherStrength: 0.68,
+      ditherScale: 2.0,
+      colorSteps: 9.0,
+      bloom: { enabled: true, strength: 0.3, radius: 0.4, threshold: 0.92 },
+      vignetteStrength: 0.28,
+      grainStrength: 0.01,
+    },
+  });
+
+  const { scene, camera, target } = stage;
+  const heroGroup = new THREE.Group();
+  heroGroup.name = 'iso-lowpoly-complex';
+  scene.add(heroGroup);
+
+  const addFacetBlock = (geo, matOpts, { pos = [0, 0, 0], rot = [0, 0, 0], seed = 11, parent = heroGroup } = {}) => {
+    const g = geo.index ? geo.toNonIndexed() : geo;
+    applyVertexAO(g, { minAO: 0.45, maxAO: 1.0, seed });
+    const mat = createLowPolyFacetMaterial({
+      aoColor: '#09111f',
+      aoStrength: 0.58,
+      edgeColor: '#d8f3ff',
+      edgeIntensity: 0.28,
+      ...matOpts,
+    });
+    const mesh = new THREE.Mesh(g, mat);
+    mesh.position.set(pos[0], pos[1], pos[2]);
+    mesh.rotation.set(rot[0], rot[1], rot[2]);
+    parent.add(mesh);
+    return mesh;
+  };
+
+  // 1. 阶梯式等距建筑台基（纪念碑谷剖面构图）
+  addFacetBlock(new THREE.BoxGeometry(7.2, 0.7, 7.2), { color: '#24344d' }, { pos: [0, -0.35, 0], seed: 1 });
+  addFacetBlock(new THREE.BoxGeometry(5.6, 0.55, 5.6), { color: '#334866' }, { pos: [-0.35, 0.26, -0.35], seed: 2 });
+  addFacetBlock(new THREE.BoxGeometry(3.8, 0.45, 3.8), { color: '#425b7d' }, { pos: [-0.7, 0.76, -0.7], seed: 3 });
+
+  // 阶梯步级
+  for (let i = 0; i < 4; i++) {
+    addFacetBlock(
+      new THREE.BoxGeometry(1.5, 0.22, 0.52),
+      { color: '#536f94' },
+      { pos: [1.55, 0.1 + i * 0.22, 2.2 - i * 0.48], seed: 10 + i },
+    );
+  }
+
+  // 2. 中心剖面核心塔楼 + 发光数据棱柱
+  addFacetBlock(new THREE.BoxGeometry(1.85, 3.1, 1.85), { color: '#2dd4bf', edgeIntensity: 0.34 }, { pos: [-0.7, 2.52, -0.7], seed: 20 });
+  addFacetBlock(new THREE.BoxGeometry(2.15, 0.32, 2.15), { color: '#dce6f2' }, { pos: [-0.7, 4.18, -0.7], seed: 21 });
+  const coreCrystal = addFacetBlock(
+    new THREE.OctahedronGeometry(0.68, 0),
+    { color: '#fbbf24', emissive: '#f59e0b', emissiveIntensity: 1.45, aoStrength: 0.2 },
+    { pos: [-0.7, 5.15, -0.7], seed: 22 },
+  );
+
+  // 3. 周边低多边形模块与连桥
+  const wingA = addFacetBlock(new THREE.BoxGeometry(1.55, 1.85, 1.55), { color: '#38bdf8' }, { pos: [2.0, 1.1, -1.6], seed: 30 });
+  const wingB = addFacetBlock(new THREE.BoxGeometry(1.65, 1.45, 1.65), { color: '#fb7185' }, { pos: [-2.15, 0.9, 1.85], seed: 31 });
+  addFacetBlock(new THREE.BoxGeometry(2.3, 0.26, 0.52), { color: '#94a3b8' }, { pos: [0.65, 1.55, -1.2], seed: 32 });
+  addFacetBlock(new THREE.BoxGeometry(0.52, 0.26, 2.2), { color: '#94a3b8' }, { pos: [-1.45, 1.25, 0.65], seed: 33 });
+
+  // 顶部低多边形几何浮块（悬浮微动）
+  const floaters = [
+    { mesh: addFacetBlock(new THREE.IcosahedronGeometry(0.42, 0), { color: '#2dd4bf', emissive: '#14b8a6', emissiveIntensity: 0.45 }, { pos: [2.0, 2.75, -1.6], seed: 40 }), baseY: 2.75, phase: 0.0 },
+    { mesh: addFacetBlock(new THREE.OctahedronGeometry(0.38, 0), { color: '#fb7185', emissive: '#f43f5e', emissiveIntensity: 0.4 }, { pos: [-2.15, 2.3, 1.85], seed: 41 }), baseY: 2.3, phase: 1.7 },
+    { mesh: addFacetBlock(new THREE.BoxGeometry(0.58, 0.58, 0.58), { color: '#f59e0b', emissive: '#d97706', emissiveIntensity: 0.35 }, { pos: [1.85, 2.15, 1.65], seed: 42 }), baseY: 2.15, phase: 3.1 },
+  ];
+
+  stage.registerHero('iso-lowpoly-complex', heroGroup);
+
+  // 4. 确定性数据方块与微尘粒子
+  const cubes = createParticleEmitter({ preset: 'data-cubes', count: 26, bounds: [10, 6.5, 10], center: [0, 3.0, 0], size: 0.22, seed: 303 });
+  const motes = createParticleEmitter({ preset: 'dust-motes', count: 36, bounds: [11, 7, 11], center: [0, 2.6, 0], size: 0.18, seed: 404 });
+  scene.add(cubes.mesh);
+  scene.add(motes.mesh);
+
+  // 5. 确定性按时间求值
+  const dur = Math.max(2, stage.frame.duration);
+  stage.onSeek((t) => {
+    const u = Math.min(1, t / dur);
+    const az = Math.PI * 0.25 + (u - 0.5) * 0.28;
+    const dist = 25.5;
+    camera.position.set(Math.sin(az) * dist, 15.2 + Math.sin(t * 0.8) * 0.35, Math.cos(az) * dist);
+    camera.lookAt(target);
+
+    coreCrystal.position.y = 5.15 + Math.sin(t * 2.2) * 0.22;
+    coreCrystal.rotation.y = t * 1.45;
+    wingA.position.y = 1.1 + Math.sin(t * 1.4 + 0.5) * 0.12;
+    wingB.position.y = 0.9 + Math.sin(t * 1.4 + 2.1) * 0.12;
+
+    for (const f of floaters) {
+      f.mesh.position.y = f.baseY + Math.sin(t * 2.1 + f.phase) * 0.24;
+      f.mesh.rotation.y = t * 1.1 + f.phase;
+      f.mesh.rotation.x = t * 0.65 + f.phase;
+    }
+
+    cubes.seek(t);
+    motes.seek(t);
+  });
+
+  return stage;
+});
+</script>
+</body>
+</html>

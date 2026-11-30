@@ -17,5 +17,5 @@ This built-in style plugin bundles adapted runtime libraries from two MIT-licens
 2. **three.js**
    - Upstream: https://github.com/mrdoob/three.js
    - Version: `0.187.0`
-   - License: MIT License (see `papercraft/vendor/three/LICENSE`)
-   - Bundled offline as `papercraft/vendor/three/three.module.js` (single ESM file combining `build/three.module.js` and `build/three.core.js`) to guarantee zero-CDN offline rendering and compatibility with Electron packaging.
+   - License: MIT License (see `assets/runtime/three/LICENSE`)
+   - Served from OnSet's shared offline runtime pool (`assets/runtime/three/three.module.js`, single ESM file combining `build/three.module.js` and `build/three.core.js`) and mounted into 3D scenes at `papercraft/vendor/three/` via `shared_runtimes`, guaranteeing zero-CDN offline rendering with a single bundled copy across all 3D style plugins.

@@ -1,0 +1,94 @@
+{
+  "source": "shader3d",
+  "license": "MIT",
+  "version": "shader3d@1.0.0",
+  "three_version": "0.187.0",
+  "styles": [
+    {
+      "slug": "cel-diorama-3d",
+      "order": "01",
+      "template": "template-cel-3d.html",
+      "cn": "日系赛璐璐微缩 3D",
+      "en": "Cel-Shaded Anime Diorama 3D",
+      "category_cn": "着色器三维",
+      "category_en": "Shader 3D",
+      "uses": ["科普故事", "AI 概念演绎", "二次元叙事", "微缩世界观"],
+      "summary": "离线 Three.js 真 3D 赛璐璐微缩剧场：3 阶阶梯卡通着色、反转法线硬朗墨线、菲涅尔逆光缘、阴影半调网点与柔焦辉光粒子，与哑光折纸形成鲜明视觉反差。",
+      "tags": ["three.js", "3d", "cel-shading", "anime", "shader", "mit"],
+      "engine_contract": {
+        "required": ["threejs"],
+        "severity": "error",
+        "note": "必须使用离线 three@0.187.0 与 onset-fx（createCelMaterial / createOutlineMesh / createPostPipeline / createStageHost）渲染真实 Three.js 赛璐璐 3D 场景；严禁用 CSS preserve-3d / perspective / rotateX / rotateY 伪造 3D。"
+      },
+      "motion_effects": ["motion-prompt:010", "motion-prompt:033", "motion-prompt:016"],
+      "palette": {
+        "bg": "#222B4D",
+        "surface": "#FFF4E3",
+        "primary": "#F25F76",
+        "secondary": "#74C67A",
+        "accent": "#FFE07D",
+        "ink": "#1B1730"
+      },
+      "typography": "圆润利落的现代无衬线粗体配深靛蓝微描边；字幕由 SceneKit.captions 叠于下方清晰安全区，3D 场景内仅放简短图标或地标牌。",
+      "composition": "中长焦微缩透视视角（FOV 32°–38°），主体浮岛/微缩剧场居中占画面 50%–65%，四周保留天空渐变与飘落樱花/星芒纵深，9:16 竖屏自动上提构图避让字幕。",
+      "texture": "3 阶硬边阶梯漫反射（明/中/暗色带分明）、反转法线深色墨线描边（0.03–0.06 厚度）、暖金菲涅尔逆光边缘、阴影区 20% 微半调网点与轻度 UnrealBloom 发光点睛。",
+      "motion_grammar": "舒缓环绕推镜叠加核心悬浮体弹性呼吸与轨道自转，入场利落、次级樱花与星芒持续流动，严禁机械匀速死板平移。",
+      "recipes": {
+        "transition": "相机顺轨道推近穿过前景光斑或借发光核心扩张切入下一幕微缩浮岛。",
+        "impact": "核心能量晶体或地标点亮瞬间提升 emissive 触发柔和 Bloom 绽放 + 周边星芒加速闪烁。",
+        "camera": "PerspectiveCamera 确定性缓慢弧线环绕（±18°）配合轻微呼吸推进，始终将主体锁在安全视锥内。",
+        "grain": "0.015 外部 uTime 驱动确定性细胶片颗粒 + 轻度移轴虚化与柔暗角收口。",
+        "secondary": "onset-fx/vfx.js 的 sakura 飘落花瓣、sparkles 星芒或 speedlines 速度线按闭式 f(t) 持续流转。"
+      },
+      "taboos": [
+        "严禁用 CSS preserve-3d / perspective / rotateX / rotateY 伪装 3D 赛璐璐场景",
+        "严禁引用外网 CDN（必须经相对路径 ./vendor/three/ 与 ./vendor/onset-fx/ 离线加载）",
+        "严禁出现光滑写实塑料 PBR 球或无描边灰暗写实阴影破坏赛璐璐色带感",
+        "严禁在镜头内输出音轨或使用 Math.random() / Date.now() / requestAnimationFrame"
+      ]
+    },
+    {
+      "slug": "iso-lowpoly-dither-3d",
+      "order": "02",
+      "template": "template-iso-dither-3d.html",
+      "cn": "等距低多边形抖动 3D",
+      "en": "Isometric Low-Poly Dither 3D",
+      "category_cn": "着色器三维",
+      "category_en": "Shader 3D",
+      "uses": ["架构拆解", "AI Agent 原理", "产品剖面演示", "硬核科技专栏"],
+      "summary": "纪念碑谷质感等距正交低多边形 3D 剖面建筑：程序化平直面法线 + 顶点环境光遮蔽 + Bayer 4×4 有序像素抖动色阶量化后处理 + 悬浮数据块 VFX，零 CDN 开箱即用。",
+      "tags": ["three.js", "3d", "isometric", "low-poly", "dither", "shader", "mit"],
+      "engine_contract": {
+        "required": ["threejs"],
+        "severity": "error",
+        "note": "必须使用离线 three@0.187.0 与 onset-fx（createLowPolyFacetMaterial / applyVertexAO / createPostPipeline('iso-dither') / createStageHost）渲染真实 Three.js 等距 3D 场景；严禁用 CSS preserve-3d / perspective 伪造等距立体。"
+      },
+      "motion_effects": ["motion-prompt:030", "motion-prompt:143", "motion-prompt:016"],
+      "palette": {
+        "bg": "#0E1624",
+        "surface": "#24344D",
+        "primary": "#2DD4BF",
+        "secondary": "#38BDF8",
+        "accent": "#F59E0B",
+        "ink": "#F8FAFC"
+      },
+      "typography": "精密科技无衬线粗体搭配等宽编号标签（monospace），文字稳居平面安全区，不把长段落贴在倾斜 3D 面上导致抖动模糊。",
+      "composition": "标准等距正交相机（OrthographicCamera，方位 45°、俯角 35.264°），阶梯式建筑台基与剖面核心塔居视觉中心，连桥与子模块沿正交网格错落排布。",
+      "texture": "非索引锐利平直多边形面 + 确定性顶点 AO 接缝加深 + 棱边微高光，经 Bayer 4×4 有序像素抖动（ditherScale 2.0、10 阶色阶量化）赋予极客版画与复古精工质感。",
+      "motion_grammar": "建筑体块沿 Y 轴分层起落与呼吸微浮，核心晶体与悬浮模块按确定性相位错峰运转，相机仅作克制等距方位微摆保持工程秩序感。",
+      "recipes": {
+        "transition": "建筑模块分层错峰沉降收起或沿等距轴线滑出，新结构块自底盘逐层升起锁定。",
+        "impact": "核心棱柱或关键模块切换高亮琥珀/青色自发光，触发轻度 Bloom 脉冲与数据块聚集。",
+        "camera": "OrthographicCamera 围绕 45° 等距基准做 ±8° 确定性缓摆与轻微俯仰呼吸，杜绝透视畸变。",
+        "grain": "Bayer 4×4 有序像素抖动为主纹理，辅以 0.01 确定性微粒与深海蓝暗角。",
+        "secondary": "onset-fx/vfx.js 的 data-cubes 悬浮数据块与 dust-motes 光尘沿垂直空间闭式流转。"
+      },
+      "taboos": [
+        "严禁用 CSS rotateX/rotateY/preserve-3d 假装等距低多边形 3D",
+        "严禁引用外网 CDN（必须经相对路径 ./vendor/three/ 与 ./vendor/onset-fx/ 离线加载）",
+        "严禁把 Bayer 抖动强度开到吞没主体轮廓或影响顶层字幕可读性",
+        "严禁在镜头内输出音轨或使用 Math.random() / Date.now() / requestAnimationFrame"
+      ]
+    }
+  ]
+}

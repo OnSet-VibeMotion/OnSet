@@ -61,8 +61,10 @@ describe('papercraft-styles catalog & packaging', () => {
       expect(rel).not.toContain('paper-music');
     }
     expect(RuntimeFiles2D.some((r) => r.includes('three'))).toBe(false);
-    expect(RuntimeFiles3D).toContain('papercraft/vendor/three/three.module.js');
-    expect(RuntimeFiles3D).toContain('papercraft/vendor/three/LICENSE');
+    // three@0.187.0 已上提至公共离线池 assets/runtime/three，不再在 papercraft 插件目录下存重复副本。
+    expect(RuntimeFiles3D.some((r) => r.includes('three'))).toBe(false);
+    expect(entryStyle(find('popup-2d')!).shared_runtimes).toBeUndefined();
+    expect(entryStyle(find('popup-3d')!).shared_runtimes).toEqual([{ id: 'three', to: 'papercraft/vendor/three' }]);
   });
 
   it('passes check() offline and exposes posters for both styles', () => {
@@ -176,6 +178,9 @@ describe('papercraft-styles install, runtimeAssets mounting, determinism & engin
     expect(styleJSON.license).toBe(LicenseName);
     expect(styleJSON.upstream).toBe(UpstreamRepo);
     expect(styleJSON.three_version).toBe(ThreeVersion);
+    expect(styleJSON.shared_runtimes).toEqual([{ id: 'three', to: 'papercraft/vendor/three' }]);
+    // 安装进项目的风格目录不再复制 three.module.js，仅由共享运行时池软链到镜头目录。
+    expect(fs.existsSync(path.join(styleDir, 'papercraft', 'vendor', 'three', 'three.module.js'))).toBe(false);
     expect(fs.existsSync(path.join(sceneDir, 'papercraft', 'vendor', 'three', 'three.module.js'))).toBe(true);
     expect(fs.existsSync(path.join(sceneDir, 'papercraft', 'vendor', 'three', 'LICENSE'))).toBe(true);
     expect(mounted['asset:papercraft/vendor/three/three.module.js']).toMatch(/^[a-f0-9]{64}$/);
@@ -279,5 +284,37 @@ describe('papercraft-styles install, runtimeAssets mounting, determinism & engin
     life.sync();
     expect(life.time).toBe(0);
     expect(leaves.mesh.count).toBe(10);
+  });
+
+  it('stays backward compatible with legacy popup-3d projects that already bundled papercraft/vendor/three', () => {
+    const { project, sceneDir } = setupProjectWithStyle('popup-3d');
+    const styleDir = filmstyle.skillDir(project);
+    const legacyThreeDir = path.join(styleDir, 'papercraft', 'vendor', 'three');
+    fs.mkdirSync(legacyThreeDir, { recursive: true });
+    fs.writeFileSync(path.join(legacyThreeDir, 'three.module.js'), '// legacy local copy\n');
+    const styleJSON = JSON.parse(fs.readFileSync(path.join(styleDir, 'style.json'), 'utf8')) as Record<string, unknown>;
+    delete styleJSON.shared_runtimes;
+    fs.writeFileSync(path.join(styleDir, 'style.json'), JSON.stringify(styleJSON));
+
+    const scene2 = path.join(project, 'scenes', 'scene-002');
+    fs.mkdirSync(scene2, { recursive: true });
+    fs.writeFileSync(path.join(scene2, 'voice.srt'), '1\n00:00:00,000 --> 00:00:02,000\n旧项目兼容\n');
+    fs.writeFileSync(
+      path.join(scene2, 'scene.json'),
+      JSON.stringify({
+        id: 'scene-002',
+        duration_seconds: 2,
+        output: 'out.mp4',
+        transcript: 'voice.srt',
+        text: '旧项目兼容',
+      }),
+    );
+    const s = loadScene(scene2);
+    const resolved = resolveAllSkills('claude', scene2, {}, s);
+    prepareResources(s, resolved);
+    expect(fs.readFileSync(path.join(scene2, 'papercraft', 'vendor', 'three', 'three.module.js'), 'utf8')).toBe(
+      '// legacy local copy\n',
+    );
+    expect(fs.existsSync(path.join(sceneDir, 'papercraft', 'vendor', 'three', 'three.module.js'))).toBe(true);
   });
 });

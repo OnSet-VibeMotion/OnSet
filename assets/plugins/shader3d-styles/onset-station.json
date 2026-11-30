@@ -1,0 +1,6 @@
+{
+  "id": "shader3d-styles",
+  "version": "1",
+  "name": "Shader 3D 离线风格库（MIT）",
+  "description": "基于公共离线 three@0.187.0 与 onset-fx 着色器/后处理/VFX 底座构建的高辨识度 3D 整片风格包：内置日系赛璐璐微缩 3D（3 阶色带 + 反转法线墨线 + 柔焦辉光 + 樱花/星芒粒子）与等距低多边形抖动 3D（顶点 AO 平直着色 + Bayer 4×4 有序像素抖动 + 数据块粒子），零 CDN、开箱即用。"
+}

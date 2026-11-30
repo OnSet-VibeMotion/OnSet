@@ -3,7 +3,15 @@
  */
 import { RefsDirEnv } from '../../filmstyle';
 import { marshalIndent } from '../../gojson';
-import { LicenseName, type MgStyleEntry, PinnedVersion, SourceID, SourceName, UpstreamRepo } from './mg';
+import {
+  LicenseName,
+  type MgStyleEntry,
+  PinnedVersion,
+  SourceID,
+  SourceName,
+  sharedRuntimesFor,
+  UpstreamRepo,
+} from './mg';
 
 function engineLabel(engine: string): string {
   switch (engine) {
@@ -74,6 +82,7 @@ export function renderStyleMD(entry: MgStyleEntry): string {
 /** 渲染 SKILL.md（HyperFrames 接入指引、确定性要求与离线参考帧提示）。 */
 export function renderSkillMD(entry: MgStyleEntry): string {
   const req = entry.engine_contract.required.join(', ');
+  const isThree = entry.engine_contract.required.includes('threejs');
   const lines = [
     `# ${entry.cn}（${entry.en}）— HyperFrames 实现指南`,
     '',
@@ -84,6 +93,18 @@ export function renderSkillMD(entry: MgStyleEntry): string {
     `2. **渲染引擎契约（${req} / ${entry.engine_contract.severity}）**：渲染验收将静态检查合成源码是否真实使用约定引擎。${entry.engine_contract.note ?? ''}`,
     '3. **确定性要求**：所有动画、抖动、粒子与着色器时间必须由 HyperFrames 的 `hf-seek` / 时间轴 `t` 确定性驱动；严禁 `Math.random()`、`Date.now()`、`performance.now()` 或 `requestAnimationFrame`。',
     `4. **离线视觉参考帧（可选）**：若本机配置了环境变量 \`${RefsDirEnv}\`，可通过 \`film_style_refs({"style": "${SourceID}/${entry.slug}"})\` 查看该风格的本地离线参考帧清单。`,
+    ...(isThree
+      ? [
+          '',
+          '## 离线 Three.js 与 onset-fx 运行时（零 CDN）',
+          '渲染前片场已通过共享离线池把 `vendor/three/` 与 `vendor/onset-fx/` 挂入本镜头目录，直接用相对路径 `importmap` 引入，严禁连外网 CDN：',
+          '```html',
+          '<script type="importmap">',
+          '{ "imports": { "three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/", "onset-fx/": "./vendor/onset-fx/" } }',
+          '</script>',
+          '```',
+        ]
+      : []),
     '',
     '## 显式偏离声明格式',
     '确因镜头创意需要偏离引擎契约时，在入口 HTML 或主脚本顶部 50 行内添加注释：',
@@ -97,6 +118,7 @@ export function renderSkillMD(entry: MgStyleEntry): string {
 
 /** 渲染 style.json（供渲染前引擎契约门禁与工具读取的结构化元数据）。 */
 export function renderStyleJSON(entry: MgStyleEntry): string {
+  const shared = sharedRuntimesFor(entry);
   const body = marshalIndent({
     source: SourceID,
     slug: entry.slug,
@@ -113,6 +135,7 @@ export function renderStyleJSON(entry: MgStyleEntry): string {
     version: PinnedVersion,
     motion_effects: entry.motion_effects,
     engine_contract: entry.engine_contract,
+    ...(shared ? { shared_runtimes: shared } : {}),
     palette: entry.palette,
   });
   return body + '\n';

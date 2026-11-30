@@ -50,6 +50,7 @@ describe('builtin plugins', () => {
       'mg-styles',
       'papercraft-styles',
       'publishing',
+      'shader3d-styles',
       'skins',
       'song',
       'text-to-lottie',

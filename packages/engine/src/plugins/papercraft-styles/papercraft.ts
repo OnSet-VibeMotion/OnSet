@@ -6,7 +6,7 @@
  */
 import path from 'node:path';
 import { assetsBase } from '../../assets';
-import type { EngineContract, Style } from '../../filmstyle';
+import type { EngineContract, SharedRuntimeRef, Style } from '../../filmstyle';
 import rawCatalog from './catalog.json';
 
 export const SourceID = 'papercraft';
@@ -82,7 +82,7 @@ export const RuntimeFiles2D: readonly string[] = [
   'papercraft/template-2d.html',
 ];
 
-/** 3D 风格拷入项目 papercraft/ 的完整离线运行文件（含离线 three@0.187.0，绝不含 node_modules）。 */
+/** 3D 风格拷入项目 papercraft/ 的运行文件（three@0.187.0 改由公共运行时池 assets/runtime/three 挂载，避免重复打包）。 */
 export const RuntimeFiles3D: readonly string[] = [
   'papercraft/lights.json',
   'papercraft/paperkit-2d.js',
@@ -91,12 +91,17 @@ export const RuntimeFiles3D: readonly string[] = [
   'papercraft/paper-life.js',
   'papercraft/onset-papercraft-3d.js',
   'papercraft/template-3d.html',
-  'papercraft/vendor/three/three.module.js',
-  'papercraft/vendor/three/LICENSE',
 ];
+
+/** 3D 风格声明的跨插件共享离线运行时（保持 papercraft/vendor/three 相对路径 100% 向后兼容）。 */
+export const SharedRuntimes3D: readonly SharedRuntimeRef[] = [{ id: 'three', to: 'papercraft/vendor/three' }];
 
 export function runtimeFilesFor(mode: PapercraftMode): readonly string[] {
   return mode === '3d' ? RuntimeFiles3D : RuntimeFiles2D;
+}
+
+export function sharedRuntimesFor(mode: PapercraftMode): SharedRuntimeRef[] | undefined {
+  return mode === '3d' ? SharedRuntimes3D.map((r) => (typeof r === 'string' ? r : { ...r })) : undefined;
 }
 
 /** 内置插件的磁盘资产目录：assets/plugins/papercraft-styles/。 */
@@ -139,5 +144,6 @@ export function entryStyle(entry: PapercraftStyleEntry): Style {
     tags: entry.tags.length > 0 ? [...entry.tags] : undefined,
     motion_effects: [...entry.motion_effects],
     engine_contract: { ...entry.engine_contract, required: [...entry.engine_contract.required] },
+    ...(entry.mode === '3d' ? { shared_runtimes: sharedRuntimesFor(entry.mode) } : {}),
   };
 }

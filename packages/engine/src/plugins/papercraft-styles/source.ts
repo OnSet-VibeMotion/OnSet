@@ -6,6 +6,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { assetsBase } from '../../assets';
 import { GuideFile, type Source, type Style, StyleFile } from '../../filmstyle';
 import {
   catalog,
@@ -44,6 +45,11 @@ export const papercraftSource: Source = {
     for (const rel of required) {
       const file = path.join(base, rel);
       if (!fs.existsSync(file)) throw new Error(`Papercraft 内置风格资产缺失：${file}`);
+    }
+    const threeDir = path.join(assetsBase(), 'assets', 'runtime', 'three');
+    for (const rel of ['three.module.js', 'LICENSE']) {
+      const file = path.join(threeDir, rel);
+      if (!fs.existsSync(file)) throw new Error(`Papercraft 依赖的共享离线 Three.js 运行时缺失：${file}`);
     }
   },
   prepare: async () => {

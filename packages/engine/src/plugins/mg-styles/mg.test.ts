@@ -4,7 +4,9 @@ import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import * as filmstyle from '../../filmstyle';
 import '../../plugin';
+import { load as loadScene, resolveAllSkills } from '../../scene';
 import { verifySceneMotionEffects } from '../../scene/motion_prompt';
+import { prepareResources } from '../../scene/resources';
 import {
   catalog,
   entryStyle,
@@ -127,10 +129,48 @@ describe('mg-styles catalog', () => {
     expect(skillMD).toContain(filmstyle.RefsDirEnv);
     expect(styleJSON.license).toBe(LicenseName);
     expect(styleJSON.engine_contract).toMatchObject({ required: ['threejs'], severity: 'error' });
+    expect(styleJSON.shared_runtimes).toEqual(['three', 'onset-fx']);
+    expect(skillMD).toContain('./vendor/three/three.module.js');
     expect(attribution).toContain('MIT');
 
     const second = filmstyle.install({ projectDir: project, style: entryStyle(entry) });
     expect(second.unchanged).toBe(true);
+  });
+
+  it('mounts offline three and onset-fx shared runtimes for the 3 threejs styles and zero runtimes for 2D styles', () => {
+    for (const slug of ['03-isometric', '10-synthwave', '22-hud']) {
+      expect(entryStyle(find(slug)!).shared_runtimes).toEqual(['three', 'onset-fx']);
+    }
+    expect(entryStyle(find('01-flat-vector')!).shared_runtimes).toBeUndefined();
+    expect(entryStyle(find('07-liquid')!).shared_runtimes).toBeUndefined();
+
+    const project = tempDir();
+    fs.writeFileSync(path.join(project, 'onset.conf'), '');
+    fs.writeFileSync(
+      path.join(project, 'frame.md'),
+      '---\ncanvas:\n  width_px: 1920\n  height_px: 1080\n  fps: 30\n---\n',
+    );
+    filmstyle.install({ projectDir: project, style: entryStyle(find('10-synthwave')!) });
+    const sceneDir = path.join(project, 'scenes', 'scene-001');
+    fs.mkdirSync(sceneDir, { recursive: true });
+    fs.writeFileSync(path.join(sceneDir, 'voice.srt'), '1\n00:00:00,000 --> 00:00:02,000\n霓虹三维\n');
+    fs.writeFileSync(
+      path.join(sceneDir, 'scene.json'),
+      JSON.stringify({
+        id: 'scene-001',
+        duration_seconds: 2,
+        output: 'out.mp4',
+        transcript: 'voice.srt',
+        text: '霓虹三维',
+      }),
+    );
+    const s = loadScene(sceneDir);
+    const resolved = resolveAllSkills('claude', sceneDir, {}, s);
+    const mounted = prepareResources(s, resolved);
+    expect(mounted['asset:vendor/three/three.module.js']).toMatch(/^[a-f0-9]{64}$/);
+    expect(mounted['asset:vendor/onset-fx/stage-host.js']).toMatch(/^[a-f0-9]{64}$/);
+    expect(fs.existsSync(path.join(sceneDir, 'vendor', 'three', 'three.module.js'))).toBe(true);
+    expect(fs.existsSync(path.join(sceneDir, 'vendor', 'onset-fx', 'post.js'))).toBe(true);
   });
 
   it('resolves poster from local offline refs directory when configured', () => {

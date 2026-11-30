@@ -5,7 +5,7 @@
  * 高完成度 MG 视觉风格（3 套 Three.js 真 3D + 3 套 WebGL2 着色器 + 9 套 Canvas2D 逐帧绘制）。
  * 全部规范内嵌随包下发，开箱即用不联网；离线参考帧通过 ONSET_FILM_STYLE_REFS_DIR 按需挂接。
  */
-import type { EngineContract, Style } from '../../filmstyle';
+import type { EngineContract, SharedRuntimeRef, Style } from '../../filmstyle';
 import rawCatalog from './catalog.json';
 
 export const SourceID = 'mg-styles';
@@ -14,6 +14,8 @@ export const UpstreamRepo = 'Vincentwei1021/mg-styles-15';
 export const LicenseName = 'MIT';
 export const PinnedVersion = 'mg-styles-15@mit-1.0';
 export const PinnedStyleCount = 15;
+/** Three.js 真 3D 风格自动挂接的离线共享运行时池（03-isometric / 10-synthwave / 22-hud）。 */
+export const ThreeSharedRuntimes: readonly SharedRuntimeRef[] = ['three', 'onset-fx'];
 
 export interface MgPalette {
   bg: string;
@@ -80,7 +82,12 @@ export function find(slug: string): MgStyleEntry | undefined {
   return doc.styles.find((s) => s.slug === slug);
 }
 
+export function sharedRuntimesFor(entry: MgStyleEntry): SharedRuntimeRef[] | undefined {
+  return entry.engine_contract.required.includes('threejs') ? [...ThreeSharedRuntimes] : undefined;
+}
+
 export function entryStyle(entry: MgStyleEntry): Style {
+  const shared = sharedRuntimesFor(entry);
   return {
     source: SourceID,
     slug: entry.slug,
@@ -94,5 +101,6 @@ export function entryStyle(entry: MgStyleEntry): Style {
     tags: entry.tags.length > 0 ? [...entry.tags] : undefined,
     motion_effects: [...entry.motion_effects],
     engine_contract: { ...entry.engine_contract, required: [...entry.engine_contract.required] },
+    ...(shared ? { shared_runtimes: shared } : {}),
   };
 }

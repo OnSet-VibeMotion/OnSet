@@ -1,6 +1,7 @@
 /** 只消费技能与风格来源的声明，不依赖任何具体风格插件。 */
 import fs from 'node:fs';
 import path from 'node:path';
+import { assetsBase } from '../assets';
 import * as filmstyle from '../filmstyle';
 import { compareBytes } from '../gojson';
 import * as renderassets from '../renderassets';
@@ -9,6 +10,37 @@ import { componentMounts } from './components';
 import { contained, findProjectRoot, type Scene } from './scene';
 import { allSkills, FilmStyleOwnKey } from './skills';
 import { VerificationError } from './verification';
+
+function readStyleSharedRuntimes(
+  styleDir: string,
+  source: filmstyle.Source | undefined,
+  slug: string,
+): filmstyle.SharedRuntimeMount[] {
+  const raw: unknown[] = [...(source?.sharedRuntimes ?? [])];
+  const styleJsonPath = path.join(styleDir, 'style.json');
+  if (fs.existsSync(styleJsonPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(styleJsonPath, 'utf8')) as { shared_runtimes?: unknown };
+      if (Array.isArray(parsed?.shared_runtimes)) raw.push(...parsed.shared_runtimes);
+    } catch {
+      // style.json 无法解析时不阻塞旧项目，按无共享运行时处理。
+    }
+  } else if (source && slug) {
+    const entry = source.catalog().find((item) => item.slug === slug);
+    if (Array.isArray(entry?.shared_runtimes)) raw.push(...entry.shared_runtimes);
+  }
+  const out: filmstyle.SharedRuntimeMount[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const normalized = filmstyle.normalizeSharedRuntimeRef(item);
+    if (!normalized) continue;
+    const key = `${normalized.id}=>${normalized.to}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(normalized);
+  }
+  return out;
+}
 
 export function resourceFiles(s: Scene, resolved: Record<string, string>): renderassets.Resource[] {
   const root = findProjectRoot(s.directory);
@@ -35,6 +67,13 @@ export function resourceFiles(s: Scene, resolved: Record<string, string>): rende
     const manifest = filmstyle.readManifest(path.join(style, filmstyle.ManifestFile));
     const source = manifest ? filmstyle.sourceByID(manifest.source) : undefined;
     for (const rel of source?.runtimeAssets ?? []) mounts.push({ from: path.join(style, rel), to: rel });
+    for (const rt of readStyleSharedRuntimes(style, source, manifest?.slug ?? '')) {
+      // 旧项目若已在风格目录内自带同名运行时副本（如旧版 papercraft/popup-3d），优先保留以免改变指纹。
+      if (fs.existsSync(path.join(style, rt.to))) continue;
+      const from = path.join(assetsBase(), 'assets', 'runtime', rt.id);
+      if (!fs.existsSync(from)) throw new Error(`共享离线运行时缺失：${rt.id}（期望目录 ${from}）`);
+      mounts.push({ from, to: rt.to });
+    }
   }
   return renderassets.collect(mounts);
 }
@@ -177,7 +216,7 @@ export function describeMountedFonts(paths: readonly string[]): string {
 }
 
 const helperJsRe = /^(?:[^/\r\n`]+\/)*[^/\r\n`]+\.m?js$/i;
-const skipHelperJsRe = /(?:^|\/)(?:scene-kit\.js|onset-scene\.js|scene\.js|[^/]+\.min\.m?js)$/i;
+const skipHelperJsRe = /(?:^|\/)(?:scene-kit\.js|onset-scene\.js|scene\.js|[^/]+\.min\.m?js)$|(?:^|\/)vendor\/three\//i;
 const maxHelperScanBytes = 128 * 1024;
 const maxExportsPerFile = 20;
 const maxDescribedHelpers = 8;
@@ -203,6 +242,9 @@ export function extractJsExportSummary(filePath: string): string[] {
     /\bexport\s+(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(([^)\r\n]{0,80})\)/g,
   )) {
     add(m[1]!, `${m[1]!}(${cleanArgs(m[2]!)})`);
+  }
+  for (const m of text.matchAll(/\bexport\s+(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/g)) {
+    add(m[1]!, `${m[1]!}(...)`);
   }
   for (const m of text.matchAll(
     /\bexport\s+(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(([^)\r\n]{0,80})\)\s*=>/g,
@@ -285,9 +327,10 @@ export function resourceSection(
     ? [...new Set(paths)]
         .filter(
           (rel) =>
-            /^assets\/fonts\/[^\r\n`]+\.(?:woff2?|ttf|otf)$/i.test(rel) ||
-            /^vendor\/[^\r\n`]+\.(?:m?js|css)$/i.test(rel) ||
-            /^(?:[^/\r\n`]+\/)*[^/\r\n`]+\.(?:m?js|css)$/i.test(rel),
+            !/(?:^|\/)three\/addons\//i.test(rel) &&
+            (/^assets\/fonts\/[^\r\n`]+\.(?:woff2?|ttf|otf)$/i.test(rel) ||
+              /^vendor\/[^\r\n`]+\.(?:m?js|css)$/i.test(rel) ||
+              /^(?:[^/\r\n`]+\/)*[^/\r\n`]+\.(?:m?js|css)$/i.test(rel)),
         )
         .sort(compareBytes)
         .slice(0, 12)
