@@ -434,9 +434,11 @@ describe('motion-kit proc-layout 0-overlap guarantees', () => {
     expect(edgeEx[0].x).toBeLessThanOrEqual(70 + 1e-6);
     expect(edgeEx[0].x).toBeGreaterThanOrEqual(10 - 1e-6);
 
-    // lSystem strictly enforces maxSymbols even for single long replacement rules
-    const capped = procLayout.lSystem({ axiom: 'F', rules: { F: 'FFFF' }, iterations: 1, maxSymbols: 2 });
-    expect(capped.totalSegments).toBe(2);
+    // lSystem strictly enforces maxSymbols on both initial axiom (iterations: 0) and long rule expansions
+    expect(procLayout.lSystem({ axiom: 'FFFF', iterations: 0, maxSymbols: 2 }).totalSegments).toBe(2);
+    expect(procLayout.lSystem({ axiom: 'F', rules: { F: 'FFFF' }, iterations: 1, maxSymbols: 2 }).totalSegments).toBe(
+      2,
+    );
   });
 });
 
@@ -564,21 +566,26 @@ describe('motion-kit camera-rig quaternion slerp, constant-speed spline & safe-a
       else (globalThis as Record<string, unknown>).ONSET_SCENE = prevScene;
     }
 
-    // composerFrame with off-center biasX stays strictly inside safeRect (no overflow)
-    const biased = cameraRig.composerFrame(
-      { x: 0, y: 0, width: 500, height: 500 },
-      {
-        canvasWidth: 1000,
-        canvasHeight: 1000,
-        safeRect: { left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000 },
-        padding: 0,
-        biasX: 0.75,
-      },
-    );
+    // composerFrame with off-center biasX stays strictly inside safeRect and stays continuous at endpoints 0 and 1
+    const box1000 = { left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000 };
+    const frameAtBias = (biasX: number) =>
+      cameraRig.composerFrame(
+        { x: 0, y: 0, width: 500, height: 500 },
+        { canvasWidth: 1000, canvasHeight: 1000, safeRect: box1000, padding: 0, biasX },
+      );
+    const biased = frameAtBias(0.75);
     expect(biased.zoom).toBeCloseTo(1, 6);
     const biasedCenterX = 500 + (250 - biased.x) * biased.zoom;
     expect(biasedCenterX + 250 * biased.zoom).toBeLessThanOrEqual(1000 + 1e-4);
     expect(biasedCenterX - 250 * biased.zoom).toBeGreaterThanOrEqual(-1e-4);
+    const at0 = frameAtBias(0);
+    const near0 = frameAtBias(0.001);
+    const near1 = frameAtBias(0.999);
+    const at1 = frameAtBias(1);
+    expect(at0.zoom).toBeCloseTo(near0.zoom, 6);
+    expect(at1.zoom).toBeCloseTo(near1.zoom, 6);
+    expect(500 + (250 - at0.x) * at0.zoom).toBeCloseTo(500 + (250 - near0.x) * near0.zoom, 4);
+    expect(500 + (250 - at1.x) * at1.zoom).toBeCloseTo(500 + (250 - near1.x) * near1.zoom, 4);
 
     // applyToDOM rotates around camera center (matching applyToCanvas2D)
     const domEl = { style: {} as Record<string, string> };

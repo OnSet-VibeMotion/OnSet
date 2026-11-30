@@ -273,7 +273,7 @@ export function lSystem(options = {}) {
   const jitterRad = ((options.jitterDeg || 0) * Math.PI) / 180, maxSymbols = options.maxSymbols || 20000;
   const rng = createRng(options.seed ?? 1);
 
-  let str = options.axiom || 'F';
+  let str = String(options.axiom || 'F').slice(0, maxSymbols);
   for (let i = 0; i < iterations; i++) {
     let next = '';
     for (let j = 0; j < str.length && next.length < maxSymbols; j++) {

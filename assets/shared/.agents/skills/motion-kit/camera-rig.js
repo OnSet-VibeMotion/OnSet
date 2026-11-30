@@ -262,8 +262,7 @@ export function composerFrame(subjectBox, options = {}) {
   const bw = Math.max(1, Number(subjectBox.width || 1)), bh = Math.max(1, Number(subjectBox.height || 1));
   const cx = subjectBox.cx ?? (subjectBox.x || 0) + bw * 0.5, cy = subjectBox.cy ?? (subjectBox.y || 0) + bh * 0.5;
   const bx = clamp(options.biasX ?? 0.5, 0, 1), by = clamp(options.biasY ?? 0.5, 0, 1);
-  const spanX = bx > 0 && bx < 1 ? availW * 2 * Math.min(bx, 1 - bx) : availW;
-  const spanY = by > 0 && by < 1 ? availH * 2 * Math.min(by, 1 - by) : availH;
+  const spanX = availW * 2 * Math.min(bx, 1 - bx), spanY = availH * 2 * Math.min(by, 1 - by);
   const zoom = clamp(Math.min(spanX / bw, spanY / bh), options.minZoom ?? 0.25, options.maxZoom ?? 4);
   const halfW = bw * zoom * 0.5, halfH = bh * zoom * 0.5;
   const minSX = rect.left + pad + halfW, maxSX = rect.right - pad - halfW;
