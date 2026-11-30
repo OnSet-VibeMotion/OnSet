@@ -49,6 +49,15 @@ export const SceneKitSkillName = 'scene-kit';
 /** scene-kit 技能里的库文件名。它同时出现在 requiredFiles 与提示词的复制契约里，所以取一个常量。 */
 export const sceneKitLibraryFile = 'scene-kit.js';
 
+/** 确定性物理手感、虚拟相机与程序化布局工具库技能目录名。 */
+export const MotionKitSkillName = 'motion-kit';
+
+/** motion-kit 技能里的三个纯 ESM 运行时库文件。 */
+export const motionKitGameFeelFile = 'game-feel.js';
+export const motionKitCameraRigFile = 'camera-rig.js';
+export const motionKitProcLayoutFile = 'proc-layout.js';
+export const motionKitLibraryFiles = [motionKitGameFeelFile, motionKitCameraRigFile, motionKitProcLayoutFile] as const;
+
 /**
  * SkillSource 说明技能是怎么进到用户项目里的。
  *
