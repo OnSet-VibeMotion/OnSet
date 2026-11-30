@@ -166,18 +166,14 @@ describe('scene resource integration', () => {
     const optOut = resourceFiles({ ...f.s, film_style: 'none' }, f.resolved).map((item) => item.path);
     expect(optOut.some((p) => p.includes('onset-fx') || p.includes('three'))).toBe(false);
 
-    // 挂载后 describeMountedLibraries 摘要 vendor/onset-fx/* 公开导出，但跳过第三方 vendor/three/*。
+    // 挂载后 describeMountedLibraries 使用实际挂载路径，按来源排除自定义挂载点的 three 文件，保留 vendor/onset-fx 摘要。
     prepareResources(f.s, f.resolved);
     const prompt = buildPrompt(f.s, f.resolved, true, undefined);
     expect(prompt).toContain('vendor/onset-fx/materials.js');
-    const summary = describeMountedLibraries(
-      f.dir,
-      ['vendor/onset-fx/materials.js', 'vendor/three/addons/postprocessing/EffectComposer.js'],
-      files,
-    );
+    const summary = describeMountedLibraries(f.dir, paths, files);
     expect(
       summary.some((line) => line.includes('vendor/onset-fx/materials.js') && line.includes('createCelMaterial')),
     ).toBe(true);
-    expect(summary.some((line) => line.includes('vendor/three/'))).toBe(false);
+    expect(summary.some((line) => line.includes('custom/three/'))).toBe(false);
   });
 });

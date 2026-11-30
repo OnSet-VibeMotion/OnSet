@@ -118,8 +118,9 @@ function createPointsEmitter(preset, { count, bounds, center, speed, size, color
         vec2 uv = gl_PointCoord - 0.5;
         float d = length(uv);
         if (d > 0.5) discard;
-        float alpha = smoothstep(0.5, 0.08, d) * uOpacity;
+        float alpha = (1.0 - smoothstep(0.08, 0.5, d)) * uOpacity;
         gl_FragColor = vec4(vColor, alpha);
+        #include <colorspace_fragment>
       }
     `,
     transparent: true,
@@ -289,6 +290,7 @@ export function createParticleEmitter({
     seek: update,
     reset: () => update(0),
     dispose: () => {
+      mesh.dispose();
       geometry.dispose();
       material.dispose();
     },

@@ -149,13 +149,17 @@ playStage(() => {
   scene.add(sakura.mesh);
   scene.add(sparkles.mesh);
 
-  // 4. 确定性按时间求值（无时钟、无 rAF，任意乱序 seek 一致）
+  // 4. 确定性按时间求值（无时钟、无 rAF，任意乱序 seek 一致；按画幅自动适配轨道半径，避免竖屏裁切浮岛）
   const dur = Math.max(2, stage.frame.duration);
+  const halfHFov = Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)) * stage.frame.aspect);
+  const portraitRadius = 5.0 / Math.max(0.12, Math.tan(halfHFov));
+  const baseRadius = stage.frame.portrait ? Math.max(14.2, portraitRadius) : 14.2;
+  const camHeight = 5.8 * (baseRadius / 14.2);
   stage.onSeek((t) => {
     const u = Math.min(1, t / dur);
     const angle = -0.32 + u * 0.64;
-    const radius = 14.2 - Math.sin(u * Math.PI) * 1.1;
-    camera.position.set(Math.sin(angle) * radius, 5.8 + Math.sin(t * 0.9) * 0.28, Math.cos(angle) * radius);
+    const radius = baseRadius - Math.sin(u * Math.PI) * 1.1;
+    camera.position.set(Math.sin(angle) * radius, camHeight + Math.sin(t * 0.9) * 0.28, Math.cos(angle) * radius);
     camera.lookAt(target);
 
     heroGroup.position.y = Math.sin(t * 1.35) * 0.14;

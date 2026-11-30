@@ -86,13 +86,13 @@ export function createCelMaterial({
   };
 
   const vertexShader = /* glsl */ `
-    varying vec3 vWorldNormal;
-    varying vec3 vWorldPos;
+    varying vec3 vViewNormal;
+    varying vec3 vViewPos;
     void main() {
-      vec4 worldPos = modelMatrix * vec4(position, 1.0);
-      vWorldPos = worldPos.xyz;
-      vWorldNormal = normalize(mat3(modelMatrix) * normal);
-      gl_Position = projectionMatrix * viewMatrix * worldPos;
+      vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+      vViewPos = mvPos.xyz;
+      vViewNormal = normalize(normalMatrix * normal);
+      gl_Position = projectionMatrix * mvPos;
     }
   `;
 
@@ -115,13 +115,13 @@ export function createCelMaterial({
     uniform float uHalftoneOpacity;
     uniform vec3 uHalftoneColor;
     uniform float uOpacity;
-    varying vec3 vWorldNormal;
-    varying vec3 vWorldPos;
+    varying vec3 vViewNormal;
+    varying vec3 vViewPos;
 
     void main() {
-      vec3 N = normalize(vWorldNormal);
-      vec3 L = normalize(uLightDir);
-      vec3 V = normalize(cameraPosition - vWorldPos);
+      vec3 N = normalize(vViewNormal);
+      vec3 L = normalize(mat3(viewMatrix) * uLightDir);
+      vec3 V = normalize(-vViewPos);
       float ndl = dot(N, L) * 0.5 + 0.5;
 
       vec3 col;
@@ -154,6 +154,7 @@ export function createCelMaterial({
 
       col += uEmissive * uEmissiveIntensity;
       gl_FragColor = vec4(col, uOpacity);
+      #include <colorspace_fragment>
     }
   `;
 
@@ -203,6 +204,7 @@ export function createOutlineMesh(
       uniform float uOpacity;
       void main() {
         gl_FragColor = vec4(uColor, uOpacity);
+        #include <colorspace_fragment>
       }
     `,
     side: THREE.BackSide,
@@ -220,12 +222,14 @@ export function createOutlineMesh(
   const group = new THREE.Group();
   group.name = `${(source && source.name) || 'group'}_outline`;
   if (source && typeof source.traverse === 'function') {
+    if (typeof source.updateMatrixWorld === 'function') source.updateMatrixWorld(true);
+    const invRoot = new THREE.Matrix4().copy(source.matrixWorld).invert();
+    const relMatrix = new THREE.Matrix4();
     source.traverse((child) => {
       if (!child.isMesh || !child.geometry) return;
       const shell = new THREE.Mesh(child.geometry, mat);
-      shell.position.copy(child.position);
-      shell.rotation.copy(child.rotation);
-      shell.scale.copy(child.scale);
+      relMatrix.multiplyMatrices(invRoot, child.matrixWorld);
+      relMatrix.decompose(shell.position, shell.quaternion, shell.scale);
       shell.renderOrder = -1;
       group.add(shell);
     });
@@ -295,6 +299,7 @@ export function createLowPolyFacetMaterial({
 
   return new THREE.ShaderMaterial({
     uniforms,
+    defaultAttributeValues: { aAo: [1] },
     vertexShader: /* glsl */ `
       attribute float aAo;
       varying vec3 vWorldPos;
@@ -302,7 +307,7 @@ export function createLowPolyFacetMaterial({
       void main() {
         vec4 worldPos = modelMatrix * vec4(position, 1.0);
         vWorldPos = worldPos.xyz;
-        vAo = aAo > 0.0 ? aAo : 1.0;
+        vAo = aAo;
         gl_Position = projectionMatrix * viewMatrix * worldPos;
       }
     `,
@@ -344,6 +349,7 @@ export function createLowPolyFacetMaterial({
         lit += uEmissive * uEmissiveIntensity;
 
         gl_FragColor = vec4(lit, uOpacity);
+        #include <colorspace_fragment>
       }
     `,
     transparent: opacity < 1.0,
@@ -376,10 +382,10 @@ export function createDissolveMaterial({
     uniforms,
     vertexShader: /* glsl */ `
       varying vec3 vLocalPos;
-      varying vec3 vWorldNormal;
+      varying vec3 vViewNormal;
       void main() {
         vLocalPos = position;
-        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        vViewNormal = normalize(normalMatrix * normal);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
       }
     `,
@@ -392,7 +398,7 @@ export function createDissolveMaterial({
       uniform float uSeed;
       uniform vec3 uLightDir;
       varying vec3 vLocalPos;
-      varying vec3 vWorldNormal;
+      varying vec3 vViewNormal;
 
       float hash3(vec3 p) {
         p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3));
@@ -417,10 +423,12 @@ export function createDissolveMaterial({
         float n = noise3(p) * 0.65 + noise3(p * 2.13) * 0.35;
         if (n < uProgress) discard;
         float edge = 1.0 - smoothstep(uProgress, uProgress + uEdgeWidth, n);
-        float ndl = max(dot(normalize(vWorldNormal), normalize(uLightDir)), 0.0);
+        vec3 L = normalize(mat3(viewMatrix) * uLightDir);
+        float ndl = max(dot(normalize(vViewNormal), L), 0.0);
         vec3 lit = uColor * (0.42 + ndl * 0.72);
         vec3 col = mix(lit, uEdgeColor * 1.35, edge);
         gl_FragColor = vec4(col, 1.0);
+        #include <colorspace_fragment>
       }
     `,
     side: THREE.DoubleSide,

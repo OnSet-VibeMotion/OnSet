@@ -271,9 +271,12 @@ export function createPostPipeline(renderer, scene, camera, presetOrOptions = 'c
   const w = Math.max(1, Math.round(size.x || renderer.domElement.width || 1920));
   const h = Math.max(1, Math.round(size.y || renderer.domElement.height || 1080));
 
+  const wantsAA = base.antialias !== false;
+  const maxSamples = renderer.capabilities?.isWebGL2 ? Number(renderer.capabilities.maxSamples || 0) : 0;
+  const samples = wantsAA ? Math.min(4, maxSamples) : 0;
   const target = new THREE.WebGLRenderTarget(w, h, {
     type: THREE.HalfFloatType,
-    samples: 0,
+    samples,
   });
   const composer = new EffectComposer(renderer, target);
   composer.setPixelRatio(1);
@@ -298,7 +301,6 @@ export function createPostPipeline(renderer, scene, camera, presetOrOptions = 'c
 
   const applyParams = (p) => {
     const u = gradePass.uniforms;
-    u.uResolution.value.set(w, h);
     if (p.ditherStrength !== undefined) u.uDitherStrength.value = Number(p.ditherStrength);
     if (p.ditherScale !== undefined) u.uDitherScale.value = Number(p.ditherScale);
     if (p.colorSteps !== undefined) u.uColorSteps.value = Number(p.colorSteps);
@@ -327,6 +329,7 @@ export function createPostPipeline(renderer, scene, camera, presetOrOptions = 'c
     }
   };
 
+  gradePass.uniforms.uResolution.value.set(w, h);
   applyParams(base);
 
   const setTime = (timeSeconds) => {

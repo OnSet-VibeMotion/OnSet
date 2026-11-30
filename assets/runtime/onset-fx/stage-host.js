@@ -107,7 +107,8 @@ export function createStageHost({
   let camera;
   const portraitZoom = frame.portrait ? Math.min(1.42, 1.0 / Math.max(0.56, frame.aspect)) : 1.0;
   if (cameraType === 'orthographic') {
-    const halfH = orthoSize * (frame.portrait ? Math.max(1.0, portraitZoom * 0.92) : 1.0);
+    // 竖屏下按宽高比放大纵向半视锥，确保水平半宽至少保持为 orthoSize，避免等距台基左右出画。
+    const halfH = frame.portrait ? Math.max(orthoSize, orthoSize / Math.max(0.45, frame.aspect)) : orthoSize;
     const halfW = halfH * frame.aspect;
     camera = new THREE.OrthographicCamera(-halfW, halfW, halfH, -halfH, near, far);
   } else {
@@ -125,7 +126,13 @@ export function createStageHost({
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld(true);
 
-  const pipeline = post ? createPostPipeline(renderer, scene, camera, post) : null;
+  const postConfig =
+    post === null || post === undefined
+      ? null
+      : typeof post === 'string'
+        ? { preset: post, antialias }
+        : { antialias, ...post };
+  const pipeline = postConfig ? createPostPipeline(renderer, scene, camera, postConfig) : null;
   const seekHooks = [];
   const heroes = [];
 

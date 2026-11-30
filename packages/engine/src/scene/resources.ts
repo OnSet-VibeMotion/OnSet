@@ -275,6 +275,11 @@ export function extractJsExportSummary(filePath: string): string[] {
   return [...items.slice(0, maxExportsPerFile), `…共 ${items.length} 项`];
 }
 
+function isThreeRuntimeSource(fromPath: string): boolean {
+  const normalized = fromPath.replace(/\\/g, '/');
+  return normalized.includes('/assets/runtime/three/');
+}
+
 /** 汇总镜头目录中已挂载的非压缩辅助 JS 库的公开导出接口。 */
 export function describeMountedLibraries(
   sceneDir: string,
@@ -283,7 +288,11 @@ export function describeMountedLibraries(
 ): string[] {
   const sourceByPath = new Map(files.map((file) => [file.path, file.from]));
   const candidates = [...new Set(paths)]
-    .filter((rel) => helperJsRe.test(rel) && !skipHelperJsRe.test(rel))
+    .filter((rel) => {
+      if (!helperJsRe.test(rel) || skipHelperJsRe.test(rel)) return false;
+      const from = sourceByPath.get(rel);
+      return !(from && isThreeRuntimeSource(from));
+    })
     .sort(compareBytes)
     .slice(0, maxDescribedHelpers);
   const out: string[] = [];
