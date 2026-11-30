@@ -260,11 +260,13 @@ export function evaluateHeroFrustum(frame: number, heroes: readonly RawHeroSampl
       clipRatio = fullArea > 0 ? Math.max(0, 1 - visArea / fullArea) : 0;
     }
 
-    if (crossesNear || clipRatio > QAThresholds.maxHeroClipRatio) {
+    const severeClip = crossesNear || clipRatio > QAThresholds.maxHeroClipRatio;
+    const minorClip = !severeClip && clipRatio > QAThresholds.minorHeroClipRatio;
+    if (severeClip || minorClip) {
       const reason = crossesNear ? '穿越相机近裁剪面' : `被画幅边缘裁切 ${formatFixed(clipRatio * 100, 1)}%`;
       issues.push({
         code: 'qa.frustum_clip',
-        severity: 'warn',
+        severity: severeClip ? 'error' : 'warn',
         frame,
         selector,
         message: `3D 主体 ${hero.id} ${reason}`,

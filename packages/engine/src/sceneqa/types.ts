@@ -11,6 +11,7 @@ export type QAIssueCode =
   | 'qa.frustum_clip'
   | 'qa.nan_transform'
   | 'qa.blank_frame'
+  | 'qa.static_frame'
   | 'qa.runtime_error';
 
 export type QASeverity = 'error' | 'warn';
@@ -110,6 +111,8 @@ export interface RawFrameSample {
   safe_area: RawSafeArea | null;
   heroes: RawHeroSample[];
   runtime_errors: RawRuntimeError[];
+  /** 镜头显式声明为静态画面（排除时序静止帧判定）。 */
+  is_static?: boolean;
 }
 
 /** 规则判定阈值常量。 */
@@ -122,8 +125,12 @@ export const QAThresholds = {
   safeAreaTolerancePx: 4,
   /** 3D 主体投影占屏幕面积下限（<0.5% 报 frustum_out error）。 */
   minHeroScreenRatio: 0.005,
-  /** 3D 主体被视口边缘裁切比例上限（>35% 报 frustum_clip warn）。 */
+  /** 3D 主体轻微边缘擦碰比例下限（5%–35% 报 frustum_clip warn）。 */
+  minorHeroClipRatio: 0.05,
+  /** 3D 主体严重边缘裁切比例上限（>35% 或穿近裁剪面报 frustum_clip error）。 */
   maxHeroClipRatio: 0.35,
+  /** 多帧动态镜头相邻采样帧最小平均像素差（0–255 刻度，<0.25 报 static_frame error）。 */
+  minMotionFrameDiff: 0.25,
 } as const;
 
 /** CDP 连接抽象（便于真实浏览器管道与单测假管道共用主流程）。 */
@@ -147,8 +154,12 @@ export interface QAProbeOptions {
   env?: Record<string, string | undefined>;
   signal?: AbortSignal;
   timeoutMs?: number;
-  /** 显式跳过截屏黑帧检测（默认开启）。 */
+  /** 显式跳过截屏黑帧与静止帧检测（默认开启）。 */
   skipBlankCheck?: boolean;
+  /** 显式声明本镜头为静态/单帧画面，跳过 qa.static_frame 检测。 */
+  allowStatic?: boolean;
+  /** 显式开启严格广电安全区模式（顶部页眉越过安全边距亦按 error 阻断）。 */
+  strictBroadcast?: boolean;
   /** 覆盖自动解析的浏览器可执行路径（测试用）。 */
   browserPath?: string;
   /** 注入自定义 CDP 通道（测试假 CDP 管道用）。 */

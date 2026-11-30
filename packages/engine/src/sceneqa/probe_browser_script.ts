@@ -342,6 +342,13 @@ export function buildFrameProbeScript(frame: number, atSeconds: number): string 
     }
   }
 
+  const isStatic = Boolean(
+    (sc && sc.static === true) ||
+    (qaRaw && typeof qaRaw === 'object' && qaRaw.static === true) ||
+    (document.documentElement && document.documentElement.getAttribute('data-qa-static') === 'true') ||
+    (document.body && document.body.getAttribute('data-qa-static') === 'true')
+  );
+
   return {
     frame,
     at_seconds: atSeconds,
@@ -349,6 +356,7 @@ export function buildFrameProbeScript(frame: number, atSeconds: number): string 
     safe_area: safeArea,
     heroes,
     runtime_errors: drainErrors(),
+    is_static: isStatic,
   };
 })()`;
 }

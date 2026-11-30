@@ -30,9 +30,9 @@ function parseProbeFrames(value: string, last: number): number[] {
 defineOp({
   name: 'scene_qa_probe',
   cli: ['scene', 'qa-probe'],
-  summary: '游戏引擎级几何、安全框、3D 视锥与黑帧运行时探针',
+  summary: '游戏引擎级几何、安全框、3D 视锥、黑帧与时序静止帧运行时探针',
   description:
-    '经片场自带浏览器原生 CDP 管道快速加载镜头合成，在采样帧上检测：DOM 文字 AABB 重叠（正文 >12%、正文压字幕 >2%）、window.ONSET_SCENE.safe_area 像素溢出（4px 容差）、可选 window.__onsetQA 3D 主体视锥出画/边缘裁切/NaN 矩阵、以及黑帧（flatStdDev < 2.0）与运行时未捕获异常/WebGL 上下文丢失。',
+    '经片场自带浏览器原生 CDP 管道快速加载镜头合成，在采样帧上检测：DOM 文字 AABB 重叠（正文 >12%、正文压字幕 >2%）、视口裁切与 window.ONSET_SCENE.safe_area 溢出（仅越过顶部广电安全边距且视口内无碰撞的页眉默认报 warn）、可选 window.__onsetQA 3D 主体视锥出画/严重裁切(>35% 或穿近面 error)/轻微擦碰(warn)/NaN 矩阵、黑帧（flatStdDev < 2.0）、多帧静止帧（最大相邻帧平均像素差 < 0.25）以及运行时未捕获异常/WebGL 上下文丢失。',
   examples: [
     'scene_qa_probe({"scene": "scenes/scene-001"})',
     'scene_qa_probe({"scene": "scenes/scene-001", "frames": "0,30,60", "report_json": "scenes/scene-001/.onset/qa-probe.json"})',
@@ -45,6 +45,16 @@ defineOp({
     },
     entry: { type: 'string', description: '可选：指定合成入口 HTML 的相对路径（默认自动发现 index.html）' },
     report_json: { type: 'string', description: '把完整探针报告写成 JSON 到该路径' },
+    allow_static: {
+      type: 'boolean',
+      description: '显式声明静态/单帧镜头，跳过 qa.static_frame 静止帧判定',
+      default: false,
+    },
+    strict_broadcast: {
+      type: 'boolean',
+      description: '开启严格广电安全区模式（顶部页眉越过顶部安全边距亦按 error 阻断）',
+      default: false,
+    },
     timeout: timeout('20s', '本次探针'),
   },
   run: async (p, { out, signal }) => {
@@ -63,6 +73,8 @@ defineOp({
       widthPx,
       heightPx,
       durationSeconds: s.duration_seconds,
+      allowStatic: p.allow_static === true,
+      strictBroadcast: p.strict_broadcast === true,
       env: currentEnvironment(),
       signal: effectiveSignal,
       timeoutMs: Math.max(1000, Math.ceil(timeoutNs / 1e6)),

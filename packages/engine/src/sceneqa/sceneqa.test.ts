@@ -12,6 +12,7 @@ import {
   evaluateFrameSample,
   evaluateHeroFrustum,
   evaluateSafeAreaOverflow,
+  evaluateStaticFrames,
   evaluateTextOverlaps,
   PipeCDPTransport,
   probeScene,
@@ -201,7 +202,45 @@ describe('sceneqa pure evaluators', () => {
     expect(issues[1]?.message).toContain('bottom +20px');
   });
 
-  it('evaluates 3D frustum projection: visible, out-of-frustum, tiny, clipped warn, and NaN transform', () => {
+  it('separates top broadcast header margin (warn) from viewport clipping, collisions, and strictBroadcast (error)', () => {
+    const safeArea: RawSafeArea = {
+      width_px: 1920,
+      height_px: 1080,
+      critical_text: { left: 160, top: 48, right: 1760, bottom: 880 },
+      subtitles: { left: 240, top: 840, right: 1680, bottom: 990 },
+    };
+    const headerTop = box({ node_id: 10, selector: 'header.crumb', left: 200, top: 18, width: 320, height: 28 });
+    const warnIssues = evaluateSafeAreaOverflow(0, [headerTop], safeArea);
+    expect(warnIssues).toHaveLength(1);
+    expect(warnIssues[0]).toMatchObject({
+      code: 'qa.safe_area_overflow',
+      severity: 'warn',
+      selector: 'header.crumb',
+      metric: { viewport_clip: false, broadcast_header_margin: true },
+    });
+
+    // 开启严格广电模式时仍为 error。
+    const strictIssues = evaluateSafeAreaOverflow(0, [headerTop], safeArea, { strictBroadcast: true });
+    expect(strictIssues).toHaveLength(1);
+    expect(strictIssues[0]?.severity).toBe('error');
+
+    // 真正越出视口顶部 (< 0) 必须为 error。
+    const clippedTop = box({ node_id: 11, selector: '#clipped-top', left: 200, top: -16, width: 300, height: 40 });
+    const clipIssues = evaluateSafeAreaOverflow(0, [clippedTop], safeArea);
+    expect(clipIssues).toHaveLength(1);
+    expect(clipIssues[0]).toMatchObject({
+      code: 'qa.safe_area_overflow',
+      severity: 'error',
+      metric: { viewport_clip: true, broadcast_header_margin: false },
+    });
+
+    // 顶部页眉与另一文字碰撞时不为无碰撞页眉，保持 error。
+    const collideHeader = box({ node_id: 12, selector: '#collide', left: 220, top: 20, width: 200, height: 28 });
+    const collisionIssues = evaluateSafeAreaOverflow(0, [headerTop, collideHeader], safeArea);
+    expect(collisionIssues.every((i) => i.severity === 'error')).toBe(true);
+  });
+
+  it('evaluates 3D frustum projection: visible, out-of-frustum, tiny, severe clip/near error, minor clip warn, and NaN', () => {
     const vp = perspectiveViewProj(10);
     const centered: RawHeroSample = {
       id: 'cube',
@@ -224,11 +263,25 @@ describe('sceneqa pure evaluators', () => {
       box_max: [0.05, 0.05, 0.05],
       view_projection: vp,
     };
-    const edgeClip: RawHeroSample = {
+    const severeClip: RawHeroSample = {
       id: 'side',
       nan_transform: false,
       box_min: [6.5, -1, -1],
       box_max: [12, 1, 1],
+      view_projection: vp,
+    };
+    const minorClip: RawHeroSample = {
+      id: 'graze',
+      nan_transform: false,
+      box_min: [5.5, -1, -1],
+      box_max: [8.3, 1, 1],
+      view_projection: vp,
+    };
+    const nearPierce: RawHeroSample = {
+      id: 'near-pierce',
+      nan_transform: false,
+      box_min: [-1, -1, 8.5],
+      box_max: [1, 1, 10.5],
       view_projection: vp,
     };
     const broken: RawHeroSample = { id: 'nan-mesh', nan_transform: true };
@@ -244,13 +297,33 @@ describe('sceneqa pure evaluators', () => {
     expect(tinyIssues).toHaveLength(1);
     expect(tinyIssues[0]).toMatchObject({ code: 'qa.frustum_out', severity: 'error', selector: '3d:ant' });
 
-    const clipIssues = evaluateHeroFrustum(10, [edgeClip]);
-    expect(clipIssues).toHaveLength(1);
-    expect(clipIssues[0]).toMatchObject({ code: 'qa.frustum_clip', severity: 'warn', selector: '3d:side' });
+    const severeIssues = evaluateHeroFrustum(10, [severeClip]);
+    expect(severeIssues).toHaveLength(1);
+    expect(severeIssues[0]).toMatchObject({ code: 'qa.frustum_clip', severity: 'error', selector: '3d:side' });
+
+    const nearIssues = evaluateHeroFrustum(10, [nearPierce]);
+    expect(nearIssues).toHaveLength(1);
+    expect(nearIssues[0]).toMatchObject({ code: 'qa.frustum_clip', severity: 'error', selector: '3d:near-pierce' });
+
+    const minorIssues = evaluateHeroFrustum(10, [minorClip]);
+    expect(minorIssues).toHaveLength(1);
+    expect(minorIssues[0]).toMatchObject({ code: 'qa.frustum_clip', severity: 'warn', selector: '3d:graze' });
 
     const nanIssues = evaluateHeroFrustum(10, [broken]);
     expect(nanIssues).toHaveLength(1);
     expect(nanIssues[0]).toMatchObject({ code: 'qa.nan_transform', severity: 'error', selector: '3d:nan-mesh' });
+  });
+
+  it('evaluates temporal static frames only on dynamic multi-frame scenes with >=2 non-initial samples', () => {
+    const frozen = evaluateStaticFrames({ totalFrames: 90, frames: [0, 30, 60], adjacentDiffs: [0, 0.12] });
+    expect(frozen).toMatchObject({ code: 'qa.static_frame', severity: 'error', frame: 60 });
+
+    expect(evaluateStaticFrames({ totalFrames: 90, frames: [0, 30, 60], adjacentDiffs: [0.05, 0.4] })).toBeNull();
+    expect(evaluateStaticFrames({ totalFrames: 90, frames: [0, 30], adjacentDiffs: [0] })).toBeNull();
+    expect(evaluateStaticFrames({ totalFrames: 1, frames: [0], adjacentDiffs: [] })).toBeNull();
+    expect(
+      evaluateStaticFrames({ totalFrames: 90, frames: [0, 30, 60], adjacentDiffs: [0, 0], allowStatic: true }),
+    ).toBeNull();
   });
 
   it('flags pure black PNG as blank but never flags a dark cover with sparse white title text', () => {
