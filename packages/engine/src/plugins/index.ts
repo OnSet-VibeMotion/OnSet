@@ -19,6 +19,7 @@ import { publishing } from './publishing';
 import { shader3dStyles } from './shader3d-styles';
 import { skinsPlugin } from './skins';
 import { songPlugin } from './song';
+import { stagePlugin } from './stage';
 import { textToLottie } from './text-to-lottie';
 
 deferBuiltin(publishing);
@@ -35,3 +36,4 @@ deferBuiltin(mgStyles);
 deferBuiltin(papercraftStyles);
 deferBuiltin(shader3dStyles);
 deferBuiltin(skinsPlugin);
+deferBuiltin(stagePlugin);

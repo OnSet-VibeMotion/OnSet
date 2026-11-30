@@ -116,7 +116,11 @@ export const ToolCategories: readonly ToolCategorySpec[] = [
   { id: 'audio', label: '音频与混音', keywords: ['音频', '混音', 'bgm', '响度', 'audio'] },
   { id: 'beat', label: '卡点与节拍', keywords: ['卡点', '节拍', '小节', 'bpm', 'beat'] },
   { id: 'song', label: '歌曲讲解', keywords: ['歌曲', '唱词', '歌词', '翻唱', 'song'] },
-  { id: 'scene', label: '分镜与渲染', keywords: ['镜头', '分镜', '渲染', '抽帧', '接缝', 'scene'] },
+  {
+    id: 'scene',
+    label: '分镜与渲染',
+    keywords: ['镜头', '分镜', '渲染', '抽帧', '接缝', '舞台', '机位', 'scene', 'stage'],
+  },
   {
     id: 'validate',
     label: '校验与复查',
@@ -156,7 +160,12 @@ export function toolCategory(name: string, external?: boolean): ToolCategorySpec
   if (name.startsWith('audio_')) return categoryById.get('audio')!;
   if (name.startsWith('beat_') || name === 'validate_beat') return categoryById.get('beat')!;
   if (name.startsWith('song_') || name === 'validate_song') return categoryById.get('song')!;
-  if (name.startsWith('scene_') || name === 'shared_component_promote' || name === 'hyperframes')
+  if (
+    name.startsWith('scene_') ||
+    name.startsWith('stage_') ||
+    name === 'shared_component_promote' ||
+    name === 'hyperframes'
+  )
     return categoryById.get('scene')!;
   if (name.startsWith('review_comments_')) return categoryById.get('review_comments')!;
   if (name.startsWith('cast_') || name.startsWith('dialogue_') || name === 'validate_cast')

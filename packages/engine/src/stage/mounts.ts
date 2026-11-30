@@ -1,0 +1,99 @@
+/**
+ * 共享舞台的等待状态提示与 renderassets 挂载解析（stage/、stage/enter-state.json、shared_runtimes）。
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { assetsBase } from '../assets';
+import * as filmstyle from '../filmstyle';
+import type * as renderassets from '../renderassets';
+import {
+  loadStageContract,
+  StageContractFile,
+  StageEnterStateFile,
+  StageExitStateFile,
+  StageMountDir,
+  stageDir,
+  stageExitStatePath,
+} from './contract';
+import { loadStagePlan, type StageSceneRef, type StageWaitingStatus } from './plan';
+
+/** 判断镜头是否因舞台尚未登记或上游末帧状态尚未抽取而需要进入 stage_waiting。 */
+export function stageWaitingForScene(
+  sceneId: string,
+  stageRef: StageSceneRef | null,
+  root: string,
+): StageWaitingStatus | null {
+  if (!stageRef || !root) return null;
+  const plan = loadStagePlan(root);
+  const entry = plan.find((e) => e.id === stageRef.stage_id);
+  const sourceScene = entry?.source_scene ?? '';
+
+  const waitingForStage =
+    stageRef.role === 'shot' && !fs.existsSync(path.join(stageDir(root, stageRef.stage_id), StageContractFile));
+  const waitingForState =
+    stageRef.enter_state_from !== '' &&
+    !fs.existsSync(stageExitStatePath(path.join(root, 'scenes', stageRef.enter_state_from)));
+
+  if (!waitingForStage && !waitingForState) return null;
+  return {
+    scene_id: sceneId,
+    stage_id: stageRef.stage_id,
+    source_scene: sourceScene,
+    waiting_for_stage: waitingForStage,
+    waiting_for_state_from: waitingForState ? stageRef.enter_state_from : '',
+  };
+}
+
+/** 若镜头处于等待舞台登记或上游状态，返回人类可读提示；否则返回 null。 */
+export function stageWaitingMessage(sceneId: string, stageRef: StageSceneRef | null, root: string): string | null {
+  const wait = stageWaitingForScene(sceneId, stageRef, root);
+  if (!wait) return null;
+  if (wait.waiting_for_stage) {
+    const src = wait.source_scene ? `，请先验收主镜头 ${wait.source_scene}` : '';
+    return `共享舞台 ${wait.stage_id} 尚未登记${src}，再调用 stage_promote()。`;
+  }
+  return `上游镜头 ${wait.waiting_for_state_from} 尚未产出 ${StageExitStateFile}，请先渲染该镜头或调用 stage_state_extract()。`;
+}
+
+/** 计算镜头需要通过 renderassets 挂载的舞台目录、上游 enter-state.json 与 shared_runtimes。 */
+export function stageResourceMounts(
+  root: string,
+  stageRef: StageSceneRef | null,
+  alreadyMountedRuntimeTargets: ReadonlySet<string>,
+): renderassets.Mount[] {
+  if (!stageRef || !root) return [];
+  const mounts: renderassets.Mount[] = [];
+  const runtimeRefs: filmstyle.SharedRuntimeRef[] = [];
+
+  if (stageRef.role === 'shot') {
+    const dir = stageDir(root, stageRef.stage_id);
+    const contract = loadStageContract(dir, stageRef.stage_id);
+    mounts.push({ from: dir, to: StageMountDir });
+    if (stageRef.enter_state_from) {
+      const upstream = stageExitStatePath(path.join(root, 'scenes', stageRef.enter_state_from));
+      if (!fs.existsSync(upstream)) {
+        throw new Error(
+          `上游镜头 ${stageRef.enter_state_from} 尚未产出 ${StageExitStateFile}：请先渲染该镜头或执行 stage_state_extract()`,
+        );
+      }
+      mounts.push({ from: upstream, to: `${StageMountDir}/${StageEnterStateFile}` });
+    }
+    if (contract.shared_runtimes) runtimeRefs.push(...contract.shared_runtimes);
+  }
+
+  const planEntry = loadStagePlan(root).find((e) => e.id === stageRef.stage_id);
+  if (planEntry?.shared_runtimes) runtimeRefs.push(...planEntry.shared_runtimes);
+
+  const seen = new Set(alreadyMountedRuntimeTargets);
+  for (const ref of runtimeRefs) {
+    const normalized = filmstyle.normalizeSharedRuntimeRef(ref);
+    if (!normalized) continue;
+    const key = `${normalized.id}=>${normalized.to}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const from = path.join(assetsBase(), 'assets', 'runtime', normalized.id);
+    if (!fs.existsSync(from)) throw new Error(`共享舞台所需的离线运行时缺失：${normalized.id}（期望目录 ${from}）`);
+    mounts.push({ from, to: normalized.to });
+  }
+  return mounts;
+}

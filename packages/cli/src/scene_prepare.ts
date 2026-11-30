@@ -18,6 +18,7 @@ import {
   verifySceneMotionEffects,
   verifySceneText,
 } from '@onset/engine/scene';
+import { parseStagePlan, StagePlanFile, type StagePlanShot } from '@onset/engine/stage';
 import { projectRulesFilename, ValidRenderers } from '@onset/engine/tools';
 import { projectRoot, str } from './ops/common';
 import { defineOp } from './ops/op';
@@ -51,6 +52,14 @@ export function scenePrepare(
     throw new Error('镜头清单必须包含非空 scenes 数组');
   const subtitles = readInput(srt);
   const cfg = loadConfig(root, null);
+  const sceneIdList = document.scenes
+    .map((entry: { id?: unknown }) => (typeof entry?.id === 'string' ? entry.id : ''))
+    .filter(Boolean);
+  const stagePlan = document.stages === undefined ? undefined : parseStagePlan(document.stages, new Set(sceneIdList));
+  const stageShotByScene = new Map<string, { stage_id: string; shot: StagePlanShot }>();
+  for (const st of stagePlan ?? []) {
+    for (const shot of st.shots) stageShotByScene.set(shot.scene_id, { stage_id: st.id, shot });
+  }
   const ids = new Set<string>();
   const files = new Map<string, Uint8Array>();
   let motionSources: flow.MotionEffectSource[] | null = null;
@@ -90,12 +99,44 @@ export function scenePrepare(
       continue;
     }
     if (motion_effects.length > 0) motionAssigned++;
+    const plannedStage = stageShotByScene.get(id);
+    const stageBlock = plannedStage
+      ? {
+          stage_id: plannedStage.stage_id,
+          role: plannedStage.shot.role,
+          camera: plannedStage.shot.camera,
+          camera_transition: plannedStage.shot.camera_transition
+            ? {
+                from: plannedStage.shot.camera_transition.from ?? '',
+                to: plannedStage.shot.camera_transition.to ?? '',
+                duration_seconds: plannedStage.shot.camera_transition.duration_seconds ?? 0,
+                ease: plannedStage.shot.camera_transition.ease ?? '',
+              }
+            : null,
+          enter_state_from: plannedStage.shot.enter_state_from ?? '',
+          actor_overrides: plannedStage.shot.actor_overrides
+            ? Object.fromEntries(
+                Object.entries(plannedStage.shot.actor_overrides).map(([k, v]) => [
+                  k,
+                  {
+                    visible: v.visible ?? null,
+                    position: v.position ?? null,
+                    rotation: v.rotation ?? null,
+                    scale: v.scale ?? null,
+                    pose: v.pose ?? '',
+                  },
+                ]),
+              )
+            : null,
+        }
+      : null;
     const scene = newScene({
       id,
       text,
       renderer,
       film_style,
       motion_effects,
+      ...(stageBlock ? { stage: stageBlock } : {}),
       duration_seconds: 1,
       output: 'out.mp4',
       transcript: 'transcription.srt',
@@ -114,11 +155,19 @@ export function scenePrepare(
         );
   const planFile = path.join(root, ComponentPlanFile);
   if (plan) rejectSymlinkPath(root, planFile);
+  const stagePlanFile = path.join(root, StagePlanFile);
+  if (stagePlan) rejectSymlinkPath(root, stagePlanFile);
   // Scaffolds are created before publishing the plan so it never refers to half-created scenes.
   initializeWithFiles(root, files);
   if (plan) {
     const body = marshalIndent({ schema: 1, shared_components: plan }) + '\n';
     if (!fs.existsSync(planFile) || fs.readFileSync(planFile, 'utf8') !== body) atomicWrite(planFile, body);
+  }
+  if (stagePlan) {
+    const body = marshalIndent({ schema: 1, stages: stagePlan }) + '\n';
+    if (!fs.existsSync(stagePlanFile) || fs.readFileSync(stagePlanFile, 'utf8') !== body) {
+      atomicWrite(stagePlanFile, body);
+    }
   }
   const hint =
     ids.size >= 5 && motionAssigned === 0
@@ -134,6 +183,7 @@ defineOp({
   description: `清单为 JSON，例如 {"scenes":[{"id":"scene-001","text":"本镜头文案","prompt":"创意、交接和验收要求"}]}。
 每个条目还可指定 renderer、film_style、motion_effects（单镜最多 3 条，支持简写如 "005" 或完整 "来源:id"）。统一生成到 scenes/<id>。已有 scene.json 的镜头保持原样；要修订已有镜头，直接更新对应任务书。
 清单根部可加 shared_components，例如 [{"name":"dossier","source_scene":"scene-007","scenes":["scene-008"]}]。从同一份计划为产出镜头提示导出、为使用镜头自动挂载；省略此字段保留已有计划，传空数组清空计划。已有镜头也直接读取整片计划。
+清单根部还可加 stages 声明持久化共享舞台与多机位分镜（写到 production/stage-plan.json 并自动填充新镜头的 scene.json.stage），例如 [{"id":"lab","source_scene":"scene-001","shots":[{"scene_id":"scene-001","role":"master","camera":"wide"},{"scene_id":"scene-002","role":"shot","camera":"closeup","enter_state_from":"scene-001"}]}]。
 字幕用全片时间，允许空 SRT。新镜头时长为占位，随后调用 scene_cues() 或 beat_cues() 写入正式时长。`,
   examples: ['scene_prepare()', 'scene_prepare({"srt":"transcription.srt"})'],
   params: {

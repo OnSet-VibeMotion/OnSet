@@ -23,6 +23,7 @@ import { defineGroup } from './ops/cli';
 import { bool, num, str, strs } from './ops/common';
 import { defineOp } from './ops/op';
 import { reuseDecision } from './reuse';
+import { attachWaitingToReport, collectWaitingScenes } from './scene_waiting';
 // 镜头组里的其余操作（frames、cues、lint、usage）在各自的模块里登记。
 import './components_cmd';
 import './inputs_cmd';
@@ -231,22 +232,11 @@ strict_coverage 让它在渲染前直接失败——漏掉一镜要等全部渲�
       }
     }
     if (misaligned.length > 0) throw new Error(`镜头时长未对齐整数帧：\n  - ${misaligned.join('\n  - ')}`);
+    const waiting = collectWaitingScenes(scenes, out);
+    const { unstarted } = waiting;
     for (const s of scenes) {
-      scene.verifyBlockInputs(s);
+      if (!unstarted.has(s.id)) scene.verifyBlockInputs(s);
       scene.verifyTimingInputs(s);
-    }
-    const unstarted = new Map<string, schedule.SceneResult>();
-    const componentWaiting: NonNullable<schedule.Report['component_waiting']> = [];
-    for (const s of scenes) {
-      const components = scene.missingComponents(s).filter((component) => component.source_scene !== '');
-      if (!components.length) continue;
-      componentWaiting.push({ scene_id: s.id, components });
-      const reasons = components.map(({ name, source_scene }) =>
-        source_scene ? `${name}（由 ${source_scene} 产出）` : name,
-      );
-      const reason = `等待登记共用组件：${reasons.join('、')}`;
-      out.write(`[${s.id}] ${reason}\n`);
-      unstarted.set(s.id, schedule.newSceneResult({ scene_id: s.id, status: schedule.Skipped, reason }));
     }
     // 召回在判定复用之前做：召回的记忆是输入指纹的一项，记忆变了镜头要能被判成 Stale。
     const run = newRunID();
@@ -369,10 +359,7 @@ strict_coverage 让它在渲染前直接失败——漏掉一镜要等全部渲�
       }
     }
     schedule.attachUsage(report, usage);
-    if (componentWaiting.length) {
-      report.component_waiting = componentWaiting;
-      out.write(`还有 ${componentWaiting.length} 个镜头等待共用组件。验收产出镜头、完成登记后，再派发等待的镜头。\n`);
-    }
+    attachWaitingToReport(report, waiting, out);
     out.write(schedule.renderReport(report) + '\n');
     if (reportPath !== '') schedule.writeReportJSON(report, reportPath);
     const code = schedule.reportExitCode(report);

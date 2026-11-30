@@ -33,6 +33,14 @@ export interface Report {
   usage: Usage | null;
   /** 未登记组件的镜头留给下一批，不占 worker。 */
   component_waiting?: { scene_id: string; components: { name: string; source_scene: string }[] }[];
+  /** 等待共享舞台登记或上游末帧状态交接的镜头留给下一批，不占 worker。 */
+  stage_waiting?: {
+    scene_id: string;
+    stage_id: string;
+    source_scene?: string;
+    waiting_for_stage: boolean;
+    waiting_for_state_from?: string;
+  }[];
 }
 
 /** runAll 给出的报告：scenes 总是数组（按时间轴顺序）。 */
@@ -97,6 +105,7 @@ export function reportToJSON(r: Report): unknown {
     scenes: r.scenes === null || r.scenes === undefined ? null : r.scenes.map(sceneResultToJSON),
     usage: r.usage ? usageJSON(r.usage) : undefined,
     component_waiting: r.component_waiting,
+    stage_waiting: r.stage_waiting,
   };
 }
 

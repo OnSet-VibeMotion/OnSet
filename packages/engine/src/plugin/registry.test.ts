@@ -116,6 +116,7 @@ describe('builtin plugin apply', () => {
       'papercraft-styles',
       'shader3d-styles',
       'skins',
+      'stage',
     ]);
     expect(() => registerBuiltin({ id: 'publishing', apply: () => {} })).toThrow('登记了两次');
   });
@@ -233,6 +234,7 @@ describe('builtin plugin apply', () => {
       'papercraft-styles',
       'shader3d-styles',
       'skins',
+      'stage',
     ]);
   });
 });
