@@ -1,8 +1,10 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { rawURL } from '../../api';
 import { playerProps } from '../../media';
 import { canReveal, revealInFinder, revealLabel } from '../../reveal';
 import type { TreeFile } from '../../types';
+import { SplitModal } from '../split/SplitModal';
+import { fetchSplitAnalyze, formatMmSs } from '../split/splitTypes';
 import {
   type FilmReviewProps,
   FilmVersions,
@@ -43,9 +45,57 @@ export function FinalTab({
   const report = review?.available && review.path === current ? review.report : undefined;
   const problems = reviewProblems(report);
   const seconds = report?.media?.duration_seconds;
+  const [splitOpen, setSplitOpen] = useState(false);
+  const [overTarget, setOverTarget] = useState<{ targetMaxMin: number; suggestedEps: number } | null>(null);
+  const [bannerDismissed, setBannerDismissed] = useState(false);
+  useEffect(() => {
+    if (!current || !seconds || seconds <= 0) {
+      setOverTarget(null);
+      return;
+    }
+    let live = true;
+    fetchSplitAnalyze().then(
+      (data) => {
+        if (!live) return;
+        const maxMin = data.target_duration_minutes?.[1];
+        if (maxMin && seconds > maxMin * 60 * 1.4 && data.scenes.length >= 2) {
+          setOverTarget({ targetMaxMin: maxMin, suggestedEps: data.default_plan.episodes.length });
+        } else {
+          setOverTarget(null);
+        }
+      },
+      () => {
+        if (live) setOverTarget(null);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [current, seconds, version]);
   const num = (v?: number, digits = 1) => (v == null ? '—' : v.toFixed(digits).replace('-', '−'));
   return (
     <div className="final-tab">
+      {overTarget && !bannerDismissed && seconds && (
+        <div className="final-split-banner" role="status">
+          <span>
+            成片时长 {formatMmSs(seconds)}，超出原定 {overTarget.targetMaxMin} 分钟目标，可零重渲一键拆成{' '}
+            {overTarget.suggestedEps} 集
+          </span>
+          <div className="final-split-banner-actions">
+            <button type="button" className="primary" onClick={() => setSplitOpen(true)}>
+              拆分成多集…
+            </button>
+            <button
+              type="button"
+              className="ghost icon"
+              aria-label="忽略超长提示"
+              onClick={() => setBannerDismissed(true)}
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
       <div className="scene-layout">
         <div className="scene-stage">
           {current ? (
@@ -120,6 +170,11 @@ export function FinalTab({
             {current && (
               <button onClick={() => run('/api/review/run', { video: current })}>{report ? '重新复查' : '复查'}</button>
             )}
+            {current && (
+              <button type="button" id="final-split-episodes" onClick={() => setSplitOpen(true)}>
+                拆分成多集…
+              </button>
+            )}
           </div>
           <div className="final-more">
             <button className="link" onClick={() => run('/api/commands/project.concat')}>
@@ -136,6 +191,7 @@ export function FinalTab({
           </div>
         </aside>
       </div>
+      <SplitModal open={splitOpen} onClose={() => setSplitOpen(false)} run={run} />
     </div>
   );
 }

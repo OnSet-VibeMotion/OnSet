@@ -39,6 +39,7 @@ import { settingsAPI, settingsGlobalAPI, settingsProjectAPI } from './settings';
 import { setupAPI, setupCancelAPI, setupRunAPI } from './setup';
 import { skillsAPI, skillsInstallAPI } from './skills';
 import { currentSkinAPI, skinsAPI } from './skins';
+import { splitAPI } from './split';
 import { stationMediaAPI, stationsAPI, stationUIAPI } from './stations';
 import { storyboardAPI } from './storyboard';
 import type { Server } from './studio';
@@ -138,6 +139,7 @@ export function buildRouteTable(s: Server, host: ProjectAPIHost, health: () => R
     ['/api/brand-kits/', (r, rest) => brandKitsAPI(s, r, rest)],
     ['/api/series', (r) => seriesAPI(s, r, '')],
     ['/api/series/', (r, rest) => seriesAPI(s, r, rest)],
+    ['/api/split/', (r, rest) => splitAPI(s, r, rest)],
     ['/api/media-gen/', (r, rest) => mediaGenAPI(s, r, rest)],
     ['/api/review-comments', (r) => reviewCommentsAPI(s, r, '')],
     ['/api/review-comments/', (r, rest) => reviewCommentsAPI(s, r, rest)],
