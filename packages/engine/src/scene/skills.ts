@@ -20,6 +20,8 @@ import {
   hyperFramesMotionFile,
   hyperFramesRuntimesFile,
   isSymlink,
+  MotionKitSkillName,
+  motionKitLibraryFiles,
   PluginSkillPrefix,
   portableSkillsDir,
   projectCandidates,
@@ -33,7 +35,13 @@ import {
   sceneKitLibraryFile,
 } from './skills_constants';
 import { resolveFilmStyle, resolveSceneFilmStyle, type SceneFilmInput } from './skills_filmstyle';
-import { hyperFramesCLIPrompt, hyperFramesPrompt, sceneKitPrompt } from './skills_prompts';
+import {
+  hyperFramesCLIPrompt,
+  hyperFramesPrompt,
+  matchesMotionKitText,
+  motionKitPrompt,
+  sceneKitPrompt,
+} from './skills_prompts';
 import type { Handoff } from './timing_types';
 
 export {
@@ -46,6 +54,11 @@ export {
   hyperFramesInputFiles,
   hyperFramesMotionFile,
   hyperFramesRuntimesFile,
+  MotionKitSkillName,
+  motionKitCameraRigFile,
+  motionKitGameFeelFile,
+  motionKitLibraryFiles,
+  motionKitProcLayoutFile,
   PluginSkillPrefix,
   rendererSkillDirs,
   SceneKitSkillName,
@@ -71,6 +84,9 @@ export {
   hyperFramesCLIPrompt,
   hyperFramesCommand,
   hyperFramesPrompt,
+  matchesMotionKitText,
+  motionKitKeywordPattern,
+  motionKitPrompt,
   optionalSkillTail,
   sceneKitPrompt,
   skillPromptSections,
@@ -83,6 +99,23 @@ export {
   stageRendererSkills,
   unstageRendererSkills,
 } from './skills_stage';
+
+/** 判断镜头目录是否按需启用 motion-kit：与 optionalSkillTail 保持一致，避免未使用的老镜头触发解析/资源挂载/指纹变更。 */
+function sceneDirUsesMotionKit(sceneDir: string, motionEffects?: readonly string[]): boolean {
+  if (motionEffects?.some((item) => matchesMotionKitText(item))) return true;
+  if (!sceneDir) return false;
+  try {
+    const promptFile = path.join(sceneDir, 'prompt.md');
+    if (fs.lstatSync(promptFile).isFile()) return matchesMotionKitText(fs.readFileSync(promptFile, 'utf8'));
+  } catch {
+    // 无 prompt.md 时视为不启用 motion-kit。
+  }
+  return false;
+}
+
+function sceneUsesMotionKit(s: import('./scene').Scene): boolean {
+  return sceneDirUsesMotionKit(s.directory, s.motion_effects);
+}
 
 /**
  * 宿主自己的渲染技能。功能插件的技能由插件在 apply 里登记（ctx.skill），见 allSkills。
@@ -109,6 +142,14 @@ export const registeredSkills: readonly SkillDescriptor[] = [
     // 「把库复制进镜头目录」的契约就无从执行。
     requiredFiles: [SkillManifestFile, sceneKitLibraryFile],
     promptSection: sceneKitPrompt,
+  },
+  {
+    name: MotionKitSkillName,
+    source: SourceEmbedded,
+    runtimeAssets: motionKitLibraryFiles,
+    requiredFiles: [SkillManifestFile, ...motionKitLibraryFiles],
+    renderInput: sceneUsesMotionKit,
+    promptSection: motionKitPrompt,
   },
 ];
 
@@ -195,6 +236,8 @@ export function resolveAllSkills(
 ): Record<string, string> {
   const result: Record<string, string> = {};
   for (const desc of allSkills()) {
+    // motion-kit 按需解析：未启用它的镜头既不要求旧版显式技能目录提供该技能，也不会经 resourceFiles 挂载其运行库或扩大读目录范围。
+    if (desc.name === MotionKitSkillName && !sceneDirUsesMotionKit(sceneDir, film?.motion_effects)) continue;
     const dir = resolveSkill(renderer, sceneDir, environ, desc);
     if (dir !== '') result[desc.name] = dir;
   }

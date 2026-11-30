@@ -8,6 +8,10 @@ import {
   hyperFramesFormatFile,
   hyperFramesMotionFile,
   hyperFramesRuntimesFile,
+  MotionKitSkillName,
+  motionKitCameraRigFile,
+  motionKitGameFeelFile,
+  motionKitProcLayoutFile,
   SceneKitSkillName,
   type SkillDescriptor,
   SkillManifestFile,
@@ -17,10 +21,23 @@ import {
 /**
  * 为所有已注册技能生成提示词片段。
  * 已解析的技能注入本机路径；未解析的退回按技能名引用。
- * v6：把重型可选技能（character-rig / text-to-lottie / algorithmic-art）从默认前缀收窄为极简按需提示，
+ * v6：把重型可选技能（character-rig / text-to-lottie / algorithmic-art / motion-kit）从默认前缀收窄为极简按需提示，
  * 不暴露目录路径以免 stagedSkills 把未用到的技能全部软链进每一个简单镜头；真需要时由 optionalSkillTail 在单镜动态段补入路径。
  */
-const optionalV6Skills: ReadonlySet<string> = new Set(['character-rig', 'text-to-lottie', 'algorithmic-art']);
+const optionalV6Skills: ReadonlySet<string> = new Set([
+  'character-rig',
+  'text-to-lottie',
+  'algorithmic-art',
+  MotionKitSkillName,
+]);
+
+/** 任务书/动效说明命中 motion-kit 的关键词（同时用于 optionalSkillTail 与 renderInput 指纹过滤）。 */
+export const motionKitKeywordPattern =
+  /\bmotion[- ]?kit\b|\bgame[- ]?feel\b|\bcamera[- ]?rig\b|\bproc[- ]?layout\b|\bverlet\b|\bhitstop\b|\bboids?\b|\bl[- ]?system\b|\bpoisson\b|\bcurl[- ]?field\b|物理|弹簧|绳索|顿帧|震镜|轨道运镜|虚拟相机|泊松|群体|分形|挤压拉伸|软体/;
+
+export function matchesMotionKitText(text: string): boolean {
+  return motionKitKeywordPattern.test(text.toLowerCase());
+}
 
 export function skillPromptSections(
   resolved: Record<string, string>,
@@ -34,6 +51,8 @@ export function skillPromptSections(
 ): string {
   let sections = '';
   for (const desc of skills) {
+    // motion-kit 仅在单镜动态尾段按需注入，避免改写 v1–v5 老项目与未用它的镜头的提示词和指纹。
+    if (desc.name === MotionKitSkillName) continue;
     if (v6 && optionalV6Skills.has(desc.name)) continue;
     const dir = resolved[desc.name] ?? '';
     if (directorBrief && desc.name === HyperFramesSkillName) sections += hyperFramesPrompt(dir, true, v9);
@@ -62,6 +81,7 @@ export function optionalSkillTail(
   if (hasCast) wanted.add('character-rig');
   if (/\blottie\b/.test(lower)) wanted.add('text-to-lottie');
   if (/\balgorithmic[- ]?art\b|生成式艺术|算法艺术|oklab/.test(lower)) wanted.add('algorithmic-art');
+  if (matchesMotionKitText(lower)) wanted.add(MotionKitSkillName);
   if (wanted.size === 0) return '';
   let out = '';
   for (const desc of skills) {
@@ -257,5 +277,22 @@ export function sceneKitPrompt(skillsDir: string, brief = false, v8 = false, v9 
     '。\n' +
     '- 画面内烧录的字幕一律用 SceneKit.captions，不得手写字幕代码；位置、字号、断行与样式由本镜头决定，但必须保持可读。\n' +
     '- 版式按安全区取值用 SceneKit.safeRect，不要把安全区像素手抄进合成；短语时间窗用 SceneKit.phrase。\n'
+  );
+}
+
+/** 确定性物理手感、虚拟相机与程序化布局库（motion-kit）的按需提示词片段。 */
+export function motionKitPrompt(skillsDir: string): string {
+  const reference =
+    skillsDir !== ''
+      ? `- 本镜头涉及物理动效、虚拟相机或程序化布局，优先使用 ${MotionKitSkillName} 共享纯 ESM 库（技能目录：${path.join(skillsDir, MotionKitSkillName)}，详细示例见其中的 ${SkillManifestFile}）。\n`
+      : `- 本镜头涉及物理动效、虚拟相机或程序化布局，优先使用 ${MotionKitSkillName} 共享纯 ESM 库（用法以 ${MotionKitSkillName} 技能的 ${SkillManifestFile} 为准）。\n`;
+  return (
+    '确定性运动与布局库（按需）：\n' +
+    reference +
+    `- 优先直接从本镜头目录相对导入已挂载的 ${motionKitGameFeelFile}、${motionKitCameraRigFile}、${motionKitProcLayoutFile}（零外部依赖，亦挂载到 window.MotionKit）；若未挂载，从上述技能目录复制到本镜头目录。\n` +
+    '- 速查：`game-feel.js`（`springWithVelocity`/`spring2D`/`squashStretch`/`hitstopTime`/`cameraShake`/`verletRope`/`followChain`）、' +
+    '`camera-rig.js`（`VirtualCamera`/`catmullRomSpline`/`dollyTrack`/`blendCameras`/`composerFrame`/`applyToDOM`/`applyToCanvas2D`/`applyToThree`）、' +
+    '`proc-layout.js`（`poissonDisc`/`forceRelax`/`createBoids`/`boidsAtFrame`/`lSystem`/`noise2D`/`fbm2D`/`curlField`）。\n' +
+    '- 所有接口均保证任意乱序 `hf-seek` 逐浮点位确定性；`composerFrame` 与 `poissonDisc` 原生读取 `ONSET_SCENE.safe_area.main_content` 避让字幕。\n'
   );
 }

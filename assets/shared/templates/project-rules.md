@@ -16,11 +16,12 @@
 
 ## 技能与共享资源
 
-全部技能位于项目根 `.agents/skills/`（`hyperframes-*` 由建项目时按固定版本安装；内置技能含 `text-to-lottie`、`algorithmic-art`、`character-rig`、`scene-kit`、`song-explainer`）。
+全部技能位于项目根 `.agents/skills/`（`hyperframes-*` 由建项目时按固定版本安装；内置技能含 `text-to-lottie`、`algorithmic-art`、`character-rig`、`scene-kit`、`motion-kit`、`song-explainer`）。
 
 - HyperFrames CLI 一律经 `hyperframes({"subcommand": "<子命令>"})` 调用，缺工具或技能引导用户在客户端工具准备页安装，不得运行 `npx hyperframes skills` 或修改/复制已装技能。
 - 镜头工作目录的读取边界必须放行项目根 `.agents/skills/`。
 - 烧录字幕用 `scene-kit` 的 `SceneKit.captions`，安全区用 `SceneKit.safeRect`；先加载 `onset-scene.js` 再加载 `scene-kit.js`。
+- 物理动效、虚拟相机与程序化防重叠布局按需使用 `motion-kit`（`game-feel.js`、`camera-rig.js`、`proc-layout.js`），直接相对路径导入已挂载的库文件。
 - 字体放 `assets/fonts/`、共用库放 `assets/vendor/`，由引擎链接进镜头并在 `.onset-resources.json` 与 `.onset/resources/` 追踪，勿手改或重复复制。
 - Lottie 默认不用，文字排版、数字、图表与转场严禁交给 Lottie。
 - 渲染工具按配置或 `scene.json` 的 `renderer` 确定，不静默回退。
