@@ -38,6 +38,10 @@ describe('skill tree', () => {
       `${skillTreeRoot}/algorithmic-art/${skillManifest}`,
       `${skillTreeRoot}/scene-kit/${skillManifest}`,
       `${skillTreeRoot}/scene-kit/scene-kit.js`,
+      `${skillTreeRoot}/motion-kit/${skillManifest}`,
+      `${skillTreeRoot}/motion-kit/game-feel.js`,
+      `${skillTreeRoot}/motion-kit/camera-rig.js`,
+      `${skillTreeRoot}/motion-kit/proc-layout.js`,
     ]) {
       expect(fs.existsSync(path.join(target, ...name.split('/'))), `项目里缺少 ${name}`).toBe(true);
     }

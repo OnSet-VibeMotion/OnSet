@@ -20,6 +20,8 @@ import {
   hyperFramesMotionFile,
   hyperFramesRuntimesFile,
   isSymlink,
+  MotionKitSkillName,
+  motionKitLibraryFiles,
   PluginSkillPrefix,
   portableSkillsDir,
   projectCandidates,
@@ -33,7 +35,13 @@ import {
   sceneKitLibraryFile,
 } from './skills_constants';
 import { resolveFilmStyle, resolveSceneFilmStyle, type SceneFilmInput } from './skills_filmstyle';
-import { hyperFramesCLIPrompt, hyperFramesPrompt, sceneKitPrompt } from './skills_prompts';
+import {
+  hyperFramesCLIPrompt,
+  hyperFramesPrompt,
+  matchesMotionKitText,
+  motionKitPrompt,
+  sceneKitPrompt,
+} from './skills_prompts';
 import type { Handoff } from './timing_types';
 
 export {
@@ -46,6 +54,11 @@ export {
   hyperFramesInputFiles,
   hyperFramesMotionFile,
   hyperFramesRuntimesFile,
+  MotionKitSkillName,
+  motionKitCameraRigFile,
+  motionKitGameFeelFile,
+  motionKitLibraryFiles,
+  motionKitProcLayoutFile,
   PluginSkillPrefix,
   rendererSkillDirs,
   SceneKitSkillName,
@@ -71,6 +84,9 @@ export {
   hyperFramesCLIPrompt,
   hyperFramesCommand,
   hyperFramesPrompt,
+  matchesMotionKitText,
+  motionKitKeywordPattern,
+  motionKitPrompt,
   optionalSkillTail,
   sceneKitPrompt,
   skillPromptSections,
@@ -83,6 +99,18 @@ export {
   stageRendererSkills,
   unstageRendererSkills,
 } from './skills_stage';
+
+/** 判断镜头是否按需启用 motion-kit：与 optionalSkillTail 保持一致，避免未使用的老镜头指纹变更。 */
+function sceneUsesMotionKit(s: import('./scene').Scene): boolean {
+  if (s.motion_effects.some((item) => matchesMotionKitText(item))) return true;
+  try {
+    const promptFile = path.join(s.directory, 'prompt.md');
+    if (fs.lstatSync(promptFile).isFile()) return matchesMotionKitText(fs.readFileSync(promptFile, 'utf8'));
+  } catch {
+    // 无 prompt.md 时视为不启用 motion-kit。
+  }
+  return false;
+}
 
 /**
  * 宿主自己的渲染技能。功能插件的技能由插件在 apply 里登记（ctx.skill），见 allSkills。
@@ -109,6 +137,14 @@ export const registeredSkills: readonly SkillDescriptor[] = [
     // 「把库复制进镜头目录」的契约就无从执行。
     requiredFiles: [SkillManifestFile, sceneKitLibraryFile],
     promptSection: sceneKitPrompt,
+  },
+  {
+    name: MotionKitSkillName,
+    source: SourceEmbedded,
+    runtimeAssets: motionKitLibraryFiles,
+    requiredFiles: [SkillManifestFile, ...motionKitLibraryFiles],
+    renderInput: sceneUsesMotionKit,
+    promptSection: motionKitPrompt,
   },
 ];
 

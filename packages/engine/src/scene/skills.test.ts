@@ -1,32 +1,38 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import * as flow from '../flow';
+import { CharacterRigSkillName } from '../plugins/cast';
+import { SongExplainerSkillName } from '../plugins/song';
+import { textToLottiePrompt } from '../plugins/text-to-lottie';
+import { fingerprint } from './record';
 import { buildPrompt, load } from './scene';
+import { SceneDataFile } from './scenedata';
 import {
+  allSkills,
+  HyperFramesCLISkillName,
+  HyperFramesSkillName,
   hyperFramesCLIPrompt,
   hyperFramesCommand,
   hyperFramesFormatFile,
   hyperFramesMotionFile,
   hyperFramesPrompt,
-  HyperFramesSkillName,
-  HyperFramesCLISkillName,
-  allSkills,
+  MotionKitSkillName,
+  motionKitLibraryFiles,
+  motionKitPrompt,
   registeredSkills,
   rendererAccess,
   resolveAllSkills,
   resolveSkill,
+  type SkillDescriptor,
+  SkillsDirEnv,
+  SourceUpstream,
   sceneKitLibraryFile,
   sceneKitPrompt,
-  SkillsDirEnv,
   skillsEnvironment,
-  SourceUpstream,
-  type SkillDescriptor,
+  stagedSkills,
 } from './skills';
-import { CharacterRigSkillName } from '../plugins/cast';
-import { SongExplainerSkillName } from '../plugins/song';
-import { textToLottiePrompt } from '../plugins/text-to-lottie';
-import { SceneDataFile } from './scenedata';
-import { containsString, tempDir, writeScene } from './testsupport';
+import { containsString, tempDir, testPlanSHA, writeScene } from './testsupport';
 
 /** 入口技能的注册项。 */
 function hyperFramesDescriptor(): SkillDescriptor {
@@ -71,7 +77,9 @@ describe('resolveSkill', () => {
     const home = tempDir();
     installSkill(path.join(home, '.claude', 'skills'));
     // 显式配置错了必须报错，而不是悄悄回退到家目录里那份能用的安装。
-    expect(() => resolveAnimationSkill('claude', tempDir(), { HOME: home, [SkillsDirEnv]: tempDir() })).toThrow(SkillsDirEnv);
+    expect(() => resolveAnimationSkill('claude', tempDir(), { HOME: home, [SkillsDirEnv]: tempDir() })).toThrow(
+      SkillsDirEnv,
+    );
   });
 
   it('finds the project scope by walking up', () => {
@@ -163,7 +171,9 @@ describe('skillsEnvironment', () => {
 
 describe('skill prompts', () => {
   it('embeds the resolved skill path', () => {
-    const dir = writeScene('{"id":"scene-001","duration_seconds":1,"output":"out.mp4","transcript":"transcript.srt","text":"hello"}');
+    const dir = writeScene(
+      '{"id":"scene-001","duration_seconds":1,"output":"out.mp4","transcript":"transcript.srt","text":"hello"}',
+    );
     const s = load(dir);
     const skills = installSkill(path.join(tempDir(), 'skills'));
     const prompt = buildPrompt(s, { [HyperFramesSkillName]: skills });
@@ -185,7 +195,9 @@ describe('skill prompts', () => {
   });
 
   it('falls back to the skill name without a path', () => {
-    const dir = writeScene('{"id":"scene-001","duration_seconds":1,"output":"out.mp4","transcript":"transcript.srt","text":"hello"}');
+    const dir = writeScene(
+      '{"id":"scene-001","duration_seconds":1,"output":"out.mp4","transcript":"transcript.srt","text":"hello"}',
+    );
     const prompt = buildPrompt(load(dir), null);
     expect(prompt).toContain(HyperFramesSkillName);
     expect(prompt).toContain(hyperFramesFormatFile);
@@ -196,7 +208,10 @@ describe('skill prompts', () => {
   // 只有 song-explainer 不进通用技能段：它的提示词由歌曲镜头的 song 块引用。
   it('every registered skill contributes a prompt section', () => {
     for (const desc of allSkills()) {
-      expect(desc.requiredFiles.length, `${desc.name} 的 requiredFiles 为空：resolveSkill 会把任何目录都判为已安装`).toBeGreaterThan(0);
+      expect(
+        desc.requiredFiles.length,
+        `${desc.name} 的 requiredFiles 为空：resolveSkill 会把任何目录都判为已安装`,
+      ).toBeGreaterThan(0);
       if (desc.name === SongExplainerSkillName) {
         expect(desc.promptSection).toBeUndefined();
         continue;
@@ -238,11 +253,13 @@ describe('skill prompts', () => {
       installNamedSkill(skills, desc);
       resolved[desc.name] = skills;
     }
-    const dir = writeScene('{"id":"scene-001","duration_seconds":1,"output":"out.mp4","transcript":"transcript.srt","text":"hello"}');
+    const dir = writeScene(
+      '{"id":"scene-001","duration_seconds":1,"output":"out.mp4","transcript":"transcript.srt","text":"hello"}',
+    );
     const prompt = buildPrompt(load(dir), resolved);
     for (const desc of allSkills()) {
-      if (desc.name === SongExplainerSkillName) {
-        expect(prompt, 'speech prompt includes song skill').not.toContain(desc.name);
+      if (desc.name === SongExplainerSkillName || desc.name === MotionKitSkillName) {
+        expect(prompt, `plain speech prompt should not include opt-in skill ${desc.name}`).not.toContain(desc.name);
         continue;
       }
       expect(prompt, `提示词里没有 ${desc.name} 的本机路径`).toContain(path.join(skills, desc.name));
@@ -251,11 +268,13 @@ describe('skill prompts', () => {
 
   // 降级：一个技能都没装时提示词仍然成立，只是按技能名引用。
   it('buildPrompt degrades to skill names when nothing is installed', () => {
-    const dir = writeScene('{"id":"scene-001","duration_seconds":1,"output":"out.mp4","transcript":"transcript.srt","text":"hello"}');
+    const dir = writeScene(
+      '{"id":"scene-001","duration_seconds":1,"output":"out.mp4","transcript":"transcript.srt","text":"hello"}',
+    );
     const prompt = buildPrompt(load(dir), null);
     for (const desc of allSkills()) {
-      if (desc.name === SongExplainerSkillName) {
-        expect(prompt, 'speech prompt includes song skill').not.toContain(desc.name);
+      if (desc.name === SongExplainerSkillName || desc.name === MotionKitSkillName) {
+        expect(prompt, `plain speech prompt should not include opt-in skill ${desc.name}`).not.toContain(desc.name);
         continue;
       }
       expect(prompt, `降级后提示词里没有 ${desc.name}`).toContain(desc.name);
@@ -340,7 +359,15 @@ describe('skill prompts', () => {
   it('scene-kit prompt makes captions and layout mandatory', () => {
     for (const dir of ['', '/proj/.agents/skills']) {
       const section = sceneKitPrompt(dir);
-      for (const want of ['强制', 'SceneKit.captions', 'SceneKit.safeRect', sceneKitLibraryFile, '复制进本镜头目录', '不得手写字幕代码', '先加载镜头目录里的 ' + SceneDataFile]) {
+      for (const want of [
+        '强制',
+        'SceneKit.captions',
+        'SceneKit.safeRect',
+        sceneKitLibraryFile,
+        '复制进本镜头目录',
+        '不得手写字幕代码',
+        '先加载镜头目录里的 ' + SceneDataFile,
+      ]) {
         expect(section, `skillsDir=${dir}`).toContain(want);
       }
     }
@@ -349,7 +376,14 @@ describe('skill prompts', () => {
   // 两条动效手艺要求：落定状态与跟随关系。
   it('animation prompt directs end states and follow relations', () => {
     const section = hyperFramesPrompt('');
-    for (const want of ['状态变化', '最终停在什么状态', '论点', '跟随关系', '指针落在它要按的控件上', '标签跟着它标注的对象走']) {
+    for (const want of [
+      '状态变化',
+      '最终停在什么状态',
+      '论点',
+      '跟随关系',
+      '指针落在它要按的控件上',
+      '标签跟着它标注的对象走',
+    ]) {
       expect(section).toContain(want);
     }
   });
@@ -359,10 +393,68 @@ describe('skill prompts', () => {
     expect(containsString(rendererAccess(null).commands, hyperFramesCommand())).toBe(false);
     for (const dir of ['', '/tmp/skills']) {
       const section = hyperFramesCLIPrompt(dir);
-      for (const want of ['`hyperframes` 工具', '"subcommand": "render"', 'job_wait', '不在 Bash 里跑 hyperframes、npx hyperframes 或 onset', '--describe false']) {
+      for (const want of [
+        '`hyperframes` 工具',
+        '"subcommand": "render"',
+        'job_wait',
+        '不在 Bash 里跑 hyperframes、npx hyperframes 或 onset',
+        '--describe false',
+      ]) {
         expect(section, `skillsDir=${dir}`).toContain(want);
       }
       expect(section).not.toContain(hyperFramesCommand() + ' ');
     }
+  });
+
+  it('motion-kit injects on demand in v6+ and leaves unused scene fingerprints byte-for-byte unchanged', () => {
+    for (const dir of ['', '/proj/.agents/skills']) {
+      const section = motionKitPrompt(dir);
+      expect(section, `skillsDir=${dir}`).toContain(MotionKitSkillName);
+      for (const file of motionKitLibraryFiles) expect(section, `skillsDir=${dir}`).toContain(file);
+    }
+    const root = tempDir();
+    fs.writeFileSync(path.join(root, 'onset.conf'), '');
+    flow.recordFlow(root, { id: 'speech', canvas: 'landscape-16x9', render_prompt: 9 });
+    const skillsRoot = path.join(root, '.agents', 'skills');
+    const mkDesc = registeredSkills.find((d) => d.name === MotionKitSkillName)!;
+    installNamedSkill(skillsRoot, mkDesc);
+    fs.mkdirSync(path.join(root, 'scenes'));
+
+    const mkScene = (id: string, promptMd = '') => {
+      const dir = path.join(root, 'scenes', id);
+      fs.renameSync(
+        writeScene(
+          JSON.stringify({
+            id,
+            duration_seconds: 2,
+            output: `${id}.mp4`,
+            transcript: 'transcript.srt',
+            text: '普通口播文案',
+            timing: { fps: 30, start_frame: 0, end_frame_exclusive: 60, plan: testPlanSHA },
+          }),
+        ),
+        dir,
+      );
+      if (promptMd) fs.writeFileSync(path.join(dir, 'prompt.md'), promptMd);
+      return load(dir);
+    };
+
+    const resolvedWith = { [MotionKitSkillName]: skillsRoot };
+    const plain = mkScene('scene-001', '创意方向：\n- 静态标题卡展示。\n');
+    expect(buildPrompt(plain, resolvedWith)).toBe(buildPrompt(plain, {}));
+    expect(stagedSkills(resolvedWith, buildPrompt(plain, resolvedWith)).map((s) => s.name)).not.toContain(
+      MotionKitSkillName,
+    );
+    const fpWithout = fingerprint(plain, 'claude', {});
+    const fpWith = fingerprint(plain, 'claude', resolvedWith);
+    expect(fpWith.fingerprint).toBe(fpWithout.fingerprint);
+    expect(fpWith.parts?.['skill:motion-kit']).toBeUndefined();
+
+    const physics = mkScene('scene-002', '创意方向：\n- 使用 Verlet 绳索悬挂卡片，并做顿帧微震镜和泊松防重叠布局。\n');
+    const physicsPrompt = buildPrompt(physics, resolvedWith);
+    expect(physicsPrompt).toContain(path.join(skillsRoot, MotionKitSkillName));
+    expect(stagedSkills(resolvedWith, physicsPrompt).map((s) => s.name)).toContain(MotionKitSkillName);
+    const fpPhysics = fingerprint(physics, 'claude', resolvedWith);
+    expect(fpPhysics.parts?.['skill:motion-kit']).toBeTruthy();
   });
 });
