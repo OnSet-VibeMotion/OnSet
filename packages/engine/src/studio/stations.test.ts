@@ -26,6 +26,7 @@ describe('stations API', () => {
       ['mg-styles', true],
       ['papercraft-styles', true],
       ['publishing', true],
+      ['shader3d-styles', true],
       ['skins', true],
       ['song', true],
       ['text-to-lottie', true],

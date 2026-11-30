@@ -6,8 +6,9 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { assetsBase } from '../../assets';
 import { GuideFile, listStyleRefs, RefsDirEnv, type Source, type Style, StyleFile } from '../../filmstyle';
-import { catalog, entryStyle, find, PinnedVersion, SourceID, SourceName } from './mg';
+import { catalog, entryStyle, find, PinnedVersion, SourceID, SourceName, ThreeSharedRuntimes } from './mg';
 import { renderAttributionMD, renderSkillMD, renderStyleJSON, renderStyleMD } from './render';
 
 export const mgSource: Source = {
@@ -17,7 +18,11 @@ export const mgSource: Source = {
   catalog: () => catalog().map(entryStyle),
   location: (env) => (env[RefsDirEnv] ? `内置（参考帧：${env[RefsDirEnv]}）` : '内置（MIT，随片场下发）'),
   check: () => {
-    // 全部 15 套风格规格内置随包下发，无需联网下载。
+    for (const ref of ThreeSharedRuntimes) {
+      const id = typeof ref === 'string' ? ref : ref.id;
+      const dir = path.join(assetsBase(), 'assets', 'runtime', id);
+      if (!fs.existsSync(dir)) throw new Error(`MG 3D 风格依赖的共享离线运行时缺失：${dir}`);
+    }
   },
   prepare: async () => {
     // 无需下载前置资源。

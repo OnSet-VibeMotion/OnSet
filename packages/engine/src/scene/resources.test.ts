@@ -143,4 +143,37 @@ describe('scene resource integration', () => {
     const summary = describeMountedLibraries(dir, [rel]);
     expect(summary).toEqual(['`papercraft/big-kit.js`：printCard(pts, opts)']);
   });
+
+  it('mounts shared_runtimes from style.json into vendor/ or custom target, skips vendor/three in library summary, and respects film_style none', () => {
+    const f = fixture();
+    const styleDir = path.join(f.root, '.agents', 'skills', 'onset-film-style');
+    fs.writeFileSync(
+      path.join(styleDir, 'style.json'),
+      JSON.stringify({
+        shared_runtimes: ['onset-fx', { id: 'three', to: 'custom/three' }],
+      }),
+    );
+    const files = resourceFiles(f.s, f.resolved);
+    const paths = files.map((item) => item.path);
+    expect(paths).toContain('vendor/onset-fx/materials.js');
+    expect(paths).toContain('vendor/onset-fx/post.js');
+    expect(paths).toContain('vendor/onset-fx/vfx.js');
+    expect(paths).toContain('vendor/onset-fx/stage-host.js');
+    expect(paths).toContain('custom/three/three.module.js');
+    expect(paths).toContain('custom/three/addons/postprocessing/EffectComposer.js');
+
+    // film_style: none 不挂载任何风格声明的共享运行时。
+    const optOut = resourceFiles({ ...f.s, film_style: 'none' }, f.resolved).map((item) => item.path);
+    expect(optOut.some((p) => p.includes('onset-fx') || p.includes('three'))).toBe(false);
+
+    // 挂载后 describeMountedLibraries 使用实际挂载路径，按来源排除自定义挂载点的 three 文件，保留 vendor/onset-fx 摘要。
+    prepareResources(f.s, f.resolved);
+    const prompt = buildPrompt(f.s, f.resolved, true, undefined);
+    expect(prompt).toContain('vendor/onset-fx/materials.js');
+    const summary = describeMountedLibraries(f.dir, paths, files);
+    expect(
+      summary.some((line) => line.includes('vendor/onset-fx/materials.js') && line.includes('createCelMaterial')),
+    ).toBe(true);
+    expect(summary.some((line) => line.includes('custom/three/'))).toBe(false);
+  });
 });
