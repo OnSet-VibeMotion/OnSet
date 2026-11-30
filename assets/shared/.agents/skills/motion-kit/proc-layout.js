@@ -140,7 +140,11 @@ export function forceRelax(items = [], options = {}) {
           if (ox <= 0 || oy <= 0) continue;
           const wallY = bounds && (a.y - a.height * 0.5 <= bounds.top + 1 || a.y + a.height * 0.5 >= bounds.bottom - 1 || b.y - b.height * 0.5 <= bounds.top + 1 || b.y + b.height * 0.5 >= bounds.bottom - 1);
           const wallX = bounds && (a.x - a.width * 0.5 <= bounds.left + 1 || a.x + a.width * 0.5 >= bounds.right - 1 || b.x - b.width * 0.5 <= bounds.left + 1 || b.x + b.width * 0.5 >= bounds.right - 1);
-          const preferX = wallY && !wallX ? true : wallX && !wallY ? false : ox / sumW <= oy / sumH;
+          const canSepX = !bounds || a.width + b.width + gap <= bounds.width + 1e-6;
+          const canSepY = !bounds || a.height + b.height + gap <= bounds.height + 1e-6;
+          let preferX = wallY && !wallX ? true : wallX && !wallY ? false : ox / sumW <= oy / sumH;
+          if (preferX && !canSepX && canSepY) preferX = false;
+          else if (!preferX && !canSepY && canSepX) preferX = true;
           if (preferX) pushX = (dx === 0 ? ((i + j) % 2 === 0 ? 1 : -1) : dx > 0 ? 1 : -1) * ox * stiffness;
           else pushY = (dy === 0 ? ((i + j) % 2 === 0 ? 1 : -1) : dy > 0 ? 1 : -1) * oy * stiffness;
         }
@@ -150,10 +154,22 @@ export function forceRelax(items = [], options = {}) {
       }
       for (const box of excludes) {
         if (a.pinned) continue;
-        const hw = (a._c ? a.r : a.width * 0.5) + gap * 0.5, hh = (a._c ? a.r : a.height * 0.5) + gap * 0.5;
+        const nHw = a._c ? a.r : a.width * 0.5, nHh = a._c ? a.r : a.height * 0.5;
+        const hw = nHw + gap * 0.5, hh = nHh + gap * 0.5;
         const bcx = (box.left + box.right) * 0.5, bcy = (box.top + box.bottom) * 0.5;
-        const ox = hw + box.width * 0.5 - Math.abs(a.x - bcx), oy = hh + box.height * 0.5 - Math.abs(a.y - bcy);
-        if (ox > 0 && oy > 0) { if (ox < oy) a.x += a.x < bcx ? -ox : ox; else a.y += a.y < bcy ? -oy : oy; }
+        if (hw + box.width * 0.5 - Math.abs(a.x - bcx) <= 0 || hh + box.height * 0.5 - Math.abs(a.y - bcy) <= 0) continue;
+        const cands = [
+          [box.left - hw, a.y], [box.right + hw, a.y], [a.x, box.top - hh], [a.x, box.bottom + hh],
+        ];
+        const inBounds = (cx, cy) => !bounds || (cx >= bounds.left + nHw - 1e-6 && cx <= bounds.right - nHw + 1e-6 && cy >= bounds.top + nHh - 1e-6 && cy <= bounds.bottom - nHh + 1e-6);
+        const valid = cands.filter(([cx, cy]) => inBounds(cx, cy));
+        const pool = valid.length > 0 ? valid : cands;
+        let best = pool[0], bestCost = Math.abs(best[0] - a.x) + Math.abs(best[1] - a.y);
+        for (let ci = 1; ci < pool.length; ci++) {
+          const cost = Math.abs(pool[ci][0] - a.x) + Math.abs(pool[ci][1] - a.y);
+          if (cost < bestCost) { best = pool[ci]; bestCost = cost; }
+        }
+        a.x = best[0]; a.y = best[1];
       }
       if (bounds && !a.pinned) {
         const hw = a._c ? a.r : a.width * 0.5, hh = a._c ? a.r : a.height * 0.5;
@@ -260,7 +276,11 @@ export function lSystem(options = {}) {
   let str = options.axiom || 'F';
   for (let i = 0; i < iterations; i++) {
     let next = '';
-    for (let j = 0; j < str.length && next.length < maxSymbols; j++) next += rules[str[j]] ?? str[j];
+    for (let j = 0; j < str.length && next.length < maxSymbols; j++) {
+      const rep = rules[str[j]] ?? str[j];
+      const rem = maxSymbols - next.length;
+      next += rep.length > rem ? rep.slice(0, rem) : rep;
+    }
     str = next;
   }
   const full = [], stack = [];

@@ -123,6 +123,11 @@ interface CameraRigModule {
     targetRect: Record<string, number>;
     camera: VirtualCameraLike;
   };
+  applyToDOM: (
+    el: { style: Record<string, string> },
+    cam: VirtualCameraLike,
+    options?: Record<string, unknown>,
+  ) => string;
   applyToThree: (threeCam: Record<string, unknown>, cam: VirtualCameraLike, options?: Record<string, unknown>) => void;
 }
 
@@ -269,6 +274,22 @@ describe('motion-kit E3 out-of-order seek bit-for-bit determinism', () => {
     expect(gameFeel.hitstopTime(24, hits)).toMatchObject({ frame: 20, frozen: true });
     expect(gameFeel.hitstopTime(25, hits)).toMatchObject({ frame: 20, frozen: false, totalFrozenFrames: 5 });
     expect(gameFeel.hitstopTime(26, hits)).toMatchObject({ frame: 21, frozen: false });
+
+    // Start frame preserves initialVelocity while pre-start remains 0
+    expect(gameFeel.springWithVelocity(9, 10, { initialVelocity: 300 })).toEqual({
+      value: 0,
+      velocity: 0,
+      settled: false,
+    });
+    expect(gameFeel.springWithVelocity(10, 10, { initialVelocity: 300 })).toEqual({
+      value: 0,
+      velocity: 300,
+      settled: false,
+    });
+    expect(gameFeel.spring2D(10, 10, [0, 0], [100, 0], { initialVelocity: [300, -100] })).toMatchObject({
+      vx: 300,
+      vy: -100,
+    });
   });
 
   it('boids, lSystem, noise2D/fbm2D/curlField, and dollyTrack are bit-identical across [90, 0, 45, 90, 12, 45]', () => {
@@ -389,6 +410,33 @@ describe('motion-kit proc-layout 0-overlap guarantees', () => {
       }
     }
     expect(circleOverlaps).toBe(0);
+
+    // Narrow bounds axis fallback: two 100x40 cards at (50,20) inside 180x200 must separate along Y with 0 overlap
+    const narrow = procLayout.forceRelax(
+      [
+        { id: 'a', x: 50, y: 20, width: 100, height: 40 },
+        { id: 'b', x: 50, y: 20, width: 100, height: 40 },
+      ],
+      { bounds: { left: 0, top: 0, width: 180, height: 200 }, gap: 0, stiffness: 1, anchorPull: 0, iterations: 24 },
+    );
+    const nOx = (narrow[0].width + narrow[1].width) * 0.5 - Math.abs(narrow[0].x - narrow[1].x);
+    const nOy = (narrow[0].height + narrow[1].height) * 0.5 - Math.abs(narrow[0].y - narrow[1].y);
+    expect(nOx <= 1e-4 || nOy <= 1e-4).toBe(true);
+
+    // Exclusion box touching right boundary: 20x20 node at (90,50) pushed left to (70,50), staying inside 100x100 bounds
+    const edgeEx = procLayout.forceRelax([{ id: 'e', x: 90, y: 50, width: 20, height: 20 }], {
+      bounds: { left: 0, top: 0, width: 100, height: 100 },
+      exclude: [{ left: 80, top: 0, width: 20, height: 100 }],
+      gap: 0,
+      anchorPull: 0,
+      iterations: 8,
+    });
+    expect(edgeEx[0].x).toBeLessThanOrEqual(70 + 1e-6);
+    expect(edgeEx[0].x).toBeGreaterThanOrEqual(10 - 1e-6);
+
+    // lSystem strictly enforces maxSymbols even for single long replacement rules
+    const capped = procLayout.lSystem({ axiom: 'F', rules: { F: 'FFFF' }, iterations: 1, maxSymbols: 2 });
+    expect(capped.totalSegments).toBe(2);
   });
 });
 
@@ -515,5 +563,34 @@ describe('motion-kit camera-rig quaternion slerp, constant-speed spline & safe-a
       if (prevScene === undefined) delete (globalThis as Record<string, unknown>).ONSET_SCENE;
       else (globalThis as Record<string, unknown>).ONSET_SCENE = prevScene;
     }
+
+    // composerFrame with off-center biasX stays strictly inside safeRect (no overflow)
+    const biased = cameraRig.composerFrame(
+      { x: 0, y: 0, width: 500, height: 500 },
+      {
+        canvasWidth: 1000,
+        canvasHeight: 1000,
+        safeRect: { left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000 },
+        padding: 0,
+        biasX: 0.75,
+      },
+    );
+    expect(biased.zoom).toBeCloseTo(1, 6);
+    const biasedCenterX = 500 + (250 - biased.x) * biased.zoom;
+    expect(biasedCenterX + 250 * biased.zoom).toBeLessThanOrEqual(1000 + 1e-4);
+    expect(biasedCenterX - 250 * biased.zoom).toBeGreaterThanOrEqual(-1e-4);
+
+    // applyToDOM rotates around camera center (matching applyToCanvas2D)
+    const domEl = { style: {} as Record<string, string> };
+    const rotCam = new cameraRig.VirtualCamera({
+      position: [960, 540, 1],
+      target: [960, 540, 0],
+      zoom: 1,
+      roll: Math.PI / 2,
+    });
+    const transform = cameraRig.applyToDOM(domEl, rotCam, { canvasWidth: 1920, canvasHeight: 1080 });
+    expect(transform).toBe(
+      'translate3d(960.000px, 540.000px, 0) rotate(90.0000deg) scale(1.00000) translate3d(-960.000px, -540.000px, 0)',
+    );
   });
 });

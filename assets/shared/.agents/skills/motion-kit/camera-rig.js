@@ -261,9 +261,15 @@ export function composerFrame(subjectBox, options = {}) {
   const pad = options.padding ?? 24, availW = Math.max(1, rect.width - pad * 2), availH = Math.max(1, rect.height - pad * 2);
   const bw = Math.max(1, Number(subjectBox.width || 1)), bh = Math.max(1, Number(subjectBox.height || 1));
   const cx = subjectBox.cx ?? (subjectBox.x || 0) + bw * 0.5, cy = subjectBox.cy ?? (subjectBox.y || 0) + bh * 0.5;
-  const zoom = clamp(Math.min(availW / bw, availH / bh), options.minZoom ?? 0.25, options.maxZoom ?? 4);
-  const screenX = rect.left + pad + availW * clamp(options.biasX ?? 0.5, 0, 1);
-  const screenY = rect.top + pad + availH * clamp(options.biasY ?? 0.5, 0, 1);
+  const bx = clamp(options.biasX ?? 0.5, 0, 1), by = clamp(options.biasY ?? 0.5, 0, 1);
+  const spanX = bx > 0 && bx < 1 ? availW * 2 * Math.min(bx, 1 - bx) : availW;
+  const spanY = by > 0 && by < 1 ? availH * 2 * Math.min(by, 1 - by) : availH;
+  const zoom = clamp(Math.min(spanX / bw, spanY / bh), options.minZoom ?? 0.25, options.maxZoom ?? 4);
+  const halfW = bw * zoom * 0.5, halfH = bh * zoom * 0.5;
+  const minSX = rect.left + pad + halfW, maxSX = rect.right - pad - halfW;
+  const minSY = rect.top + pad + halfH, maxSY = rect.bottom - pad - halfH;
+  const screenX = minSX <= maxSX ? clamp(rect.left + pad + availW * bx, minSX, maxSX) : rect.left + rect.width * 0.5;
+  const screenY = minSY <= maxSY ? clamp(rect.top + pad + availH * by, minSY, maxSY) : rect.top + rect.height * 0.5;
   const camX = cx - (screenX - canvasW * 0.5) / zoom, camY = cy - (screenY - canvasH * 0.5) / zoom;
   return { x: camX, y: camY, zoom, targetRect: rect, viewport: { width: canvasW, height: canvasH }, camera: new VirtualCamera({ position: [camX, camY, 1], target: [camX, camY, 0], zoom }) };
 }
@@ -273,8 +279,9 @@ export function applyToDOM(element, cam, options = {}) {
   if (!element?.style) return '';
   const { canvasW, canvasH } = resolveCanvasAndSafeRect(options);
   const c = cam instanceof VirtualCamera ? cam : new VirtualCamera(cam), sh = options.shake || { x: 0, y: 0, rotDeg: 0 };
-  const tx = canvasW * 0.5 - c.position[0] * c.zoom + (sh.x || 0), ty = canvasH * 0.5 - c.position[1] * c.zoom + (sh.y || 0);
-  const transform = `translate3d(${tx.toFixed(3)}px, ${ty.toFixed(3)}px, 0) rotate(${((c.roll * 180) / Math.PI + (sh.rotDeg || 0)).toFixed(4)}deg) scale(${c.zoom.toFixed(5)})`;
+  const cx = canvasW * 0.5 + (sh.x || 0), cy = canvasH * 0.5 + (sh.y || 0);
+  const rotDeg = (c.roll * 180) / Math.PI + (sh.rotDeg || 0);
+  const transform = `translate3d(${cx.toFixed(3)}px, ${cy.toFixed(3)}px, 0) rotate(${rotDeg.toFixed(4)}deg) scale(${c.zoom.toFixed(5)}) translate3d(${(-c.position[0]).toFixed(3)}px, ${(-c.position[1]).toFixed(3)}px, 0)`;
   element.style.transformOrigin = '0 0';
   element.style.transform = transform;
   return transform;

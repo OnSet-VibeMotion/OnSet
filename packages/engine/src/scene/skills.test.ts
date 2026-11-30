@@ -6,6 +6,7 @@ import { CharacterRigSkillName } from '../plugins/cast';
 import { SongExplainerSkillName } from '../plugins/song';
 import { textToLottiePrompt } from '../plugins/text-to-lottie';
 import { fingerprint } from './record';
+import { prepareResources } from './resources';
 import { buildPrompt, load } from './scene';
 import { SceneDataFile } from './scenedata';
 import {
@@ -456,5 +457,29 @@ describe('skill prompts', () => {
     expect(stagedSkills(resolvedWith, physicsPrompt).map((s) => s.name)).toContain(MotionKitSkillName);
     const fpPhysics = fingerprint(physics, 'claude', resolvedWith);
     expect(fpPhysics.parts?.['skill:motion-kit']).toBeTruthy();
+
+    // 回归：经 resolveAllSkills + prepareResources 后，未使用 motion-kit 的镜头不挂载其运行库且资产指纹 0 变化；
+    // 旧版显式 SkillsDirEnv 缺少 motion-kit 时不阻断普通镜头，仅在启用 motion-kit 的镜头上严格报错。
+    const resolvedPlain = resolveAllSkills('claude', plain.directory, { HOME: tempDir() }, plain);
+    expect(resolvedPlain[MotionKitSkillName]).toBeUndefined();
+    const mountedPlain = prepareResources(plain, resolvedPlain);
+    expect(mountedPlain['asset:game-feel.js']).toBeUndefined();
+    expect(fs.existsSync(path.join(plain.directory, 'game-feel.js'))).toBe(false);
+
+    const resolvedPhysics = resolveAllSkills('claude', physics.directory, { HOME: tempDir() }, physics);
+    expect(resolvedPhysics[MotionKitSkillName]).toBe(skillsRoot);
+    const mountedPhysics = prepareResources(physics, resolvedPhysics);
+    expect(mountedPhysics['asset:game-feel.js']).toBeTruthy();
+    expect(fs.existsSync(path.join(physics.directory, 'game-feel.js'))).toBe(true);
+
+    const legacyExplicit = tempDir();
+    for (const desc of allSkills()) {
+      if (desc.name !== MotionKitSkillName) installNamedSkill(legacyExplicit, desc);
+    }
+    const legacyResolved = resolveAllSkills('claude', plain.directory, { [SkillsDirEnv]: legacyExplicit }, plain);
+    expect(legacyResolved[MotionKitSkillName]).toBeUndefined();
+    expect(() => resolveAllSkills('claude', physics.directory, { [SkillsDirEnv]: legacyExplicit }, physics)).toThrow(
+      MotionKitSkillName,
+    );
   });
 });

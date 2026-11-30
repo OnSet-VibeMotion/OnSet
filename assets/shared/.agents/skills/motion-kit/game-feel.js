@@ -59,7 +59,8 @@ function springParams(opts, fps) {
 /** Analytic closed-form 1D spring returning `{ value, velocity, settled }` (velocity in units/sec). */
 export function springWithVelocity(frame, startFrame = 0, options = {}) {
   const from = options.from ?? 0, to = options.to ?? 1, elapsed = frame - startFrame;
-  if (elapsed <= 0) return { value: from, velocity: 0, settled: false };
+  if (elapsed < 0) return { value: from, velocity: 0, settled: false };
+  if (elapsed === 0) return { value: from, velocity: options.initialVelocity ?? 0, settled: false };
   const fps = defaultFps(options.fps);
   const { w0, zeta } = springParams(options, fps);
   const t = elapsed / fps, x0 = from - to, v0 = options.initialVelocity ?? 0;
