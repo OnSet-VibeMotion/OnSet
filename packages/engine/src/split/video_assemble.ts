@@ -286,9 +286,16 @@ export async function renderBoundaryPreviewClip(opts: {
     .find((p) => fs.existsSync(p));
   const voice = path.join(sourceRoot, 'production/audio/voice.wav');
   const start = Math.max(0, cutSeconds - 2.5);
-  const preDur = Math.max(0.2, cutSeconds - start);
-  const totalDur = preDur + 2.5;
-  const fadeSec = Math.max(0.005, Math.min(0.05, microFadeMs / 1000));
+  const preDur = Math.max(0.05, cutSeconds - start);
+  const postDur = 2.5;
+  const totalDur = preDur + postDur;
+  const fadeOutSec = Math.max(0.005, Math.min(0.05, microFadeMs / 1000, preDur / 2));
+  const fadeInSec = Math.min(0.005, postDur / 4);
+  const splitAudioFilter =
+    `[0:a]asplit=2[a1][a2];` +
+    `[a1]atrim=start=0:end=${preDur.toFixed(4)},asetpts=PTS-STARTPTS,afade=t=out:st=${Math.max(0, preDur - fadeOutSec).toFixed(4)}:d=${fadeOutSec.toFixed(4)}:curve=qsin[pre];` +
+    `[a2]atrim=start=${preDur.toFixed(4)}:end=${totalDur.toFixed(4)},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=${fadeInSec.toFixed(4)}:curve=qsin[post];` +
+    `[pre][post]concat=n=2:v=0:a=1[aout]`;
   fs.mkdirSync(path.dirname(destPath), { recursive: true });
 
   if (candidate) {
@@ -304,16 +311,18 @@ export async function renderBoundaryPreviewClip(opts: {
         totalDur.toFixed(3),
         '-i',
         candidate,
-        '-af',
-        `afade=t=out:st=${Math.max(0, preDur - fadeSec).toFixed(3)}:d=${fadeSec.toFixed(3)}:curve=qsin`,
+        '-filter_complex',
+        `[0:v]scale=640:-2,format=yuv420p[vout];${splitAudioFilter}`,
+        '-map',
+        '[vout]',
+        '-map',
+        '[aout]',
         '-c:v',
         'libx264',
         '-preset',
         'ultrafast',
         '-crf',
         '28',
-        '-vf',
-        'scale=640:-2,format=yuv420p',
         '-c:a',
         'aac',
         '-b:a',
@@ -322,7 +331,7 @@ export async function renderBoundaryPreviewClip(opts: {
         '+faststart',
         destPath,
       ],
-      { signal },
+      { signal, captureStderr: true },
     );
     if (res.error) throw new Error(`切口试听渲染失败：${res.stderr.toString('utf8').trim() || res.error}`);
     return destPath;
@@ -330,7 +339,13 @@ export async function renderBoundaryPreviewClip(opts: {
 
   if (fs.existsSync(voice)) {
     const startSample = goRound(start * MixSampleRate);
-    const endSample = goRound((start + totalDur) * MixSampleRate);
+    const cutSample = goRound(cutSeconds * MixSampleRate);
+    const endSample = goRound((cutSeconds + postDur) * MixSampleRate);
+    const wavFilter =
+      `[0:a]asplit=2[a1][a2];` +
+      `[a1]atrim=start_sample=${startSample}:end_sample=${Math.max(startSample + 1, cutSample)},asetpts=PTS-STARTPTS,afade=t=out:st=${Math.max(0, preDur - fadeOutSec).toFixed(4)}:d=${fadeOutSec.toFixed(4)}:curve=qsin[pre];` +
+      `[a2]atrim=start_sample=${Math.max(startSample + 1, cutSample)}:end_sample=${Math.max(cutSample + 1, endSample)},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=${fadeInSec.toFixed(4)}:curve=qsin[post];` +
+      `[pre][post]concat=n=2:v=0:a=1[aout]`;
     const res = await toolchain.runAsync(
       toolchain.ffmpegPath(),
       [
@@ -339,8 +354,10 @@ export async function renderBoundaryPreviewClip(opts: {
         '-y',
         '-i',
         voice,
-        '-af',
-        `atrim=start_sample=${startSample}:end_sample=${endSample},asetpts=PTS-STARTPTS,afade=t=out:st=${Math.max(0, preDur - fadeSec).toFixed(3)}:d=${fadeSec.toFixed(3)}:curve=qsin`,
+        '-filter_complex',
+        wavFilter,
+        '-map',
+        '[aout]',
         '-vn',
         '-c:a',
         'aac',
@@ -350,7 +367,7 @@ export async function renderBoundaryPreviewClip(opts: {
         '+faststart',
         destPath,
       ],
-      { signal },
+      { signal, captureStderr: true },
     );
     if (res.error) throw new Error(`切口音频试听渲染失败：${res.stderr.toString('utf8').trim() || res.error}`);
     return destPath;

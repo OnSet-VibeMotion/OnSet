@@ -122,16 +122,34 @@ export function buildDefaultSplitPlan(
   if (n < 2) {
     return buildSplitPlanFromCuts(analysis, []);
   }
+  const safeCuts = analysis.boundaries.filter((b) => b.grade !== 'blocked').map((b) => b.after_index);
+  const maxFeasible = safeCuts.length + 1;
+  if (maxFeasible < 2) {
+    return buildSplitPlanFromCuts(analysis, [], { planId: 'split-1ep-auto' });
+  }
   const desiredCount = (() => {
-    if (prefs?.episodes && prefs.episodes >= 2) return Math.min(n, Math.floor(prefs.episodes));
-    const targetSec =
-      prefs?.targetMinutes && prefs.targetMinutes > 0
-        ? prefs.targetMinutes * 60
-        : analysis.target_duration_minutes
-          ? ((analysis.target_duration_minutes[0] + analysis.target_duration_minutes[1]) / 2) * 60
-          : 480;
-    return Math.max(2, Math.min(n, Math.round(analysis.duration_seconds / Math.max(60, targetSec))));
+    const raw =
+      prefs?.episodes && prefs.episodes >= 2
+        ? Math.floor(prefs.episodes)
+        : Math.max(
+            2,
+            Math.round(
+              analysis.duration_seconds /
+                Math.max(
+                  60,
+                  prefs?.targetMinutes && prefs.targetMinutes > 0
+                    ? prefs.targetMinutes * 60
+                    : analysis.target_duration_minutes
+                      ? ((analysis.target_duration_minutes[0] + analysis.target_duration_minutes[1]) / 2) * 60
+                      : 480,
+                ),
+            ),
+          );
+    return Math.max(2, Math.min(maxFeasible, raw));
   })();
+  if (desiredCount === maxFeasible) {
+    return buildSplitPlanFromCuts(analysis, safeCuts, { planId: `split-${maxFeasible}ep-auto` });
+  }
 
   const boundaryMap = new Map(analysis.boundaries.map((b) => [b.after_index, b]));
   const prefixDur: number[] = [0];

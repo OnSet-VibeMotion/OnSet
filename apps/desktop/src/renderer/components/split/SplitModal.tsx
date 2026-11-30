@@ -2,12 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { errorText } from '../../api';
 import type { RunAction } from '../preview/shared';
 import { SplitCutStrip } from './SplitCutStrip';
+import { SplitEpisodeList } from './SplitEpisodeList';
 import {
   cancelSplitSuggest,
   extractCutIndices,
   fetchSplitAnalyze,
   formatMmSs,
-  previewCutUrl,
   rebuildPlanFromCuts,
   requestSplitSuggest,
   type SplitAnalysis,
@@ -33,6 +33,7 @@ export function SplitModal({ open, onClose, run }: SplitModalProps) {
   const [submitting, setSubmitting] = useState(false);
   const [mode, setMode] = useState<SplitDeliveryMode>('export');
   const [seriesName, setSeriesName] = useState('');
+  const [allowOverwrite, setAllowOverwrite] = useState(false);
   const [banner, setBanner] = useState('');
   const [error, setError] = useState('');
   const [previewEp, setPreviewEp] = useState<number | null>(null);
@@ -166,10 +167,12 @@ export function SplitModal({ open, onClose, run }: SplitModalProps) {
     try {
       await saveSplitPlanApi(plan);
       if (mode === 'export') {
-        run('/api/split/export', { plan, overwrite: true }, () => onClose());
+        run('/api/split/export', { plan, overwrite: allowOverwrite }, () => onClose());
       } else {
-        run('/api/split/to-series', { plan, series_name: seriesName.trim() || undefined, overwrite: true }, () =>
-          onClose(),
+        run(
+          '/api/split/to-series',
+          { plan, series_name: seriesName.trim() || undefined, overwrite: allowOverwrite },
+          () => onClose(),
         );
       }
     } catch (err) {
@@ -239,59 +242,14 @@ export function SplitModal({ open, onClose, run }: SplitModalProps) {
                 onBlockedClick={handleBlockedClick}
               />
 
-              <ul className="split-ep-list">
-                {plan.episodes.map((ep, idx) => {
-                  const dur = (ep.end_frame_exclusive - ep.start_frame) / analysis.fps;
-                  const rb = ep.boundary_right;
-                  const showingPreview = previewEp === ep.episode && rb;
-                  return (
-                    <li key={`${ep.episode}-${ep.scene_ids[0]}`} className="split-ep-card">
-                      <div className="split-ep-row">
-                        <span className="split-ep-badge mono">EP{String(ep.episode).padStart(2, '0')}</span>
-                        <input
-                          type="text"
-                          className="split-ep-title"
-                          aria-label={`第 ${ep.episode} 集标题`}
-                          value={ep.title}
-                          onChange={(e) => updateTitle(idx, e.currentTarget.value)}
-                        />
-                        <span className="split-ep-meta mono">
-                          {formatMmSs(dur)} · {ep.scene_ids.length} 镜
-                        </span>
-                        {rb ? (
-                          <span className={`split-grade ${rb.grade}`}>
-                            {rb.grade === 'clean' ? '绿灯' : rb.grade === 'tight_safe' ? '黄灯' : '红灯'}
-                          </span>
-                        ) : (
-                          <span className="split-grade clean">收官</span>
-                        )}
-                      </div>
-                      {rb && (
-                        <div className="split-ep-foot">
-                          <span className="split-ep-note">
-                            {rb.warnings[0] ?? `切口静音间隙 ${rb.align_gap_ms ?? '—'}ms`}
-                          </span>
-                          <button
-                            type="button"
-                            className="link"
-                            onClick={() => setPreviewEp(showingPreview ? null : ep.episode)}
-                          >
-                            {showingPreview ? '收起试听' : '▶ 试听切口'}
-                          </button>
-                        </div>
-                      )}
-                      {showingPreview && (
-                        <video
-                          className="split-preview-player"
-                          controls
-                          autoPlay
-                          src={previewCutUrl(ep.audio_end_seconds, plan.options.audio_micro_fade_ms)}
-                        />
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
+              <SplitEpisodeList
+                episodes={plan.episodes}
+                fps={analysis.fps}
+                microFadeMs={plan.options.audio_micro_fade_ms}
+                previewEp={previewEp}
+                onTogglePreview={setPreviewEp}
+                onTitleChange={updateTitle}
+              />
 
               <div className="split-modes" role="radiogroup" aria-label="输出方式">
                 <label className={`split-mode-card${mode === 'export' ? ' on' : ''}`}>
@@ -368,6 +326,14 @@ export function SplitModal({ open, onClose, run }: SplitModalProps) {
                     }
                   />
                   <span>非末集末尾附 1.5 秒「下集预告」静态引导卡（零 HyperFrames 渲染）</span>
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={allowOverwrite}
+                    onChange={(e) => setAllowOverwrite(e.currentTarget.checked)}
+                  />
+                  <span>若目标导出目录或同名专栏子项目已存在，允许覆盖替换（默认保护不覆盖）</span>
                 </label>
               </div>
             </>

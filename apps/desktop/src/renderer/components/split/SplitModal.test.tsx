@@ -165,7 +165,7 @@ describe('SplitModal', () => {
     await waitFor(() => {
       expect(run).toHaveBeenCalledWith(
         '/api/split/to-series',
-        expect.objectContaining({ series_name: '目标检测75年精讲', overwrite: true }),
+        expect.objectContaining({ series_name: '目标检测75年精讲', overwrite: false }),
         expect.any(Function),
       );
     });

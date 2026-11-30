@@ -5,6 +5,7 @@
  * 严守紧凑 MCP 预算：全部经 tool_search + tool_call 路由，不加入 CompactCoreOps。
  */
 import * as config from '@onset/engine/config';
+import { parsePassthrough } from '@onset/engine/envutil';
 import { marshalIndent } from '@onset/engine/gojson';
 import * as split from '@onset/engine/split';
 import { currentEnvironment } from './cli';
@@ -84,7 +85,8 @@ defineOp({
     const root = str(p.project_root) || '.';
     const analysis = split.analyzeSplitCandidates(root);
     const cfg = config.load(root, null);
-    const env = { ...currentEnvironment(), ...cfg.overlay };
+    const hostEnv = currentEnvironment();
+    const env = config.childEnvironment(cfg, hostEnv, unsafe, parsePassthrough(hostEnv.ONSET_PASSTHROUGH_ENV ?? ''));
     const result = await split.suggestSplitPlan(
       {
         analysis,

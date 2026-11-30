@@ -90,7 +90,9 @@ audio:
 # 画幅规格
 `;
 
-function createSyntheticProject(opts: { withBlockedMiddle?: boolean; withStage?: boolean } = {}): string {
+function createSyntheticProject(
+  opts: { withBlockedMiddle?: boolean; withStage?: boolean; withSymlink?: boolean } = {},
+): string {
   const root = makeTemp('onset-split-proj-');
   fs.writeFileSync(path.join(root, 'frame.md'), FrameMd);
   fs.writeFileSync(
@@ -229,8 +231,15 @@ function createSyntheticProject(opts: { withBlockedMiddle?: boolean; withStage?:
   for (const s of sceneDefs) {
     const dir = path.join(root, 'scenes', s.id);
     fs.mkdirSync(dir, { recursive: true });
-    // Put a relative symlink inside scene dir like real OnSet scenes (`scene-kit.js -> ../../.onset/resources/...`)
-    fs.symlinkSync('../../.onset/resources/kit-hash', path.join(dir, 'scene-kit.js'));
+    if (opts.withSymlink) {
+      try {
+        fs.symlinkSync('../../.onset/resources/kit-hash', path.join(dir, 'scene-kit.js'));
+      } catch {
+        fs.writeFileSync(path.join(dir, 'scene-kit.js'), 'export const ok = 1;\n');
+      }
+    } else {
+      fs.writeFileSync(path.join(dir, 'scene-kit.js'), 'export const ok = 1;\n');
+    }
     fs.writeFileSync(path.join(dir, 'transcription.srt'), `1\n00:00:00,000 --> 00:00:02,000\n${s.text}\n`);
     fs.writeFileSync(path.join(dir, 'phrase-timeline.json'), JSON.stringify({ schema: 1, fps: 30, phrases: [] }));
     fs.writeFileSync(
@@ -489,17 +498,26 @@ describe.skipIf(!hasFfmpeg)('split Form A (export) & Form B (promote to Series) 
   }, 60_000);
 
   it('promotes Form B to native Series with 0 symlinks, stale=false, Shared Stage decoupled, and source untouched', async () => {
-    const root = createSyntheticProject({ withStage: true });
+    const root = createSyntheticProject({ withStage: true, withSymlink: true });
     await renderSyntheticSceneMp4s(root);
     const beforeVoiceSha = crypto
       .createHash('sha256')
       .update(fs.readFileSync(path.join(root, 'production/audio/voice.wav')))
       .digest('hex');
+    const beforeScene1Mtime = fs.statSync(path.join(root, 'scenes/scene-001/out.mp4')).mtimeMs;
 
     const seriesRoot = makeTemp('onset-split-series-root-');
     const parentDir = makeTemp('onset-split-parent-');
     const analysis = analyzeSplitCandidates(root);
-    const plan = buildSplitPlanFromCuts(analysis, [0], { titles: ['上集', '下集'] });
+    const plan = buildSplitPlanFromCuts(analysis, [0], {
+      titles: ['上集', '下集'],
+      options: { reuse_strategy: 'copy' },
+    });
+
+    // Reject overlapping target inside source project before touching disk
+    await expect(
+      promoteSplitToSeries(root, { plan, seriesName: '冲突测试', seriesRoot, parentDir: root, overwrite: true }),
+    ).rejects.toThrow(/不能与原项目重叠/);
 
     const res = await promoteSplitToSeries(root, {
       plan,
@@ -512,8 +530,9 @@ describe.skipIf(!hasFfmpeg)('split Form A (export) & Form B (promote to Series) 
     expect(res.series_created).toBe(true);
     expect(res.source_project_untouched).toBe(true);
     expect(res.episodes).toHaveLength(2);
-    // Original project must NOT be bound to series or mutated
+    // Original project must NOT be bound to series or mutated (including mtime!)
     expect(series.readBinding(root)).toBeNull();
+    expect(fs.statSync(path.join(root, 'scenes/scene-001/out.mp4')).mtimeMs).toBe(beforeScene1Mtime);
     const afterVoiceSha = crypto
       .createHash('sha256')
       .update(fs.readFileSync(path.join(root, 'production/audio/voice.wav')))

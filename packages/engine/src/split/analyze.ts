@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as align from '../align';
-import { goTrimSpace } from '../gofmt';
+import { totalFrames as framesOfSeconds } from '../frames';
+import { goRound, goTrimSpace } from '../gofmt';
 import { canvasOf } from '../scene';
 import * as schedule from '../schedule';
 import { loadStagePlan } from '../stage';
@@ -65,13 +66,19 @@ function matchParagraphRange(
   const clean = sceneText.replace(/[\t\n\f\r ]+/g, '');
   if (!clean || paragraphs.length === 0) return { nextCursor: cursor };
   const hits: number[] = [];
+  let remaining = clean;
   for (let i = cursor; i < paragraphs.length; i++) {
     const p = paragraphs[i];
     if (!p.plain) continue;
-    const head = p.plain.slice(0, Math.min(12, p.plain.length));
-    const tail = p.plain.slice(Math.max(0, p.plain.length - 12));
-    if (clean.includes(head) || clean.includes(tail) || p.plain.includes(clean.slice(0, Math.min(12, clean.length)))) {
+    const exactIn = remaining.includes(p.plain);
+    const head = p.plain.slice(0, Math.min(20, p.plain.length));
+    const tail = p.plain.slice(Math.max(0, p.plain.length - 20));
+    const bothEnds = p.plain.length >= 16 && remaining.includes(head) && remaining.includes(tail);
+    const singleShortScene = hits.length === 0 && p.plain.includes(remaining) && remaining.length >= 8;
+    if (exactIn || bothEnds || singleShortScene) {
       hits.push(p.index);
+      const cutAt = remaining.indexOf(tail);
+      if (cutAt >= 0) remaining = remaining.slice(cutAt + tail.length);
     } else if (hits.length > 0) {
       break;
     }
@@ -166,8 +173,10 @@ function evaluateBoundary(
   let wavValleySec: number | null = null;
   if (wavHeader) {
     const probe = probeWavValley(wavPath, wavHeader, timeSec, 0.06, 0.01);
-    wavMinDb = probe.minRmsDb;
-    wavValleySec = probe.valleySeconds;
+    if (probe) {
+      wavMinDb = probe.minRmsDb;
+      wavValleySec = probe.valleySeconds;
+    }
   }
 
   const exitObj = (afterRaw.timing as Record<string, unknown> | undefined)?.exit as Record<string, unknown> | undefined;
@@ -259,7 +268,7 @@ export function analyzeSplitCandidates(projectRoot: string): SplitAnalysis {
     const endFrame =
       typeof timing.end_frame_exclusive === 'number'
         ? timing.end_frame_exclusive
-        : startFrame + Math.max(1, Math.round(sc.duration_seconds * fps));
+        : startFrame + Math.max(1, framesOfSeconds(sc.duration_seconds, fps));
     cumFrames = endFrame;
     const text = typeof raw.text === 'string' ? raw.text : '';
     const matched = matchParagraphRange(text, paragraphs, paraCursor);
@@ -279,7 +288,7 @@ export function analyzeSplitCandidates(projectRoot: string): SplitAnalysis {
       chapter,
       start_frame: startFrame,
       end_frame_exclusive: endFrame,
-      duration_seconds: Math.round(((endFrame - startFrame) / fps) * 1000) / 1000,
+      duration_seconds: goRound(((endFrame - startFrame) / fps) * 1000) / 1000,
       ...(matched.range ? { paragraph_range: matched.range } : {}),
       summary: planInfo?.summary ?? firstLine,
       first_line: firstLine,
@@ -342,7 +351,7 @@ export function analyzeSplitCandidates(projectRoot: string): SplitAnalysis {
     width_px: widthPx,
     height_px: heightPx,
     total_frames: totalFrames,
-    duration_seconds: Math.round((totalFrames / fps) * 1000) / 1000,
+    duration_seconds: goRound((totalFrames / fps) * 1000) / 1000,
     ...(targetMinutes ? { target_duration_minutes: targetMinutes } : {}),
     has_voice: hasVoice,
     has_align: hasAlign,

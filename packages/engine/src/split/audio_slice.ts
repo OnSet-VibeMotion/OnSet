@@ -33,7 +33,7 @@ export interface SliceAudioAndTimingResult {
   phraseIds: Set<string>;
 }
 
-const round3 = (n: number) => Math.round(n * 1000) / 1000;
+const round3 = (n: number) => goRound(n * 1000) / 1000;
 
 /** 按段落序号闭区间 [pStart, pEnd] 截取 script-final.md，保留所属章节标题、读法与 @{id} 标记。 */
 export function sliceScriptMarkdown(markdown: string, range: [number, number]): string {
@@ -100,7 +100,8 @@ function buildFallbackSrtCues(sourceRoot: string, startSec: number, endSec: numb
     const mid = (cue.start_seconds + cue.end_seconds) / 2;
     if (mid < startSec - 0.01 || mid > endSec + 0.01) continue;
     const s = round3(Math.max(0, Math.min(maxDur, cue.start_seconds - startSec)));
-    const e = round3(Math.max(s + 0.05, Math.min(maxDur, cue.end_seconds - startSec)));
+    const e = round3(Math.min(maxDur, Math.max(s + 0.05, cue.end_seconds - startSec)));
+    if (e <= s) continue;
     shifted.push({ index: shifted.length + 1, start_seconds: s, end_seconds: e, text: cue.text });
   }
   return shifted;
@@ -108,7 +109,7 @@ function buildFallbackSrtCues(sourceRoot: string, startSec: number, endSec: numb
 
 function formatFallbackSrt(cues: readonly srt.Cue[]): string {
   const fmt = (sec: number) => {
-    const ms = Math.max(0, Math.round(sec * 1000));
+    const ms = Math.max(0, goRound(sec * 1000));
     const h = Math.floor(ms / 3600000);
     const m = Math.floor((ms % 3600000) / 60000);
     const s = Math.floor((ms % 60000) / 1000);
@@ -179,10 +180,19 @@ export async function sliceEpisodeAudioAndTiming(opts: SliceAudioAndTimingOption
   const result: SliceAudioAndTimingResult = { phraseIds: new Set<string>() };
   const targetSamples = goRound((totalEpisodeFrames / fps) * MixSampleRate);
   const srcVoice = path.join(sourceRoot, 'production/audio/voice.wav');
+  // 校验采样预算：若关闭尾垫/引导卡导致吸附后的源区间超出了本集视频总采样数，则回退到精确帧边界，避免末尾 atrim 截断吸附保留的旁白。
+  const frameStartSec = episode.start_frame / fps;
+  const frameEndSec = episode.end_frame_exclusive / fps;
+  const requestedSamples = goRound((episode.audio_end_seconds - episode.audio_start_seconds) * MixSampleRate);
+  const effectiveAudioStart = requestedSamples > targetSamples ? frameStartSec : episode.audio_start_seconds;
+  const effectiveAudioEnd = requestedSamples > targetSamples ? frameEndSec : episode.audio_end_seconds;
 
   if (fs.existsSync(srcVoice)) {
-    const startSample = Math.max(0, goRound(episode.audio_start_seconds * MixSampleRate));
-    const endSample = Math.max(startSample + 1, goRound(episode.audio_end_seconds * MixSampleRate));
+    const startSample = Math.max(0, goRound(effectiveAudioStart * MixSampleRate));
+    const endSample = Math.min(
+      startSample + targetSamples,
+      Math.max(startSample + 1, goRound(effectiveAudioEnd * MixSampleRate)),
+    );
     const sliceDur = (endSample - startSample) / MixSampleRate;
     const filters: string[] = [
       `aformat=sample_fmts=fltp:sample_rates=${MixSampleRate}:channel_layouts=stereo`,
@@ -223,7 +233,7 @@ export async function sliceEpisodeAudioAndTiming(opts: SliceAudioAndTimingOption
   if (fs.existsSync(srcAlign)) {
     try {
       const rawAlign = align.loadEvidence(srcAlign);
-      shiftedAlign = sliceAlignItems(rawAlign, episode.audio_start_seconds, episode.audio_end_seconds);
+      shiftedAlign = sliceAlignItems(rawAlign, effectiveAudioStart, effectiveAudioEnd);
       const destAlign = path.join(outDir, 'align.json');
       atomicWrite(destAlign, marshalIndent(shiftedAlign) + '\n', 0o644);
       result.alignJson = destAlign;
@@ -238,20 +248,22 @@ export async function sliceEpisodeAudioAndTiming(opts: SliceAudioAndTimingOption
     try {
       const parsed = align.parseScript(subScriptText);
       const built = align.build(parsed, shiftedAlign, { fps });
-      const destSrt = path.join(outDir, 'voice.srt');
-      align.writeSRT(destSrt, built.cues);
-      result.voiceSrt = destSrt;
-      const destTimeline = path.join(outDir, 'phrase-timeline.json');
-      align.writeJSON(destTimeline, align.timelineToJSON(built.timeline));
-      result.phraseTimeline = destTimeline;
-      for (const p of built.timeline.phrases ?? []) result.phraseIds.add(p.phrase_id);
-      cuesForTiming = built.cues.map((c) => ({
-        index: c.index,
-        start_seconds: round3(c.startMs / 1000),
-        end_seconds: round3(c.endMs / 1000),
-        text: c.text,
-      }));
-      builtWithAlign = true;
+      if (built.report.ok) {
+        const destSrt = path.join(outDir, 'voice.srt');
+        align.writeSRT(destSrt, built.cues);
+        result.voiceSrt = destSrt;
+        const destTimeline = path.join(outDir, 'phrase-timeline.json');
+        align.writeJSON(destTimeline, align.timelineToJSON(built.timeline));
+        result.phraseTimeline = destTimeline;
+        for (const p of built.timeline.phrases ?? []) result.phraseIds.add(p.phrase_id);
+        cuesForTiming = built.cues.map((c) => ({
+          index: c.index,
+          start_seconds: round3(c.startMs / 1000),
+          end_seconds: round3(c.endMs / 1000),
+          text: c.text,
+        }));
+        builtWithAlign = true;
+      }
     } catch {
       builtWithAlign = false;
     }
@@ -259,7 +271,7 @@ export async function sliceEpisodeAudioAndTiming(opts: SliceAudioAndTimingOption
 
   if (!builtWithAlign) {
     const maxDur = totalEpisodeFrames / fps;
-    cuesForTiming = buildFallbackSrtCues(sourceRoot, episode.audio_start_seconds, episode.audio_end_seconds, maxDur);
+    cuesForTiming = buildFallbackSrtCues(sourceRoot, effectiveAudioStart, effectiveAudioEnd, maxDur);
     if (cuesForTiming.length > 0) {
       const destSrt = path.join(outDir, 'voice.srt');
       atomicWrite(destSrt, formatFallbackSrt(cuesForTiming), 0o644);
@@ -267,29 +279,33 @@ export async function sliceEpisodeAudioAndTiming(opts: SliceAudioAndTimingOption
     }
     const srcTimeline = path.join(sourceRoot, 'production/phrase-timeline.json');
     if (fs.existsSync(srcTimeline)) {
-      try {
-        const raw = JSON.parse(fs.readFileSync(srcTimeline, 'utf8')) as { phrases?: Array<Record<string, unknown>> };
-        const shiftedPhrases = (raw.phrases ?? [])
-          .filter((p) => {
-            const sf = typeof p.start_frame === 'number' ? p.start_frame : -1;
-            return sf >= episode.start_frame && sf < episode.end_frame_exclusive;
-          })
-          .map((p) => {
-            const id = String(p.phrase_id ?? '');
-            if (id) result.phraseIds.add(id);
-            const sf = (p.start_frame as number) - episode.start_frame;
-            const ef = Math.min(
-              totalEpisodeFrames,
-              ((p.end_frame_exclusive as number) ?? sf + 1) - episode.start_frame,
-            );
-            return { ...p, start_frame: sf, end_frame_exclusive: Math.max(sf + 1, ef) };
-          });
-        const destTimeline = path.join(outDir, 'phrase-timeline.json');
-        atomicWrite(destTimeline, marshalIndent({ schema: 1, fps, phrases: shiftedPhrases }) + '\n', 0o644);
-        result.phraseTimeline = destTimeline;
-      } catch {
-        /* ignore */
-      }
+      const raw = JSON.parse(fs.readFileSync(srcTimeline, 'utf8')) as { phrases?: Array<Record<string, unknown>> };
+      const localIds = new Set<string>();
+      const shiftedPhrases = (raw.phrases ?? [])
+        .filter((p) => {
+          const sf = typeof p.start_frame === 'number' ? p.start_frame : -1;
+          return sf >= episode.start_frame && sf < episode.end_frame_exclusive;
+        })
+        .map((p) => {
+          const id = String(p.phrase_id ?? '');
+          if (id) localIds.add(id);
+          const sf = (p.start_frame as number) - episode.start_frame;
+          const ef = Math.max(
+            sf + 1,
+            Math.min(totalEpisodeFrames, ((p.end_frame_exclusive as number) ?? sf + 1) - episode.start_frame),
+          );
+          return {
+            ...p,
+            start_frame: sf,
+            end_frame_exclusive: ef,
+            start_ms: goRound((sf / fps) * 1000),
+            end_ms: goRound((ef / fps) * 1000),
+          };
+        });
+      const destTimeline = path.join(outDir, 'phrase-timeline.json');
+      atomicWrite(destTimeline, marshalIndent({ schema: 1, fps, phrases: shiftedPhrases }) + '\n', 0o644);
+      result.phraseTimeline = destTimeline;
+      for (const id of localIds) result.phraseIds.add(id);
     }
   }
 

@@ -48,16 +48,21 @@ export function inferSeriesDefaults(root: string): series.SeriesDefaults {
 
 export function copyProjectSkeleton(sourceRoot: string, epDir: string, strategy: SplitReuseStrategy): void {
   fs.mkdirSync(epDir, { recursive: true });
+  const allowedRoots = [sourceRoot];
   for (const name of ['onset.conf', 'onset.flow.json', 'frame.md', 'AGENTS.md', '.env.example']) {
     const src = path.join(sourceRoot, name);
     if (fs.existsSync(src) && fs.statSync(src).isFile()) {
-      cloneOrLinkFile(src, path.join(epDir, name), { strategy });
+      cloneOrLinkFile(src, path.join(epDir, name), { strategy, allowedRoots });
     }
   }
   for (const dir of ['templates', 'assets', '.onset/resources', 'production/shared', 'cast']) {
     const src = path.join(sourceRoot, dir);
     if (fs.existsSync(src) && fs.statSync(src).isDirectory()) {
-      cloneTreeNoSymlinks(src, path.join(epDir, dir), { strategy, allowHardlinkExt: HardlinkMediaExts });
+      cloneTreeNoSymlinks(src, path.join(epDir, dir), {
+        strategy,
+        allowHardlinkExt: HardlinkMediaExts,
+        allowedRoots,
+      });
     }
   }
 }
@@ -68,9 +73,10 @@ export function materializeEpisodeScenes(opts: {
   ep: SplitEpisodeSpec;
   epSrtPath?: string;
   epTimelinePath?: string;
+  staleBySceneId?: ReadonlyMap<string, boolean>;
   strategy: SplitReuseStrategy;
 }): { idMap: Map<string, string>; newSceneOutputs: string[]; scenePlanEntries: Record<string, unknown>[] } {
-  const { sourceRoot, epDir, ep, epSrtPath, epTimelinePath, strategy } = opts;
+  const { sourceRoot, epDir, ep, epSrtPath, epTimelinePath, staleBySceneId, strategy } = opts;
   const idMap = new Map<string, string>();
   ep.scene_ids.forEach((oldId, idx) => {
     idMap.set(oldId, `scene-${String(idx + 1).padStart(3, '0')}`);
@@ -91,17 +97,19 @@ export function materializeEpisodeScenes(opts: {
 
   const newSceneOutputs: string[] = [];
   const scenePlanEntries: Record<string, unknown>[] = [];
+  const allowedRoots = [sourceRoot];
 
   for (let i = 0; i < ep.scene_ids.length; i++) {
     const oldId = ep.scene_ids[i];
     const newId = idMap.get(oldId)!;
     const srcSceneDir = path.join(sourceRoot, 'scenes', oldId);
     const dstSceneDir = path.join(epDir, 'scenes', newId);
+    // 不对场景内文件使用 hardlink（使用 APFS CoW 或独立拷贝），绝不与原镜头共享 inode 或污染原 mtime。
     cloneTreeNoSymlinks(srcSceneDir, dstSceneDir, {
       strategy,
-      allowHardlinkExt: HardlinkMediaExts,
       skipNames: SceneSkipNames,
       skipSuffixes: SceneSkipSuffixes,
+      allowedRoots,
     });
 
     const sjPath = path.join(dstSceneDir, 'scene.json');
@@ -137,30 +145,27 @@ export function materializeEpisodeScenes(opts: {
       fs.copyFileSync(epTimelinePath, path.join(dstSceneDir, phrasesRel));
     }
 
-    // 刷新 .onset-render.json 中已改写元数据摘要并校准产物 mtime，确保子项目打开全部全绿（stale: false）。
     const outputRel = typeof raw.output === 'string' && raw.output ? raw.output : 'out.mp4';
     const outMp4 = path.join(dstSceneDir, outputRel);
     newSceneOutputs.push(outMp4);
+    const sourceWasStale = staleBySceneId?.get(oldId) === true;
     const recordPath = path.join(dstSceneDir, '.onset-render.json');
-    if (fs.existsSync(outMp4)) {
-      if (fs.existsSync(recordPath)) {
-        try {
-          const rec = JSON.parse(fs.readFileSync(recordPath, 'utf8')) as Record<string, unknown>;
-          const parts = (rec.parts as Record<string, string> | undefined) ?? {};
-          parts['file:scene.json'] = digestFileSha256(sjPath);
-          const trFile = path.join(dstSceneDir, transcriptRel);
-          if (fs.existsSync(trFile)) parts['file:' + transcriptRel] = digestFileSha256(trFile);
-          const phFile = path.join(dstSceneDir, phrasesRel);
-          if (fs.existsSync(phFile)) parts['file:' + phrasesRel] = digestFileSha256(phFile);
-          rec.parts = parts;
-          rec.output_size = fs.statSync(outMp4).size;
-          atomicWrite(recordPath, marshalIndent(rec) + '\n', 0o644);
-        } catch {
-          /* ignore malformed legacy record */
-        }
+    // 仅当源镜头原本非 stale 时同步刷新 .onset-render.json 摘要（discoverScenes 通过 renderedFrom 校验，无需伪造未来 mtime）。
+    if (fs.existsSync(outMp4) && !sourceWasStale && fs.existsSync(recordPath)) {
+      try {
+        const rec = JSON.parse(fs.readFileSync(recordPath, 'utf8')) as Record<string, unknown>;
+        const parts = (rec.parts as Record<string, string> | undefined) ?? {};
+        parts['file:scene.json'] = digestFileSha256(sjPath);
+        const trFile = path.join(dstSceneDir, transcriptRel);
+        if (fs.existsSync(trFile)) parts['file:' + transcriptRel] = digestFileSha256(trFile);
+        const phFile = path.join(dstSceneDir, phrasesRel);
+        if (fs.existsSync(phFile)) parts['file:' + phrasesRel] = digestFileSha256(phFile);
+        rec.parts = parts;
+        rec.output_size = fs.statSync(outMp4).size;
+        atomicWrite(recordPath, marshalIndent(rec) + '\n', 0o644);
+      } catch {
+        /* ignore malformed legacy record */
       }
-      const future = new Date(Date.now() + 2000);
-      fs.utimesSync(outMp4, future, future);
     }
 
     const origPlan = origScenePlanMap.get(oldId);
@@ -175,7 +180,7 @@ export function materializeEpisodeScenes(opts: {
   return { idMap, newSceneOutputs, scenePlanEntries };
 }
 
-/** 解耦跨集 Shared Stage 依赖：拷贝用到的舞台目录，并把来自上一集的 enter_state_from 固化为静态 enter-state.json。 */
+/** 解耦跨集 Shared Stage 依赖：拷贝舞台目录，仅当 state-exit.json 成功物化为 enter-state.json 后才移除跨集依赖。 */
 export function decoupleEpisodeStages(
   sourceRoot: string,
   epDir: string,
@@ -191,6 +196,7 @@ export function decoupleEpisodeStages(
   }
   if (stagePlan.length === 0) return 0;
 
+  const allowedRoots = [sourceRoot];
   const newStages = [];
   for (const entry of stagePlan) {
     const keptShots = entry.shots.filter((shot) => idMap.has(shot.scene_id));
@@ -198,7 +204,7 @@ export function decoupleEpisodeStages(
 
     const srcStageDir = path.join(sourceRoot, StagesDir, entry.id);
     if (fs.existsSync(srcStageDir)) {
-      cloneTreeNoSymlinks(srcStageDir, path.join(epDir, StagesDir, entry.id), { strategy });
+      cloneTreeNoSymlinks(srcStageDir, path.join(epDir, StagesDir, entry.id), { strategy, allowedRoots });
     }
 
     const remappedShots = keptShots.map((shot) => {
@@ -208,13 +214,18 @@ export function decoupleEpisodeStages(
         return { ...shot, scene_id: newSceneId, enter_state_from: idMap.get(shot.enter_state_from)! };
       }
       const prevExit = path.join(sourceRoot, 'scenes', shot.enter_state_from, StageExitStateFile);
-      if (fs.existsSync(prevExit)) {
-        cloneOrLinkFile(prevExit, path.join(epDir, 'scenes', newSceneId, StageEnterStateFile), { strategy });
+      const destEnter = path.join(epDir, 'scenes', newSceneId, StageEnterStateFile);
+      if (fs.existsSync(prevExit) && fs.statSync(prevExit).isFile()) {
+        cloneOrLinkFile(prevExit, destEnter, { strategy, allowedRoots });
+        if (fs.existsSync(destEnter)) {
+          decoupled++;
+          const copy = { ...shot, scene_id: newSceneId };
+          delete copy.enter_state_from;
+          return copy;
+        }
       }
-      decoupled++;
-      const copy = { ...shot, scene_id: newSceneId };
-      delete copy.enter_state_from;
-      return copy;
+      // 前置状态快照缺失时不静默删除依赖，保留原 enter_state_from 以触发显式校验提示。
+      return { ...shot, scene_id: newSceneId };
     });
 
     newStages.push({

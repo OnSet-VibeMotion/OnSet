@@ -88,7 +88,7 @@ export function parseWavHeader(wavPath: string): WavHeaderInfo | null {
 
 /**
  * 在 WAV 的 centerSeconds ± halfWindowSeconds 范围内按 stepSeconds（默认 10ms）滑窗测 RMS，
- * 只读目标字节窗口，不加载整条大音频，单次耗时 < 2ms。
+ * 只读目标字节窗口，不加载整条大音频；若窗口为空或未能读到完整采样帧则返回 null（避免伪造静音）。
  */
 export function probeWavValley(
   wavPath: string,
@@ -96,22 +96,30 @@ export function probeWavValley(
   centerSeconds: number,
   halfWindowSeconds = 0.06,
   stepSeconds = 0.01,
-): WavValleyProbe {
+): WavValleyProbe | null {
   const bytesPerSample = header.bitsPerSample / 8;
   const bytesPerFrame = bytesPerSample * header.channels;
   const startFrame = Math.max(0, Math.floor((centerSeconds - halfWindowSeconds) * header.sampleRate));
   const endFrame = Math.min(header.totalFrames, Math.ceil((centerSeconds + halfWindowSeconds) * header.sampleRate));
-  if (endFrame <= startFrame) {
-    return { minRmsDb: SILENCE_FLOOR_DB, valleySeconds: centerSeconds, silenceMs: 0 };
-  }
-  const frameCount = endFrame - startFrame;
-  const buf = Buffer.alloc(frameCount * bytesPerFrame);
+  if (endFrame <= startFrame) return null;
+
+  const requestedFrames = endFrame - startFrame;
+  const buf = Buffer.alloc(requestedFrames * bytesPerFrame);
   const fd = fs.openSync(wavPath, 'r');
+  let bytesRead = 0;
   try {
-    fs.readSync(fd, buf, 0, buf.length, header.dataOffset + startFrame * bytesPerFrame);
+    const baseOffset = header.dataOffset + startFrame * bytesPerFrame;
+    while (bytesRead < buf.length) {
+      const n = fs.readSync(fd, buf, bytesRead, buf.length - bytesRead, baseOffset + bytesRead);
+      if (n <= 0) break;
+      bytesRead += n;
+    }
   } finally {
     fs.closeSync(fd);
   }
+  const frameCount = Math.floor(bytesRead / bytesPerFrame);
+  if (frameCount <= 0) return null;
+
   const stepFrames = Math.max(1, Math.round(stepSeconds * header.sampleRate));
   let minDb = 0;
   let bestCenterFrame = Math.round(centerSeconds * header.sampleRate);

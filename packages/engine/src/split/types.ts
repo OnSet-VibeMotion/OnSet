@@ -198,18 +198,44 @@ export function sanitizeEpisodeTitle(title: string, fallbackEpisode: number): st
   return clean || `第 ${fallbackEpisode} 集`;
 }
 
+const EpisodeSlugPattern = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
 export function validateSplitPlan(plan: SplitPlan, analysis: SplitAnalysis): void {
   if (!plan || plan.schema !== SplitPlanSchema) throw new Error('分集方案 schema 必须为 1');
   if (!Array.isArray(plan.episodes) || plan.episodes.length < 2) {
     throw new Error('分集方案至少需要包含 2 集');
   }
   const expectedIds = analysis.scenes.map((s) => s.id);
+  const sceneById = new Map(analysis.scenes.map((s) => [s.id, s]));
   const boundaryByAfter = new Map(analysis.boundaries.map((b) => [b.after_scene_id, b]));
+  const seenSlugs = new Set<string>();
   const covered: string[] = [];
   for (let i = 0; i < plan.episodes.length; i++) {
     const ep = plan.episodes[i];
-    if (!Array.isArray(ep.scene_ids) || ep.scene_ids.length === 0) {
+    if (!ep || typeof ep !== 'object' || !Array.isArray(ep.scene_ids) || ep.scene_ids.length === 0) {
       throw new Error(`第 ${i + 1} 集没有包含任何镜头`);
+    }
+    if (typeof ep.slug !== 'string' || !EpisodeSlugPattern.test(ep.slug)) {
+      throw new Error(`第 ${i + 1} 集的 slug「${String(ep.slug)}」不是合法的单一目录名`);
+    }
+    const slugKey = ep.slug.toLowerCase();
+    if (seenSlugs.has(slugKey)) throw new Error(`分集方案中存在重复的目录名 slug：${ep.slug}`);
+    seenSlugs.add(slugKey);
+
+    const firstScene = sceneById.get(ep.scene_ids[0]);
+    const lastSceneObj = sceneById.get(ep.scene_ids[ep.scene_ids.length - 1]);
+    if (!firstScene || !lastSceneObj) throw new Error(`第 ${i + 1} 集包含未知镜头`);
+    if (ep.start_frame !== firstScene.start_frame || ep.end_frame_exclusive !== lastSceneObj.end_frame_exclusive) {
+      throw new Error(`第 ${i + 1} 集的帧范围已与当前项目镜头不一致，请重新分析并确认切点`);
+    }
+    if (
+      typeof ep.audio_start_seconds !== 'number' ||
+      typeof ep.audio_end_seconds !== 'number' ||
+      !Number.isFinite(ep.audio_start_seconds) ||
+      !Number.isFinite(ep.audio_end_seconds) ||
+      ep.audio_end_seconds <= ep.audio_start_seconds
+    ) {
+      throw new Error(`第 ${i + 1} 集的音频起止时间无效，请重新确认切点`);
     }
     covered.push(...ep.scene_ids);
     if (i < plan.episodes.length - 1) {
@@ -228,6 +254,7 @@ export function validateSplitPlan(plan: SplitPlan, analysis: SplitAnalysis): voi
 
 export function loadSplitPlan(projectRoot: string): SplitPlan | undefined {
   const file = path.join(projectRoot, SplitPlanFile);
+  rejectSymlinkPath(projectRoot, file);
   if (!fs.existsSync(file)) return undefined;
   const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as SplitPlan;
   if (!parsed || parsed.schema !== SplitPlanSchema || !Array.isArray(parsed.episodes)) {

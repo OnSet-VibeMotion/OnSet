@@ -9,7 +9,14 @@ export {
   sliceEpisodeAudioAndTiming,
   sliceScriptMarkdown,
 } from './audio_slice';
-export { type CloneTreeOptions, cloneOrLinkFile, cloneTreeNoSymlinks, findSymlinks } from './clone_fs';
+export {
+  type CloneTreeOptions,
+  cloneOrLinkFile,
+  cloneTreeNoSymlinks,
+  findSymlinks,
+  pathsOverlap,
+  resolvePathWithExistingAncestors,
+} from './clone_fs';
 export {
   type RawCueSheet,
   type RemapCueSheetOptions,

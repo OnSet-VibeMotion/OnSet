@@ -1,15 +1,17 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { envMap } from '../envutil';
 import { atomicWrite } from '../fsutil';
-import { formatFixed, goTrimSpace } from '../gofmt';
+import { formatFixed, goRound, goTrimSpace } from '../gofmt';
 import { marshalIndent } from '../gojson';
 import { mixProgram, newToolchain } from '../mediaprobe';
 import { rejectSymlinkPath } from '../project';
 import { audioTargetsOf, contained } from '../scene';
 import { analyzeSplitCandidates } from './analyze';
 import { sliceEpisodeAudioAndTiming } from './audio_slice';
+import { pathsOverlap, resolvePathWithExistingAncestors } from './clone_fs';
 import { type RawCueSheet, remapCueSheetForEpisode, resolveEpisodeMixCues } from './cues_remap';
 import {
   DefaultExportsSubdir,
@@ -34,13 +36,21 @@ function resolveExportDir(root: string, planId: string, explicitDest?: string): 
   const cleanPlan = goTrimSpace(planId).replace(/[^a-zA-Z0-9_-]+/g, '-') || 'split-episodes';
   const rel = goTrimSpace(explicitDest ?? '') || path.posix.join(DefaultExportsSubdir, cleanPlan);
   const abs = path.isAbsolute(rel) ? path.resolve(rel) : contained(root, rel, '拆集导出目录');
-  if (abs === root) throw new Error('拆集导出目录不能直接覆盖项目根目录');
-  if (abs.startsWith(root + path.sep)) rejectSymlinkPath(root, abs);
+  const realAbs = resolvePathWithExistingAncestors(abs);
+  if (realAbs === root || pathsOverlap(root, realAbs)) {
+    // 允许导出在项目内的 exports/ 子目录，但绝不允许与项目根相等或包含项目根。
+    const relFromRoot = path.relative(root, realAbs);
+    const strictlyInsideProject = relFromRoot !== '' && !relFromRoot.startsWith('..') && !path.isAbsolute(relFromRoot);
+    if (!strictlyInsideProject) {
+      throw new Error(`拆集导出目录不能与项目根目录相同或包含项目目录：${abs}`);
+    }
+    rejectSymlinkPath(root, abs);
+  }
   return abs;
 }
 
 function formatClock(sec: number): string {
-  const total = Math.max(0, Math.round(sec));
+  const total = Math.max(0, goRound(sec));
   const m = Math.floor(total / 60);
   const s = total % 60;
   return `${m}:${String(s).padStart(2, '0')}`;
@@ -68,10 +78,24 @@ function buildEpisodeSummaryMd(
   return lines.join('\n') + '\n';
 }
 
+function commitDirectoryAtomically(stagedDir: string, targetDir: string): void {
+  fs.mkdirSync(path.dirname(targetDir), { recursive: true });
+  const existed = fs.existsSync(targetDir);
+  const backup = `${targetDir}.onset-old-${process.pid}-${crypto.randomBytes(3).toString('hex')}`;
+  if (existed) fs.renameSync(targetDir, backup);
+  try {
+    fs.renameSync(stagedDir, targetDir);
+  } catch (err) {
+    if (existed && fs.existsSync(backup)) fs.renameSync(backup, targetDir);
+    throw err;
+  }
+  if (existed) fs.rmSync(backup, { recursive: true, force: true });
+}
+
 /**
  * 形态 A · 极速无损多集导出（Fast Split Export）：
- * 全程不改原项目任何制作产物，零重渲染 HyperFrames、零重配音，
- * 按 SplitPlan 拼装每集无声母版 + 裁剪微淡出音频 + 归零字幕短语 + 每集独立 audio_mix 响度验收。
+ * 全程在独立暂存目录生成整批产物与 manifest，全部通过后再原子替换目标目录（失败/取消自动回滚，零残留）；
+ * 零 HyperFrames 重渲、零重配音、每集独立归零字幕与响度验收。
  */
 export async function exportSplitEpisodes(
   projectRoot: string,
@@ -104,12 +128,14 @@ export async function exportSplitEpisodes(
   const targets = audioTargetsOf(root, 'frame.md');
   const sceneMap = new Map(analysis.scenes.map((s) => [s.id, s]));
 
-  const stagingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-split-export-'));
+  fs.mkdirSync(path.dirname(outputDir), { recursive: true });
+  const stagePublishDir = `${outputDir}.onset-stage-${process.pid}-${crypto.randomBytes(3).toString('hex')}`;
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-split-export-'));
   const results: SplitExportEpisodeResult[] = [];
   let totalReused = 0;
 
   try {
-    fs.mkdirSync(outputDir, { recursive: true });
+    fs.mkdirSync(stagePublishDir, { recursive: true });
     const totalEps = plan.episodes.length;
 
     for (let i = 0; i < totalEps; i++) {
@@ -120,9 +146,10 @@ export async function exportSplitEpisodes(
       const nextEp = !isLast ? { episode: plan.episodes[i + 1].episode, title: plan.episodes[i + 1].title } : undefined;
       opts.progress?.(`正在导出第 ${ep.episode}/${totalEps} 集：${ep.title}`, (i + 0.1) / totalEps);
 
-      const epOutDir = path.join(outputDir, ep.slug);
-      const epWorkDir = path.join(stagingDir, ep.slug);
-      fs.mkdirSync(epOutDir, { recursive: true });
+      const epStageDir = contained(stagePublishDir, ep.slug, '分集导出目录');
+      const epFinalDir = path.join(outputDir, ep.slug);
+      const epWorkDir = path.join(workDir, ep.slug);
+      fs.mkdirSync(epStageDir, { recursive: true });
       fs.mkdirSync(epWorkDir, { recursive: true });
 
       const scenePaths = ep.scene_ids.map((sid) => {
@@ -166,8 +193,8 @@ export async function exportSplitEpisodes(
         signal: opts.signal,
       });
 
-      const finalVideo = path.join(epOutDir, 'final.mp4');
-      let machineQcPath: string | undefined;
+      const stageVideo = path.join(epStageDir, 'final.mp4');
+      let machineQcFinal: string | undefined;
       let integratedLufs: number | undefined;
       let truePeakDbtp: number | undefined;
 
@@ -198,18 +225,15 @@ export async function exportSplitEpisodes(
           loudnessTolerance: targets.tolerance,
           signal: opts.signal,
         });
-        fs.copyFileSync(path.join(mixDir, 'candidate.mp4'), finalVideo);
-        machineQcPath = path.join(epOutDir, 'machine-qc.json');
-        atomicWrite(machineQcPath, marshalIndent(qc) + '\n', 0o644);
+        fs.copyFileSync(path.join(mixDir, 'candidate.mp4'), stageVideo);
+        atomicWrite(path.join(epStageDir, 'machine-qc.json'), marshalIndent(qc) + '\n', 0o644);
+        machineQcFinal = path.join(epFinalDir, 'machine-qc.json');
         integratedLufs = qc.integrated_lufs;
         truePeakDbtp = qc.true_peak_dbtp;
       } else if (sliced.voiceWav) {
-        const res = await toolchain.runAsync(
-          toolchain.ffmpegPath(),
+        await toolchain.transcode(
+          stageVideo,
           [
-            '-v',
-            'error',
-            '-y',
             '-i',
             assembled.silentMaster,
             '-i',
@@ -223,25 +247,21 @@ export async function exportSplitEpisodes(
             '-shortest',
             '-movflags',
             '+faststart',
-            finalVideo,
           ],
-          { signal: opts.signal },
+          opts.signal,
         );
-        if (res.error)
-          throw new Error(`第 ${ep.episode} 集音画封装失败：${res.stderr.toString('utf8').trim() || res.error}`);
       } else {
-        fs.copyFileSync(assembled.silentMaster, finalVideo);
+        fs.copyFileSync(assembled.silentMaster, stageVideo);
       }
 
-      let destSrt: string | undefined;
+      let destSrtFinal: string | undefined;
       if (sliced.voiceSrt && fs.existsSync(sliced.voiceSrt)) {
-        destSrt = path.join(epOutDir, 'voice.srt');
-        fs.copyFileSync(sliced.voiceSrt, destSrt);
+        fs.copyFileSync(sliced.voiceSrt, path.join(epStageDir, 'voice.srt'));
+        destSrtFinal = path.join(epFinalDir, 'voice.srt');
       }
-      const durationSec = Math.round((assembled.totalFrames / analysis.fps) * 1000) / 1000;
-      const summaryPath = path.join(epOutDir, 'summary.md');
+      const durationSec = goRound((assembled.totalFrames / analysis.fps) * 1000) / 1000;
       atomicWrite(
-        summaryPath,
+        path.join(epStageDir, 'summary.md'),
         buildEpisodeSummaryMd(ep.title, ep.episode, totalEps, ep.scene_ids, durationSec, integratedLufs, truePeakDbtp),
         0o644,
       );
@@ -251,11 +271,11 @@ export async function exportSplitEpisodes(
         episode: ep.episode,
         slug: ep.slug,
         title: ep.title,
-        dir: epOutDir,
-        video: finalVideo,
-        ...(destSrt ? { srt: destSrt } : {}),
-        summary: summaryPath,
-        ...(machineQcPath ? { machine_qc: machineQcPath } : {}),
+        dir: epFinalDir,
+        video: path.join(epFinalDir, 'final.mp4'),
+        ...(destSrtFinal ? { srt: destSrtFinal } : {}),
+        summary: path.join(epFinalDir, 'summary.md'),
+        ...(machineQcFinal ? { machine_qc: machineQcFinal } : {}),
         frames: assembled.totalFrames,
         duration_seconds: durationSec,
         ...(integratedLufs !== undefined ? { integrated_lufs: integratedLufs } : {}),
@@ -265,18 +285,24 @@ export async function exportSplitEpisodes(
       opts.progress?.(`已完成第 ${ep.episode}/${totalEps} 集：${ep.title}`, (i + 1) / totalEps);
     }
 
-    const manifestPath = path.join(outputDir, 'manifest.json');
+    const manifestFinal = path.join(outputDir, 'manifest.json');
     const outResult: SplitExportResult = {
       plan_id: plan.plan_id,
       output_dir: outputDir,
-      manifest: manifestPath,
+      manifest: manifestFinal,
       elapsed_ms: Date.now() - startedAt,
       reused_scenes: totalReused,
       episodes: results,
     };
-    atomicWrite(manifestPath, marshalIndent({ schema: 1, plan, result: outResult }) + '\n', 0o644);
+    atomicWrite(
+      path.join(stagePublishDir, 'manifest.json'),
+      marshalIndent({ schema: 1, plan, result: outResult }) + '\n',
+      0o644,
+    );
+    commitDirectoryAtomically(stagePublishDir, outputDir);
     return outResult;
   } finally {
-    fs.rmSync(stagingDir, { recursive: true, force: true });
+    fs.rmSync(stagePublishDir, { recursive: true, force: true });
+    fs.rmSync(workDir, { recursive: true, force: true });
   }
 }

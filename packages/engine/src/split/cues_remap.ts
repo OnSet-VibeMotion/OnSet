@@ -118,11 +118,9 @@ export function remapCueSheetForEpisode(opts: RemapCueSheetOptions): RawCueSheet
     if (typeof raw.anchor_frame === 'number') {
       const shifted = raw.anchor_frame - epStartFrame;
       if (shifted < 0 || shifted >= epContentFrames) continue;
-      const dur = typeof raw.duration_frames === 'number' ? raw.duration_frames : 1;
       const copy: Record<string, unknown> = {
         ...raw,
         anchor_frame: shifted,
-        duration_frames: Math.min(dur, Math.max(1, targetFrames - shifted)),
       };
       delete copy.start_frame;
       outCues.push(copy);
@@ -135,11 +133,9 @@ export function remapCueSheetForEpisode(opts: RemapCueSheetOptions): RawCueSheet
       if (enterFrame === undefined) continue;
       const shifted = enterFrame - epStartFrame;
       if (shifted < 0 || shifted >= epContentFrames) continue;
-      const dur = typeof raw.duration_frames === 'number' ? raw.duration_frames : 1;
       const copy: Record<string, unknown> = {
         ...raw,
         anchor_frame: shifted,
-        duration_frames: Math.min(dur, Math.max(1, targetFrames - shifted)),
       };
       delete copy.event_id;
       delete copy.start_frame;
