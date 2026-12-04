@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './app';
 import type { CrewSignal, PetCommand } from './components/chat/crew';
@@ -70,12 +71,22 @@ if (petWindow) document.documentElement.classList.add('pet-window');
 installSkin();
 installExclusiveAudioPlayback();
 
+function Workspace() {
+  useEffect(() => {
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => window.onset?.painted?.());
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  return <App />;
+}
+
 createRoot(document.getElementById('app')!).render(
   petWindow ? (
     <Pet />
   ) : (
     <RecoveryBoundary>
-      <App />
+      <Workspace />
     </RecoveryBoundary>
   ),
 );

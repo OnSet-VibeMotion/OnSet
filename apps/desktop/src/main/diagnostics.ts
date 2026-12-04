@@ -22,6 +22,7 @@ export function createDiagnostics(userData: string) {
     writing = true;
     try {
       const batch = queue.splice(0).join('');
+      await fs.mkdir(userData, { recursive: true });
       const size = await fs.stat(file).then(
         (info) => info.size,
         () => 0,
@@ -92,15 +93,21 @@ export function watchWorkspace(
   diagnostics: ReturnType<typeof createDiagnostics>,
   background: boolean,
   workspaceURL: string,
+  onPaint: () => void,
 ) {
   const { note, file } = diagnostics;
   const contents = win.webContents;
   let ready = false;
   let asking = false;
+  let navigation = 0;
+  let navigatedAt = 0;
+  let lastReload = -Infinity;
+  let stopping = false;
   let startTimer: ReturnType<typeof setTimeout> | undefined;
   const recover = async (message: string) => {
-    if (background || win.isDestroyed() || asking) return;
+    if (background || stopping || win.isDestroyed() || asking) return;
     asking = true;
+    const generation = navigation;
     try {
       win.show();
       const { response } = await dialog.showMessageBox(win, {
@@ -111,16 +118,37 @@ export function watchWorkspace(
         buttons: ['重新加载', '稍后'],
         cancelId: 1,
       });
-      if (response === 0 && !win.isDestroyed()) await win.loadURL(workspaceURL);
+      if (response === 0 && !stopping && generation === navigation && !win.isDestroyed()) {
+        await win.loadURL(workspaceURL);
+      }
     } catch {
       // 窗口可能在原生提示开启时被关闭。
     } finally {
       asking = false;
     }
   };
+  const reloadOnce = (reason: 'renderer' | 'gpu') => {
+    if (stopping || win.isDestroyed() || performance.now() - lastReload < 30_000) return false;
+    lastReload = performance.now();
+    note({ module: 'window', kind: 'workspace_reload', detail: reason });
+    void win.loadURL(workspaceURL).catch(() => {});
+    return true;
+  };
+  const onQuit = () => {
+    stopping = true;
+  };
+  const gpuGone = (_event: Electron.Event, detail: Electron.Details) => {
+    if (detail.type !== 'GPU' || !['crashed', 'oom', 'launch-failed'].includes(detail.reason)) return;
+    if (!reloadOnce('gpu')) void recover('图形进程异常退出，工作台可能无法显示。');
+  };
+  app.on('before-quit', onQuit);
+  app.on('child-process-gone', gpuGone);
   contents.on('did-start-navigation', (detail) => {
     if (!detail.isMainFrame || detail.isSameDocument) return;
     ready = false;
+    navigation++;
+    navigatedAt = performance.now();
+    note({ module: 'window', kind: 'navigation_started' });
     clearTimeout(startTimer);
     startTimer = setTimeout(() => {
       if (ready) return;
@@ -138,7 +166,7 @@ export function watchWorkspace(
   contents.on('render-process-gone', (_event, detail) => {
     clearTimeout(startTimer);
     note({ module: 'renderer', kind: 'exit_' + detail.reason, detail: detail.exitCode });
-    if (detail.reason !== 'clean-exit') void recover('工作台的显示进程已退出。');
+    if (detail.reason !== 'clean-exit' && !reloadOnce('renderer')) void recover('工作台的显示进程已退出。');
   });
   win.on('unresponsive', () => {
     note({ module: 'window', kind: 'unresponsive' });
@@ -147,8 +175,11 @@ export function watchWorkspace(
   win.on('responsive', () => note({ module: 'window', kind: 'responsive' }));
   const painted = (event: Electron.IpcMainEvent) => {
     if (event.sender !== contents || event.senderFrame !== contents.mainFrame) return;
+    if (ready) return;
     ready = true;
     clearTimeout(startTimer);
+    note({ module: 'window', kind: 'first_paint', durationMs: Math.round(performance.now() - navigatedAt) });
+    onPaint();
   };
   const rendererFault = (event: Electron.IpcMainEvent, kind: unknown) => {
     if (event.sender !== contents || event.senderFrame !== contents.mainFrame) return;
@@ -161,5 +192,7 @@ export function watchWorkspace(
     clearTimeout(startTimer);
     ipcMain.removeListener('onset:painted', painted);
     ipcMain.removeListener('onset:renderer-fault', rendererFault);
+    app.removeListener('before-quit', onQuit);
+    app.removeListener('child-process-gone', gpuGone);
   });
 }

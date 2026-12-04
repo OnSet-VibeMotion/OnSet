@@ -29,6 +29,7 @@ export function acquireSingleInstance(opts: {
   background: boolean;
   mainWindow: () => BrowserWindow | undefined;
   activeWork: () => { project: string; holder: string }[];
+  onWake?: () => void;
 }): SingleInstanceHandle | null {
   // 必须在 app.whenReady() 自动写入 ONSET_ASSETS_DIR / ONSET_SELF 等变量之前快照外部显式覆盖。
   const explicitEnv = captureExplicitRelaunchEnv(process.env);
@@ -49,8 +50,9 @@ export function acquireSingleInstance(opts: {
   let dismissedSignature = '';
   const focusMain = () => {
     const win = opts.mainWindow();
-    if (win) {
+    if (win && !win.isDestroyed() && !opts.background) {
       if (win.isMinimized()) win.restore();
+      if (!win.isVisible()) win.show();
       win.focus();
     }
     return win;
@@ -103,6 +105,7 @@ export function acquireSingleInstance(opts: {
   };
 
   app.on('second-instance', (_event, _argv, _cwd, additionalData) => {
+    opts.onWake?.();
     handleCheck(parseIncomingIdentity(additionalData), 'second-instance');
   });
 

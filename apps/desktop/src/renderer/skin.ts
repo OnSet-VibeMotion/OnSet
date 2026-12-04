@@ -62,7 +62,7 @@ export function onSkin(listener: (skin: SkinView) => void): () => void {
 }
 
 /**
- * 启动时挂上：客户端里同步向主进程要现在的皮肤，在 React 画第一帧之前写上，画完再请主进程显示窗口
+ * 启动时挂上：客户端里同步向主进程要现在的皮肤，在 React 画第一帧之前写上
  * （浅色皮肤不先闪一下黑底）；不在客户端里（浏览器调试）退回经接口取。之后别的窗口换了皮肤时再取。
  */
 export function installSkin(): void {
@@ -74,6 +74,5 @@ export function installSkin(): void {
   }
   if (initial) applySkin(initial);
   else void loadSkin();
-  requestAnimationFrame(() => requestAnimationFrame(() => window.onset?.painted?.()));
   window.onset?.onSkin?.(() => void loadSkin());
 }

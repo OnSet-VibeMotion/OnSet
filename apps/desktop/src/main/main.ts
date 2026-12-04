@@ -62,6 +62,8 @@ if (devtoolsPort !== null) {
 
 const stationBrowsers = new StationBrowsers(mainWindow, background);
 const diagnostics = createDiagnostics(app.getPath('userData'));
+const startup = (kind: string) =>
+  diagnostics.note({ module: 'main', kind, durationMs: Math.round(process.uptime() * 1000) });
 const projectReads = new ProjectReads((kind, route) => diagnostics.note({ module: 'studio', kind, detail: route }));
 // 退出前先关插件页面并等它们走完关闭流程（网站在 beforeunload 里存草稿，最多等 UnloadGraceMs），再真正退出。
 // 用户刚点关闭的页面也在销毁中（草稿还没写完）：close() 会一并等；完成前重复请求退出复用同一次等待，不放行。
@@ -209,23 +211,16 @@ function createWindow(): BrowserWindow {
       backgroundThrottling: !background,
     },
   });
-  // 界面写好皮肤、画完第一帧才报 onset:painted，那时再显示；报不来（界面出错）就在第一次画完 1.5 秒后照样显示。
-  if (!background) {
-    let shown = false;
-    const show = () => {
-      if (shown || win.isDestroyed()) return;
-      shown = true;
-      win.show();
-    };
-    const painted = (event: Electron.IpcMainEvent) => {
-      if (event.sender !== win.webContents) return;
-      ipcMain.removeListener('onset:painted', painted);
-      show();
-    };
-    ipcMain.on('onset:painted', painted);
-    win.once('ready-to-show', () => setTimeout(show, 1500));
-    win.once('closed', () => ipcMain.removeListener('onset:painted', painted));
-  }
+  // 首帧优先显示，首帧事件没有到达时也要让用户看到载入中的窗口。
+  let firstShow: ReturnType<typeof setTimeout> | undefined;
+  const show = () => {
+    clearTimeout(firstShow);
+    if (background || win.isDestroyed() || win.isVisible()) return;
+    win.show();
+    startup('workspace_shown');
+  };
+  if (!background) firstShow = setTimeout(show, 1500);
+  win.once('closed', () => clearTimeout(firstShow));
   // 外链交给系统浏览器；项目内的文件（封面原图、成片）开一个新的客户端窗口。
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith(`${ORIGIN}/`))
@@ -239,7 +234,8 @@ function createWindow(): BrowserWindow {
       if (/^https?:\/\//.test(url)) void shell.openExternal(url);
     }
   });
-  watchWorkspace(win, diagnostics, background, ORIGIN + '/');
+  startup('workspace_created');
+  watchWorkspace(win, diagnostics, background, ORIGIN + '/', show);
   void win.loadURL(`${ORIGIN}/`).catch(() => {});
   return win;
 }
@@ -249,13 +245,16 @@ singleInstance = acquireSingleInstance({
   background,
   mainWindow,
   activeWork: () => backend?.activeWork() ?? [],
+  onWake: () => startup('second_instance'),
 });
 
 if (singleInstance) {
+  startup('instance_lock_acquired');
   watchMain(diagnostics);
   // 插件清单的 requires.onset 按客户端的版本号查（发布时取 tag）。只设宿主版本：工具版本进渲染指纹，客户端不改它。
   setHostVersion(app.getVersion());
   app.whenReady().then(async () => {
+    startup('electron_ready');
     // 打包后的 .app 用 build/icon.icns；开发时跑的是裸 Electron，Dock 里会是 Electron 的图标。
     if (!app.isPackaged) {
       const devIcon = path.join(__dirname, '..', 'build', 'icon.png');
@@ -287,7 +286,9 @@ if (singleInstance) {
       });
       stopOperationBroker = startOperationBroker(backend);
       watchTasks(() => backend?.tasks.tasks.values() ?? [], diagnostics);
+      startup('studio_ready');
     } catch (err) {
+      startup('studio_start_failed');
       dialog.showErrorBox('后台服务起不来', err instanceof Error ? err.message : String(err));
       app.quit();
       return;
