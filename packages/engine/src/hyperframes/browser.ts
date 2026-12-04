@@ -20,12 +20,12 @@ export interface BrowserOptions {
   progress?: (p: Progress) => void;
 }
 
-/** Windows 优先使用可用的原生 Chrome headless，保留自带 Chromium 供离线机器和显式指定。 */
+/** Windows 可显式选用已安装的原生 Chrome headless。默认使用客户端自带 Chromium。 */
 export function browserFor(env: Record<string, string | undefined>, platform = process.platform): string {
   const explicit = env[HyperFramesBrowserEnv];
   if (explicit) return explicit;
   const bundled = env[BrowserEnv];
-  if (platform === 'win32' && bundled && env.ONSET_BROWSER_HOOK === '1' && env.ONSET_RENDER_BROWSER !== 'bundled') {
+  if (platform === 'win32' && bundled && env.ONSET_BROWSER_HOOK === '1' && env.ONSET_RENDER_BROWSER === 'system') {
     for (const root of [env.ProgramW6432, env.ProgramFiles, env['ProgramFiles(x86)']]) {
       if (!root || !path.isAbsolute(root)) continue;
       const chrome = path.join(root, 'Google', 'Chrome', 'Application', 'chrome.exe');

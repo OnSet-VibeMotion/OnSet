@@ -44,6 +44,7 @@ export function RenderCheck() {
               用的是{browserWords[result.browser]}
               {result.hooked ? '（Windows 的借用方式）' : ''}
             </span>
+            {result.software_retry && <span>GPU 探测未完成，本次试渲染已用软件图形重试。</span>}
             {result.error && <span className="render-check-fail">{forUser(result.error)}</span>}
             {!result.ok && result.log_tail && result.log_tail.length > 0 && (
               <pre className="setup-log">{result.log_tail.join('\n')}</pre>

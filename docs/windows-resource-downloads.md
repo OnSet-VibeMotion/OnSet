@@ -13,7 +13,7 @@
 | 配音和对齐模型 | 模型声明的 Hugging Face 或 ModelScope 渠道 | 支持两个站点的模型才可切换；用户可设置 `ONSET_HF_ENDPOINT` 或选择 `ONSET_MODEL_SOURCE` | 每个文件独立核对固定大小与 SHA-256。切换渠道使用独立分片，两个渠道可以各自继续 |
 | 节拍 | PyPI 的 beat-this、torch/torchaudio；beat-this 上游负责默认 checkpoint | Windows 尊重用户的 `ONSET_BEAT_TORCH_INDEX`；权重网络设置按安装入口传入 | 安装环境与加载权重成功后才写就绪标记；已装缓存由 pip 和 Torch 管理 |
 | 整片风格库 | lemo-opuscar、anidoodle、huashu-art-motion 的上游 GitHub 仓库；随应用分发的风格从本地加载 | git 代理与用户 npm 源；暂无自动仓库镜像 | 复用来源各自的检查与缓存。第三方站自带的风格随插件安装 |
-| 渲染浏览器 | Windows 优先使用系统已安装的 Chrome headless，其他平台借用客户端自带 Chromium | Windows 保留客户端 Chromium，可设 `ONSET_RENDER_BROWSER=bundled`。显式指定 HyperFrames 浏览器路径具有优先级 | 客户端正常做片只使用已就绪的浏览器 |
+| 渲染浏览器 | 桌面客户端借用自带的 Chromium | Windows 可用 `ONSET_RENDER_BROWSER=system` 选择已安装的 Chrome headless。显式指定 HyperFrames 浏览器路径具有优先级 | 客户端正常做片只使用已就绪的浏览器 |
 
 固定下载保存来源与固定 SHA-256 对应的分片。只有强 ETag 和 Content-Range 都匹配时才合并响应。服务器忽略 Range 或返回 416 时，验证现有完整文件，必要时重新下载该文件。HTTP 限流、服务器临时故障、断网和超时采用有限退避。源地址、已下载量、总字节、速度、错误和重试状态显示在工具准备页。
 

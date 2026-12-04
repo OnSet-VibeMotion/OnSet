@@ -193,6 +193,7 @@ export interface RenderCheckResult {
   seconds: number;
   /** lent：借用客户端自带的浏览器；own：用户自己指定的；downloaded：HyperFrames 自己下载的。 */
   browser: 'lent' | 'own' | 'system' | 'downloaded';
+  software_retry?: boolean;
   /** 借用时走的是不是引导脚本接管的路（Windows 上是）。 */
   hooked: boolean;
   frame?: string;

@@ -1,14 +1,14 @@
 /** 解析固定版本 HyperFrames 的结构化进度；重复心跳不能延长停顿上限。 */
 export class RenderProgress {
-  private pending = '';
+  private readonly pending = { stdout: '', stderr: '' };
   private value = -1;
   phase = 'browser';
   frames = 0;
   readonly milliseconds: Record<string, number> = {};
 
-  push(text: string): boolean {
-    const lines = (this.pending + text).split(/\r?\n/);
-    this.pending = (lines.pop() ?? '').slice(-64_000);
+  push(text: string, source: 'stdout' | 'stderr' = 'stdout'): boolean {
+    const lines = (this.pending[source] + text).split(/\r?\n/);
+    this.pending[source] = (lines.pop() ?? '').slice(-64_000);
     let advanced = false;
     for (const line of lines) {
       const match = /(?:^@hf-progress |\[Render:trace\] )(\{.*\})\s*$/.exec(line);

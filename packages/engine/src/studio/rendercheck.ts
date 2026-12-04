@@ -31,6 +31,7 @@ export interface RenderCheckResult {
   error?: string;
   phase?: string;
   phase_ms?: Record<string, number>;
+  software_retry?: boolean;
   /** HyperFrames 输出的最后几行。 */
   log_tail?: string[];
 }
@@ -99,12 +100,12 @@ async function render(
       stdio: ['ignore', 'pipe', 'pipe'],
       signal,
     });
-    const keep = (chunk: string) => {
+    const keep = (source: 'stdout' | 'stderr', chunk: string) => {
       output = (output + chunk).slice(-64_000);
-      if (progress.push(chunk)) reset();
+      if (progress.push(chunk, source)) reset();
     };
-    running.child.stdout?.setEncoding('utf8').on('data', keep);
-    running.child.stderr?.setEncoding('utf8').on('data', keep);
+    running.child.stdout?.setEncoding('utf8').on('data', (chunk: string) => keep('stdout', chunk));
+    running.child.stderr?.setEncoding('utf8').on('data', (chunk: string) => keep('stderr', chunk));
     await running.wait();
     return { ok: true, output, progress };
   } catch (error) {
@@ -140,22 +141,31 @@ export async function runRenderCheck(
     const args = ['render', '--output', out, '--workers', '1', '--quality', 'draft', dir];
     const remaining = () => Math.max(1, timeoutMs - (Date.now() - started));
     let run = await render(hyperframes.cliCommandFor(cli, env, args), dir, remaining());
+    let softwareRetry = false;
     // 原生 Chrome 启动失败或在首帧前退出时，同一个总时限内回退一次客户端浏览器。
     if (
       !run.ok &&
       run.progress.frames === 0 &&
       kind.browser === 'system' &&
       remaining() > 10_000 &&
-      /failed to launch|browser.*(?:closed|disconnect)|target closed/i.test(run.output)
+      /failed to launch|browser.*(?:closed|disconnect)|target closed|checking browser GPU/i.test(run.output)
     ) {
-      const fallback = { ...env, ONSET_RENDER_BROWSER: 'bundled' };
+      softwareRetry = run.progress.phase === 'start_browsers' && /checking browser GPU/i.test(run.output);
+      const fallback = softwareRetry
+        ? { ...env, PRODUCER_BROWSER_GPU_MODE: 'software' }
+        : { ...env, ONSET_RENDER_BROWSER: 'bundled' };
       await fs.promises.rm(out, { force: true });
       const first = tail(run.output, 4);
       kind = browserKind(fallback);
       run = await render(hyperframes.cliCommandFor(cli, fallback, args), dir, remaining());
-      run.output = first.join('\n') + '\n[onset] 已切换至客户端浏览器重试\n' + run.output;
+      const retry = softwareRetry ? 'GPU 探测未能完成，已使用软件图形重试试渲染' : '已切换至客户端浏览器重试';
+      run.output = first.join('\n') + '\n[onset] ' + retry + '\n' + run.output;
     }
-    const timing = { phase: run.progress.phase, phase_ms: run.progress.milliseconds };
+    const timing = {
+      phase: run.progress.phase,
+      phase_ms: run.progress.milliseconds,
+      ...(softwareRetry ? { software_retry: true } : {}),
+    };
     if (!run.ok) {
       return { ok: false, seconds: seconds(), ...kind, ...timing, error: run.failure, log_tail: tail(run.output) };
     }
