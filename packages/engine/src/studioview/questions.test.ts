@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   formatQuestionAnswers,
+  isQuestionAnswersSummary,
   listQuestionRequests,
   normalizeQuestionInput,
   normalizeQuestionResponse,
@@ -114,6 +115,12 @@ describe('studioview questions schema & inbox', () => {
     expect(text).toContain('1. [开场]：数据反差');
     expect(text).toContain('2. [重点]：原理、案例；补充：加一页结论对比');
     expect(text).toContain('补充说明：封面控制在 10 字以内');
+    // 卡片答案摘要要被认出来：审核关卡确认（confirmGateFromChat）据此拒绝把卡片选项当用户亲口确认。
+    expect(isQuestionAnswersSummary(text)).toBe(true);
+    expect(isQuestionAnswersSummary(formatQuestionAnswers(req, { status: 'skipped' }))).toBe(true);
+    expect(isQuestionAnswersSummary(formatQuestionAnswers(req, { status: 'expired' }))).toBe(true);
+    expect(isQuestionAnswersSummary('分镜看过了，确认，开始渲染')).toBe(false);
+    expect(isQuestionAnswersSummary('我觉得第 3 镜要改')).toBe(false);
   });
 
   it('wakes up immediately when a response file arrives and ignores duplicate writes', async () => {

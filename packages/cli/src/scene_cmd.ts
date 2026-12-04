@@ -14,7 +14,8 @@ import * as plugin from '@onset/engine/plugin';
 import * as scene from '@onset/engine/scene';
 import * as schedule from '@onset/engine/schedule';
 import * as srt from '@onset/engine/srt';
-import { assertPilotGateUnlocked } from '@onset/engine/studio';
+import { assertPilotGateUnlocked, assertStoryboardGateUnlocked } from '@onset/engine/studio';
+import * as studioview from '@onset/engine/studioview';
 import { newUsage, type Usage, usageAdd } from '@onset/engine/tools';
 import { currentEnvironment, validateTolerance } from './cli';
 import { ExitError } from './cobra';
@@ -69,6 +70,15 @@ const durationTolerance = {
   default: 0.15,
 } as const;
 
+/**
+ * 客户端会话（这一轮有收件目录）里镜头所在的项目根；不在客户端会话、或镜头不在项目里时为空。
+ * 分镜审核硬闸门只在客户端会话里生效：纯终端 CLI 没有界面可确认，既有自动化保持兼容。
+ */
+function studioSessionProjectRoot(sceneDir: string): string {
+  if ((currentEnvironment()[studioview.ViewInboxEnv] ?? '') === '') return '';
+  return scene.findProjectRoot(sceneDir);
+}
+
 defineOp({
   name: 'scene_run',
   cli: ['scene', 'run'],
@@ -100,6 +110,9 @@ defineOp({
     validateTolerance(tolerance);
     const cfg = config.load('.', null);
     let s = scene.load(str(p.scene));
+    // 分镜审核硬闸门：桌面/编排会话里分镜未经用户确认时，连单镜试渲染（smoke test）也不放行。
+    const gateRoot = studioSessionProjectRoot(s.directory);
+    if (gateRoot) assertStoryboardGateUnlocked(gateRoot, false);
     const budget = schedule.renderBudget(os.availableParallelism(), schedule.systemMemory(), os.freemem(), 1, 1);
     s = scene.withRenderWorkers(s, budget.workers);
     s = attachMemory(s, cfg, err, newRunID());
@@ -202,11 +215,15 @@ strict_coverage 让它在渲染前直接失败——漏掉一镜要等全部渲�
     }
     const scenes = only.length ? planned.filter((s) => selected.has(s.id)) : planned;
     const batchProjectRoot = scenes.length ? scene.findProjectRoot(scenes[0].directory) : '';
-    if (batchProjectRoot)
+    if (batchProjectRoot) {
+      // 分镜审核硬闸门（仅客户端会话）：全量渲染要确认且确认后未再改；only_scenes 返修确认过一次即放行。
+      if (studioSessionProjectRoot(scenes[0].directory))
+        assertStoryboardGateUnlocked(batchProjectRoot, only.length === 0);
       assertPilotGateUnlocked(
         batchProjectRoot,
         scenes.map((s) => s.id),
       );
+    }
     const priority = strs(p.priority_scenes);
     if (new Set(priority).size !== priority.length || priority.some((id) => !scenes.some((s) => s.id === id))) {
       throw new Error('priority_scenes 必须是本批中不重复的镜头 ID');

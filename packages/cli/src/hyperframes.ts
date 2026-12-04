@@ -4,16 +4,29 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import * as hyperframes from '@onset/engine/hyperframes';
 import { marshal } from '@onset/engine/gojson';
+import * as hyperframes from '@onset/engine/hyperframes';
 import * as mediaprobe from '@onset/engine/mediaprobe';
-import { windowsRenderMetrics } from '@onset/engine/windowsruntime';
+import * as scene from '@onset/engine/scene';
 import { renderBudgetArgs } from '@onset/engine/schedule';
+import { assertCoverAfterFilm } from '@onset/engine/studio';
+import * as studioview from '@onset/engine/studioview';
+import { windowsRenderMetrics } from '@onset/engine/windowsruntime';
 import { currentEnvironment, hyperframesVersion } from './cli';
 import { ExitError } from './cobra';
 import { RenderAdvice, SnapshotAdvice, SnapshotMaxWidth, shouldShrinkSnapshot, snapshotStills } from './hfsnapshot';
-import { strs, str } from './ops/common';
+import { str, strs } from './ops/common';
 import { defineOp, ParamError } from './ops/op';
+
+/** 参数里有没有指向项目 covers/ 目录的路径（封面合成的目录或其中的文件）。 */
+function touchesCovers(argv: readonly string[], root: string): boolean {
+  const covers = path.join(root, 'covers');
+  return argv.some((arg) => {
+    if (arg.startsWith('-')) return false;
+    const rel = path.relative(covers, path.resolve(arg));
+    return !rel.startsWith('..') && !path.isAbsolute(rel);
+  });
+}
 
 defineOp({
   name: 'hyperframes',
@@ -53,6 +66,11 @@ CLI 是前置资源，在客户端工具准备页装在用户级目录（默认 
     if (argv.length === 0) throw new ParamError('hyperframes 要给 subcommand，例如 {"subcommand": "lint"}');
     const env = currentEnvironment();
     argv = renderBudgetArgs(argv, env);
+    // 封面顺序硬约束（仅客户端会话）：整片编排流程里 covers/ 的制作要等成片出来；纯终端 CLI 不拦。
+    if (argv[0] !== 'docs' && (env[studioview.ViewInboxEnv] ?? '') !== '') {
+      const root = scene.findProjectRoot(process.cwd());
+      if (root && touchesCovers(argv, root)) assertCoverAfterFilm(root);
+    }
     const dir = hyperframes.requireCLI(env);
     const spec = hyperframes.cliCommandFor(dir, env, argv);
     return new Promise<void>((resolve, reject) => {
@@ -61,8 +79,16 @@ CLI 是前置资源，在客户端工具准备页装在用户级目录（默认 
       // snapshot 的输出里有它写出的截图路径，跑完按它缩小单帧（hfsnapshot.ts）；输出只有几十行。
       const shrink = shouldShrinkSnapshot(argv);
       let printed = '';
-      if (process.platform === 'win32') { child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8'); }
-      child.stdout.on('data', (chunk) => { const text = String(chunk); if (process.platform === 'win32') tail = (tail + text).slice(-24000); if (shrink) printed += text; out.write(text); });
+      if (process.platform === 'win32') {
+        child.stdout.setEncoding('utf8');
+        child.stderr.setEncoding('utf8');
+      }
+      child.stdout.on('data', (chunk) => {
+        const text = String(chunk);
+        if (process.platform === 'win32') tail = (tail + text).slice(-24000);
+        if (shrink) printed += text;
+        out.write(text);
+      });
       child.stderr.on('data', (chunk) => err.write(String(chunk)));
       child.on('error', reject);
       child.on('close', async (code) => {
@@ -71,30 +97,40 @@ CLI 是前置资源，在客户端工具准备页装在用户级目录（默认 
           let shrunk = 0;
           try {
             const toolchain = mediaprobe.newToolchain(env);
-            for (const still of stills) if (await mediaprobe.shrinkPNG(toolchain, still, SnapshotMaxWidth, signal)) shrunk++;
+            for (const still of stills)
+              if (await mediaprobe.shrinkPNG(toolchain, still, SnapshotMaxWidth, signal)) shrunk++;
           } catch (e) {
             err.write(`截图没能缩小（照常可用，只是看图更费 token）：${(e as Error).message}\n`);
           }
-          if (shrunk > 0) out.write(`onset 已把 ${shrunk} 张单帧截图缩到宽 ${SnapshotMaxWidth}（省看图的 token）；${SnapshotAdvice}\n`);
+          if (shrunk > 0)
+            out.write(
+              `onset 已把 ${shrunk} 张单帧截图缩到宽 ${SnapshotMaxWidth}（省看图的 token）；${SnapshotAdvice}\n`,
+            );
         }
         if (code === 0 && argv[0] === 'render') out.write(RenderAdvice + '\n');
         if (code === 0) {
           if (process.platform === 'win32' && argv[0] === 'render') {
             const metrics = windowsRenderMetrics(tail);
             if (metrics) {
-              out.write(`Windows 渲染：浏览器画面路径 ${metrics.browser_hardware.toUpperCase()}；取帧 ${metrics.seconds.capture ?? 0}s；编码 ${metrics.seconds.encode ?? 0}s\n`);
+              out.write(
+                `Windows 渲染：浏览器画面路径 ${metrics.browser_hardware.toUpperCase()}；取帧 ${metrics.seconds.capture ?? 0}s；编码 ${metrics.seconds.encode ?? 0}s\n`,
+              );
               if (env.ONSET_WINDOWS_RESOURCES_DIR) {
                 try {
                   const log = path.join(env.ONSET_WINDOWS_RESOURCES_DIR, 'logs', 'hyperframes-performance.jsonl');
                   fs.mkdirSync(path.dirname(log), { recursive: true });
-                  fs.appendFileSync(log, marshal({ at: new Date().toISOString(), scene: path.basename(process.cwd()), ...metrics }) + '\n');
-                } catch { /* 原渲染日志已经完整写出，辅助指标写不成不能让成品判失败。 */ }
+                  fs.appendFileSync(
+                    log,
+                    marshal({ at: new Date().toISOString(), scene: path.basename(process.cwd()), ...metrics }) + '\n',
+                  );
+                } catch {
+                  /* 原渲染日志已经完整写出，辅助指标写不成不能让成品判失败。 */
+                }
               }
             }
           }
           resolve();
-        }
-        else if (code !== null) reject(new ExitError(code, `hyperframes 退出码 ${code}`));
+        } else if (code !== null) reject(new ExitError(code, `hyperframes 退出码 ${code}`));
         else reject(new Error('signal: killed'));
       });
     });

@@ -9,7 +9,7 @@ import { hasRoster } from '../cast';
 import * as flow from '../flow';
 import { atomicWrite } from '../fsutil';
 import { marshalIndent } from '../gojson';
-import { candidateFilm, projectVideoDigest } from './reviewreport';
+import { candidateFilm, filmVideos, projectVideoDigest } from './reviewreport';
 import { discoverScenes, type SceneSummary } from './scenes';
 import { localRFC3339 } from './script';
 import { readBlob, storeBlob } from './turns';
@@ -274,4 +274,74 @@ export function assertPilotGateUnlocked(root: string, batchSceneIds: readonly st
       `打样镜头 ${pilotId} 在确认后发生变化，请重新请用户审看并通过 studio_confirm({"gate":"${flow.PilotGateID}","said":"<用户原话>"}) 确认后再全量渲染`,
     );
   }
+}
+
+/**
+ * 当前流程路线上分镜页（page 为 storyboard）的审核关卡（口播 gate-storyboard、卡点 gate-beat-storyboard）。
+ * 只有制作提示词里写了分镜审核关卡（「站/…storyboard-gate」段）的流程才算：歌曲讲解的路线虽沿用口播
+ * （路线上有分镜审核站），但它的做法不停在分镜、确认绑定文件也不一定写，不由硬闸拦；没有流程记录、
+ * 流程缺插件或第三方流程同样为 null——那些情况由进度接口照实报错，渲染硬闸门不替它们拦。
+ */
+export function storyboardGateFor(root: string): { id: string; label: string } | null {
+  try {
+    const extras = flow.stationExtras();
+    const id = flow.detectFlow(root, extras);
+    if (!flow.flowPrompt(id).some((section) => section.endsWith('/storyboard-gate'))) return null;
+    for (const stop of flow.route(id, extras)) {
+      if (stop.node.gate && stop.node.page === 'storyboard') return { id: stop.node.id, label: stop.node.label };
+    }
+  } catch {
+    // 流程读不出来时不由这道闸拦（进度页会照实说明缺什么）。
+  }
+  return null;
+}
+
+/**
+ * 桌面/编排会话里的分镜审核硬闸门：路线上有分镜审核关而用户还没确认过时，任何渲染
+ * （scene_run 单镜试渲染、scene_run_all 批量）都必须停下——2026-12 实测有编排工具写好 17 镜
+ * 没请用户看分镜，直接以 smoke test 名义 scene_run，只是碰巧被别的前置拦住。
+ * - fullBatch=false（scene_run 单镜、scene_run_all 的 only_scenes 返修）：确认过一次即放行，
+ *   单独重做某镜不必再过整片关；
+ * - fullBatch=true（scene_run_all 全量）：确认之后分镜又改过的，要重新确认。
+ * 纯终端 CLI 没有界面可确认，由调用方保证只会在客户端会话里执行这道检查。
+ */
+export function assertStoryboardGateUnlocked(root: string, fullBatch: boolean): void {
+  const gate = storyboardGateFor(root);
+  if (!gate) return;
+  const record = readGates(root)[gate.id];
+  if (!record) {
+    throw new Error(
+      `分镜还没经用户确认，不能渲染（试渲染也不行）：先 studio_show({"page": "storyboard", "note": "分镜写好了，请看一遍"}) 展示分镜并结束本轮等用户。` +
+        `用户在分镜页点「确认，开始渲染」，或在对话里明确确认后调用 studio_confirm({"gate": "${gate.id}", "said": "<用户原话>"}) 记下之后，才能开始渲染`,
+    );
+  }
+  if (fullBatch && gateChanged(root, record, gate.id)) {
+    throw new Error(
+      `分镜在用户确认之后又改过，全量渲染前要重新请用户确认（分镜页「确认，开始渲染」按钮，或用户对话里明确确认后 studio_confirm({"gate": "${gate.id}", "said": "<用户原话>"})）；` +
+        '只重做个别镜头用 scene_run 或 scene_run_all 的 only_scenes，不受这道闸限制',
+    );
+  }
+}
+
+/**
+ * 封面顺序硬约束（桌面/编排会话）：整片编排流程（路线里有发布站）的平台封面必须等成片出来后再
+ * 依据成片制作——2026-12 实测有编排在等用户配乐的空档提前做了三张封面并返修，烧掉该轮 45% 的 token。
+ * 首版 publish.md（draft）的生命周期不在这道闸的范围；路线里没有发布站的独立封面场景、
+ * 以及纯终端 CLI 都不受影响。
+ */
+export function assertCoverAfterFilm(root: string): void {
+  try {
+    const extras = flow.stationExtras();
+    const id = flow.detectFlow(root, extras);
+    if (!flow.route(id, extras).some((stop) => stop.node.step === 'publish')) return;
+  } catch {
+    return;
+  }
+  for (const rel of filmVideos) {
+    if (fs.existsSync(path.join(root, rel))) return;
+  }
+  throw new Error(
+    `封面要依据成片制作，项目还没有成片（${candidateFilm} 或 final.mp4）：先按路线完成渲染、拼接、混音与复查。` +
+      '在等用户提供配乐等素材时，向用户说明缺什么并结束本轮等用户，不要利用等待的空档提前做封面或发布信息',
+  );
 }
