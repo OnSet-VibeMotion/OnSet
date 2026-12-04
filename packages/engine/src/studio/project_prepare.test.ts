@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { ProjectPreparation } from './project_prepare';
 import { runProjectRead } from './project_reads';
 import { newServer } from './studio';
+import type { Project } from './studio_inspect';
 import { setEnv, tempDir } from './testsupport';
 
 function fixture() {
@@ -53,12 +54,13 @@ describe('Studio project preparation', () => {
       test.release();
       const created = await test.create();
       expect(created.status).toBe(201);
-      const { project } = await created.json();
+      const { project } = (await created.json()) as { project: Project };
       const directory = path.join(test.root, '新项目');
       expect(project.path).toBe(fs.realpathSync(directory));
       const opened = await test.request('projects/open', { path: directory });
       expect(opened.status).toBe(200);
-      expect((await opened.json()).project.id).toBe(project.id);
+      const { project: reopened } = (await opened.json()) as { project: Project };
+      expect(reopened.id).toBe(project.id);
       expect(test.server.registeredProjects()).toHaveLength(1);
     } finally {
       test.server.shutdown();
