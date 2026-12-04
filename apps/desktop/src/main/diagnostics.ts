@@ -91,7 +91,9 @@ export function watchTasks(
     for (const session of sessions()) {
       const turn = session.meta.running_turn;
       if (!turn || !session.cancel) continue;
-      const event = session.events.findLast((row) => row.turn_id === turn);
+      let index = session.events.length - 1;
+      while (index >= 0 && session.events[index].turn_id !== turn) index--;
+      const event = session.events[index];
       const age = now - Date.parse(event?.time ?? '');
       if (!event || !Number.isFinite(age) || age < 120_000) continue;
       const key = turn + '/' + event.seq;
