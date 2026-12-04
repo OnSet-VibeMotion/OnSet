@@ -299,7 +299,7 @@ async function createProject(
     return writeError(500, 'project_register_failed', (err as Error).message);
   }
   select(p.id);
-  host.setLastParent(parent);
+  host.setLastParent(requestedParent);
   host.trySaveRegistry();
   if (binding) {
     try {

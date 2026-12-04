@@ -254,6 +254,8 @@ export function items(pick?: Selection): Item[] {
       },
     },
   ];
+  // 内置插件登记的前置资源（例如卡点的节拍分析环境）。
+  for (const { value } of plugin.pluginPrereqs()) out.push(value);
   if (process.platform === 'win32' && process.arch === 'x64')
     out.push({
       group: 'ripgrep',
@@ -275,8 +277,6 @@ export function items(pick?: Selection): Item[] {
         });
       },
     });
-  // 内置插件登记的前置资源（例如卡点的节拍分析环境）。
-  for (const { value } of plugin.pluginPrereqs()) out.push(value);
   const tts = TTSProviders.find((p) => p.id === chosen.tts);
   if (tts) out.push(toolItem('tts', tts.id, '配音 ' + tts.name, tts.install, tts.model));
   // 音色页的「按描述设计」用本机的 Breeze，与项目选的配音工具无关；项目配音本来就是 Breeze 时上面那一项就是它。
