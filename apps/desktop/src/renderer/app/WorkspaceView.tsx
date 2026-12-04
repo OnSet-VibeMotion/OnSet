@@ -4,6 +4,7 @@ import { ContextMenu } from '../components/ContextMenu';
 import { MarkdownContext } from '../components/chat/Markdown';
 import { Icon } from '../components/Icon';
 import { Preview, type Tab } from '../components/Preview';
+import { RecoveryBoundary } from '../RecoveryBoundary';
 import { canReveal, revealInFinder } from '../reveal';
 import type {
   AgentChoice,
@@ -175,39 +176,41 @@ export function WorkspaceView(props: WorkspaceViewProps) {
                   <Icon name="close" />
                 </button>
               </header>
-              <Preview
-                tab={tab}
-                onTab={props.onSetTabGuarded}
-                onRegisterExitGuard={props.onRegisterExitGuard}
-                state={props.state}
-                scenes={scenes}
-                usage={props.usage}
-                sceneId={sceneId}
-                filePath={filePath}
-                tree={props.tree}
-                recent={props.recent}
-                version={props.version}
-                pages={props.pluginPages}
-                progress={props.route}
-                busy={props.busy}
-                onAttach={props.onAttach}
-                onQuick={props.onQuick}
-                onFile={(path) => {
-                  props.onGuardSceneLeave(() => {
-                    props.onSetFilePath(path);
-                    props.onSetTab('file');
-                  });
-                }}
-                onScene={(id) => {
-                  props.onGuardSceneLeave(() => {
-                    props.onSetSceneId(id);
-                    if (tab !== 'scene' && tab !== 'compose' && tab !== 'memory' && tab !== 'audition')
-                      props.onSetTab('scene');
-                  });
-                }}
-                onTurn={props.onJumpToTurn}
-                run={props.run}
-              />
+              <RecoveryBoundary resetKey={tab + ':' + (props.project?.id ?? '') + ':' + sceneId + ':' + filePath}>
+                <Preview
+                  tab={tab}
+                  onTab={props.onSetTabGuarded}
+                  onRegisterExitGuard={props.onRegisterExitGuard}
+                  state={props.state}
+                  scenes={scenes}
+                  usage={props.usage}
+                  sceneId={sceneId}
+                  filePath={filePath}
+                  tree={props.tree}
+                  recent={props.recent}
+                  version={props.version}
+                  pages={props.pluginPages}
+                  progress={props.route}
+                  busy={props.busy}
+                  onAttach={props.onAttach}
+                  onQuick={props.onQuick}
+                  onFile={(path) => {
+                    props.onGuardSceneLeave(() => {
+                      props.onSetFilePath(path);
+                      props.onSetTab('file');
+                    });
+                  }}
+                  onScene={(id) => {
+                    props.onGuardSceneLeave(() => {
+                      props.onSetSceneId(id);
+                      if (tab !== 'scene' && tab !== 'compose' && tab !== 'memory' && tab !== 'audition')
+                        props.onSetTab('scene');
+                    });
+                  }}
+                  onTurn={props.onJumpToTurn}
+                  run={props.run}
+                />
+              </RecoveryBoundary>
             </section>
           </>
         ) : (

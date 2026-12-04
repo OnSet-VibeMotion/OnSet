@@ -1,14 +1,22 @@
 import { createRoot } from 'react-dom/client';
 import { App } from './app';
-import { Pet } from './components/Pet';
 import type { CrewSignal, PetCommand } from './components/chat/crew';
-import { installSkin } from './skin';
+import { Pet } from './components/Pet';
 import { installExclusiveAudioPlayback } from './media';
+import { RecoveryBoundary } from './RecoveryBoundary';
+import { installSkin } from './skin';
 import type { SkinView, UpdateState } from './types';
 import './styles.css';
 
 /** 原生菜单发给界面的动作，与主进程 menu.ts 的 MenuAction 一致。 */
-export type MenuAction = { type: 'new' } | { type: 'home' } | { type: 'open'; path: string } | { type: 'step'; index: number } | { type: 'settings' } | { type: 'panel' } | { type: 'reveal' };
+export type MenuAction =
+  | { type: 'new' }
+  | { type: 'home' }
+  | { type: 'open'; path: string }
+  | { type: 'step'; index: number }
+  | { type: 'settings' }
+  | { type: 'panel' }
+  | { type: 'reveal' };
 
 declare global {
   interface Window {
@@ -33,16 +41,23 @@ declare global {
       skinChanged?: (background: string) => void;
       skinNow?: () => SkinView | null;
       painted?: () => void;
+      rendererFault?: (kind: 'script_error' | 'unhandled_rejection' | 'component_error') => void;
       onSkin?: (callback: () => void) => () => void;
       /** 在 Finder 中显示；path 空是项目文件夹，project 空是当前项目。返回错误文字，成功为空。 */
       reveal?: (path: string, project?: string) => Promise<string>;
       /** 客户端更新（main/updater.ts）。 */
       updateState?: () => Promise<UpdateState>;
-      updateAction?: (action: 'check' | 'download' | 'install' | 'open-release', force?: boolean) => Promise<{ ok: boolean; busy?: string[] }>;
+      updateAction?: (
+        action: 'check' | 'download' | 'install' | 'open-release',
+        force?: boolean,
+      ) => Promise<{ ok: boolean; busy?: string[] }>;
       onUpdate?: (callback: (state: UpdateState) => void) => () => void;
     };
   }
 }
+
+window.addEventListener('error', () => window.onset?.rendererFault?.('script_error'));
+window.addEventListener('unhandledrejection', () => window.onset?.rendererFault?.('unhandled_rejection'));
 
 // 在客户端里：给红绿灯按钮留位置、让顶栏可以拖动窗口（见 styles.css 的 .desktop 规则）。
 if (window.onset?.desktop) document.documentElement.classList.add('desktop', `platform-${window.onset.platform}`);
@@ -55,4 +70,12 @@ if (petWindow) document.documentElement.classList.add('pet-window');
 installSkin();
 installExclusiveAudioPlayback();
 
-createRoot(document.getElementById('app')!).render(petWindow ? <Pet /> : <App />);
+createRoot(document.getElementById('app')!).render(
+  petWindow ? (
+    <Pet />
+  ) : (
+    <RecoveryBoundary>
+      <App />
+    </RecoveryBoundary>
+  ),
+);

@@ -163,6 +163,16 @@ export interface SetupItemProgress {
   /** 进行中的项多少秒没有动静了（后端在 GET 时算）。 */
   quiet?: number;
   error?: string;
+  download?: {
+    resource?: string;
+    source: string;
+    bytes: number;
+    totalBytes: number;
+    speed: number;
+    attempt: number;
+    retryInMs?: number;
+    error?: string;
+  };
 }
 
 /** 客户端里的一次安装（/api/setup/run 启动）。 */

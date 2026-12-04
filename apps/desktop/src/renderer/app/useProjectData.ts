@@ -19,6 +19,20 @@ import type {
 } from '../types';
 import { recall, remember } from './helpers';
 
+type SceneList = { scenes: Scene[]; usage?: ProjectUsage };
+
+function projectScope(id: string) {
+  const controller = new AbortController();
+  return {
+    id,
+    controller,
+    request: { signal: controller.signal, headers: { 'x-onset-project-id': id } },
+    refresh: undefined as Promise<void> | undefined,
+    scenes: undefined as Promise<SceneList> | undefined,
+    refreshAgain: false,
+  };
+}
+
 export function useProjectData(opts: { notify: (message: string) => void }) {
   const { notify } = opts;
   const [connected, setConnected] = useState(true);
@@ -50,7 +64,27 @@ export function useProjectData(opts: { notify: (message: string) => void }) {
   // 新对话还没建会话时选的工具；建了会话以后以会话记录为准。
   const [pending, setPending] = useState<AgentChoice>({ tool: '', renderer: '' });
 
+  const scope = useRef(projectScope(''));
+  const sequence = useRef(0);
+  const pendingRefresh = useRef(0);
+  const selectProject = useCallback((id: string) => {
+    if (scope.current.id === id) return;
+    scope.current.controller.abort();
+    scope.current = projectScope(id);
+    window.clearTimeout(pendingRefresh.current);
+    pendingRefresh.current = 0;
+    setCurrentId(id);
+  }, []);
+
+  const readScenes = useCallback((view: ReturnType<typeof projectScope>) => {
+    view.scenes ??= api<SceneList>('/api/scenes', view.request).finally(() => {
+      view.scenes = undefined;
+    });
+    return view.scenes;
+  }, []);
+
   const loadProjects = useCallback(async () => {
+    const request = ++sequence.current;
     try {
       const result = await api<{
         projects: Project[];
@@ -58,86 +92,124 @@ export function useProjectData(opts: { notify: (message: string) => void }) {
         summaries?: Record<string, ProjectSummary>;
         default_parent?: string;
       }>('/api/projects');
+      if (request !== sequence.current) return scope.current.id;
       setProjects(result.projects ?? []);
       setSummaries(result.summaries ?? {});
       setDefaultParent(result.default_parent ?? '');
-      setCurrentId(result.current_project_id);
+      selectProject(result.current_project_id);
       setConnected(true);
       return result.current_project_id;
     } catch {
-      setConnected(false);
+      if (request === sequence.current) setConnected(false);
       return '';
     } finally {
-      setLoaded(true);
+      if (request === sequence.current) setLoaded(true);
     }
-  }, []);
+  }, [selectProject]);
 
   const loadSessions = useCallback(async () => {
+    const view = scope.current;
     try {
-      const result = await api<{ sessions: SessionMeta[]; busy: string }>('/api/sessions');
+      const result = await api<{ sessions: SessionMeta[]; busy: string }>('/api/sessions', view.request);
+      if (scope.current !== view) return;
       setSessions(result.sessions ?? []);
       setBusy(result.busy);
     } catch {
-      setSessions([]);
+      if (scope.current === view) setSessions([]);
     }
   }, []);
 
   const loadRoute = useCallback(async () => {
+    const view = scope.current;
     try {
-      setRoute(await api<ProgressState>('/api/progress'));
+      const result = await api<ProgressState>('/api/progress', view.request);
+      if (scope.current === view) setRoute(result);
     } catch {
       // 制作路线读不到不影响别的页面。
     }
   }, []);
 
-  const loadProject = useCallback(async () => {
-    try {
-      const [st, sc, tr, sts] = await Promise.all([
-        api<ProjectState>('/api/state'),
-        api<{ scenes: Scene[]; usage?: ProjectUsage }>('/api/scenes'),
-        api<{ files: TreeFile[] }>('/api/tree'),
-        // 第三方插件的页面：读不到不影响别的（插件坏了时设置页会说明）。
-        api<StationsResponse>('/api/stations').catch(() => ({ stations: [], problems: [] }) as StationsResponse),
-      ]);
-      setStationPages(sts.stations);
-      setPluginVerbs(sts.stations.flatMap((x) => x.contents?.ops ?? []));
-      // 只用来嵌进别的页面的小窗、被皮肤拿去当桌宠的页面不单独列。
-      setPluginTabs(
-        sts.stations.flatMap((x) =>
-          x.pages
-            .filter((pg) => !pg.pet)
-            .filter((pg) => !x.slots.some((sl) => sl.page === pg.id) || x.commands.some((c) => c.page === pg.id))
-            .map((pg) => [pg.tab as Tab, pg.label] as [Tab, string]),
-        ),
-      );
-      setState(st);
-      setScenes(sc.scenes ?? []);
-      setUsage(sc.usage ?? null);
-      setTree(tr.files ?? []);
-      setVersion((v) => v + 1);
-    } catch (err) {
-      notify(errorText(err));
+  const refreshProject = useCallback(
+    async (view: ReturnType<typeof projectScope>) => {
+      try {
+        const [st, sc, tr, sts] = await Promise.all([
+          api<ProjectState>('/api/state', view.request),
+          readScenes(view),
+          api<{ files: TreeFile[] }>('/api/tree', view.request),
+          // 第三方插件的页面：读不到不影响别的（插件坏了时设置页会说明）。
+          api<StationsResponse>('/api/stations', view.request).catch(
+            () => ({ stations: [], problems: [] }) as StationsResponse,
+          ),
+        ]);
+        if (scope.current !== view) return;
+        setStationPages(sts.stations);
+        setPluginVerbs(sts.stations.flatMap((x) => x.contents?.ops ?? []));
+        // 只用来嵌进别的页面的小窗、被皮肤拿去当桌宠的页面不单独列。
+        setPluginTabs(
+          sts.stations.flatMap((x) =>
+            x.pages
+              .filter((pg) => !pg.pet)
+              .filter((pg) => !x.slots.some((sl) => sl.page === pg.id) || x.commands.some((c) => c.page === pg.id))
+              .map((pg) => [pg.tab as Tab, pg.label] as [Tab, string]),
+          ),
+        );
+        setState(st);
+        setScenes(sc.scenes ?? []);
+        setUsage(sc.usage ?? null);
+        setTree(tr.files ?? []);
+        setVersion((v) => v + 1);
+      } catch (err) {
+        if (scope.current === view) notify(errorText(err));
+      }
+      if (scope.current === view) await Promise.all([loadRoute(), loadSessions()]);
+    },
+    [loadSessions, loadRoute, notify, readScenes],
+  );
+
+  const loadProject = useCallback(() => {
+    const view = scope.current;
+    if (!view.id) return Promise.resolve();
+    if (view.refresh) {
+      view.refreshAgain = true;
+      return view.refresh;
     }
-    await loadRoute();
-    await loadSessions();
-  }, [loadSessions, loadRoute, notify]);
+    view.refresh = (async () => {
+      do {
+        view.refreshAgain = false;
+        await refreshProject(view);
+      } while (view.refreshAgain && scope.current === view);
+    })().finally(() => {
+      view.refresh = undefined;
+    });
+    return view.refresh;
+  }, [refreshProject]);
 
   // 项目被占用（对话或渲染任务在跑）、或者还有镜头在渲染时定时刷新镜头列表：对话顶部的进度与桌宠的摄影
   // 靠它看到出片与渲染中的镜头。一轮结束后渲染还在跑的话，不接着刷就一直停在「渲染中」。
   const anyRendering = scenes.some((scene) => scene.rendering);
   useEffect(() => {
     if ((!busy && !anyRendering) || !currentId) return;
-    const timer = window.setInterval(async () => {
+    const view = scope.current;
+    let active = true;
+    let timer: number;
+    const poll = async () => {
       try {
-        const result = await api<{ scenes: Scene[]; usage?: ProjectUsage }>('/api/scenes');
+        const result = await readScenes(view);
+        if (!active || scope.current !== view) return;
         setScenes(result.scenes ?? []);
         setUsage(result.usage ?? null);
       } catch {
         // 刷新失败不打扰用户，下一次再试。
+      } finally {
+        if (active && scope.current === view) timer = window.setTimeout(poll, 8000);
       }
-    }, 8000);
-    return () => window.clearInterval(timer);
-  }, [busy, anyRendering, currentId]);
+    };
+    timer = window.setTimeout(poll, 8000);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [busy, anyRendering, currentId, readScenes]);
 
   useEffect(() => {
     void loadProjects();
@@ -147,6 +219,10 @@ export function useProjectData(opts: { notify: (message: string) => void }) {
   // 切换项目：清掉上一个项目的选择，恢复这个项目上次打开的会话。
   useEffect(() => {
     setState(null);
+    setRoute(null);
+    setSessions([]);
+    setBusy('');
+    setPluginTabs([]);
     setScenes([]);
     setUsage(null);
     setTree([]);
@@ -157,13 +233,17 @@ export function useProjectData(opts: { notify: (message: string) => void }) {
     setSessionId(currentId ? recall(currentId) : '');
     setAgents(null);
     if (currentId) {
+      const view = scope.current;
       void loadProject();
-      void api<AgentsResponse>('/api/agents').then(
+      void api<AgentsResponse>('/api/agents', view.request).then(
         (result) => {
+          if (scope.current !== view) return;
           setAgents(result);
           setPending({ tool: result.orchestrator, renderer: result.renderer });
         },
-        () => setAgents(null),
+        () => {
+          if (scope.current === view) setAgents(null);
+        },
       );
     }
   }, [currentId]);
@@ -173,14 +253,14 @@ export function useProjectData(opts: { notify: (message: string) => void }) {
   }, [scenes]);
 
   // 一轮进行中文件会陆续变化；合并成每秒最多刷新一次。
-  const pendingRefresh = useRef(0);
   const onFilesChanged = useCallback(
     (files: string[]) => {
       setRecent((current) => new Set([...current, ...files]));
       if (pendingRefresh.current) return;
+      const view = scope.current;
       pendingRefresh.current = window.setTimeout(() => {
         pendingRefresh.current = 0;
-        void loadProject();
+        if (scope.current === view) void loadProject();
       }, 1000);
     },
     [loadProject],
@@ -266,6 +346,7 @@ export function useProjectData(opts: { notify: (message: string) => void }) {
     project,
     choice,
     loadProjects,
+    selectProject,
     loadSessions,
     loadRoute,
     loadProject,

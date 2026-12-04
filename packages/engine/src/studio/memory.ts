@@ -29,7 +29,7 @@ function labels(table: Readonly<Record<string, string>>): Record<string, unknown
 }
 
 /** GET /api/memory：记忆面板的全部数据。 */
-export function memoryAPI(s: Server, request: Request): Response {
+export function memoryAPI(s: Pick<Server, 'projectOr404' | 'registeredProjects'>, request: Request): Response {
   if (request.method !== 'GET') return methodNotAllowed('GET');
   const opened = memoryStore(s);
   if (opened instanceof Response) return opened;

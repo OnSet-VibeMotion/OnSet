@@ -3,15 +3,31 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import zlib from 'node:zlib';
 import { lookPath } from '../envutil';
 import { binDir, bundled, findOptional } from '../toolpath';
 import { type Asset, download, type InstallOptions, platformKey, requireBinDir, run } from './download';
+import { renameDownload } from './download-resume';
 
 /** ffmpeg-static（eugeneware/ffmpeg-static）的 release：ffmpeg 6.0 静态构建，含 libx264、aac、libmp3lame、libopus、libvpx。 */
 export const FFmpegRelease = 'b6.1.1';
 
 const ffmpegAssets: Record<string, { ffmpeg: Asset; ffprobe: Asset }> = {
+  'win32/x64': {
+    ffmpeg: {
+      url: `https://github.com/eugeneware/ffmpeg-static/releases/download/${FFmpegRelease}/ffmpeg-win32-x64.gz`,
+      sha256: '8883a3dffbd0a16cf4ef95206ea05283f78908dbfb118f73c83f4951dcc06d77',
+      size: 29581307,
+      officialFallback: 'https://api.github.com/repos/eugeneware/ffmpeg-static/releases/assets/316528798?download=1',
+    },
+    ffprobe: {
+      url: `https://github.com/eugeneware/ffmpeg-static/releases/download/${FFmpegRelease}/ffprobe-win32-x64.gz`,
+      sha256: 'f309e6223ad89d2fe54bccd420a7709b66fd27540674e92309578ed491a43c8d',
+      size: 29521644,
+      officialFallback: 'https://api.github.com/repos/eugeneware/ffmpeg-static/releases/assets/316529830?download=1',
+    },
+  },
   'darwin/arm64': {
     ffmpeg: {
       url: `https://github.com/eugeneware/ffmpeg-static/releases/download/${FFmpegRelease}/ffmpeg-darwin-arm64.gz`,
@@ -42,6 +58,13 @@ const ffmpegAssets: Record<string, { ffmpeg: Asset; ffprobe: Asset }> = {
 export const UVVersion = '0.13.1';
 
 const uvAssets: Record<string, Asset & { dir: string }> = {
+  'win32/x64': {
+    url: 'https://github.com/astral-sh/uv/releases/download/' + UVVersion + '/uv-x86_64-pc-windows-msvc.zip',
+    sha256: '3b2661a463a5baea7f5076ea2b25ab71d77f36a6c0d809e5350651792f80a672',
+    size: 15308685,
+    officialFallback: 'https://api.github.com/repos/astral-sh/uv/releases/assets/639313211?download=1',
+    dir: '',
+  },
   'darwin/arm64': {
     url: `https://github.com/astral-sh/uv/releases/download/${UVVersion}/uv-aarch64-apple-darwin.tar.gz`,
     sha256: 'cfe454573412ff7380d15fc7dae5997ab53ffce72fce0a78e91ddbc84001acd2',
@@ -55,6 +78,10 @@ const uvAssets: Record<string, Asset & { dir: string }> = {
     dir: 'uv-x86_64-apple-darwin',
   },
 };
+
+function executableName(name: string): string {
+  return process.platform === 'win32' ? name + '.exe' : name;
+}
 
 /** ffmpeg 与 ffprobe 都能找到（自带、onset 下载的或 PATH 里的）。where 是 ffmpeg 的位置，缺时是将要装到的目录。 */
 export function ffmpegStatus(env: Record<string, string | undefined>): { ok: boolean; where: string } {
@@ -89,16 +116,22 @@ export async function ensureFFmpeg(opts: InstallOptions): Promise<string> {
     const archive = await download(asset, dir, name + '.gz', opts, (bytes) =>
       report({ stage: `下载 ${name}`, percent: Math.min(99, (100 * (offset + bytes)) / total) }),
     );
-    const target = path.join(dir, name);
-    const tmp = `${target}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, zlib.gunzipSync(fs.readFileSync(archive)), { mode: 0o755 });
-    fs.renameSync(tmp, target);
-    fs.rmSync(archive, { force: true });
+    const target = path.join(dir, executableName(name));
+    const tmp = target + '.' + process.pid + '.tmp';
+    try {
+      await pipeline(fs.createReadStream(archive), zlib.createGunzip(), fs.createWriteStream(tmp, { mode: 0o755 }), {
+        signal: opts.signal,
+      });
+      await renameDownload(tmp, target);
+      fs.rmSync(archive, { force: true });
+    } finally {
+      fs.rmSync(tmp, { force: true });
+    }
     base += asset.size;
   }
   fs.writeFileSync(path.join(dir, '.ffmpeg-release'), FFmpegRelease + '\n');
   report({ stage: 'ffmpeg 已就绪', percent: 100 });
-  return path.join(dir, 'ffmpeg');
+  return path.join(dir, executableName('ffmpeg'));
 }
 
 /** uv 能找到（onset 下载的或 PATH 里的）。 */
@@ -120,25 +153,26 @@ export async function ensureUV(opts: InstallOptions): Promise<string> {
     throw new Error(`没有给 ${platformKey()} 准备 uv 的下载：请按 https://docs.astral.sh/uv/ 安装 uv 后重试`);
   }
   const dir = requireBinDir(opts.env);
-  const archive = await download(asset, dir, 'uv.tar.gz', opts, (bytes) =>
+  const archiveName = process.platform === 'win32' ? 'uv.zip' : 'uv.tar.gz';
+  const archive = await download(asset, dir, archiveName, opts, (bytes) =>
     report({ stage: '下载 uv', percent: Math.min(99, (100 * bytes) / asset.size) }),
   );
   const unpack = fs.mkdtempSync(path.join(dir, '.uv-'));
   try {
-    await run(lookPath('tar', opts.env.PATH || '/usr/bin:/bin'), ['-xzf', archive, '-C', unpack], opts);
+    await run(lookPath('tar', opts.env.PATH || '/usr/bin:/bin'), ['-xf', archive, '-C', unpack], opts);
     for (const name of ['uv', 'uvx']) {
-      const from = path.join(unpack, asset.dir, name);
+      const from = path.join(unpack, asset.dir, executableName(name));
       if (!fs.existsSync(from)) {
         if (name === 'uv') throw new Error(`uv 的压缩包里没有 ${asset.dir}/uv：包结构已变`);
         continue;
       }
       fs.chmodSync(from, 0o755);
-      fs.renameSync(from, path.join(dir, name));
+      await renameDownload(from, path.join(dir, executableName(name)));
     }
   } finally {
     fs.rmSync(unpack, { recursive: true, force: true });
-    fs.rmSync(archive, { force: true });
   }
+  fs.rmSync(archive, { force: true });
   report({ stage: 'uv 已就绪', percent: 100 });
-  return path.join(dir, 'uv');
+  return path.join(dir, executableName('uv'));
 }

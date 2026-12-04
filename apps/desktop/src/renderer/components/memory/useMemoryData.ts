@@ -8,24 +8,25 @@ export function useMemoryData(scene: Scene | null, version: number) {
   const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setRefresh((n) => n + 1), 2000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
-    let current = true;
-    api<MemoryState>('/api/memory').then(
-      (result) => {
-        if (!current) return;
-        setState(result);
-        setError('');
-      },
-      (err) => {
-        if (current) setError(errorText(err));
-      },
-    );
+    const controller = new AbortController();
+    let timer: number;
+    const poll = async () => {
+      try {
+        const result = await api<MemoryState>('/api/memory', { signal: controller.signal });
+        if (!controller.signal.aborted) {
+          setState(result);
+          setError('');
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) setError(errorText(err));
+      } finally {
+        if (!controller.signal.aborted) timer = window.setTimeout(poll, 2000);
+      }
+    };
+    void poll();
     return () => {
-      current = false;
+      controller.abort();
+      window.clearTimeout(timer);
     };
   }, [version, refresh]);
 
@@ -38,25 +39,27 @@ export function useMemoryData(scene: Scene | null, version: number) {
 
   useEffect(() => {
     if (!scene) return;
-    let current = true;
+    const controller = new AbortController();
     let timer: number | undefined;
     const id = scene.id;
     const update = async () => {
       try {
-        const data = await api<RecallResponse>(`/api/memory/recall?scene=${encodeURIComponent(id)}`);
-        if (current) setRecallState({ scene: id, data, stale: false });
+        const data = await api<RecallResponse>(`/api/memory/recall?scene=${encodeURIComponent(id)}`, {
+          signal: controller.signal,
+        });
+        if (!controller.signal.aborted) setRecallState({ scene: id, data, stale: false });
       } catch {
-        if (current)
+        if (!controller.signal.aborted)
           setRecallState((old) =>
             old?.scene === id ? { ...old, stale: true } : { scene: id, data: null, stale: true },
           );
       } finally {
-        if (current) timer = window.setTimeout(() => void update(), 2000);
+        if (!controller.signal.aborted) timer = window.setTimeout(() => void update(), 2000);
       }
     };
     void update();
     return () => {
-      current = false;
+      controller.abort();
       window.clearTimeout(timer);
     };
   }, [scene?.id, version]);

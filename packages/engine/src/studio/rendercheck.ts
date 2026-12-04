@@ -7,13 +7,13 @@
  *
  * 同一时间只跑一次；不占项目写锁（只写临时目录）。
  */
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { envMap } from '../envutil';
 import * as hyperframes from '../hyperframes';
 import { newToolchain } from '../mediaprobe';
+import { start } from '../procgroup';
 import { methodNotAllowed, writeError, writeJSON } from './http';
 
 /** 试渲染的结果。 */
@@ -69,33 +69,40 @@ function tail(text: string, lines = 15): string[] {
 }
 
 /** 跑一次 HyperFrames render，最多等 timeoutMs。 */
-function render(spec: hyperframes.CLICommandSpec, cwd: string, timeoutMs: number): Promise<{ code: number | null; output: string }> {
-  return new Promise((resolve) => {
-    let output = '';
-    const child = spawn(spec.file, spec.args, { cwd, env: spec.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+async function render(
+  spec: hyperframes.CLICommandSpec,
+  cwd: string,
+  timeoutMs: number,
+): Promise<{ ok: boolean; output: string }> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  let output = '';
+  try {
+    const running = await start(spec.file, spec.args, {
+      cwd,
+      env: spec.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      signal,
+    });
     const keep = (chunk: Buffer) => {
-      output += chunk.toString('utf8');
-      if (output.length > 64_000) output = output.slice(-32_000);
+      output = (output + chunk.toString('utf8')).slice(-64_000);
     };
-    child.stdout.on('data', keep);
-    child.stderr.on('data', keep);
-    const timer = setTimeout(() => {
-      output += `\n[onset] 等了 ${Math.round(timeoutMs / 1000)} 秒还没渲染完，停掉了。\n`;
-      child.kill('SIGKILL');
-    }, timeoutMs);
-    child.on('error', (err) => {
-      clearTimeout(timer);
-      resolve({ code: null, output: output + `\n${err.message}\n` });
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      resolve({ code, output });
-    });
-  });
+    running.child.stdout?.on('data', keep);
+    running.child.stderr?.on('data', keep);
+    await running.wait();
+    return { ok: true, output };
+  } catch (error) {
+    output += signal.aborted
+      ? '\n[onset] 等了 ' + Math.round(timeoutMs / 1000) + ' 秒还没渲染完，已停止渲染进程树。\n'
+      : '\n' + (error as Error).message + '\n';
+  }
+  return { ok: false, output };
 }
 
 /** 试渲染一次。env 缺省取本进程的环境（客户端主进程设好的借用浏览器的变量都在里面）。 */
-export async function runRenderCheck(env: Record<string, string> = envMap(), timeoutMs = 180_000): Promise<RenderCheckResult> {
+export async function runRenderCheck(
+  env: Record<string, string> = envMap(),
+  timeoutMs = 180_000,
+): Promise<RenderCheckResult> {
   const kind = browserKind(env);
   const started = Date.now();
   const seconds = () => Math.round((Date.now() - started) / 100) / 10;
@@ -109,9 +116,18 @@ export async function runRenderCheck(env: Record<string, string> = envMap(), tim
   try {
     const out = path.join(dir, 'check.mp4');
     fs.writeFileSync(path.join(dir, 'index.html'), composition);
-    const spec = hyperframes.cliCommandFor(cli, env, ['render', '--output', out, '--workers', '1', '--quality', 'draft', dir]);
-    const { output } = await render(spec, dir, timeoutMs);
-    if (!fs.existsSync(out)) {
+    const spec = hyperframes.cliCommandFor(cli, env, [
+      'render',
+      '--output',
+      out,
+      '--workers',
+      '1',
+      '--quality',
+      'draft',
+      dir,
+    ]);
+    const { ok, output } = await render(spec, dir, timeoutMs);
+    if (!ok || !fs.existsSync(out)) {
       return { ok: false, seconds: seconds(), ...kind, error: '没有渲染出视频', log_tail: tail(output) };
     }
     const result: RenderCheckResult = { ok: true, seconds: seconds(), ...kind };
@@ -124,7 +140,8 @@ export async function runRenderCheck(env: Record<string, string> = envMap(), tim
     }
     return result;
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    // Windows 上编码器或系统扫描可在子进程刚退出时短暂占用临时目录。
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(() => {});
   }
 }
 

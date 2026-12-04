@@ -30,9 +30,9 @@
   --add-bg: #15291b;
   --del-bg: #35191a;
   --radius: 10px;
-  --sans: 'PingFang SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
-  --serif: 'Songti SC', 'STSong', 'Noto Serif SC', 'Source Han Serif SC', 'Noto Serif CJK SC', 'SimSun', serif;
-  --mono: 'IBM Plex Mono', 'SF Mono', ui-monospace, Menlo, Consolas, monospace;
+  --sans: "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --serif: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", "Noto Serif CJK SC", "SimSun", serif;
+  --mono: "IBM Plex Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
   color-scheme: dark;
   font-family: var(--sans);
   font-size: 13px;
@@ -284,7 +284,7 @@ svg {
   background: transparent;
 }
 .project-switch strong {
-  font: 600 17px/1 var(--serif);
+  font: 600 17px / 1 var(--serif);
   letter-spacing: 0.02em;
   color: var(--text);
 }
@@ -487,7 +487,7 @@ svg {
   touch-action: none;
 }
 .panel-resize::before {
-  content: '';
+  content: "";
   position: absolute;
   left: 4px;
   top: 0;
@@ -496,7 +496,7 @@ svg {
   background: var(--line);
 }
 .panel-resize::after {
-  content: '';
+  content: "";
   position: absolute;
   left: 2.5px;
   top: 50%;
@@ -1122,9 +1122,22 @@ h4 {
   color: var(--text);
   font-weight: 500;
 }
-.native-directory-picker { display: inline-flex; flex-direction: column; align-items: flex-start; }
-.native-directory-browser { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 20px; }
-.native-directory-browser .path { flex-basis: 100%; overflow-wrap: anywhere; }
+.native-directory-picker {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.native-directory-browser {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 20px;
+}
+.native-directory-browser .path {
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
+}
 .browser-bar {
   display: flex;
   gap: 8px;
@@ -1403,7 +1416,7 @@ h4 {
 }
 .memory-body {
   white-space: pre-wrap;
-  font: 12px/1.5 var(--mono);
+  font: 12px / 1.5 var(--mono);
   background: var(--well);
   padding: 8px;
   border-radius: 6px;
@@ -1544,7 +1557,6 @@ h4 {
 
 /* 镜头页的快捷动作。 */
 
-
 /* 项目缺 HyperFrames 官方技能时顶栏的提示。 */
 button.skills-pill {
   height: 26px;
@@ -1591,7 +1603,7 @@ button.skills-pill.bad {
 }
 /* 检出技能文件这一步 git 不报进度：已走到的部分实心，后面一段光来回扫。 */
 .skills-track.indeterminate::after {
-  content: '';
+  content: "";
   position: absolute;
   top: 0;
   bottom: 0;
@@ -1763,7 +1775,7 @@ button.skills-pill.bad {
 }
 .scene-title {
   margin: 0;
-  font: 600 34px/1.25 var(--serif);
+  font: 600 34px / 1.25 var(--serif);
   letter-spacing: 0.02em;
 }
 .scene-meta {
@@ -1952,7 +1964,7 @@ button.skills-pill.bad {
 /* 过期与渲染中用底部一道色条提示；已出片不加标记。 */
 .strip .scene.stale::after,
 .strip .scene.rendering::after {
-  content: '';
+  content: "";
   position: absolute;
   left: 0;
   right: 0;
@@ -2075,4 +2087,10 @@ button.skills-pill.bad {
   height: 6px;
   border-radius: 50%;
   background: var(--accent);
+}
+
+.recovery-panel {
+  padding: 1.5rem;
+  color: var(--text);
+  background: var(--bg);
 }

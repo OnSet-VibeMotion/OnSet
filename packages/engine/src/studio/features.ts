@@ -8,25 +8,45 @@ import { envMap } from '../envutil';
 import * as ledger from '../ledger';
 import * as mediaprobe from '../mediaprobe';
 import * as scene from '../scene';
-import { newUsage, usageAdd, usageJSON, type Usage } from '../tools';
+import { newUsage, type Usage, usageAdd, usageJSON } from '../tools';
 import { sceneActivity } from './activity';
 import { decodeChoice } from './agents';
 import { isEnvFile } from './api_ui';
-import { DecodeError, decodeJSON, fieldBool, fieldInt, fieldNumber, fieldObject, goMap, goValue, methodNotAllowed, notFound, serveFile, writeError, writeJSON } from './http';
-import { discoverScenes, fileExists, sceneSummaryJSON, type SceneSummary } from './scenes';
-import { attachmentJSON, containedPath, newID, validateChoice, type AgentChoice, type Box } from './sessions';
+import {
+  DecodeError,
+  decodeJSON,
+  fieldBool,
+  fieldInt,
+  fieldNumber,
+  fieldObject,
+  goMap,
+  goValue,
+  methodNotAllowed,
+  notFound,
+  serveFile,
+  writeError,
+  writeJSON,
+} from './http';
+import { discoverScenes, fileExists, type SceneSummary, sceneSummaryJSON } from './scenes';
+import { type AgentChoice, attachmentJSON, type Box, containedPath, newID, validateChoice } from './sessions';
 import type { Project, Server } from './studio';
 import { addTask, runStudioOp, runStudioOpWith, runTask, runWriteTask, updateTask, writeTaskError } from './tasks';
 
 // ---- 镜头列表与详情 ----
 
 /** GET /api/scenes：镜头列表与整个项目的用量合计。 */
-export function scenesAPI(s: Server): Response {
+export function scenesAPI(s: Pick<Server, 'projectOr404'>): Response {
   const p = s.projectOr404();
   if (p instanceof Response) return p;
   const scenes = discoverScenes(p.path);
   // Go 的 nil 切片：没有镜头时写成 null。
-  return writeJSON(200, goMap({ scenes: scenes.length > 0 ? scenes.map(sceneSummaryJSON) : null, usage: projectUsageJSON(projectUsage(p.path, scenes)) }));
+  return writeJSON(
+    200,
+    goMap({
+      scenes: scenes.length > 0 ? scenes.map(sceneSummaryJSON) : null,
+      usage: projectUsageJSON(projectUsage(p.path, scenes)),
+    }),
+  );
 }
 
 /** ProjectUsage 是整个项目花掉的 token：渲染（各镜头全部尝试）加编排（用量账本）。 */
@@ -38,11 +58,21 @@ export interface ProjectUsage {
 }
 
 function projectUsageJSON(u: ProjectUsage): Record<string, unknown> {
-  return { renders: usageJSON(u.renders), attempts: u.attempts, orchestrator: ledger.summaryJSON(u.orchestrator), total: usageJSON(u.total) };
+  return {
+    renders: usageJSON(u.renders),
+    attempts: u.attempts,
+    orchestrator: ledger.summaryJSON(u.orchestrator),
+    total: usageJSON(u.total),
+  };
 }
 
 export function projectUsage(project: string, scenes: SceneSummary[]): ProjectUsage {
-  const out: ProjectUsage = { renders: newUsage(), attempts: 0, orchestrator: ledger.summarize(null), total: newUsage() };
+  const out: ProjectUsage = {
+    renders: newUsage(),
+    attempts: 0,
+    orchestrator: ledger.summarize(null),
+    total: newUsage(),
+  };
   for (const sc of scenes) {
     if (sc.attempts === 0 || !sc.usage) continue;
     out.attempts += sc.attempts;
@@ -112,9 +142,28 @@ export async function renderAllAPI(s: Server, request: Request): Promise<Respons
     const t = runWriteTask(s, p, 'scenes.render', `渲染全部 ${scenes.length} 个镜头`, async (signal, t) => {
       for (const [index, sc] of scenes.entries()) {
         if (signal.aborted) throw new Error('context canceled');
-        updateTask(s, t.task_id, 'running', `正在渲染 ${sc.id}（${index + 1}/${scenes.length}）`, index / scenes.length, null);
+        updateTask(
+          s,
+          t.task_id,
+          'running',
+          `正在渲染 ${sc.id}（${index + 1}/${scenes.length}）`,
+          index / scenes.length,
+          null,
+        );
         try {
-          await runStudioOpWith(s, signal, p, { tool: '', renderer: choice.renderer, rendererModel: choice.rendererModel, rendererOptions: choice.rendererOptions }, 'scene_run', { scene: sc.directory });
+          await runStudioOpWith(
+            s,
+            signal,
+            p,
+            {
+              tool: '',
+              renderer: choice.renderer,
+              rendererModel: choice.rendererModel,
+              rendererOptions: choice.rendererOptions,
+            },
+            'scene_run',
+            { scene: sc.directory },
+          );
         } catch (err) {
           throw new Error(`${sc.id}：${(err as Error).message}`, { cause: err });
         }
@@ -143,7 +192,19 @@ export async function sceneFeatureAPI(s: Server, request: Request, rest: string)
         const sceneDir = sc.directory;
         try {
           const t = runWriteTask(s, p, 'scene.render', '渲染 ' + id, async (signal) => {
-            await runStudioOpWith(s, signal, p, { tool: '', renderer: choice.renderer, rendererModel: choice.rendererModel, rendererOptions: choice.rendererOptions }, 'scene_run', { scene: sceneDir });
+            await runStudioOpWith(
+              s,
+              signal,
+              p,
+              {
+                tool: '',
+                renderer: choice.renderer,
+                rendererModel: choice.rendererModel,
+                rendererOptions: choice.rendererOptions,
+              },
+              'scene_run',
+              { scene: sceneDir },
+            );
           });
           return writeJSON(202, goMap({ task_id: t.task_id, scene_id: id }));
         } catch (err) {
@@ -153,7 +214,8 @@ export async function sceneFeatureAPI(s: Server, request: Request, rest: string)
       case 'encode': {
         if (request.method !== 'POST') return methodNotAllowed('POST');
         const sceneDir = sc.directory;
-        if (!fileExists(path.join(sceneDir, 'index.html'))) return writeError(400, 'html_missing', '镜头目录里还没有 index.html 合成文件');
+        if (!fileExists(path.join(sceneDir, 'index.html')))
+          return writeError(400, 'html_missing', '镜头目录里还没有 index.html 合成文件');
         try {
           const t = runWriteTask(s, p, 'scene.encode', '重新出片 ' + id, async (signal) => {
             await runStudioOp(s, signal, p, 'scene_encode', { scene: sceneDir });
@@ -174,7 +236,8 @@ export async function sceneFeatureAPI(s: Server, request: Request, rest: string)
           }
         }
         if (request.method !== 'PUT') return methodNotAllowed('GET, PUT');
-        if (!fileExists(path.join(sceneDir, 'index.html'))) return writeError(400, 'html_missing', '镜头目录里还没有 index.html 合成文件');
+        if (!fileExists(path.join(sceneDir, 'index.html')))
+          return writeError(400, 'html_missing', '镜头目录里还没有 index.html 合成文件');
         let body: Record<string, unknown>;
         let encode = false;
         let validated: scene.SceneEdits;
@@ -228,7 +291,8 @@ export async function sceneFeatureAPI(s: Server, request: Request, rest: string)
       case 'frames': {
         if (parts.length > 2) {
           const frameName = path.basename(parts[2]);
-          if (frameName !== parts[2] || !frameName.endsWith('.jpg')) return writeError(400, 'invalid_frame', '无效的帧路径');
+          if (frameName !== parts[2] || !frameName.endsWith('.jpg'))
+            return writeError(400, 'invalid_frame', '无效的帧路径');
           return serveFile(request, path.join(sc.directory, '.studio-frames', frameName));
         }
         if (request.method === 'POST') {
@@ -240,7 +304,8 @@ export async function sceneFeatureAPI(s: Server, request: Request, rest: string)
         try {
           const entries = fs.readdirSync(path.join(sc.directory, '.studio-frames'), { withFileTypes: true });
           entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-          for (const entry of entries) if (!entry.isDirectory() && entry.name.endsWith('.jpg')) frames.push('.studio-frames/' + entry.name);
+          for (const entry of entries)
+            if (!entry.isDirectory() && entry.name.endsWith('.jpg')) frames.push('.studio-frames/' + entry.name);
         } catch {
           // 还没抽过帧。
         }
@@ -278,7 +343,9 @@ async function sceneAttachment(request: Request, p: Project, sc: SceneSummary): 
     const body = await decodeJSON(request);
     seconds = fieldNumber(body, 'seconds');
     const raw = fieldObject(body, 'region');
-    region = raw ? { x: fieldInt(raw, 'x'), y: fieldInt(raw, 'y'), w: fieldInt(raw, 'w'), h: fieldInt(raw, 'h') } : undefined;
+    region = raw
+      ? { x: fieldInt(raw, 'x'), y: fieldInt(raw, 'y'), w: fieldInt(raw, 'w'), h: fieldInt(raw, 'h') }
+      : undefined;
   } catch (err) {
     if (!(err instanceof DecodeError)) throw err;
     return writeError(400, 'invalid_request', '需要非负的 seconds');

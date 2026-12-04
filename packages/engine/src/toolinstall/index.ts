@@ -8,7 +8,7 @@
 // 每个文件都钉了版本与 sha256（来自上游 release 的 digest），下载后核对，对不上就丢掉：上游被替换、
 // 镜像被篡改都会被拦下，所以也可以放心走镜像（ONSET_GITHUB_MIRROR）。
 export { ensureFFmpeg, ensureUV, FFmpegRelease, ffmpegStatus, UVVersion, uvStatus } from './binaries';
-export { GitHubMirrorEnv, type InstallOptions, mirrored, sha256File } from './download';
+export { type DownloadProgress, GitHubMirrorEnv, type InstallOptions, mirrored, sha256File } from './download';
 export { ensureModel, HFEndpointEnv, ModelSourceEnv, type ModelSpec, modelDir, modelReady } from './models';
 export {
   ensureTool,

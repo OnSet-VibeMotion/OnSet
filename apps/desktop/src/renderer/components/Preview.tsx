@@ -263,12 +263,15 @@ export function Preview(props: Props) {
             projectName={props.state?.project.name ?? ''}
           />
         )}
-        {props.tab === 'memory' && <MemoryTab scene={scene} version={props.version} run={props.run} />}
+        {props.tab === 'memory' && (
+          <MemoryTab key={props.state?.project?.id} scene={scene} version={props.version} run={props.run} />
+        )}
         {props.tab === 'audition' && (
           <AuditionTab scene={scene} scenes={props.scenes} version={props.version} busy={props.busy} run={props.run} />
         )}
         {props.tab === 'evidence' && (
           <EvidenceTab
+            key={props.state?.project?.id}
             version={props.version}
             run={props.run}
             onOpen={(t) => guardedOnTab(t)}

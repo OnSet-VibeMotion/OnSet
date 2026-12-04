@@ -203,6 +203,7 @@ export function App() {
           onOpen={async (id) => {
             try {
               await post('/api/workspaces/switch', { project_id: id });
+              data.selectProject(id);
               await loadProjects();
               setHomeOpen(false);
             } catch (err) {

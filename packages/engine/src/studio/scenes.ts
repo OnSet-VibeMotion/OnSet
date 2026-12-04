@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { compareBytes } from '../gojson';
 import * as scene from '../scene';
-import { newUsage, usageAdd, usageJSON, type Usage } from '../tools';
+import { newUsage, type Usage, usageAdd, usageJSON } from '../tools';
 import { walkDir } from './turns';
 
 export interface SceneSummary {
@@ -68,7 +68,8 @@ function renderedFrom(dir: string, output: string, outputSize: number, files: st
   try {
     const record = JSON.parse(fs.readFileSync(path.join(dir, scene.RecordFile), 'utf8')) as Record<string, unknown>;
     const parts = record.parts as Record<string, string> | undefined;
-    if (record.output !== output || record.output_size !== outputSize || !parts || typeof record.schema !== 'number') return false;
+    if (record.output !== output || record.output_size !== outputSize || !parts || typeof record.schema !== 'number')
+      return false;
     // 逐字节相同的（cues 原样重写了一遍）不用读镜头；剩下的才按渲染记录的比法核对内容。
     const differ = files.filter((rel) => parts['file:' + rel] !== digestFile(path.join(dir, rel)));
     if (differ.length === 0) return true;
@@ -111,15 +112,25 @@ export function discoverScenes(root: string, platform: NodeJS.Platform = process
   const exams = path.join(root, 'production', 'memory-exams');
   const studioState = path.join(root, 'production', 'studio');
   const qc = path.join(root, 'production', 'visual-qc');
-  const qcKey = sceneDirectoryKey(qc, platform);
-  const plannedQC = [...plannedDirs(root)].some(dir => {
-    const key = sceneDirectoryKey(dir, platform);
-    return key === qcKey || key.startsWith(qcKey + path.sep);
-  });
+  const rootKey = sceneDirectoryKey(root, platform);
+  const normalize = (file: string) => (platform === 'win32' ? file.toLowerCase() : file);
+  const lexicalKey = (file: string) => normalize(path.join(rootKey, path.relative(root, file)));
+  const planned = new Set([...plannedDirs(root)].map((dir) => sceneDirectoryKey(dir, platform)));
+  const branches = new Set<string>();
+  const prefix = rootKey.endsWith(path.sep) ? rootKey : rootKey + path.sep;
+  for (const dir of planned) {
+    for (let parent = dir; parent !== rootKey && parent.startsWith(prefix); parent = path.dirname(parent))
+      branches.add(parent);
+  }
+  const qcKey = lexicalKey(qc);
   walkDir(root, (file, entry) => {
     if (!entry) return;
-    if (entry.isDirectory()) return file === exams || file === studioState || (file === qc && !plannedQC) ? 'skip' : undefined;
-    if (entry.name !== 'scene.json') return;
+    if (entry.isDirectory()) {
+      if (file === exams || file === studioState) return 'skip';
+      if (planned.size > 0) return branches.has(lexicalKey(file)) ? undefined : 'skip';
+      return lexicalKey(file) === qcKey ? 'skip' : undefined;
+    }
+    if (entry.name !== 'scene.json' || (planned.size > 0 && !planned.has(lexicalKey(path.dirname(file))))) return;
     let v: Record<string, unknown>;
     try {
       const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as unknown;
@@ -155,6 +166,7 @@ export function discoverScenes(root: string, platform: NodeJS.Platform = process
         stale = false;
       }
     }
+    const live = scene.readLive(dir, id);
     const summary: SceneSummary = {
       id,
       directory: dir,
@@ -164,9 +176,9 @@ export function discoverScenes(root: string, platform: NodeJS.Platform = process
       output_stamp: stamp || undefined,
       stale,
       attempts: 0,
-      rendering: sceneRendering(dir, id) || undefined,
+      rendering: live && scene.processAlive(live.pid) ? true : undefined,
     };
-    if (summary.rendering) summary.rendering_since = scene.readLive(dir, id)?.started_at || undefined;
+    if (summary.rendering) summary.rendering_since = live?.started_at || undefined;
     const history = scene.attemptHistory(dir, id);
     if (history.length > 0) {
       const total = newUsage();
@@ -177,7 +189,7 @@ export function discoverScenes(root: string, platform: NodeJS.Platform = process
     out.push(summary);
   });
   out.sort((a, b) => compareBytes(a.id, b.id));
-  return currentScenes(root, out, platform);
+  return currentScenes(root, out, planned, platform);
 }
 
 /**
@@ -185,12 +197,13 @@ export function discoverScenes(root: string, platform: NodeJS.Platform = process
  * 两套 id 相同：不去重的话镜头列表出现两组，按 id 找镜头的地方（镜头页、渲染、校验）又先碰到旧的那份。
  * 取舍：分镜计划 `dir` 指向的 → 项目根 `scenes/` 下的 → 路径层级浅的 → 路径字典序。
  */
-function currentScenes(root: string, scenes: SceneSummary[], platform: NodeJS.Platform): SceneSummary[] {
-  const planned = plannedDirs(root);
+function currentScenes(
+  root: string,
+  scenes: SceneSummary[],
+  plannedKeys: Set<string>,
+  platform: NodeJS.Platform,
+): SceneSummary[] {
   const comparable = (directory: string) => sceneDirectoryKey(directory, platform);
-  const plannedKeys = new Set([...planned].map(comparable));
-  // 修订与复查会生成不同 id 的镜头副本；明确计划存在时，它们不能增加镜头数或触发返工。
-  if (plannedKeys.size > 0) scenes = scenes.filter(sc => plannedKeys.has(comparable(sc.directory)));
   const top = path.join(root, 'scenes') + path.sep;
   const rank = (sc: SceneSummary): number[] => [
     plannedKeys.has(comparable(sc.directory)) ? 0 : 1,
@@ -215,7 +228,9 @@ function currentScenes(root: string, scenes: SceneSummary[], platform: NodeJS.Pl
 function plannedDirs(root: string): Set<string> {
   const out = new Set<string>();
   try {
-    const plan = JSON.parse(fs.readFileSync(path.join(root, 'production', 'scene-plan.json'), 'utf8')) as { scenes?: unknown };
+    const plan = JSON.parse(fs.readFileSync(path.join(root, 'production', 'scene-plan.json'), 'utf8')) as {
+      scenes?: unknown;
+    };
     if (!Array.isArray(plan.scenes)) return out;
     for (const entry of plan.scenes) {
       const dir = (entry as { dir?: unknown } | null)?.dir;
@@ -230,6 +245,10 @@ function plannedDirs(root: string): Set<string> {
 /** 已存在的目录按真实路径比对，兼容 macOS 的路径别名与不区分大小写的卷。 */
 function sceneDirectoryKey(directory: string, platform: NodeJS.Platform): string {
   let resolved = path.resolve(directory);
-  try { resolved = fs.realpathSync(resolved); } catch { /* 计划可以先于镜头目录存在。 */ }
+  try {
+    resolved = fs.realpathSync(resolved);
+  } catch {
+    /* 计划可以先于镜头目录存在。 */
+  }
   return platform === 'win32' ? resolved.toLowerCase() : resolved;
 }

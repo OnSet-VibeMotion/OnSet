@@ -111,6 +111,9 @@ export function SetupGuide(props: { setup: SetupHandle; compact?: boolean }) {
   const paused =
     stoppedTask !== null && Object.values(stoppedTask.items).some((p) => p.state === 'failed' && p.error === '已取消');
   const failed = paused ? null : stoppedTask;
+  const unfinished = Object.keys(stoppedTask?.items ?? {}).filter(
+    (id) => stoppedTask?.items[id].state !== 'done' && status.items.some((item) => item.id === id && !item.ready),
+  );
   const allReady = coreMissing === 0 && later.every((c) => c.items.every((i) => i.ready));
   const toggle = (which: 'network' | 'advanced') => setDrawer(drawer === which ? '' : which);
 
@@ -147,7 +150,7 @@ export function SetupGuide(props: { setup: SetupHandle; compact?: boolean }) {
   } else if (failed) {
     eyebrow = '暂停';
     title = '有人在路上耽搁了';
-    lead = '多半是网络不太顺。点「继续」会从刚才的进度接着下载；总是不行的话，在「网络」里填一个代理。';
+    lead = forUser(failed.error ?? '工具准备中断，可以继续未完成的项目。');
   } else if (!showCrew) {
     eyebrow = '按需';
     title = '以后可能用到';
@@ -187,8 +190,11 @@ export function SetupGuide(props: { setup: SetupHandle; compact?: boolean }) {
               </button>
             </>
           ) : (
-            showCrew && (
-              <button className="primary setup-go" onClick={() => void setup.start()}>
+            (showCrew || unfinished.length > 0) && (
+              <button
+                className="primary setup-go"
+                onClick={() => void setup.start(unfinished.length ? unfinished : undefined)}
+              >
                 {failed || paused ? '继续' : '开始准备'}
               </button>
             )

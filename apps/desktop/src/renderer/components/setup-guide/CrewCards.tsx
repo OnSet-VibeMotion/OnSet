@@ -191,8 +191,16 @@ function NowCard(props: { crew: Crew; item: PrereqStatus; task: NonNullable<Setu
   const elapsed = progress?.started_at ? (Date.now() - progress.started_at) / 1000 : 0;
   const quiet = progress?.quiet ?? 0;
   const facts: string[] = [];
-  if (!measured && progress?.bytes) facts.push(`已下载 ${formatBytes(progress.bytes)}`);
-  if (pace.bytesRate && pace.bytesRate > 0 && !pace.stalled) facts.push(`${formatBytes(pace.bytesRate)}/s`);
+  const transfer = progress?.download;
+  if (transfer) {
+    facts.push([transfer.resource, transfer.source].filter(Boolean).join(' · '));
+    facts.push(formatBytes(transfer.bytes) + ' / ' + formatBytes(transfer.totalBytes));
+    if (transfer.speed > 0) facts.push(formatBytes(transfer.speed) + '/s');
+    if (transfer.retryInMs !== undefined) facts.push('等待重试（第 ' + (transfer.attempt + 1) + ' 次）');
+  } else {
+    if (!measured && progress?.bytes) facts.push('已下载 ' + formatBytes(progress.bytes));
+    if (pace.bytesRate && pace.bytesRate > 0 && !pace.stalled) facts.push(formatBytes(pace.bytesRate) + '/s');
+  }
   if (elapsed >= 1) facts.push(`已用 ${formatDuration(elapsed)}`);
   return (
     <div className={'setup-now' + (quiet >= 60 ? ' quiet' : '')}>
@@ -224,6 +232,7 @@ function NowCard(props: { crew: Crew; item: PrereqStatus; task: NonNullable<Setu
           {facts.length > 0 && <span className="now-facts">{facts.join(' · ')}</span>}
           {queued.length > 0 && <span className="now-queue">接下来：{queued.join('、')}</span>}
         </span>
+        {transfer?.error && <span className="now-warn">{transfer.error}</span>}
         {progress?.activity && (
           <span className="now-activity" title={progress.activity}>
             {progress.activity}

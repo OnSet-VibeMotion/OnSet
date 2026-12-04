@@ -13,7 +13,9 @@ import { goMap, methodNotAllowed, notFound, serveFile, writeError, writeJSON } f
 import { discoverScenes } from './scenes';
 import type { Project, Server } from './studio';
 
-export function memoryStore(s: Server): { p: Project; cfg: config.Config; store: memory.Store } | Response {
+export function memoryStore(
+  s: Pick<Server, 'projectOr404'>,
+): { p: Project; cfg: config.Config; store: memory.Store } | Response {
   const p = s.projectOr404();
   if (p instanceof Response) return p;
   let cfg: config.Config;
@@ -65,7 +67,7 @@ export function memoryExamAudioAPI(s: Server, request: Request, rest: string): R
 }
 
 /** GET /api/memory/recall?scene=…[&renderer=…]：「本镜头想起了什么」。 */
-export function memoryRecallAPI(s: Server, request: Request): Response {
+export function memoryRecallAPI(s: Pick<Server, 'projectOr404'>, request: Request): Response {
   if (request.method !== 'GET') return methodNotAllowed('GET');
   const opened = memoryStore(s);
   if (opened instanceof Response) return opened;

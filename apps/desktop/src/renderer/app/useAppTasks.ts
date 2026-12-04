@@ -20,9 +20,17 @@ export function useAppTasks(opts: {
   const [skills, setSkills] = useState<SkillsStatus | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
 
+  const project = useRef({ id: currentId });
+  useLayoutEffect(() => {
+    project.current = { id: currentId };
+    setTasks([]);
+  }, [currentId]);
+
   const loadTasks = useCallback(async () => {
+    const view = project.current;
     try {
-      const result = await api<{ tasks: Task[] }>('/api/tasks');
+      const result = await api<{ tasks: Task[] }>('/api/tasks', { headers: { 'x-onset-project-id': view.id } });
+      if (project.current !== view) return;
       setTasks((result.tasks ?? []).sort((a, b) => b.created_at.localeCompare(a.created_at)));
     } catch {
       // 任务列表拿不到不影响其他功能。
@@ -35,12 +43,16 @@ export function useAppTasks(opts: {
 
   // HyperFrames 官方技能：在 Studio 里新建的项目在后台装，装好之前或装失败时提示。
   const loadSkills = useCallback(async () => {
+    const view = project.current;
     try {
-      const result = await api<{ status?: SkillsStatus }>('/api/skills');
+      const result = await api<{ status?: SkillsStatus }>('/api/skills', {
+        headers: { 'x-onset-project-id': view.id },
+      });
+      if (project.current !== view) return undefined;
       setSkills(result.status ?? null);
       return result.status;
     } catch {
-      setSkills(null);
+      if (project.current === view) setSkills(null);
       return undefined;
     }
   }, []);
@@ -49,12 +61,16 @@ export function useAppTasks(opts: {
     setSkills(null);
     if (!currentId) return;
     let timer = 0;
+    let active = true;
     const poll = async () => {
       const status = await loadSkills();
-      if (status?.installing) timer = window.setTimeout(poll, 1000);
+      if (active && status?.installing) timer = window.setTimeout(poll, 1000);
     };
     void poll();
-    return () => window.clearTimeout(timer);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
   }, [currentId]);
 
   const installSkills = async () => {
@@ -77,15 +93,20 @@ export function useAppTasks(opts: {
     if (wasActive.current && !activeTasks) void loadProject();
     wasActive.current = activeTasks;
     if (!currentId) return;
-    const timer = window.setInterval(
-      () => {
-        void loadTasks();
-        if (!activeTasks) void loadSessions();
-      },
-      activeTasks ? 2000 : 10000,
-    );
-    return () => window.clearInterval(timer);
-  }, [activeTasks, currentId]);
+    let active = true;
+    let timer: number;
+    const period = activeTasks ? 2000 : 10000;
+    const poll = async () => {
+      await loadTasks();
+      if (active && !activeTasks) await loadSessions();
+      if (active) timer = window.setTimeout(poll, period);
+    };
+    timer = window.setTimeout(poll, period);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [activeTasks, currentId, loadTasks, loadSessions, loadProject]);
 
   const navigation = useMemo(() => ({ currentId, tab, panelOpen }), [currentId, tab, panelOpen]);
   const activeNavigation = useRef(navigation);

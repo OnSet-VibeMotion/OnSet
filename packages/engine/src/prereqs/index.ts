@@ -7,14 +7,22 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as config from '../config';
-import { AlignAuto, Aligners, defaultTTSProvider, resolveAligner, TTSProviders, validAligner, validTTSProvider } from '../config/providers';
+import {
+  AlignAuto,
+  Aligners,
+  defaultTTSProvider,
+  resolveAligner,
+  TTSProviders,
+  validAligner,
+  validTTSProvider,
+} from '../config/providers';
 import { envMap } from '../envutil';
-import type { ModelSpec, ToolSpec } from '../toolinstall';
 import type * as filmstyle from '../filmstyle';
-import * as plugin from '../plugin';
 import * as hyperframes from '../hyperframes';
+import * as plugin from '../plugin';
+import type { ModelSpec, ToolSpec } from '../toolinstall';
 import * as toolinstall from '../toolinstall';
-import {ensureWindowsGraphics,windowsGraphicsStatus} from '../windowsruntime/graphics';
+import { ensureWindowsGraphics, windowsGraphicsStatus } from '../windowsruntime/graphics';
 
 /** 一次准备要用的环境与输出：git 走代理、npm 走自己的配置；工具的原始输出写进 log，stage 汇报进行到哪一步。 */
 export interface Run {
@@ -27,6 +35,7 @@ export interface Run {
   log: hyperframes.Writer;
   /** 这一步在做什么；bytes 是没有可量进度时这一步落到磁盘的字节数（Progress.bytes）。 */
   stage: (text: string, bytes?: number) => void;
+  downloadProgress?: (p: toolinstall.DownloadProgress) => void;
 }
 
 /** git / npm 等的原始输出日志：<数据目录>/onset/setup.log，每次准备覆盖。onset setup 与客户端的安装页共用。 */
@@ -118,7 +127,13 @@ export function selection(env: Record<string, string>, root = ''): Selection {
 }
 
 /** 配音或对齐工具的一项：装进 onset 自己的目录，不碰全局；版本钉死。有 model 时连模型一起下好。 */
-function toolItem(group: 'tts' | 'align' | 'voice', id: string, label: string, spec: ToolSpec, model?: ModelSpec): Item {
+function toolItem(
+  group: 'tts' | 'align' | 'voice',
+  id: string,
+  label: string,
+  spec: ToolSpec,
+  model?: ModelSpec,
+): Item {
   const version = spec.kind === 'uv-venv' ? '' : spec.version;
   return {
     group,
@@ -136,8 +151,21 @@ function toolItem(group: 'tts' | 'align' | 'voice', id: string, label: string, s
       // npm 包用用户自己的 ~/.npmrc，不套代理；Python 类工具要从 GitHub 下 Python，--proxy 给它。
       const env = spec.kind === 'npm' ? run.npm : withProxy(run);
       const progress = (p: hyperframes.Progress) => run.stage(hyperframesStage(p), p.bytes);
-      await toolinstall.ensureTool(spec, { env, output: run.log, progress, signal });
-      if (model) await toolinstall.ensureModel(model, { env: withProxy(run), output: run.log, progress, signal });
+      await toolinstall.ensureTool(spec, {
+        env,
+        output: run.log,
+        progress,
+        signal,
+        downloadProgress: run.downloadProgress,
+      });
+      if (model)
+        await toolinstall.ensureModel(model, {
+          env: withProxy(run),
+          output: run.log,
+          progress,
+          signal,
+          downloadProgress: run.downloadProgress,
+        });
     },
   };
 }
@@ -159,7 +187,12 @@ export function items(pick?: Selection): Item[] {
       },
       prepare: (run, signal) =>
         hyperframes.prepareSkills(
-          { env: run.git, cacheDir: hyperframes.defaultCacheDir(run.base), output: run.log, progress: (p) => run.stage(hyperframesStage(p), p.bytes) },
+          {
+            env: run.git,
+            cacheDir: hyperframes.defaultCacheDir(run.base),
+            output: run.log,
+            progress: (p) => run.stage(hyperframesStage(p), p.bytes),
+          },
           signal,
         ),
     },
@@ -174,7 +207,10 @@ export function items(pick?: Selection): Item[] {
         return [hyperframes.cliReady(dir, hyperframes.PinnedVersion), dir];
       },
       prepare: async (run, signal) => {
-        await hyperframes.ensureCLI({ env: run.npm, output: run.log, progress: (p) => run.stage(hyperframesStage(p), p.bytes) }, signal);
+        await hyperframes.ensureCLI(
+          { env: run.npm, output: run.log, progress: (p) => run.stage(hyperframesStage(p), p.bytes) },
+          signal,
+        );
       },
     },
     {
@@ -190,7 +226,10 @@ export function items(pick?: Selection): Item[] {
       },
       prepare: async (run, signal) => {
         // 浏览器从 Google 的存储下载，国内要走代理；--proxy 只给这种明确要出境的下载。
-        await hyperframes.ensureBrowser({ env: withProxy(run, run.npm), output: run.log, progress: (p) => run.stage(hyperframesStage(p), p.bytes) }, signal);
+        await hyperframes.ensureBrowser(
+          { env: withProxy(run, run.npm), output: run.log, progress: (p) => run.stage(hyperframesStage(p), p.bytes) },
+          signal,
+        );
       },
     },
     {
@@ -205,7 +244,13 @@ export function items(pick?: Selection): Item[] {
         return [status.ok, status.where];
       },
       prepare: async (run, signal) => {
-        await toolinstall.ensureFFmpeg({ env: withProxy(run), output: run.log, progress: (p) => run.stage(hyperframesStage(p), p.bytes), signal });
+        await toolinstall.ensureFFmpeg({
+          env: withProxy(run),
+          output: run.log,
+          downloadProgress: run.downloadProgress,
+          progress: (p) => run.stage(hyperframesStage(p), p.bytes),
+          signal,
+        });
       },
     },
   ];
@@ -215,15 +260,31 @@ export function items(pick?: Selection): Item[] {
   if (tts) out.push(toolItem('tts', tts.id, '配音 ' + tts.name, tts.install, tts.model));
   // 音色页的「按描述设计」用本机的 Breeze，与项目选的配音工具无关；项目配音本来就是 Breeze 时上面那一项就是它。
   const breeze = TTSProviders.find((p) => p.id === 'breeze');
-  if (breeze && chosen.tts !== 'breeze') out.push(toolItem('voice', breeze.id, '音色设计 ' + breeze.name, breeze.install, breeze.model));
+  if (breeze && chosen.tts !== 'breeze')
+    out.push(toolItem('voice', breeze.id, '音色设计 ' + breeze.name, breeze.install, breeze.model));
   const aligner = Aligners.find((a) => a.id === chosen.align);
   if (aligner) out.push(toolItem('align', aligner.id, '对齐 ' + aligner.name, aligner.install, aligner.model));
-  if(process.platform==='win32')out.push({
-    group:'python',id:'python:graphics',name:'图像与字体辅助库',version:'',required:false,
-    later:{title:'图像与字体辅助库',desc:'Windows 镜头图像检查、截图分析与字体校验',icon:'styles'},
-    ready:env=>{const status=windowsGraphicsStatus(env);return [status.ok,status.where];},
-    prepare:async(run,signal)=>{await ensureWindowsGraphics({env:run.npm,output:run.log,progress:p=>run.stage(hyperframesStage(p),p.bytes),signal});},
-  });
+  if (process.platform === 'win32')
+    out.push({
+      group: 'python',
+      id: 'python:graphics',
+      name: '图像与字体辅助库',
+      version: '',
+      required: false,
+      later: { title: '图像与字体辅助库', desc: 'Windows 镜头图像检查、截图分析与字体校验', icon: 'styles' },
+      ready: (env) => {
+        const status = windowsGraphicsStatus(env);
+        return [status.ok, status.where];
+      },
+      prepare: async (run, signal) => {
+        await ensureWindowsGraphics({
+          env: run.npm,
+          output: run.log,
+          progress: (p) => run.stage(hyperframesStage(p), p.bytes),
+          signal,
+        });
+      },
+    });
   return out;
 }
 
@@ -248,7 +309,11 @@ export function filmStyleSourceItem(source: filmstyle.Source): Item {
       return [ok, source.location(env)];
     },
     // 来源可能既用 git 又用 npm：git 的代理与 npm 的源合在一份环境里。
-    prepare: (run, signal) => source.prepare({ env: run.mixed, output: run.log, progress: (p) => run.stage(`(${p.step}/${p.steps}) ${p.stage}`) }, signal),
+    prepare: (run, signal) =>
+      source.prepare(
+        { env: run.mixed, output: run.log, progress: (p) => run.stage(`(${p.step}/${p.steps}) ${p.stage}`) },
+        signal,
+      ),
   };
 }
 
@@ -268,6 +333,15 @@ export interface Status {
 export function check(env: Record<string, string>, pick?: Selection): Status[] {
   return items(pick ?? selection(env)).map((item) => {
     const [ok, where] = item.ready(env);
-    return { id: item.id, group: item.group, name: item.name, version: item.version || undefined, required: item.required, ready: ok, location: where, later: item.later };
+    return {
+      id: item.id,
+      group: item.group,
+      name: item.name,
+      version: item.version || undefined,
+      required: item.required,
+      ready: ok,
+      location: where,
+      later: item.later,
+    };
   });
 }

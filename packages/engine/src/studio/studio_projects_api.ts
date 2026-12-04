@@ -84,7 +84,7 @@ export function directoriesAPI(request: Request): Response {
   return writeJSON(200, goMap({ path: dir, parent, root, entries, ...(drives.length ? { drives } : {}) }));
 }
 
-function summarizeProject(s: Server, p: Project): ProjectSummary {
+function summarizeProject(s: Pick<Server, 'busyHolder'>, p: Project): ProjectSummary {
   if (!dirExists(p.path)) return { stage: '', stage_label: '', completed: 0, total: 0, missing: true };
   const scenes = discoverScenes(p.path);
   const at = stageFor(p.path, scenes);
@@ -99,7 +99,9 @@ function summarizeProject(s: Server, p: Project): ProjectSummary {
   return summary;
 }
 
-export function projectsAPI(host: ProjectAPIHost): Response {
+export function projectsAPI(
+  host: Pick<ProjectAPIHost, 'projects' | 'currentId' | 'lastParent'> & { server: Pick<Server, 'busyHolder'> },
+): Response {
   const projects = host.projects();
   const current = host.currentId();
   const lastParent = host.lastParent();

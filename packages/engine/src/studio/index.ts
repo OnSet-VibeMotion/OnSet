@@ -8,6 +8,7 @@ export {
   assertStoryboardGateUnlocked,
   storyboardGateFor,
 } from './progress';
+export { type ProjectRead, type ProjectReadResult, runProjectRead } from './project_reads';
 export {
   type Attachment,
   attachmentText,

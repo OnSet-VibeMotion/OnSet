@@ -12,9 +12,13 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { finished } from 'node:stream/promises';
 import { envMap } from '../envutil';
+import { atomicWrite } from '../fsutil';
+import { marshal } from '../gojson';
 import { SetupCommand } from '../prereq';
 import * as prereqs from '../prereqs';
+import type { DownloadProgress } from '../toolinstall';
 import { methodNotAllowed, writeError, writeJSON } from './http';
 
 /** 一项在这次安装里的进展。 */
@@ -34,6 +38,7 @@ export interface ItemProgress {
   /** GET 时算出的「多少秒没有动静了」，只给进行中的项；界面靠它判断是在干活还是卡住了，不用对两边的钟。 */
   quiet?: number;
   error?: string;
+  download?: DownloadProgress;
 }
 
 /** 一次安装。 */
@@ -60,6 +65,34 @@ export interface SetupStatus {
 
 let task: SetupTask | null = null;
 let controller: AbortController | null = null;
+
+/** 只记已明确授权的资源与完成状态。下载字节由资源自身的分片记录恢复。 */
+function savePendingSetup(current: SetupTask): void {
+  const file = current.log + '.pending.json';
+  const pending = Object.entries(current.items)
+    .filter(([, item]) => item.state !== 'done')
+    .map(([id]) => id);
+  if (pending.length > 0) atomicWrite(file, marshal({ started: current.started, pending }), 0o600);
+  else fs.rmSync(file, { force: true });
+}
+
+function restorePendingSetup(log: string, items: prereqs.Status[]): SetupTask | null {
+  try {
+    const raw = JSON.parse(fs.readFileSync(log + '.pending.json', 'utf8')) as { started?: unknown; pending?: unknown };
+    if (typeof raw.started !== 'string' || !Array.isArray(raw.pending)) return null;
+    const incomplete = items.filter((item) => !item.ready && (raw.pending as unknown[]).includes(item.id));
+    if (incomplete.length === 0) return null;
+    return {
+      running: false,
+      started: raw.started,
+      items: Object.fromEntries(incomplete.map((item) => [item.id, { state: 'pending', stage: '' }])),
+      error: '上次安装已中断，可以继续准备未完成的资源。',
+      log,
+    };
+  } catch {
+    return null;
+  }
+}
 
 /** 测试用：清掉上一次安装的状态。 */
 export function resetSetupTask(): void {
@@ -95,10 +128,15 @@ function skipAll(): boolean {
 
 function currentStatus(projectRoot: string): SetupStatus {
   const env = envMap();
-  const resp: SetupStatus = { ready: true, items: prereqs.check(env, prereqs.selection(env, projectRoot)), command: SetupCommand };
+  const resp: SetupStatus = {
+    ready: true,
+    items: prereqs.check(env, prereqs.selection(env, projectRoot)),
+    command: SetupCommand,
+  };
   if (skipAll()) for (const item of resp.items) item.ready = true;
   for (const item of resp.items) if (item.required && !item.ready) resp.ready = false;
-  if (task) resp.task = task;
+  const log = prereqs.logPath(env);
+  resp.task = task?.log === log ? task : (restorePendingSetup(log, resp.items) ?? undefined);
   return resp;
 }
 
@@ -108,10 +146,16 @@ export function setupAPI(request: Request, projectRoot = ''): Response {
   const resp = currentStatus(projectRoot);
   const now = Date.now();
   for (const item of Object.values(resp.task?.items ?? {})) {
-    if (item.state === 'running' && item.active_at !== undefined) item.quiet = Math.max(0, Math.round((now - item.active_at) / 1000));
+    if (item.state === 'running' && item.active_at !== undefined)
+      item.quiet = Math.max(0, Math.round((now - item.active_at) / 1000));
     else delete item.quiet;
   }
-  return writeJSON(200, { ready: resp.ready, items: resp.items.map(statusJSON), command: resp.command, task: resp.task });
+  return writeJSON(200, {
+    ready: resp.ready,
+    items: resp.items.map(statusJSON),
+    command: resp.command,
+    task: resp.task,
+  });
 }
 
 /** 一段子进程输出里最后一行有字的：去掉终端控制序列，进度条用的回车只取最后一段，截到 160 字。 */
@@ -120,7 +164,13 @@ export function lastLine(chunk: string): string {
   const clean = chunk.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
   const lines = clean
     .split('\n')
-    .map((l) => l.split('\r').filter((s) => s.trim() !== '').pop() ?? '')
+    .map(
+      (l) =>
+        l
+          .split('\r')
+          .filter((s) => s.trim() !== '')
+          .pop() ?? '',
+    )
     .map((l) => l.trim())
     .filter((l) => l !== '' && !l.startsWith('====='));
   const last = lines.pop() ?? '';
@@ -139,25 +189,38 @@ export function splitStage(text: string): { stage: string; percent?: number } {
  * only 认的写法与 onset setup --only 相同（组名或项 ID）；不给时准备全部必需项与配音、对齐工具
  * ——节拍分析环境与整片风格来源动辄上 GB，只在点名时才装。
  */
-export async function setupRunAPI(request: Request, projectRoot = '', run: (fn: () => Promise<void>) => void = (fn) => void fn()): Promise<Response> {
+export async function setupRunAPI(
+  request: Request,
+  projectRoot = '',
+  run: (fn: () => Promise<void>) => void = (fn) => void fn(),
+): Promise<Response> {
   if (request.method !== 'POST') return methodNotAllowed('POST');
   if (task?.running) return writeError(409, 'setup_running', '已经在安装了');
   let body: { only?: unknown; proxy?: unknown } = {};
   try {
     const text = await request.text();
-    if (text.trim() !== '') body = JSON.parse(text) as typeof body;
+    if (text.trim() !== '') {
+      const parsed = JSON.parse(text) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('请求必须是对象');
+      body = parsed as typeof body;
+    }
   } catch {
     return writeError(400, 'bad_request', '请求不是合法的 JSON');
   }
-  const only = Array.isArray(body.only) ? body.only.filter((v): v is string => typeof v === 'string' && v.trim() !== '') : [];
+  if (task?.running) return writeError(409, 'setup_running', '已经在安装了');
+  const only = Array.isArray(body.only)
+    ? body.only.filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+    : [];
   const proxy = typeof body.proxy === 'string' ? body.proxy.trim() : '';
-  if (proxy !== '' && !/^(https?|socks5h?):\/\/[^\s'"]+$/.test(proxy)) return writeError(400, 'bad_proxy', '代理地址要写成 http://127.0.0.1:7890 这样');
+  if (proxy !== '' && !/^(https?|socks5h?):\/\/[^\s'"]+$/.test(proxy))
+    return writeError(400, 'bad_proxy', '代理地址要写成 http://127.0.0.1:7890 这样');
 
   const env = envMap();
   const all = prereqs.items(prereqs.selection(env, projectRoot));
   const wanted = new Set(only);
   for (const id of wanted) {
-    if (!all.some((item) => item.id === id || item.group === id)) return writeError(400, 'unknown_item', `不认识 ${id}`);
+    if (!all.some((item) => item.id === id || item.group === id))
+      return writeError(400, 'unknown_item', `不认识 ${id}`);
   }
   const picked = all.filter((item) => {
     if (wanted.size > 0) return wanted.has(item.id) || wanted.has(item.group);
@@ -173,11 +236,13 @@ export async function setupRunAPI(request: Request, projectRoot = '', run: (fn: 
   const signal = controller.signal;
 
   run(async () => {
-    let fd: number | null = null;
+    let stream: fs.WriteStream | undefined;
     try {
-      fs.mkdirSync(path.dirname(log), { recursive: true });
-      fd = fs.openSync(log, 'w');
-      const out = fd;
+      await fs.promises.mkdir(path.dirname(log), { recursive: true });
+      savePendingSetup(current);
+      stream = fs.createWriteStream(log, { flags: 'w' });
+      const out = stream;
+      out.on('error', () => {});
       // 正在准备的那一项：子进程一有输出就记下「有动静」与最后一行，界面据此说清它在干什么、是不是卡住了。
       let active: ItemProgress | null = null;
       const writer = {
@@ -187,7 +252,7 @@ export async function setupRunAPI(request: Request, projectRoot = '', run: (fn: 
             const line = lastLine(chunk);
             if (line !== '') active.activity = line;
           }
-          return fs.writeSync(out, chunk);
+          if (!out.destroyed && out.writableLength < 256 * 1024) out.write(chunk);
         },
       };
       const prep = prereqs.newRun(env, proxy, '', writer);
@@ -200,7 +265,10 @@ export async function setupRunAPI(request: Request, projectRoot = '', run: (fn: 
         active = progress;
         prep.stage = (text, bytes) => {
           const { stage, percent } = splitStage(text);
-          const moved = stage !== progress.stage || percent !== progress.percent || (bytes !== undefined && bytes !== progress.bytes);
+          const moved =
+            stage !== progress.stage ||
+            percent !== progress.percent ||
+            (bytes !== undefined && bytes !== progress.bytes);
           progress.stage = stage;
           if (percent === undefined) delete progress.percent;
           else progress.percent = percent;
@@ -208,12 +276,19 @@ export async function setupRunAPI(request: Request, projectRoot = '', run: (fn: 
           else progress.bytes = bytes;
           if (moved) progress.active_at = Date.now();
         };
+        prep.downloadProgress = (download) => {
+          if (progress.download?.bytes !== download.bytes || progress.download?.source !== download.source)
+            progress.active_at = Date.now();
+          progress.download = download;
+        };
         try {
+          signal.throwIfAborted();
           await item.prepare(prep, signal);
           active = null;
           progress.state = 'done';
           progress.stage = '';
           progress.percent = 100;
+          savePendingSetup(current);
         } catch (err) {
           const message = signal.aborted ? '已取消' : (err as Error).message;
           writer.write(`\n[onset] ${message}\n`);
@@ -226,8 +301,11 @@ export async function setupRunAPI(request: Request, projectRoot = '', run: (fn: 
     } catch (err) {
       current.error = (err as Error).message;
     } finally {
-      if (fd !== null) fs.closeSync(fd);
-      if (current.error) current.log_tail = logTail(log);
+      if (stream) {
+        stream.end();
+        await finished(stream).catch(() => {});
+      }
+      if (current.error) current.log_tail = await logTail(log);
       current.running = false;
       current.finished = new Date().toISOString();
       controller = null;
@@ -244,10 +322,18 @@ export function setupCancelAPI(request: Request): Response {
 }
 
 /** 日志最后 12 行（去掉 onset 自己记的错误行，界面上另有显示）。 */
-function logTail(file: string): string[] {
+async function logTail(file: string): Promise<string[]> {
   let body = '';
   try {
-    body = fs.readFileSync(file, 'utf8');
+    const handle = await fs.promises.open(file, 'r');
+    try {
+      const { size } = await handle.stat();
+      const buffer = Buffer.alloc(Math.min(65536, size));
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, size - buffer.length);
+      body = buffer.toString('utf8', 0, bytesRead);
+    } finally {
+      await handle.close();
+    }
   } catch {
     return [];
   }

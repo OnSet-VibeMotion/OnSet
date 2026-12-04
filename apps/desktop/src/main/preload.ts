@@ -50,6 +50,9 @@ contextBridge.exposeInMainWorld('onset', {
   skinNow(): unknown {
     return ipcRenderer.sendSync('onset:skin-now');
   },
+  rendererFault(kind: 'script_error' | 'unhandled_rejection' | 'component_error'): void {
+    ipcRenderer.send('onset:renderer-fault', kind);
+  },
   /** 写好皮肤、画完第一帧：主进程这时才显示窗口。 */
   painted(): void {
     ipcRenderer.send('onset:painted');
@@ -67,7 +70,10 @@ contextBridge.exposeInMainWorld('onset', {
   updateState(): Promise<unknown> {
     return ipcRenderer.invoke('onset:update-state');
   },
-  updateAction(action: 'check' | 'download' | 'install' | 'open-release', force?: boolean): Promise<{ ok: boolean; busy?: string[] }> {
+  updateAction(
+    action: 'check' | 'download' | 'install' | 'open-release',
+    force?: boolean,
+  ): Promise<{ ok: boolean; busy?: string[] }> {
     return ipcRenderer.invoke('onset:update-action', action, force);
   },
   onUpdate(callback: (state: unknown) => void): () => void {

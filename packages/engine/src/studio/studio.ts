@@ -14,6 +14,7 @@ import { onsetExecutable } from '../envutil';
 import * as series from '../series';
 import * as skin from '../skin';
 import { formatRFC3339Nano, goMap, nowRFC3339, writeError, writeJSON } from './http';
+import { type ProjectRead, ProjectReadPaths } from './project_reads';
 import { BusyError, type Session } from './sessions';
 import { cancelSetup } from './setup';
 import { SkillsState } from './skills';
@@ -257,6 +258,31 @@ export class Server {
   }
 
   async handle(request: Request): Promise<Response> {
+    const expectedProject = request.headers.get('x-onset-project-id');
+    if (expectedProject !== null && expectedProject !== this.current)
+      return writeError(409, 'project_changed', '当前项目已切换，请刷新');
+    const read = this.config.readProject;
+    if (read && request.method === 'GET') {
+      const pathname = new URL(request.url).pathname;
+      if (ProjectReadPaths.some((route) => route === pathname)) {
+        const input: ProjectRead = { url: request.url };
+        if (pathname === '/api/projects') {
+          input.projects = this.registeredProjects();
+          input.current = this.current;
+          input.lastParent = this.registry.last_parent;
+          input.busy = Object.fromEntries(this.busy);
+        } else {
+          try {
+            input.project = this.currentProject();
+          } catch (error) {
+            input.projectError = (error as Error).message;
+          }
+          if (pathname === '/api/memory') input.projects = this.registeredProjects();
+        }
+        const result = await read(input);
+        return new Response(result.body, { status: result.status, headers: result.headers });
+      }
+    }
     return dispatchRoute(this.routes, request);
   }
 

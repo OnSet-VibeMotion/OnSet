@@ -5,11 +5,13 @@ import { setHostVersion } from '@onset/engine/version';
 import { app, BrowserWindow, dialog, ipcMain, Notification, protocol, session, shell } from 'electron';
 import { assetsDir, browserPath, browserScript, cliEntry, npmCLI, shimScript, writeScript } from './clishim';
 import { debugPort } from './devtools';
+import { createDiagnostics, watchMain, watchTasks, watchWorkspace } from './diagnostics';
 import { installDirectoryPicker } from './directory';
 import { installKeyCodec } from './keycodec';
 import { installMenu } from './menu';
 import { installNetworkFetch } from './network';
 import { createPet, installPetIPC, mainWindow, petPreferred, setPetVisible } from './pet';
+import { ProjectReads } from './projectReads';
 import { loginShellPath } from './shellpath';
 import { acquireSingleInstance, type SingleInstanceHandle } from './singleInstanceApp';
 import { StationBrowsers } from './station-browser';
@@ -59,6 +61,8 @@ if (devtoolsPort !== null) {
 }
 
 const stationBrowsers = new StationBrowsers(mainWindow, background);
+const diagnostics = createDiagnostics(app.getPath('userData'));
+const projectReads = new ProjectReads((kind, route) => diagnostics.note({ module: 'studio', kind, detail: route }));
 // 退出前先关插件页面并等它们走完关闭流程（网站在 beforeunload 里存草稿，最多等 UnloadGraceMs），再真正退出。
 // 用户刚点关闭的页面也在销毁中（草稿还没写完）：close() 会一并等；完成前重复请求退出复用同一次等待，不放行。
 let pluginPagesClosed = false;
@@ -102,6 +106,7 @@ async function serveStatic(pathname: string): Promise<Response> {
       headers: { 'content-type': mime[ext] ?? 'application/octet-stream', 'cache-control': 'no-cache' },
     });
   } catch {
+    if (pathname === '/assets/app.js') diagnostics.note({ module: 'window', kind: 'app_bundle_missing' });
     if (ext) return new Response('not found', { status: 404 });
     const index = await fs.promises.readFile(path.join(rendererDir, 'index.html'));
     return new Response(index, { headers: { 'content-type': mime['.html'], 'cache-control': 'no-cache' } });
@@ -234,7 +239,8 @@ function createWindow(): BrowserWindow {
       if (/^https?:\/\//.test(url)) void shell.openExternal(url);
     }
   });
-  void win.loadURL(`${ORIGIN}/`);
+  watchWorkspace(win, diagnostics, background, ORIGIN + '/');
+  void win.loadURL(`${ORIGIN}/`).catch(() => {});
   return win;
 }
 
@@ -246,6 +252,7 @@ singleInstance = acquireSingleInstance({
 });
 
 if (singleInstance) {
+  watchMain(diagnostics);
   // 插件清单的 requires.onset 按客户端的版本号查（发布时取 tag）。只设宿主版本：工具版本进渲染指纹，客户端不改它。
   setHostVersion(app.getVersion());
   app.whenReady().then(async () => {
@@ -274,10 +281,12 @@ if (singleInstance) {
       installNetworkFetch();
       backend = newServer({
         executable,
+        readProject: projectReads.read,
         stationBrowser: (request) => stationBrowsers.lease(request),
         stationProxy: (url) => session.defaultSession.resolveProxy(url),
       });
       stopOperationBroker = startOperationBroker(backend);
+      watchTasks(() => backend?.tasks.tasks.values() ?? [], diagnostics);
     } catch (err) {
       dialog.showErrorBox('后台服务起不来', err instanceof Error ? err.message : String(err));
       app.quit();
@@ -366,5 +375,6 @@ if (singleInstance) {
   app.on('will-quit', () => {
     stopOperationBroker?.();
     backend?.shutdown();
+    projectReads.close();
   });
 }

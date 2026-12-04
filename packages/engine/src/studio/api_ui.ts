@@ -20,7 +20,13 @@ export const maxTreeEntries = 5000;
 /** stylesAPI 列出新建项目可选的画幅与做法。 */
 export function stylesAPI(request: Request): Response {
   if (request.method !== 'GET') return methodNotAllowed('GET');
-  const canvases = preset.all().map((p) => ({ id: p.id, label: p.label, width: p.canvas.widthPx, height: p.canvas.heightPx, orientation: p.canvas.orientation }));
+  const canvases = preset.all().map((p) => ({
+    id: p.id,
+    label: p.label,
+    width: p.canvas.widthPx,
+    height: p.canvas.heightPx,
+    orientation: p.canvas.orientation,
+  }));
   return writeJSON(
     200,
     goMap({
@@ -38,7 +44,7 @@ export function isEnvFile(file: string): boolean {
 }
 
 /** treeAPI 列出项目文件，跳过的目录与快照一致，.env 不列出。 */
-export function treeAPI(s: Server, request: Request): Response {
+export function treeAPI(s: Pick<Server, 'projectOr404'>, request: Request): Response {
   if (request.method !== 'GET') return methodNotAllowed('GET');
   const p = s.projectOr404();
   if (p instanceof Response) return p;
@@ -55,7 +61,11 @@ export function treeAPI(s: Server, request: Request): Response {
     }
     try {
       const info = fs.lstatSync(file);
-      entries.push({ path: path.relative(p.path, file).split(path.sep).join('/'), size: info.size, mtime: Math.floor(info.mtimeMs) });
+      entries.push({
+        path: path.relative(p.path, file).split(path.sep).join('/'),
+        size: info.size,
+        mtime: Math.floor(info.mtimeMs),
+      });
     } catch {
       // 竞态删除。
     }
@@ -83,4 +93,3 @@ export function rawAPI(s: Server, request: Request): Response {
   }
   return serveFile(request, file, { 'Cache-Control': 'no-cache' });
 }
-

@@ -3,16 +3,14 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { lookPath } from '../envutil';
-import { abortReason } from '../procgroup';
 import { dataDir } from '../toolpath';
-import { download, type InstallOptions, run } from './download';
+import { download, type InstallOptions } from './download';
 
 /**
  * 工具第一次运行时才会去下的模型（例如 MLX 强制对齐的 Qwen3-ForcedAligner）。不预先下好的话，就是在制作途中
  * 现下载一个 1 GB 多的模型，而 huggingface.co 在国内常常连不上（hf-mirror 现在也 308 跳回 huggingface.co，
- * 2026-11 实测）。所以它也是前置资源：onset setup 下到 <数据目录>/models/<仓库名>，能连上 Hugging Face 就从那里下，
- * 否则从魔搭（ModelScope，同一个仓库的镜像）下；每个文件按钉死的 sha256 核对，对不上的来源不用。
+ * 2026-11 实测）。所以它也是前置资源：onset setup 下到 <数据目录>/models/<仓库名>，优先从 Hugging Face 下，
+ * 遇到可切换的来源错误时尝试魔搭（ModelScope，同一个仓库的镜像）下；每个文件按钉死的 sha256 核对，对不上的来源不用。
  */
 export interface ModelSpec {
   /** Hugging Face 上的仓库，魔搭上同名。 */
@@ -22,7 +20,7 @@ export interface ModelSpec {
   sources?: readonly ('huggingface' | 'modelscope')[];
 }
 
-/** 选模型来源：huggingface 或 modelscope；不设时先探一下 Hugging Face 通不通。 */
+/** 选模型来源：huggingface 或 modelscope；不设时先使用模型登记的首选来源。 */
 export const ModelSourceEnv = 'ONSET_MODEL_SOURCE';
 
 /** 覆盖 Hugging Face 站点地址（例如国内镜像）；文件都核对 sha256，换源也安全。 */
@@ -57,33 +55,6 @@ function modelURL(source: string, repo: string, file: string, env: Record<string
   return `${hfOrigin(env)}/${repo}/resolve/main/${file}`;
 }
 
-/** Hugging Face 在几秒内能不能连上：连不上就别让每个文件各自重试一轮再换来源。 */
-async function huggingFaceReachable(opts: InstallOptions): Promise<boolean> {
-  const curl =
-    process.platform === 'darwin' && fs.existsSync('/usr/bin/curl')
-      ? '/usr/bin/curl'
-      : lookPath('curl', opts.env.PATH ?? '');
-  try {
-    await run(
-      curl,
-      [
-        '--fail',
-        '--silent',
-        '--show-error',
-        '--max-time',
-        '10',
-        '--output',
-        process.platform === 'win32' ? 'NUL' : '/dev/null',
-        `${hfOrigin(opts.env)}/api/models/mlx-community`,
-      ],
-      { ...opts, output: undefined },
-    );
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** 下好模型（已在就不动），返回本地目录。 */
 export async function ensureModel(spec: ModelSpec, opts: InstallOptions): Promise<string> {
   const report = opts.progress ?? (() => {});
@@ -101,43 +72,24 @@ export async function ensureModel(spec: ModelSpec, opts: InstallOptions): Promis
   }
   fs.mkdirSync(dir, { recursive: true });
   const wanted = opts.env[ModelSourceEnv];
-  let sources = wanted === 'huggingface' || wanted === 'modelscope' ? [wanted] : spec.sources ? [...spec.sources] : [];
-  if (sources.length === 0) {
-    report({ stage: '选择模型下载源', percent: 0, indeterminate: true });
-    sources = (await huggingFaceReachable(opts)) ? ['huggingface', 'modelscope'] : ['modelscope'];
-  }
+  const allowed = spec.sources ?? ['huggingface', 'modelscope'];
+  if (wanted && !allowed.some((source) => source === wanted)) throw new Error('此模型未配置所选下载渠道');
+  const sources = wanted ? allowed.filter((source) => source === wanted) : allowed;
   const total = spec.files.reduce((sum, f) => sum + f.size, 0);
   let base = 0;
   for (const file of spec.files) {
     const target = path.join(dir, file.path);
     if (!(fs.existsSync(target) && fs.statSync(target).size === file.size)) {
       fs.mkdirSync(path.dirname(target), { recursive: true });
-      let lastErr: unknown;
-      let done = false;
-      for (const source of sources) {
-        const offset = base;
-        try {
-          const got = await download(
-            { url: modelURL(source, spec.repo, file.path, opts.env), sha256: file.sha256, size: file.size },
-            path.dirname(target),
-            path.basename(target) + '.download',
-            opts,
-            (bytes) =>
-              report({
-                stage: `下载模型（${source === 'modelscope' ? '魔搭' : 'Hugging Face'}）`,
-                percent: Math.min(99, (100 * (offset + bytes)) / total),
-              }),
-          );
-          fs.renameSync(got, target);
-          done = true;
-          break;
-        } catch (err) {
-          lastErr = err;
-          if (opts.signal?.aborted) throw abortReason(opts.signal);
-        }
-      }
-      if (!done)
-        throw new Error(`下载模型文件 ${file.path} 失败：${(lastErr as Error)?.message ?? ''}`, { cause: lastErr });
+      const [url, ...alternatives] = sources.map((source) => modelURL(source, spec.repo, file.path, opts.env));
+      await download(
+        { url, sha256: file.sha256, size: file.size },
+        path.dirname(target),
+        path.basename(target),
+        opts,
+        (bytes) => report({ stage: '下载模型', percent: Math.min(99, (100 * (base + bytes)) / total) }),
+        alternatives,
+      );
     }
     base += file.size;
   }

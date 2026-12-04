@@ -20,7 +20,7 @@ import type { Server } from './studio';
 import { findProjectVideo, inspectProject, walkFiles } from './studio_inspect';
 import { runStudioOp, runWriteTask, writeTaskError } from './tasks';
 
-export function stateAPI(s: Server): Response {
+export function stateAPI(s: Pick<Server, 'projectOr404'>): Response {
   const p = s.projectOr404();
   if (p instanceof Response) return p;
   return writeJSON(200, inspectProject(p));

@@ -9,6 +9,8 @@ import { lookPath } from '../envutil';
 import type { Progress, Writer } from '../hyperframes';
 import { abortReason } from '../procgroup';
 import { binDir } from '../toolpath';
+import { DownloadError, downloadURL } from './download-http';
+import { downloadSource, fileSize, renameDownload } from './download-resume';
 
 /** GitHub release 下载地址的镜像前缀，例如 https://ghfast.top/https://github.com/ 。文件都有 sha256，走镜像也安全。 */
 export const GitHubMirrorEnv = 'ONSET_GITHUB_MIRROR';
@@ -16,9 +18,21 @@ export const GitHubMirrorEnv = 'ONSET_GITHUB_MIRROR';
 /** 一个钉死的下载文件。 */
 export interface Asset {
   url: string;
+  officialFallback?: string;
   sha256: string;
   /** 字节数：用来按已下载的大小算进度。 */
   size: number;
+}
+
+export interface DownloadProgress {
+  resource?: string;
+  source: string;
+  bytes: number;
+  totalBytes: number;
+  speed: number;
+  attempt: number;
+  retryInMs?: number;
+  error?: string;
 }
 
 /** 一次安装。 */
@@ -30,6 +44,7 @@ export interface InstallOptions {
   output?: Writer;
   progress?: (p: Progress) => void;
   signal?: AbortSignal;
+  downloadProgress?: (p: DownloadProgress) => void;
 }
 
 export function platformKey(): string {
@@ -50,82 +65,91 @@ export function mirrored(url: string, env: Record<string, string | undefined>): 
   return mirror.replace(/\/?$/, '/') + url.slice('https://github.com/'.length);
 }
 
-/**
- * 下载 asset 到 dir/name，核对 sha256 后返回路径。断点续传：中途失败留下 .partial，下次接着下；
- * 核对不过就删掉重下（每次运行最多重试 3 次）。
- */
+/** 同一个资源同一时间只由一个安装进程写入，进程退出后可以沿用分片。 */
+async function withDownloadLease(target: string, runDownload: () => Promise<string>): Promise<string> {
+  const prefix = path.basename(target) + '.installing-';
+  const dir = path.dirname(target);
+  const own = prefix + process.pid + '-' + crypto.randomUUID();
+  fs.closeSync(fs.openSync(path.join(dir, own), 'wx'));
+  try {
+    for (const name of fs.readdirSync(dir)) {
+      if (!name.startsWith(prefix) || name === own) continue;
+      const match = /^(\d+)-[a-f0-9-]{36}$/.exec(name.slice(prefix.length));
+      if (!match) continue;
+      try {
+        process.kill(Number(match[1]), 0);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ESRCH') continue;
+      }
+      throw new DownloadError('disk', '此资源正在被另一安装任务写入，请等它完成后重试');
+    }
+    return await runDownload();
+  } finally {
+    fs.rmSync(path.join(dir, own), { force: true });
+  }
+}
+
+/** 使用固定大小与 SHA-256 验证，通过后才将文件原子移到正式位置。 */
 export async function download(
   asset: Asset,
   dir: string,
   name: string,
   opts: InstallOptions,
   onBytes: (bytes: number) => void,
+  alternatives: string[] = [],
 ): Promise<string> {
   const target = path.join(dir, name);
-  const partial = target + '.partial';
-  const curl =
-    process.platform === 'darwin' && fs.existsSync('/usr/bin/curl')
-      ? '/usr/bin/curl'
-      : lookPath('curl', opts.env.PATH ?? '');
-  let lastErr: unknown;
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    const timer = setInterval(() => {
-      try {
-        onBytes(fs.statSync(partial).size);
-      } catch {
-        // 还没开始写
-      }
-    }, 500);
-    try {
-      await run(
-        curl,
-        [
-          '--fail',
-          '--silent',
-          '--show-error',
-          '--location',
-          '--retry',
-          '5',
-          '--retry-all-errors',
-          '--connect-timeout',
-          '20',
-          '--speed-limit',
-          '1024',
-          '--speed-time',
-          '60',
-          // 只在有上次没下完的文件时续传：全新下载不带 Range，少一种出错的可能。
-          ...(fs.existsSync(partial) ? ['--continue-at', '-'] : []),
-          '--output',
-          partial,
-          mirrored(asset.url, opts.env),
-        ],
-        opts,
-      );
-    } catch (err) {
-      lastErr = err;
-      if (opts.signal?.aborted) throw abortReason(opts.signal);
-      opts.output?.write(`下载 ${name} 失败（${attempt}/3）：${(err as Error).message}\n`);
-      // 416：本地 .partial 已经比远端大或已完整，丢掉重下。
-      if (/416/.test(String((err as Error).message))) fs.rmSync(partial, { force: true });
-      continue;
-    } finally {
-      clearInterval(timer);
-    }
-    const digest = await sha256File(partial);
-    if (digest === asset.sha256) {
-      fs.renameSync(partial, target);
+  const verify = async (file: string) => fileSize(file) === asset.size && (await sha256File(file)) === asset.sha256;
+  return withDownloadLease(target, async () => {
+    if (opts.signal?.aborted) throw abortReason(opts.signal);
+    if (await verify(target)) {
+      onBytes(asset.size);
       return target;
     }
-    fs.rmSync(partial, { force: true });
-    lastErr = new Error(`${name} 的 sha256 是 ${digest}，期望 ${asset.sha256}`);
-    opts.output?.write(`${(lastErr as Error).message}，删掉重下\n`);
-  }
-  throw new Error(
-    `下载 ${name} 失败（可以加 --proxy 走代理，或设 ${GitHubMirrorEnv} 用镜像；断了重跑会接着下）：${(lastErr as Error)?.message ?? ''}`,
-    {
-      cause: lastErr,
-    },
-  );
+    for (const old of [target + '.partial', target + '.download', target + '.download.partial']) {
+      if (!(await verify(old))) continue;
+      await renameDownload(old, target);
+      onBytes(asset.size);
+      return target;
+    }
+    const curl =
+      process.platform === 'darwin' && fs.existsSync('/usr/bin/curl')
+        ? '/usr/bin/curl'
+        : lookPath('curl', opts.env.PATH ?? '');
+    const urls = new Set(
+      [asset.url, asset.officialFallback, mirrored(asset.url, opts.env), ...alternatives].filter(
+        (value): value is string => Boolean(value),
+      ),
+    );
+    for (const value of urls) {
+      const url = downloadURL(value, new URL(asset.url).protocol === 'http:');
+      try {
+        await downloadSource(
+          curl,
+          url,
+          asset,
+          target,
+          opts,
+          (progress) => {
+            onBytes(progress.bytes);
+            opts.downloadProgress?.({ ...progress, resource: name });
+          },
+          verify,
+        );
+        onBytes(asset.size);
+        return target;
+      } catch (error) {
+        if (opts.signal?.aborted) throw abortReason(opts.signal);
+        if (!(error instanceof DownloadError)) throw error;
+        opts.output?.write(url.host + '：' + error.message + '\n');
+        urls.delete(value);
+        if (error.switchSource && urls.size > 0) continue;
+        const hint = error.switchSource && urls.size === 0 ? '；没有可继续尝试的可信下载源' : '';
+        throw new Error('下载 ' + name + ' 失败（' + url.host + '）：' + error.message + hint, { cause: error });
+      }
+    }
+    throw new Error('没有可用的下载源');
+  });
 }
 
 /**

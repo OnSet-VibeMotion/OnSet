@@ -117,6 +117,15 @@ export function pageGate(root: string, page: string): PageGate | null {
   return def.guide?.confirm ? { id: def.id, confirm: def.guide.confirm } : { id: def.id };
 }
 
+export function readProgressResponse(root: string): Response {
+  try {
+    return writeJSON(200, readProgress(root));
+  } catch (err) {
+    if (err instanceof flow.MissingFlowRecordError) return writeError(409, 'no_flow_record', err.message);
+    throw err;
+  }
+}
+
 export async function progressAPI(s: Server, request: Request, rest: string): Promise<Response> {
   let root: string;
   try {
@@ -126,13 +135,7 @@ export async function progressAPI(s: Server, request: Request, rest: string): Pr
   }
   if (rest === '') {
     if (request.method !== 'GET') return writeError(405, 'method_not_allowed', '只支持 GET');
-    try {
-      return writeJSON(200, readProgress(root));
-    } catch (err) {
-      // 没有流程记录的目录（不是这一版新建的项目）：路线无从排起，照实说缺什么。
-      if (err instanceof flow.MissingFlowRecordError) return writeError(409, 'no_flow_record', err.message);
-      throw err;
-    }
+    return readProgressResponse(root);
   }
   const match = /^gates\/([a-z-]+)$/.exec(rest);
   if (!match) return writeError(404, 'not_found', 'Studio API 路径不存在');

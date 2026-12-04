@@ -20,4 +20,4 @@
 | 渲染器在 Windows 上全放开：没有系统沙箱，各家自己也不按命令白名单拦（`scene.rendererUnfiltered` → `RendererAccess.unfiltered`，与 macOS 沙箱里同一组参数：claude、qoder 跳过权限，codex 不套自己的沙箱，codebuddy `-y`），`.env` 也不再禁读。镜头技能照样链进各家的目录，用户级技能与设置照常加载（qoder 的 `--setting-sources` 与 opencode 的 `permission.skill` 仍生效） | 用户定的（2026-11）：Windows 上先不要安全，命令白名单只会让渲染器白耗几轮。以后要补目录边界，最接近 macOS 沙箱的是 AppContainer，要在 Windows 真机上验证各家 CLI、Node 与借用的浏览器能在里面跑 |
 | Windows 上借用客户端的 Chromium 渲染走引导脚本接管的路（见「开箱即用」），不用包装脚本与 fd 3/4 | 包装只能是 `.exe`；Windows 的管道句柄传法不同。隐藏窗口截图在 Windows 上是否与 macOS 一致只有真机验证得了，用安装页的「试渲染一个镜头」 |
 
-还没做：工具准备页的 Windows 下载表（ffmpeg、uv；借用浏览器之后不再需要无头浏览器）与 `toolinstall` 写出的 sh 包装、测试里的 sh 假工具、Windows 真实安装与 CLI 实测。
+工具准备页已提供 Windows x64 的 FFmpeg、FFprobe 与 uv 固定下载。下载渠道、校验与恢复边界见 [前置资源下载与恢复](../windows-resource-downloads.md)。仍待验证的 Windows 路径包括 `toolinstall` 写出的 sh 包装、测试里的 sh 假工具、Windows 真实安装与 CLI 实测。
