@@ -8,6 +8,7 @@ export {
   assertStoryboardGateUnlocked,
   storyboardGateFor,
 } from './progress';
+export { type PreparationResult, type ProjectPreparation, prepareProject } from './project_prepare';
 export { type ProjectRead, type ProjectReadResult, runProjectRead } from './project_reads';
 export {
   type Attachment,
@@ -18,7 +19,7 @@ export {
   studioInteraction,
   transcript,
 } from './sessions';
-export { type SkillInstaller, type SkillsStatus, setInstallOfficialSkills } from './skills';
+export { installCachedProjectSkills, type SkillInstaller, type SkillsStatus, setInstallOfficialSkills } from './skills';
 export { currentSkin, skinJSON } from './skins';
 export { readStoryboard, type StoryboardResponse, type StoryboardScene } from './storyboard';
 export type { Config, Project, ProjectSummary } from './studio';

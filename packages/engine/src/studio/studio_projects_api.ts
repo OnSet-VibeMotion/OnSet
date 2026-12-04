@@ -3,7 +3,6 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import * as brandkit from '../brandkit';
 import { envMap } from '../envutil';
 import * as filmstyle from '../filmstyle';
 import { goClean, goTrimSpace } from '../gofmt';
@@ -14,7 +13,8 @@ import { directoryBrowseRoot, directoryDrives } from './directories';
 import { startFilmStyleTask } from './filmstyle';
 import { DecodeError, decodeJSONStrict, fieldString, goMap, methodNotAllowed, writeError, writeJSON } from './http';
 import { recordNamingUsage } from './naming';
-import { discoverScenes, fileExists } from './scenes';
+import { type ProjectPreparation, prepareProject } from './project_prepare';
+import { discoverScenes } from './scenes';
 import { installSkills } from './skills';
 import type { Server } from './studio';
 import {
@@ -38,6 +38,7 @@ export interface ProjectAPIHost {
   projects(): Project[];
   currentId(): string;
   setCurrentId(id: string): void;
+  beginSelection(): (id: string) => void;
   lastParent(): string;
   setLastParent(parent: string): void;
   removeProjectById(id: string): void;
@@ -128,8 +129,56 @@ export function projectsAPI(
   );
 }
 
+const creating = new WeakSet<Server>();
+
 export async function createProjectAPI(host: ProjectAPIHost, request: Request): Promise<Response> {
   if (request.method !== 'POST') return methodNotAllowed('POST');
+  if (creating.has(host.server))
+    return writeError(409, 'project_create_in_progress', '正在创建项目，请等待当前项目创建完成');
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(120_000)]);
+  creating.add(host.server);
+  let publishing = false;
+  const select = host.beginSelection();
+  const work = createProject(host, request, signal, select, () => {
+    publishing = true;
+  }).finally(() => creating.delete(host.server));
+  let stopWaiting!: () => void;
+  const cancelled = new Promise<Response>((resolve) => {
+    stopWaiting = () =>
+      resolve(
+        publishing
+          ? writeError(504, 'project_publish_pending', '项目正在保存，请稍后在最近项目中查看，或打开已创建的文件夹')
+          : request.signal.aborted
+            ? writeError(499, 'project_create_cancelled', '已取消创建项目')
+            : writeError(504, 'project_create_timeout', '项目文件准备超时，请稍后重试'),
+      );
+    if (signal.aborted) stopWaiting();
+    else signal.addEventListener('abort', stopWaiting, { once: true });
+  });
+  try {
+    return await Promise.race([work, cancelled]);
+  } finally {
+    signal.removeEventListener('abort', stopWaiting);
+  }
+}
+
+async function targetExists(file: string): Promise<boolean> {
+  try {
+    await fs.promises.lstat(file);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+async function createProject(
+  host: ProjectAPIHost,
+  request: Request,
+  signal: AbortSignal,
+  select: (id: string) => void,
+  onPublish: () => void,
+): Promise<Response> {
   let req: {
     parent: string;
     name: string;
@@ -185,16 +234,29 @@ export async function createProjectAPI(host: ProjectAPIHost, request: Request): 
   }
   if (goTrimSpace(req.name) === '') return writeError(400, 'invalid_request', '请填写项目名称');
   if (req.canvas === '') req.canvas = preset.defaultPreset().id;
-  const parent = path.resolve(req.parent);
-  if (!isWithinStudioBrowseRoot(parent))
+  const requestedParent = path.resolve(req.parent);
+  if (!isWithinStudioBrowseRoot(requestedParent))
     return writeError(403, 'directory_outside_root', '只能在服务器用户目录下创建项目');
-  if (!dirExists(parent)) return writeError(400, 'directory_unavailable', '父目录不存在');
+  const parent = await fs.promises.realpath(requestedParent).catch(() => '');
+  if (!(await fs.promises.stat(parent).catch(() => null))?.isDirectory())
+    return writeError(400, 'directory_unavailable', '父目录不存在');
   const name = path.basename(goClean(req.name));
-  if (name === '.' || name === '..' || name !== req.name || /[/\\]/.test(name)) {
+  if (
+    name === '.' ||
+    name === '..' ||
+    name !== req.name ||
+    /[/\\]/.test(name) ||
+    (process.platform === 'win32' &&
+      (/[:*?"<>|]|[ .]$/.test(name) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)))
+  ) {
     return writeError(400, 'invalid_project_name', '项目名称只能是一个文件夹名称');
   }
   const target = path.join(parent, name);
-  if (fileExists(target)) return writeError(409, 'project_exists', '这个目录已经存在');
+  try {
+    if (await targetExists(target)) return writeError(409, 'project_exists', '这个目录已经存在');
+  } catch (error) {
+    return writeError(400, 'directory_unavailable', (error as Error).message);
+  }
   let filmStyle: filmstyle.Style | undefined;
   if (req.film_style !== '') {
     try {
@@ -205,55 +267,51 @@ export async function createProjectAPI(host: ProjectAPIHost, request: Request): 
   }
   if (req.delivery === '') req.delivery = projectinit.DeliverySpeech;
   if (req.narration === '') req.narration = projectinit.NarrationSolo;
-  const opts: projectinit.Options = { target, canvas: req.canvas, delivery: req.delivery, narration: req.narration };
+  const binding = seriesCfg
+    ? { root: seriesRoot, config: seriesCfg, episode: req.episode ?? seriesCfg.next_episode }
+    : undefined;
+  let stage = '';
   try {
-    projectinit.validate(opts);
-  } catch (err) {
-    return writeError(400, 'invalid_mode', (err as Error).message);
-  }
-  if (!preset.byID(req.canvas)) return writeError(400, 'invalid_canvas', '未知画幅：' + req.canvas);
-  try {
-    projectinit.create(opts);
-  } catch (err) {
-    return writeError(400, 'project_create_failed', (err as Error).message);
-  }
-  if (seriesCfg) {
-    try {
-      const ep = req.episode ?? seriesCfg.next_episode;
-      // 先不推进 next_episode，待全部资产拷贝与默认配置应用成功后再推进；失败时清理刚建目录以便安全重试。
-      series.bindProject(seriesRoot, seriesCfg.id, target, { episode: ep, advanceEpisode: false });
-      series.applySeriesDefaultsToProject(target, seriesCfg);
-      series.materializeSeriesIntoProject(seriesRoot, target);
-      if (seriesCfg.defaults.brand_kit_id) {
-        try {
-          brandkit.applyBrandKitToProject(
-            brandkit.defaultBrandKitsDir(envMap()),
-            seriesCfg.defaults.brand_kit_id,
-            target,
-          );
-        } catch {
-          // 品牌包已删或不可用时不阻断建项目。
-        }
-      }
-      series.advanceNextEpisode(seriesRoot, seriesCfg.id, ep);
-    } catch (err) {
-      fs.rmSync(target, { recursive: true, force: true });
-      return writeError(500, 'series_bind_failed', (err as Error).message);
-    }
+    signal.throwIfAborted();
+    stage = await fs.promises.mkdtemp(path.join(parent, '.onset-create-'));
+    const staged = path.join(stage, name);
+    const input: ProjectPreparation = {
+      options: { target: staged, canvas: req.canvas, delivery: req.delivery, narration: req.narration },
+      series: binding,
+    };
+    signal.throwIfAborted();
+    const result = await (host.server.config.prepareProject ?? prepareProject)(input, signal);
+    signal.throwIfAborted();
+    if (!result.ok) return writeError(result.status, result.code, result.message);
+    if (await targetExists(target)) return writeError(409, 'project_exists', '这个目录已经存在');
+    signal.throwIfAborted();
+    onPublish();
+    await fs.promises.rename(staged, target);
+  } catch (error) {
+    return writeError(400, 'project_create_failed', (error as Error).message);
+  } finally {
+    if (stage) void fs.promises.rm(stage, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
   }
   let p: Project;
   try {
-    p = host.server.openProject(target);
+    p = host.server.registerPreparedProject({ path: target, series_id: binding?.config.id, episode: binding?.episode });
   } catch (err) {
     return writeError(500, 'project_register_failed', (err as Error).message);
+  }
+  select(p.id);
+  host.setLastParent(parent);
+  host.trySaveRegistry();
+  if (binding) {
+    try {
+      series.advanceNextEpisode(binding.root, binding.config.id, binding.episode);
+    } catch (error) {
+      return writeError(500, 'series_advance_failed', '项目已建立，推进专栏期号失败：' + (error as Error).message);
+    }
   }
   // 官方技能从本机缓存拷进项目（前置资源由 onset setup 准备，这里不联网），放到后台：项目先打开。
   // 用登记后的路径（已 realpath），与 currentProject() 返回的一致。
   installSkills(host.server, p.path);
   recordNamingUsage(req.naming, p.path);
-  host.setCurrentId(p.id);
-  host.setLastParent(parent);
-  host.trySaveRegistry();
   const resp: Record<string, unknown> = { project: projectJSON(p) };
   if (filmStyle) {
     // 第一次要下载风格库，放到后台；它占项目写锁，装好之前开工会被告知项目正忙。
@@ -275,12 +333,15 @@ export async function openProjectAPI(host: ProjectAPIHost, request: Request): Pr
     return writeError(400, 'invalid_json', '请求不是合法 JSON');
   }
   let p: Project;
+  const select = host.beginSelection();
   try {
-    p = host.server.openProject(file);
+    const opened = await host.server.openProjectAsync(file);
+    if (opened instanceof Response) return opened;
+    p = opened;
   } catch (err) {
     return writeError(400, 'project_unavailable', (err as Error).message);
   }
-  host.setCurrentId(p.id);
+  select(p.id);
   host.trySaveRegistry();
   return writeJSON(200, goMap({ project: projectJSON(p) }));
 }

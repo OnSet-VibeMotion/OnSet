@@ -11,6 +11,7 @@ import { installKeyCodec } from './keycodec';
 import { installMenu } from './menu';
 import { installNetworkFetch } from './network';
 import { createPet, installPetIPC, mainWindow, petPreferred, setPetVisible } from './pet';
+import { ProjectPreparationWorker } from './projectPreparation';
 import { ProjectReads } from './projectReads';
 import { loginShellPath } from './shellpath';
 import { acquireSingleInstance, type SingleInstanceHandle } from './singleInstanceApp';
@@ -65,6 +66,7 @@ const diagnostics = createDiagnostics(app.getPath('userData'));
 const startup = (kind: string) =>
   diagnostics.note({ module: 'main', kind, durationMs: Math.round(process.uptime() * 1000) });
 const projectReads = new ProjectReads((kind, route) => diagnostics.note({ module: 'studio', kind, detail: route }));
+const projectPreparation = new ProjectPreparationWorker();
 // 退出前先关插件页面并等它们走完关闭流程（网站在 beforeunload 里存草稿，最多等 UnloadGraceMs），再真正退出。
 // 用户刚点关闭的页面也在销毁中（草稿还没写完）：close() 会一并等；完成前重复请求退出复用同一次等待，不放行。
 let pluginPagesClosed = false;
@@ -281,6 +283,8 @@ if (singleInstance) {
       backend = newServer({
         executable,
         readProject: projectReads.read,
+        prepareProject: projectPreparation.run,
+        installProjectSkills: projectPreparation.installSkills,
         stationBrowser: (request) => stationBrowsers.lease(request),
         stationProxy: (url) => session.defaultSession.resolveProxy(url),
       });
@@ -377,5 +381,6 @@ if (singleInstance) {
     stopOperationBroker?.();
     backend?.shutdown();
     projectReads.close();
+    projectPreparation.close();
   });
 }

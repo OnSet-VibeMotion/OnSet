@@ -11,7 +11,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { onsetExecutable } from '../envutil';
-import * as series from '../series';
 import * as skin from '../skin';
 import { formatRFC3339Nano, goMap, nowRFC3339, writeError, writeJSON } from './http';
 import { type ProjectRead, ProjectReadPaths } from './project_reads';
@@ -19,7 +18,14 @@ import { BusyError, type Session } from './sessions';
 import { cancelSetup } from './setup';
 import { SkillsState } from './skills';
 import { tickStationSchedules } from './stations';
-import { type Config, canonicalProjectPath, type Project, projectID, type Registry } from './studio_inspect';
+import {
+  type Config,
+  type Project,
+  type ProjectLocation,
+  projectID,
+  projectLocation,
+  type Registry,
+} from './studio_inspect';
 import type { ProjectAPIHost } from './studio_projects_api';
 import { defaultConfigPath, loadRegistryFile, revealProjectPath, saveRegistryFile } from './studio_registry';
 import { buildRouteTable, dispatchRoute, type Handler } from './studio_routes';
@@ -39,6 +45,7 @@ export class Server {
   readonly config: Required<Pick<Config, 'configPath' | 'unsafe'>> & Config;
   private registry: Registry = { schema: 1, projects: null };
   private current = '';
+  private selection = 0;
   readonly started = new Date();
   readonly tasks = new TaskState();
   readonly sessions = new Map<string, Session>();
@@ -118,19 +125,24 @@ export class Server {
   }
 
   openProject(file: string): Project {
-    const canonical = canonicalProjectPath(file);
-    let binding: series.ProjectSeriesBinding | null = null;
-    try {
-      binding = series.readBinding(canonical);
-    } catch {
-      binding = null;
-    }
+    return this.registerPreparedProject(projectLocation(file));
+  }
+
+  async openProjectAsync(file: string): Promise<Project | Response> {
+    if (!this.config.readProject) return this.openProject(file);
+    const result = await this.config.readProject({ url: 'onset://app/api/projects/open', openPath: file });
+    if (result.status !== 200) return new Response(result.body, { status: result.status, headers: result.headers });
+    return this.registerPreparedProject(JSON.parse(result.body) as ProjectLocation);
+  }
+
+  /** 路径已解析，对话与 Worker 均不能跨过这个 Studio 登记边界写登记文件。 */
+  registerPreparedProject({ path: canonical, series_id, episode }: ProjectLocation): Project {
     const projects = this.registry.projects ?? [];
     for (const p of projects) {
       if (p.path === canonical) {
         p.last_opened_at = nowRFC3339();
-        p.series_id = binding?.series_id;
-        p.episode = binding?.episode;
+        p.series_id = series_id;
+        p.episode = episode;
         this.trySaveRegistry();
         return { ...p };
       }
@@ -140,11 +152,17 @@ export class Server {
       path: canonical,
       name: path.basename(canonical),
       last_opened_at: nowRFC3339(),
-      series_id: binding?.series_id,
-      episode: binding?.episode,
+      series_id,
+      episode,
     };
+    const previous = this.registry.projects;
     this.registry.projects = [...projects, p];
-    this.saveRegistry();
+    try {
+      this.saveRegistry();
+    } catch (error) {
+      this.registry.projects = previous;
+      throw error;
+    }
     return { ...p };
   }
 
@@ -271,12 +289,8 @@ export class Server {
           input.current = this.current;
           input.lastParent = this.registry.last_parent;
           input.busy = Object.fromEntries(this.busy);
-        } else {
-          try {
-            input.project = this.currentProject();
-          } catch (error) {
-            input.projectError = (error as Error).message;
-          }
+        } else if (pathname !== '/api/directories') {
+          input.project = this.registeredProjects().find((project) => project.id === this.current);
           if (pathname === '/api/memory') input.projects = this.registeredProjects();
         }
         const result = await read(input);
@@ -296,7 +310,14 @@ export class Server {
       projects: () => (this.registry.projects ?? []).map((p) => ({ ...p })),
       currentId: () => this.current,
       setCurrentId: (id) => {
+        this.selection++;
         this.current = id;
+      },
+      beginSelection: () => {
+        const selection = ++this.selection;
+        return (id) => {
+          if (this.selection === selection) this.current = id;
+        };
       },
       lastParent: () => this.registry.last_parent ?? '',
       setLastParent: (parent) => {
@@ -304,7 +325,10 @@ export class Server {
       },
       removeProjectById: (id) => {
         if (this.registry.projects) this.registry.projects = this.registry.projects.filter((p) => p.id !== id);
-        if (this.current === id) this.current = '';
+        if (this.current === id) {
+          this.selection++;
+          this.current = '';
+        }
       },
       saveRegistry: () => this.saveRegistry(),
       trySaveRegistry: () => this.trySaveRegistry(),

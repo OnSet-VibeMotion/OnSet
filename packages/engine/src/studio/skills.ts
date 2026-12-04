@@ -10,7 +10,11 @@ import { goMap, goValue, methodNotAllowed, writeJSON } from './http';
 import type { Server } from './studio';
 
 /** 安装函数：把官方技能装进 dir，进度经 report 汇报。 */
-export type SkillInstaller = (signal: AbortSignal, dir: string, report: (p: hyperframes.Progress) => void) => Promise<void>;
+export type SkillInstaller = (
+  signal: AbortSignal,
+  dir: string,
+  report: (p: hyperframes.Progress) => void,
+) => Promise<void>;
 
 /** skillsState 记录各项目 HyperFrames 官方技能的后台安装情况。 */
 export class SkillsState {
@@ -37,7 +41,7 @@ export function tail(text: string, n: number): string {
  * 默认的安装函数。模块级变量只为测试：测试的 setup 换成不联网的版本；
  * 浏览器端到端测试起的是真程序，靠 ONSET_STUDIO_SKIP_SKILL_INSTALL=1 跳过联网。
  */
-let installOfficialSkills: SkillInstaller = async (signal, dir, report) => {
+export const installCachedProjectSkills: SkillInstaller = async (signal, dir, report) => {
   if (process.env.ONSET_STUDIO_SKIP_SKILL_INSTALL === '1') return;
   let log = '';
   try {
@@ -47,6 +51,7 @@ let installOfficialSkills: SkillInstaller = async (signal, dir, report) => {
     throw err;
   }
 };
+let installOfficialSkills = installCachedProjectSkills;
 
 /** 测试用：换掉默认的安装函数（Go 的 TestMain 改包级变量）。 */
 export function setInstallOfficialSkills(fn: SkillInstaller): void {
@@ -62,7 +67,7 @@ export function installSkills(s: Server, dir: string): void {
   s.skills.running.add(dir);
   s.skills.errors.delete(dir);
   s.skills.progress.set(dir, { stage: '准备', percent: 0 });
-  const install = s.skills.install ?? installOfficialSkills;
+  const install = s.skills.install ?? s.config.installProjectSkills ?? installOfficialSkills;
   void (async () => {
     let err: Error | null = null;
     try {
@@ -92,13 +97,21 @@ export function skillsStatusJSON(status: SkillsStatus): Record<string, unknown> 
     installing: status.installing,
     error: status.error || undefined,
     progress: status.progress
-      ? { stage: status.progress.stage, percent: status.progress.percent, indeterminate: status.progress.indeterminate || undefined }
+      ? {
+          stage: status.progress.stage,
+          percent: status.progress.percent,
+          indeterminate: status.progress.indeterminate || undefined,
+        }
       : undefined,
   };
 }
 
 export function skillsStatus(s: Server, dir: string): SkillsStatus {
-  const status: SkillsStatus = { installed: projectinit.skillsInstalled(dir), installing: s.skills.running.has(dir), error: s.skills.errors.get(dir) };
+  const status: SkillsStatus = {
+    installed: projectinit.skillsInstalled(dir),
+    installing: s.skills.running.has(dir),
+    error: s.skills.errors.get(dir),
+  };
   const progress = s.skills.progress.get(dir);
   if (progress && status.installing) status.progress = { ...progress };
   return status;
@@ -120,9 +133,12 @@ export function skillsAPI(s: Server): Response {
   const dir = path.join(p.path, '.agents', 'skills');
   const skills: { name: string; has_skill_md: boolean }[] = [];
   try {
-    const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    const entries = fs
+      .readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const entry of entries) {
-      if (entry.isDirectory()) skills.push({ name: entry.name, has_skill_md: fs.existsSync(path.join(dir, entry.name, 'SKILL.md')) });
+      if (entry.isDirectory())
+        skills.push({ name: entry.name, has_skill_md: fs.existsSync(path.join(dir, entry.name, 'SKILL.md')) });
     }
   } catch {
     // 没有技能目录。
@@ -135,6 +151,11 @@ export function skillsAPI(s: Server): Response {
   }
   return writeJSON(
     200,
-    goMap({ skills, upstream, pinned_hyperframes: hyperframes.PinnedVersion, status: skillsStatusJSON(skillsStatus(s, p.path)) }),
+    goMap({
+      skills,
+      upstream,
+      pinned_hyperframes: hyperframes.PinnedVersion,
+      status: skillsStatusJSON(skillsStatus(s, p.path)),
+    }),
   );
 }

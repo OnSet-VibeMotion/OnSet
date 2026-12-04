@@ -15,13 +15,17 @@ import * as studioview from '../studioview';
 import { withinDirectoryBrowseRoot } from './directories';
 import { goMap } from './http';
 import { computeStations, flowView, latestOutput } from './progress';
+import type { PreparationResult, ProjectPreparation } from './project_prepare';
 import type { ProjectRead, ProjectReadResult } from './project_reads';
 import { filmVideos } from './reviewreport';
 import { discoverScenes, fileExists, type SceneSummary } from './scenes';
+import type { SkillInstaller } from './skills';
 import { readStepMark, viewPages } from './view';
 
 export interface Config {
   readProject?: (input: ProjectRead) => Promise<ProjectReadResult>;
+  prepareProject?: (input: ProjectPreparation, signal: AbortSignal) => Promise<PreparationResult>;
+  installProjectSkills?: SkillInstaller;
   /** 桌面端按来源地址解析系统/PAC 代理；只用于插件的 Git 下载，返回 Chromium resolveProxy 的原样结果。 */
   stationProxy?: (url: string) => Promise<string>;
   /** 只有桌面端提供；插件逻辑仍在子进程，不加载到宿主。 */
@@ -103,6 +107,19 @@ export function canonicalProjectPath(file: string): string {
   }
   if (!dirExists(clean)) throw new Error('项目路径必须是目录');
   return clean;
+}
+
+export type ProjectLocation = Pick<Project, 'path' | 'series_id' | 'episode'>;
+
+export function projectLocation(file: string): ProjectLocation {
+  const canonical = canonicalProjectPath(file);
+  let binding: series.ProjectSeriesBinding | null = null;
+  try {
+    binding = series.readBinding(canonical);
+  } catch {
+    // 旧项目即使没有可用的专栏绑定也能打开。
+  }
+  return { path: canonical, series_id: binding?.series_id, episode: binding?.episode };
 }
 
 export function projectID(file: string): string {
