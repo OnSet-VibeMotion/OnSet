@@ -91,6 +91,10 @@ export interface Scene {
    * 对照组与试用组拿到逐字相同的一段；正式渲染时为空，提示词与指纹都不变。
    */
   examNote: string;
+  /** 附加给隔离候选的证据交付要求，不改变正式镜头的提示词指纹。 */
+  isolatedEvidenceNote?: string;
+  /** 在隔离镜头内仍按正式镜头的身份解析项目级组件计划。 */
+  productionSource?: string;
   /**
    * 修接缝（scene_seams）时给本次渲染的要求：只改开头几帧、从前一镜的末帧接过来，不来自 scene.json。
    * 指纹不含它（fingerprint 清掉），修完的镜头照旧按本来的输入判断要不要重渲染。

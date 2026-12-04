@@ -9,10 +9,23 @@ import { exam, examCell, examProgress, lesson, memoryState, recall } from './mem
 
 // 记忆页：页头三步讲清记忆在做什么，下面是要求、经验、考试与重考。数据来自 /api/memory 与 /api/memory/recall。
 
-const scene: Scene = { id: 'scene-001', directory: 'scenes/scene-001', duration_seconds: 1, output: 'out.mp4', exists: false, stale: false, attempts: 0 };
+const scene: Scene = {
+  id: 'scene-001',
+  directory: 'scenes/scene-001',
+  duration_seconds: 1,
+  output: 'out.mp4',
+  exists: false,
+  stale: false,
+  attempts: 0,
+};
 
 function setup(state: MemoryState, routes: Record<string, unknown> = {}) {
-  const api = mockApi({ '/api/memory': state, '/api/memory/recall': recall(), ...routes });
+  const api = mockApi({
+    '/api/memory': state,
+    '/api/memory/recall': recall(),
+    '/api/memory/propagation': { batches: [] },
+    ...routes,
+  });
   const run = vi.fn();
   const view = render(<MemoryTab scene={scene} version={1} run={run} />);
   return { api, run, ...view };
@@ -28,7 +41,17 @@ function applications(matches: { scene_id: string; text: string; source_scene?: 
     enabled: true,
     scanned: matches.length,
     unreadable: 0,
-    matches: matches.map((m) => ({ renderer: 'claude', model: '', selected: true, features: [], keywords: [], global: true, omit_reason: '', source_scene: false, ...m })),
+    matches: matches.map((m) => ({
+      renderer: 'claude',
+      model: '',
+      selected: true,
+      features: [],
+      keywords: [],
+      global: true,
+      omit_reason: '',
+      source_scene: false,
+      ...m,
+    })),
   };
 }
 
@@ -36,7 +59,16 @@ afterEach(() => vi.useRealTimers());
 
 describe('记忆页', () => {
   it('页头三步讲清记忆在做什么，并能记下一条要求', async () => {
-    const preference: MemoryRow = { ...lesson(), name: 'pace-slow', kind: 'preference', description: '节奏慢一点，每个画面多停一秒', checked_by: [], from_episodes: [], verified_by: [], body: '节奏慢一点，每个画面多停一秒' };
+    const preference: MemoryRow = {
+      ...lesson(),
+      name: 'pace-slow',
+      kind: 'preference',
+      description: '节奏慢一点，每个画面多停一秒',
+      checked_by: [],
+      from_episodes: [],
+      verified_by: [],
+      body: '节奏慢一点，每个画面多停一秒',
+    };
     const { api, container } = setup(memoryState(), {
       'POST /api/memory/actions/remember': () => {
         api.set('/api/memory', memoryState({ memories: [preference] }));
@@ -60,7 +92,10 @@ describe('记忆页', () => {
 
     await userEvent.type(screen.getByRole('textbox', { name: '偏好内容' }), '节奏慢一点，每个画面多停一秒');
     await userEvent.click(screen.getByRole('button', { name: '记住' }));
-    expect(api.calls.find((c) => c.path === '/api/memory/actions/remember')?.body).toEqual({ note: '节奏慢一点，每个画面多停一秒', global: false });
+    expect(api.calls.find((c) => c.path === '/api/memory/actions/remember')?.body).toEqual({
+      note: '节奏慢一点，每个画面多停一秒',
+      global: false,
+    });
     await screen.findByText('节奏慢一点，每个画面多停一秒', { selector: '.memory-card .memory-desc' });
     expect(flow(container)[1].textContent).toContain('你的要求 1');
     expect(api.unmatched).toEqual([]);
@@ -73,7 +108,8 @@ describe('记忆页', () => {
     const { container } = setup(memoryState(), {
       '/api/memory/recall': () => {
         calls++;
-        if (calls === 1) return recall([{ name: 'one-rule', kind: 'lesson', description: '会带上的提醒', score: 1, chars: 6 }]);
+        if (calls === 1)
+          return recall([{ name: 'one-rule', kind: 'lesson', description: '会带上的提醒', score: 1, chars: 6 }]);
         return new Promise((resolve) => {
           release = () => resolve(reply(503, { message: '暂时不可用' }));
         });
@@ -107,7 +143,9 @@ describe('记忆页', () => {
     const { api, run, container } = setup(memoryState({ memories: [lesson({ status: 'dormant' })], exams: [exam()] }), {
       '/api/memory/applications': applications([{ scene_id: 'scene-001', text: 'hello' }]),
     });
-    await userEvent.click(within(await screen.findByRole('region', { name: '重考入口' })).getByRole('button', { name: '查看并重考' }));
+    await userEvent.click(
+      within(await screen.findByRole('region', { name: '重考入口' })).getByRole('button', { name: '查看并重考' }),
+    );
     const retired = container.querySelector<HTMLDetailsElement>('.memory-retired')!;
     expect(retired.open).toBe(true);
     const card = within(retired.querySelector<HTMLElement>('.memory-card')!);
@@ -118,16 +156,23 @@ describe('记忆页', () => {
     expect(results.textContent).toContain('试用时能召回');
     expect(api.calls.find((c) => c.path === '/api/memory/applications')?.query.get('name')).toBe('hold-readable');
     await userEvent.click(card.getByRole('button', { name: '用所选 1 个镜头重新考试' }));
-    expect(run).toHaveBeenCalledWith('/api/memory/actions/exam', { renderers: ['claude'], scenes: ['scene-001'], name: 'hold-readable' });
+    expect(run).toHaveBeenCalledWith('/api/memory/actions/exam', {
+      renderers: ['claude'],
+      scenes: ['scene-001'],
+      name: 'hold-readable',
+    });
     // 没有调用任何改经验状态的接口（promote / reject / retire 都经 run）。
     expect(run).toHaveBeenCalledTimes(1);
 
     // 迁移验证：来源镜头不能选，只交所选的新镜头。
     run.mockClear();
-    api.set('/api/memory/applications', applications([
-      { scene_id: 'scene-001', text: '来源镜头', source_scene: true },
-      { scene_id: 'scene-002', text: '新的镜头' },
-    ]));
+    api.set(
+      '/api/memory/applications',
+      applications([
+        { scene_id: 'scene-001', text: '来源镜头', source_scene: true },
+        { scene_id: 'scene-002', text: '新的镜头' },
+      ]),
+    );
     await userEvent.click(card.getByRole('button', { name: '查找适用镜头' }));
     await screen.findByText('新的镜头');
     await userEvent.click(card.getByRole('checkbox', { name: '仅验证所选新镜头' }));
@@ -135,7 +180,12 @@ describe('记忆页', () => {
     expect(rows[0].querySelector('input')!.disabled).toBe(true);
     expect(rows[1].querySelector('input')!.checked).toBe(true);
     await userEvent.click(card.getByRole('button', { name: '用所选 1 个镜头重新考试' }));
-    expect(run).toHaveBeenCalledWith('/api/memory/actions/exam', { renderers: ['claude'], scenes: ['scene-002'], holdout_only: true, name: 'hold-readable' });
+    expect(run).toHaveBeenCalledWith('/api/memory/actions/exam', {
+      renderers: ['claude'],
+      scenes: ['scene-002'],
+      holdout_only: true,
+      name: 'hold-readable',
+    });
   });
 
   it('试用中的经验在自己的卡片上也能单独考', async () => {
@@ -147,9 +197,24 @@ describe('记忆页', () => {
   it('最近考试结果：人工验收、不完整的题与两组满分都照实说', async () => {
     const accepted = exam({
       cells: [examCell('control', false, { incomplete: true }), examCell('trial', true)],
-      verdict: { pass: false, invalid: false, needs_human: true, control_score: -2, trial_score: 10, reasons: ['检查依据不完整，原始备注保留'] },
+      verdict: {
+        pass: false,
+        invalid: false,
+        needs_human: true,
+        control_score: -2,
+        trial_score: 10,
+        reasons: ['检查依据不完整，原始备注保留'],
+      },
       applied: 'none',
-      human_acceptance: { id: 'a1', name: 'hold-readable', description: '画面上的字要停够时间再换', question_ids: ['q1'], accepted_at: '2026-11-13T02:00:00Z', note: '用户认可', user_statement: '进化完成了' },
+      human_acceptance: {
+        id: 'a1',
+        name: 'hold-readable',
+        description: '画面上的字要停够时间再换',
+        question_ids: ['q1'],
+        accepted_at: '2026-11-13T02:00:00Z',
+        note: '用户认可',
+        user_statement: '进化完成了',
+      },
     });
     const later: ExamResult = { ...accepted, id: 'exam-0002', human_acceptance: undefined };
     const first = setup(memoryState({ memories: [lesson()], exams: [accepted, later] }));
@@ -164,7 +229,14 @@ describe('记忆页', () => {
     // 两组都满分：不说成改善。
     const tie = exam({
       cells: [examCell('control', true), examCell('trial', true)],
-      verdict: { pass: false, invalid: false, needs_human: false, control_score: 10, trial_score: 10, reasons: ['总分没有提高'] },
+      verdict: {
+        pass: false,
+        invalid: false,
+        needs_human: false,
+        control_score: 10,
+        trial_score: 10,
+        reasons: ['总分没有提高'],
+      },
       applied: 'none',
     });
     setup(memoryState({ memories: [lesson()], exams: [tie] }));
@@ -176,10 +248,21 @@ describe('记忆页', () => {
   it('带上经验后问题变多时，最近考试结果先摆出那一题，两边都是可播放的画面', async () => {
     const worse = exam({
       cells: [examCell('control', true), examCell('trial', false, { problems: 1, checks: ['reads.duration'] })],
-      verdict: { pass: false, invalid: false, needs_human: false, control_score: 10, trial_score: -1, reasons: ['带上后多了一处阅读时间问题'] },
+      verdict: {
+        pass: false,
+        invalid: false,
+        needs_human: false,
+        control_score: 10,
+        trial_score: -1,
+        reasons: ['带上后多了一处阅读时间问题'],
+      },
       applied: 'none',
     });
-    setup(memoryState({ memories: [lesson()], exams: [worse] }), { '/api/memory/recall': recall([{ name: 'hold-readable', kind: 'lesson', description: '画面上的字要停够时间再换', score: 1, chars: 12 }]) });
+    setup(memoryState({ memories: [lesson()], exams: [worse] }), {
+      '/api/memory/recall': recall([
+        { name: 'hold-readable', kind: 'lesson', description: '画面上的字要停够时间再换', score: 1, chars: 12 },
+      ]),
+    });
     const recent = await screen.findByRole('region', { name: '最近考试结果' });
     expect(recent.textContent).toContain('带上后多了 1 处问题');
     expect(recent.querySelectorAll('video[controls]')).toHaveLength(2);
@@ -189,7 +272,9 @@ describe('记忆页', () => {
   it('考试进度跟着刷新，考完出现结果，能展开看每一次实际带入了什么', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const progress = examProgress();
-    const { api } = setup(memoryState({ memories: [lesson({ status: 'trial', verified_by: [] })], exam_progress: [progress] }));
+    const { api } = setup(
+      memoryState({ memories: [lesson({ status: 'trial', verified_by: [] })], exam_progress: [progress] }),
+    );
     const panel = await screen.findByRole('region', { name: '考试进度' });
     expect(panel.textContent).toContain('已完成 0 / 2 组');
     expect(panel.textContent).toContain('这道题考字幕阅读时间');
@@ -199,7 +284,10 @@ describe('记忆页', () => {
     const next = examProgress();
     next.cells[0] = { ...next.cells[0], status: 'completed', result: examCell('control', true, { problems: 0 }) };
     next.cells[1] = { ...next.cells[1], status: 'running' };
-    api.set('/api/memory', memoryState({ memories: [lesson({ status: 'trial', verified_by: [] })], exam_progress: [next] }));
+    api.set(
+      '/api/memory',
+      memoryState({ memories: [lesson({ status: 'trial', verified_by: [] })], exam_progress: [next] }),
+    );
     await act(async () => {
       vi.advanceTimersByTime(2000);
     });

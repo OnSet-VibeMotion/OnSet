@@ -142,7 +142,8 @@ async function runScene(
   // 资源先落到项目内容池并链接进镜头；不联网，失败时不启动模型也不清掉上一次产物。
   const preparedResources = prepareResources(s, resolvedSkills);
   const auditionNote = s.audition
-    ? '\n这是独立试镜。只使用本目录的冻结输入、明确提供的技能和参考素材；禁止读取其他选手、其他试镜、项目已有镜头的代码、日志、截图或视频。完成必要资料读取后立即制作本目录的合成，不要反复搜索或研究别人的作品。\n'
+    ? '\n这是独立试镜。只使用本目录的冻结输入、明确提供的技能和参考素材；禁止读取其他选手、其他试镜、项目已有镜头的代码、日志、截图或视频。完成必要资料读取后立即制作本目录的合成，不要反复搜索或研究别人的作品。\n' +
+      (s.isolatedEvidenceNote ? '\n' + s.isolatedEvidenceNote + '\n' : '')
     : '';
   const prompt = withWindowsInstructions(
     (repair ? repairPrompt(s, repair) : buildPrompt(s, resolvedSkills, renderer === director.Tool, skillEnv)) +
