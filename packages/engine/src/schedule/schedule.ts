@@ -207,10 +207,21 @@ export async function runAll(
       result.reason = errorMessage(err);
       // 确定性失败：重跑只会得到同样的结果，而每次重试都是一次
       // 完整的 AI CLI 调用。状态和实际尝试次数照常保留。
-      if (asError(err, FatalError)) break;
+      if (asError(err, FatalError) || asError(err, scene.SceneBusyError)) break;
       if (signal.aborted) break;
       if (attempt <= retries) {
-        const archived = scene.archiveAttempt(s);
+        let archived: string;
+        try {
+          const release = scene.acquireSceneLease(s.directory, s.id);
+          try {
+            archived = scene.archiveAttempt(s);
+          } finally {
+            release();
+          }
+        } catch (error) {
+          result.reason = errorMessage(error);
+          break;
+        }
         current = scene.withRetryNote(s, retryNote(s, result.reason, archived));
         await waitBeforeRetry(signal, attempt);
       }

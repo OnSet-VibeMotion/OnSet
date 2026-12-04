@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { SceneBusyError } from '../scene';
 import { decodeJSON, fieldString, fieldStrings, methodNotAllowed, writeError, writeJSON } from './http';
 import { scanPropagation } from './propagation';
 import { interruptedInstalls, recoverInterruptedInstalls } from './propagation_review';
@@ -13,11 +14,12 @@ export async function propagationAPI(s: Server, request: Request): Promise<Respo
     const name = new URL(request.url).searchParams.get('name');
     try {
       if (!s.busyHolder(p.path)) {
-        const installs = interruptedInstalls(p.path);
-        if (installs.length) {
+        if (interruptedInstalls(p.path).length) {
           s.acquire(p.path, '恢复被中断的候选换入');
           try {
-            recoverInterruptedInstalls(p.path, installs);
+            recoverInterruptedInstalls(p.path);
+          } catch (err) {
+            if (!(err instanceof SceneBusyError)) throw err;
           } finally {
             s.release(p.path);
           }

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
-import { type MockRequest, mockApi } from '../testing';
+import { type MockRequest, mockApi, reply } from '../testing';
 import { lesson } from './memoryFixtures';
 import { Propagation } from './Propagation';
 
@@ -12,6 +12,39 @@ const props = {
   labels: {},
   version: 1,
 };
+
+it('shows a failed initial history fetch and can retry it without eligible lessons', async () => {
+  const routes = mockApi({ [endpoint]: reply(500, { message: '历史暂不可读' }) });
+  const user = userEvent.setup();
+  render(<Propagation {...props} lessons={[]} enabled />);
+  expect((await screen.findByRole('alert')).textContent).toContain('历史暂不可读');
+  routes.set(endpoint, { batches: [] });
+  await user.click(screen.getByRole('button', { name: '重试读取推广历史' }));
+  await waitFor(() => expect(screen.queryByRole('region', { name: '考试经验推广' })).toBeNull());
+});
+
+it('keeps the lesson selection stable while a scan is pending', async () => {
+  let finish!: (result: unknown) => void;
+  const pending = new Promise((resolve) => {
+    finish = resolve;
+  });
+  mockApi({ [endpoint]: ({ query }: MockRequest) => (query.has('name') ? pending : { batches: [] }) });
+  const user = userEvent.setup();
+  render(
+    <Propagation
+      {...props}
+      lessons={[...props.lessons, lesson({ name: 'lesson-b', status: 'active', verified_by: ['exam-2'] })]}
+      enabled
+    />,
+  );
+  const lessons = screen.getByRole('combobox');
+  await user.click(screen.getByRole('button', { name: '推广到其他镜头' }));
+  expect(lessons).toHaveProperty('disabled', true);
+  finish({ name: 'lesson-a', matches: [], applicable: 0, blocked: '' });
+  await waitFor(() => expect(lessons).toHaveProperty('disabled', false));
+  await user.selectOptions(lessons, 'lesson-b');
+  expect(screen.queryByText('扫描 0 个正式镜头', { exact: false })).toBeNull();
+});
 
 it('only starts the explicitly confirmed batch and excludes sources, unrelated scenes and first renders', async () => {
   const submit = vi.fn(({ body }: MockRequest) => {

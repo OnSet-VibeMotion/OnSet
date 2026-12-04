@@ -6,10 +6,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as memory from '../memory';
 import { writeSceneDir } from '../memory/testsupport';
 import * as scene from '../scene';
+import { runAll } from '../schedule';
 import { renderPropagation, scanPropagation } from './propagation';
 import { installPropagation } from './propagation_install';
 import { reviewPropagation } from './propagation_review';
-import { latestCandidate, loadPropagation, settleInterrupted } from './propagation_store';
+import {
+  candidateDir,
+  latestCandidate,
+  loadPropagation,
+  savePropagation,
+  settleInterrupted,
+} from './propagation_store';
 import * as tasks from './tasks';
 import { setEnv, startStudio, studioRequest, tempDir, waitStudioTask, writeStudioFile } from './testsupport';
 
@@ -138,6 +145,7 @@ describe('production promotion using a simulated rendering worker', () => {
         proposed,
         work,
         () => {
+          expect(() => scene.acquireSceneLease(original.directory, original.id)).toThrow('尚未恢复');
           throw new Error('resource changed during installation');
         },
         commit,
@@ -146,7 +154,61 @@ describe('production promotion using a simulated rendering worker', () => {
     expect(f.hash('b')).toEqual(before);
     expect(fs.existsSync(path.join(original.directory, 'added.txt'))).toBe(false);
     expect(fs.readdirSync(path.join(original.directory, 'attempts'))).toEqual([]);
+    scene.acquireSceneLease(original.directory, original.id)();
     expect(commit).not.toHaveBeenCalled();
+  });
+
+  it('finishes committed installs without rolling back media and keeps serving history after another install fails', async () => {
+    const f = await fixture();
+    await f.examine();
+    stubRender();
+    const batch = await renderPropagation(f.root, {
+      id: id(),
+      task: '',
+      name,
+      scenes: ['b', 'c'],
+      output,
+      unsafe: false,
+    });
+    const [b, c] = batch.targets;
+    for (const row of [b, c]) {
+      const work = candidateDir(f.root, batch, row, latestCandidate(row));
+      writeStudioFile(path.join(work, 'backup', 'out.mp4'), 'backup must not replace current video');
+      writeStudioFile(
+        path.join(work, 'install.json'),
+        JSON.stringify({
+          guarded: true,
+          files: [{ path: 'out.mp4', existed: true }],
+          archive: 'attempt-01',
+        }),
+      );
+      writeStudioFile(
+        path.join(f.dir(row.scene_id), scene.PendingAdoptionFile),
+        path.relative(f.dir(row.scene_id), work).split(path.sep).join('/'),
+      );
+    }
+    const installed = path.join(f.dir('b'), 'out.mp4');
+    writeStudioFile(installed, 'committed candidate');
+    const render = vi.fn(async () => {
+      throw new Error('another render failed');
+    });
+    await runAll(new AbortController().signal, [scene.load(f.dir('b'))], 1, 1, render);
+    expect(render).toHaveBeenCalledOnce();
+    expect(fs.readFileSync(installed, 'utf8')).toBe('committed candidate');
+    b.review = 'adopted';
+    latestCandidate(b).decision = { kind: 'adopted', at: new Date().toISOString() };
+    c.directory = 'scenes/removed';
+    savePropagation(f.root, batch);
+    const badID = id();
+    savePropagation(f.root, { ...batch, id: badID, targets: [{ ...b, versions: [] }] });
+    const server = startStudio({ projectPath: f.root, configPath: path.join(tempDir(), 'projects.json') });
+    const response = await studioRequest(server, 'GET', endpoint);
+    expect(response.status).toBe(200);
+    expect(response.body.batches.map((item: { id: string }) => item.id)).toEqual([batch.id]);
+    expect(fs.readFileSync(installed, 'utf8')).toBe('committed candidate');
+    scene.acquireSceneLease(f.dir('b'), 'b')();
+    expect(loadPropagation(f.root, batch.id).targets[1].review_error).toContain('移走');
+    expect(fs.existsSync(path.join(candidateDir(f.root, batch, c, latestCandidate(c)), 'install.json'))).toBe(true);
   });
 
   it('scans official scenes and checks active proof, current scope, pins and normal budget', async () => {
@@ -244,6 +306,12 @@ describe('production promotion using a simulated rendering worker', () => {
     }
     expect(loadPropagation(f.root, response.body.id).targets.map((r) => r.review)).toEqual(['adopted', 'rejected']);
     expect(f.hash('b')).not.toEqual(beforeB);
+    const adoptedOutput = path.join(f.root, latestCandidate(history[0].targets[0]).output!);
+    for (const file of ['out.mp4', 'index.html']) {
+      expect(fs.readFileSync(path.join(f.dir('b'), file))).toEqual(
+        fs.readFileSync(path.join(path.dirname(adoptedOutput), file)),
+      );
+    }
     expect(f.hash('c')).toEqual(beforeC);
     expect(fs.readFileSync(film, 'utf8')).toBe('approved film');
     expect(fs.readFileSync(path.join(f.dir('b'), 'attempts', 'attempt-01', 'out.mp4'), 'utf8')).toBe(

@@ -49,6 +49,8 @@ export function Propagation({
   const [renderTask, setRenderTask] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [historyError, setHistoryError] = useState('');
+  const [historyRetry, setHistoryRetry] = useState(0);
   const runningBatch = batches.find((b) => b.targets.some((r) => active(latest(r))));
   const watching = Boolean(task) || !!runningBatch;
 
@@ -57,7 +59,14 @@ export function Propagation({
     const refresh = async () => {
       try {
         const result = await api<{ batches: Batch[] }>(endpoint);
-        if (current) setBatches(result.batches);
+        if (current) {
+          setBatches(result.batches);
+          setHistoryError('');
+        }
+      } catch (err) {
+        if (current) setHistoryError(errorText(err));
+      }
+      try {
         if (task) {
           const progress = await api<{ status: string; error?: string }>(`/api/tasks/${encodeURIComponent(task)}`);
           if (!current) return;
@@ -76,7 +85,7 @@ export function Propagation({
       current = false;
       window.clearInterval(timer);
     };
-  }, [version, watching, task]);
+  }, [version, watching, task, historyRetry]);
 
   const find = async () => {
     setBusy(true);
@@ -123,17 +132,24 @@ export function Propagation({
     }
   };
 
-  if (!eligible.length && !batches.length && enabled) return null;
+  if (!eligible.length && !batches.length && !historyError && enabled) return null;
   const locked = busy || watching;
   return (
     <section className="memory-section" aria-label="考试经验推广">
       <h3>考试经验推广</h3>
+      {historyError && (
+        <div className="memory-actions">
+          <p role="alert">读取推广历史失败：{historyError}</p>
+          <button onClick={() => setHistoryRetry((retry) => retry + 1)}>重试读取推广历史</button>
+        </div>
+      )}
       {!enabled && <p role="status">当前项目关闭了记忆。可以查看历史记录，生成或采用候选需要先开启记忆。</p>}
       {enabled && !!eligible.length && (
         <div className="memory-actions">
           <label>
             已通过考试的经验{' '}
             <select
+              disabled={busy}
               value={name || eligible[0]?.name}
               onChange={(e) => {
                 setName(e.currentTarget.value);

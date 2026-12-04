@@ -57,6 +57,8 @@ export interface PropagationBatch {
 
 const dir = 'production/studio/memory-propagation';
 const idPattern = /^prop-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const statuses = new Set<CandidateStatus>(['queued', 'running', 'succeeded', 'failed', 'cancelled']);
+const decisions = new Set<PropagationTarget['review']>(['pending', 'adopted', 'rejected']);
 
 function taskPath(root: string, relative: string): string {
   let current = fs.realpathSync(root);
@@ -106,7 +108,23 @@ export function loadPropagation(root: string, id: string): PropagationBatch {
   const batch = JSON.parse(
     fs.readFileSync(path.join(propagationDir(root, id), 'batch.json'), 'utf8'),
   ) as PropagationBatch;
-  if (batch.id !== id || !Array.isArray(batch.targets)) throw new Error('推广记录无法读取');
+  if (
+    batch?.id !== id ||
+    typeof batch.created_at !== 'string' ||
+    !Number.isFinite(Date.parse(batch.created_at)) ||
+    !Array.isArray(batch.targets) ||
+    !batch.targets.length ||
+    batch.targets.some(
+      (row) =>
+        typeof row?.scene_id !== 'string' ||
+        typeof row.directory !== 'string' ||
+        !decisions.has(row.review) ||
+        !Array.isArray(row.versions) ||
+        !row.versions.length ||
+        row.versions.some((v, index) => v?.generation !== index + 1 || !statuses.has(v.status)),
+    )
+  )
+    throw new Error('推广记录无法读取');
   return batch;
 }
 

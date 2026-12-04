@@ -28,25 +28,46 @@ import { discoverFormalScenes } from './scenes';
 export function interruptedInstalls(root: string) {
   return listPropagations(root).flatMap((batch) =>
     batch.targets.flatMap((row) => {
-      if (row.review === 'adopted') return [];
       return row.versions.flatMap((version) => {
         const work = candidateDir(root, batch, row, version);
-        return fs.existsSync(path.join(work, 'install.json')) ? [{ row, work }] : [];
+        return fs.existsSync(path.join(work, 'install.json')) ? [{ batch, row, work, version }] : [];
       });
     }),
   );
 }
 
-export function recoverInterruptedInstalls(root: string, installs: ReturnType<typeof interruptedInstalls>): void {
+function recoverTarget(root: string, row: PropagationTarget, work: string, committed = false): void {
+  const target = sourceScene(root, row);
+  const release = scene.acquireSceneLease(target.directory, target.id, true);
+  try {
+    recoverPropagationInstall(target, work, committed);
+  } finally {
+    release();
+  }
+}
+
+export function recoverInterruptedInstalls(root: string): void {
   const release = acquirePropagationLease(root);
   try {
-    for (const { row, work } of installs) {
-      const target = sourceScene(root, row);
-      const releaseScene = scene.acquireSceneLease(target.directory, target.id);
+    for (const { batch, row, work, version } of interruptedInstalls(root)) {
+      const previous = row.review_error;
       try {
-        recoverPropagationInstall(target, work);
-      } finally {
-        releaseScene();
+        recoverTarget(
+          root,
+          row,
+          work,
+          version.decision?.kind === 'adopted' || (row.review === 'adopted' && version === latestCandidate(row)),
+        );
+        delete row.review_error;
+      } catch (err) {
+        row.review_error = (err as Error).message;
+      }
+      if (row.review_error !== previous) {
+        try {
+          savePropagation(root, batch);
+        } catch {
+          // 日志保留，后续请求可以再次尝试。一个无法写入的批次不阻断历史查询。
+        }
       }
     }
   } finally {
@@ -114,7 +135,7 @@ function requireHandoffs(root: string, original: scene.Scene, candidate: scene.S
 function adopt(root: string, batch: PropagationBatch, row: PropagationTarget, signal?: AbortSignal): void {
   const version = latestCandidate(row);
   const target = sourceScene(root, row);
-  const release = scene.acquireSceneLease(target.directory, target.id);
+  const release = scene.acquireSceneLease(target.directory, target.id, true);
   try {
     const work = candidateDir(root, batch, row, version);
     recoverPropagationInstall(target, work);
@@ -218,26 +239,21 @@ function reviewBatch(
   for (const row of rows) {
     signal?.throwIfAborted();
     delete row.review_error;
-    if (decision === 'reject') {
-      const version = latestCandidate(row);
-      const work = candidateDir(root, batch, row, version);
-      if (fs.existsSync(path.join(work, 'install.json'))) {
-        const target = sourceScene(root, row);
-        const release = scene.acquireSceneLease(target.directory, target.id);
-        try {
-          recoverPropagationInstall(target, work);
-        } finally {
-          release();
-        }
-      }
-      row.review = 'rejected';
-      version.decision = { kind: 'rejected', at: new Date().toISOString() };
-      savePropagation(root, batch);
-      continue;
-    }
     try {
-      adopt(root, batch, row, signal);
+      if (decision === 'adopt') adopt(root, batch, row, signal);
+      else {
+        const version = latestCandidate(row);
+        const work = candidateDir(root, batch, row, version);
+        if (fs.existsSync(path.join(work, 'install.json'))) recoverTarget(root, row, work);
+        row.review = 'rejected';
+        version.decision = { kind: 'rejected', at: new Date().toISOString() };
+        savePropagation(root, batch);
+      }
     } catch (err) {
+      if (decision === 'reject') {
+        row.review = 'pending';
+        delete latestCandidate(row).decision;
+      }
       row.review_error = (err as Error).message;
       savePropagation(root, batch);
     }

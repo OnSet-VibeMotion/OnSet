@@ -13,8 +13,9 @@ interface BackupFile {
 }
 
 interface Journal {
+  guarded: true;
   files: BackupFile[];
-  archive?: string;
+  archive: string;
 }
 
 function copy(source: string, destination: string): void {
@@ -99,10 +100,32 @@ export function propagationArtifactDigest(candidate: scene.Scene, target = candi
   return hash.digest('hex');
 }
 
-export function recoverPropagationInstall(target: scene.Scene, work: string): void {
+function guardOwner(target: scene.Scene): string {
+  try {
+    return fs.readFileSync(path.join(target.directory, scene.PendingAdoptionFile), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    return '';
+  }
+}
+
+export function recoverPropagationInstall(target: scene.Scene, work: string, committed = false): void {
   const file = path.join(work, 'install.json');
-  if (!fs.existsSync(file)) return;
+  const guard = path.join(target.directory, scene.PendingAdoptionFile);
+  const owner = guardOwner(target);
+  const ownsGuard = owner === relative(target.directory, work);
+  if (!fs.existsSync(file)) {
+    if (ownsGuard) throw new Error('候选换入缺少恢复日志，保留正式镜头待检查');
+    return;
+  }
   const journal = JSON.parse(fs.readFileSync(file, 'utf8')) as Journal;
+  if (!journal.guarded) throw new Error('旧候选换入日志无法核实正式镜头状态，已保留备份');
+  if (owner && !ownsGuard) throw new Error('正式镜头有另一份待恢复的候选换入');
+  if (!ownsGuard || committed) {
+    if (ownsGuard) fs.unlinkSync(guard);
+    fs.unlinkSync(file);
+    return;
+  }
   for (const entry of journal.files) {
     const destination = destinationFor(target.directory, entry.path);
     if (entry.existed) replaceFile(path.join(work, 'backup', entry.path), destination);
@@ -114,6 +137,7 @@ export function recoverPropagationInstall(target: scene.Scene, work: string): vo
       force: true,
     });
   }
+  fs.unlinkSync(guard);
   fs.unlinkSync(file);
 }
 
@@ -126,6 +150,7 @@ export function installPropagation(
   commit: () => void,
 ): void {
   recoverPropagationInstall(target, work);
+  if (guardOwner(target)) throw new Error('正式镜头有另一份待恢复的候选换入');
   const staging = fs.mkdtempSync(path.join(work, 'install-'));
   try {
     const files = renderedFiles(candidate, target);
@@ -149,33 +174,28 @@ export function installPropagation(
       scene.stderrLog(target),
       scene.userLog(target),
     ].map((file) => relative(target.directory, file));
-    const journal: Journal = {
-      files: [...new Set([...files.keys(), ...logs, scene.RecordFile, output])].map((rel) => {
-        const original = destinationFor(target.directory, rel);
-        const st = fs.lstatSync(original, { throwIfNoEntry: false });
-        if (st && !st.isFile() && !(st.isSymbolicLink() && assets.paths(target.directory).includes(rel))) {
-          throw new Error(`正式镜头存在不能换入的文件：${rel}`);
-        }
-        if (st) copy(original, path.join(work, 'backup', rel));
-        return { path: rel, existed: !!st };
-      }),
-    };
+    const backups = [...new Set([...files.keys(), ...logs, scene.RecordFile, output])].map((rel) => {
+      const original = destinationFor(target.directory, rel);
+      const st = fs.lstatSync(original, { throwIfNoEntry: false });
+      if (st && !st.isFile() && !(st.isSymbolicLink() && assets.paths(target.directory).includes(rel))) {
+        throw new Error(`正式镜头存在不能换入的文件：${rel}`);
+      }
+      if (st) copy(original, path.join(work, 'backup', rel));
+      return { path: rel, existed: !!st };
+    });
     const attempts = fs.lstatSync(path.join(target.directory, 'attempts'), { throwIfNoEntry: false });
     if (attempts && !attempts.isDirectory()) throw new Error('镜头归档目录不可写入');
-    const file = path.join(work, 'install.json');
-    atomicWrite(file, marshalIndent(journal) + '\n');
     try {
-      const archive = scene.archiveAttempt(target, true);
-      if (archive) {
-        journal.archive = path.basename(archive);
-        atomicWrite(file, marshalIndent(journal) + '\n');
-      }
+      const archive = scene.archiveAttempt(target, true, (destination) => {
+        const journal: Journal = { guarded: true, files: backups, archive: path.basename(destination) };
+        atomicWrite(path.join(work, 'install.json'), marshalIndent(journal) + '\n');
+        atomicWrite(path.join(target.directory, scene.PendingAdoptionFile), relative(target.directory, work));
+      });
       if (
         !archive ||
         ![output, ...logs].every(
           (rel) =>
-            !journal.files.find((f) => f.path === rel)?.existed ||
-            fs.existsSync(path.join(archive, path.basename(rel))),
+            !backups.find((f) => f.path === rel)?.existed || fs.existsSync(path.join(archive, path.basename(rel))),
         )
       )
         throw new Error('正式镜头归档未完成');
@@ -191,7 +211,7 @@ export function installPropagation(
     }
     // The saved adoption is the commit point. Its retained backup also preserves the original composition.
     try {
-      fs.unlinkSync(file);
+      recoverPropagationInstall(target, work, true);
     } catch {
       /* Adoptions with a saved decision are never rolled back. */
     }
