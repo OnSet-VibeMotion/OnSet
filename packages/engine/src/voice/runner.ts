@@ -1,13 +1,9 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { lockFile } from '../hyperframes/cli';
 import { MissingError } from '../prereq';
 import { abortReason, start } from '../procgroup';
 import { findOptional } from '../toolpath';
-import { windowsResourceRoot } from '../windowsruntime/breeze';
+import { reserveBreezeGPU } from './breeze_queue';
 
 const VoiceDeadlineMs = 15 * 60 * 1000;
-const BreezeQueueDeadlineMs = 5 * 60 * 1000;
 
 /** 所有配音调用共用进程边界：不经 shell，取消时停止整棵进程树。 */
 export async function runVoice(
@@ -20,8 +16,7 @@ export async function runVoice(
   signal?.throwIfAborted();
   const file = findOptional(command, env);
   if (!file) throw new MissingError('配音工具 ' + command);
-  const resources = process.platform === 'win32' && command === 'breeze-tts' ? windowsResourceRoot(env) : '';
-  const release = resources ? await reserveBreeze(resources, signal) : undefined;
+  const release = process.platform === 'win32' && command === 'breeze-tts' ? await reserveBreezeGPU(signal) : undefined;
   const deadline = AbortSignal.timeout(deadlineMs);
   const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline;
   try {
@@ -34,22 +29,6 @@ export async function runVoice(
     throw new Error(`配音服务调用失败：${command}${tail ? '：' + tail : ''}`, { cause: error });
   } finally {
     release?.();
-  }
-}
-
-async function reserveBreeze(resources: string, signal?: AbortSignal): Promise<() => void> {
-  const directory = path.join(resources, 'tools', 'breeze');
-  await fs.promises.mkdir(directory, { recursive: true });
-  const deadline = AbortSignal.timeout(BreezeQueueDeadlineMs);
-  try {
-    return await lockFile(
-      path.join(directory, 'synthesis.lock'),
-      signal ? AbortSignal.any([signal, deadline]) : deadline,
-    );
-  } catch (error) {
-    if (signal?.aborted) throw abortReason(signal);
-    if (deadline.aborted) throw new Error('本机 Breeze 等待显卡超时，请等待当前配音完成后重试');
-    throw error;
   }
 }
 
