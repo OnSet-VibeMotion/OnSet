@@ -65,6 +65,7 @@ export {
   summarizeFrameQC,
   writeFrameQCReportJSON,
 } from './frame_qc';
+export { validateFrame } from './frames';
 export type { CropRect } from './image';
 export { cropImages, pngSize, shrinkPNG } from './image';
 export type { AudioLevels, ProgramLoudness } from './loudness';

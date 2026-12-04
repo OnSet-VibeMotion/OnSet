@@ -77,6 +77,7 @@ CLI 是前置资源，在客户端工具准备页装在用户级目录（默认 
       const child = spawn(spec.file, spec.args, { env: spec.env, stdio: ['inherit', 'pipe', 'pipe'], signal });
       let tail = '';
       // snapshot 的输出里有它写出的截图路径，跑完按它缩小单帧（hfsnapshot.ts）；输出只有几十行。
+      const snapshot = argv[0] === 'snapshot';
       const shrink = shouldShrinkSnapshot(argv);
       let printed = '';
       if (process.platform === 'win32') {
@@ -86,18 +87,39 @@ CLI 是前置资源，在客户端工具准备页装在用户级目录（默认 
       child.stdout.on('data', (chunk) => {
         const text = String(chunk);
         if (process.platform === 'win32') tail = (tail + text).slice(-24000);
-        if (shrink) printed += text;
+        if (snapshot) printed += text;
         out.write(text);
       });
       child.stderr.on('data', (chunk) => err.write(String(chunk)));
       child.on('error', reject);
       child.on('close', async (code) => {
-        if (code === 0 && shrink) {
+        if (code === 0 && snapshot) {
           const stills = snapshotStills(printed, process.cwd());
+          const toolchain = mediaprobe.newToolchain(env);
+          if (stills.length) {
+            try {
+              let visible = false;
+              for (const still of stills) {
+                const deadline = AbortSignal.timeout(10_000);
+                if (
+                  await mediaprobe.validateFrame(
+                    toolchain,
+                    still,
+                    0,
+                    signal ? AbortSignal.any([signal, deadline]) : deadline,
+                  )
+                )
+                  visible = true;
+              }
+              if (!visible) throw new Error('所有截图均为空白或纯色，请检查取景、素材加载与画面时间');
+            } catch (error) {
+              reject(error);
+              return;
+            }
+          }
           let shrunk = 0;
           try {
-            const toolchain = mediaprobe.newToolchain(env);
-            for (const still of stills)
+            for (const still of shrink ? stills : [])
               if (await mediaprobe.shrinkPNG(toolchain, still, SnapshotMaxWidth, signal)) shrunk++;
           } catch (e) {
             err.write(`截图没能缩小（照常可用，只是看图更费 token）：${(e as Error).message}\n`);

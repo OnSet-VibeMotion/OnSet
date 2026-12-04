@@ -20,11 +20,18 @@ export interface BrowserOptions {
   progress?: (p: Progress) => void;
 }
 
-/** 本次调用 HyperFrames 该用的浏览器：用户显式指定的优先，其次是客户端自带的；都没有时为空，由 HyperFrames 自己找。 */
-export function browserFor(env: Record<string, string | undefined>): string {
+/** Windows 优先使用可用的原生 Chrome headless，保留自带 Chromium 供离线机器和显式指定。 */
+export function browserFor(env: Record<string, string | undefined>, platform = process.platform): string {
   const explicit = env[HyperFramesBrowserEnv];
   if (explicit) return explicit;
   const bundled = env[BrowserEnv];
+  if (platform === 'win32' && bundled && env.ONSET_BROWSER_HOOK === '1' && env.ONSET_RENDER_BROWSER !== 'bundled') {
+    for (const root of [env.ProgramW6432, env.ProgramFiles, env['ProgramFiles(x86)']]) {
+      if (!root || !path.isAbsolute(root)) continue;
+      const chrome = path.join(root, 'Google', 'Chrome', 'Application', 'chrome.exe');
+      if (isExecutable(chrome)) return chrome;
+    }
+  }
   if (bundled && isExecutable(bundled)) return bundled;
   return '';
 }

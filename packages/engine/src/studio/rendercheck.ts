@@ -12,9 +12,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { envMap } from '../envutil';
 import * as hyperframes from '../hyperframes';
-import { newToolchain } from '../mediaprobe';
+import { newToolchain, validateFrame } from '../mediaprobe';
 import { start } from '../procgroup';
 import { methodNotAllowed, writeError, writeJSON } from './http';
+import { RenderProgress } from './render_progress';
 
 /** 试渲染的结果。 */
 export interface RenderCheckResult {
@@ -22,12 +23,14 @@ export interface RenderCheckResult {
   /** 从开始到出片用了多少秒。 */
   seconds: number;
   /** 用的是哪种浏览器：lent（借用客户端自带的）、own（用户自己指定的）、downloaded（HyperFrames 自己下载的）。 */
-  browser: 'lent' | 'own' | 'downloaded';
+  browser: 'lent' | 'own' | 'system' | 'downloaded';
   /** 借用客户端浏览器时走的是不是引导脚本接管的路（Windows 上是）。 */
   hooked: boolean;
-  /** 中间一帧（PNG 的 data URL）；抽不出来时省略。 */
+  /** 中间一帧（PNG 的 data URL）；失败时省略。 */
   frame?: string;
   error?: string;
+  phase?: string;
+  phase_ms?: Record<string, number>;
   /** HyperFrames 输出的最后几行。 */
   log_tail?: string[];
 }
@@ -56,7 +59,9 @@ let running = false;
 /** 本次渲染会用哪种浏览器（与 hyperframes.cliCommandFor 的判断一致）。 */
 function browserKind(env: Record<string, string>): { browser: RenderCheckResult['browser']; hooked: boolean } {
   if (env[hyperframes.HyperFramesBrowserEnv]) return { browser: 'own', hooked: false };
-  if (hyperframes.browserFor(env) !== '') return { browser: 'lent', hooked: env[hyperframes.BrowserHookEnv] === '1' };
+  const selected = hyperframes.browserFor(env);
+  if (selected && selected !== env[hyperframes.BrowserEnv]) return { browser: 'system', hooked: false };
+  if (selected) return { browser: 'lent', hooked: env[hyperframes.BrowserHookEnv] === '1' };
   return { browser: 'downloaded', hooked: false };
 }
 
@@ -73,9 +78,20 @@ async function render(
   spec: hyperframes.CLICommandSpec,
   cwd: string,
   timeoutMs: number,
-): Promise<{ ok: boolean; output: string }> {
-  const signal = AbortSignal.timeout(timeoutMs);
+): Promise<{ ok: boolean; output: string; progress: RenderProgress; failure?: string }> {
+  const idleMs = 60_000;
+  const overall = AbortSignal.timeout(timeoutMs);
+  const idle = new AbortController();
+  const signal = AbortSignal.any([overall, idle.signal]);
+  const progress = new RenderProgress();
+  let watchdog: ReturnType<typeof setTimeout>;
+  const reset = () => {
+    clearTimeout(watchdog);
+    watchdog = setTimeout(() => idle.abort(), idleMs);
+    watchdog.unref();
+  };
   let output = '';
+  reset();
   try {
     const running = await start(spec.file, spec.args, {
       cwd,
@@ -83,19 +99,24 @@ async function render(
       stdio: ['ignore', 'pipe', 'pipe'],
       signal,
     });
-    const keep = (chunk: Buffer) => {
-      output = (output + chunk.toString('utf8')).slice(-64_000);
+    const keep = (chunk: string) => {
+      output = (output + chunk).slice(-64_000);
+      if (progress.push(chunk)) reset();
     };
-    running.child.stdout?.on('data', keep);
-    running.child.stderr?.on('data', keep);
+    running.child.stdout?.setEncoding('utf8').on('data', keep);
+    running.child.stderr?.setEncoding('utf8').on('data', keep);
     await running.wait();
-    return { ok: true, output };
+    return { ok: true, output, progress };
   } catch (error) {
-    output += signal.aborted
-      ? '\n[onset] 等了 ' + Math.round(timeoutMs / 1000) + ' 秒还没渲染完，已停止渲染进程树。\n'
-      : '\n' + (error as Error).message + '\n';
+    const failure = idle.signal.aborted
+      ? `试渲染在 ${progress.phase} 阶段连续 ${idleMs / 1000} 秒无进展`
+      : overall.aborted
+        ? `试渲染超过 ${Math.round(timeoutMs / 1000)} 秒，最后阶段 ${progress.phase}`
+        : (error as Error).message;
+    return { ok: false, output: output + '\n' + failure + '\n', progress, failure };
+  } finally {
+    clearTimeout(watchdog!);
   }
-  return { ok: false, output };
 }
 
 /** 试渲染一次。env 缺省取本进程的环境（客户端主进程设好的借用浏览器的变量都在里面）。 */
@@ -103,7 +124,7 @@ export async function runRenderCheck(
   env: Record<string, string> = envMap(),
   timeoutMs = 180_000,
 ): Promise<RenderCheckResult> {
-  const kind = browserKind(env);
+  let kind = browserKind(env);
   const started = Date.now();
   const seconds = () => Math.round((Date.now() - started) / 100) / 10;
   let cli: string;
@@ -112,33 +133,54 @@ export async function runRenderCheck(
   } catch (err) {
     return { ok: false, seconds: 0, ...kind, error: (err as Error).message };
   }
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-render-check-'));
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'onset-render-check-'));
   try {
     const out = path.join(dir, 'check.mp4');
-    fs.writeFileSync(path.join(dir, 'index.html'), composition);
-    const spec = hyperframes.cliCommandFor(cli, env, [
-      'render',
-      '--output',
-      out,
-      '--workers',
-      '1',
-      '--quality',
-      'draft',
-      dir,
-    ]);
-    const { ok, output } = await render(spec, dir, timeoutMs);
-    if (!ok || !fs.existsSync(out)) {
-      return { ok: false, seconds: seconds(), ...kind, error: '没有渲染出视频', log_tail: tail(output) };
+    await fs.promises.writeFile(path.join(dir, 'index.html'), composition);
+    const args = ['render', '--output', out, '--workers', '1', '--quality', 'draft', dir];
+    const remaining = () => Math.max(1, timeoutMs - (Date.now() - started));
+    let run = await render(hyperframes.cliCommandFor(cli, env, args), dir, remaining());
+    // 原生 Chrome 启动失败或在首帧前退出时，同一个总时限内回退一次客户端浏览器。
+    if (
+      !run.ok &&
+      run.progress.frames === 0 &&
+      kind.browser === 'system' &&
+      remaining() > 10_000 &&
+      /failed to launch|browser.*(?:closed|disconnect)|target closed/i.test(run.output)
+    ) {
+      const fallback = { ...env, ONSET_RENDER_BROWSER: 'bundled' };
+      await fs.promises.rm(out, { force: true });
+      const first = tail(run.output, 4);
+      kind = browserKind(fallback);
+      run = await render(hyperframes.cliCommandFor(cli, fallback, args), dir, remaining());
+      run.output = first.join('\n') + '\n[onset] 已切换至客户端浏览器重试\n' + run.output;
     }
-    const result: RenderCheckResult = { ok: true, seconds: seconds(), ...kind };
+    const timing = { phase: run.progress.phase, phase_ms: run.progress.milliseconds };
+    if (!run.ok) {
+      return { ok: false, seconds: seconds(), ...kind, ...timing, error: run.failure, log_tail: tail(run.output) };
+    }
     try {
       const png = path.join(dir, 'frame.png');
-      newToolchain(env).extractFrame(out, 0.5, png);
-      result.frame = 'data:image/png;base64,' + fs.readFileSync(png).toString('base64');
-    } catch {
-      // 抽不出帧（没有 ffmpeg）不算渲染失败：视频已经出来了。
+      const visible = await validateFrame(
+        newToolchain(env),
+        out,
+        0.5,
+        AbortSignal.timeout(Math.min(15_000, remaining())),
+        png,
+      );
+      if (!visible) throw new Error('画面为空白或纯色，请检查浏览器和素材加载');
+      const frame = 'data:image/png;base64,' + (await fs.promises.readFile(png)).toString('base64');
+      return { ok: true, seconds: seconds(), ...kind, ...timing, frame };
+    } catch (error) {
+      return {
+        ok: false,
+        seconds: seconds(),
+        ...kind,
+        ...timing,
+        error: (error as Error).message,
+        log_tail: tail(run.output),
+      };
     }
-    return result;
   } finally {
     // Windows 上编码器或系统扫描可在子进程刚退出时短暂占用临时目录。
     await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(() => {});

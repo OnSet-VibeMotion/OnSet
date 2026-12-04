@@ -115,6 +115,8 @@ export function childEnvironment(
   // 客户端自带的浏览器与用户显式指定的浏览器同理：子进程里的 onset hyperframes 照样用它们，不去下载 headless-shell。
   for (const key of [BrowserEnv, HyperFramesBrowserEnv, BrowserHookEnv, BrowserAppArgEnv])
     if (source[key]) out[key] = source[key]!;
+  // Windows 的自带浏览器诊断选项，值固定，试渲染与后台镜头使用同一设置。
+  if (source.ONSET_RENDER_BROWSER === 'bundled') out.ONSET_RENDER_BROWSER = 'bundled';
   // 客户端自带的 npm、工具目录与 onset setup 的工具目录同理：子进程里的 onset 要找到同一套，而白名单里没有它们。
   for (const key of toolpathEnvKeys) if (source[key]) out[key] = source[key]!;
   if (unsafe) out.ONSET_UNSAFE = '1';

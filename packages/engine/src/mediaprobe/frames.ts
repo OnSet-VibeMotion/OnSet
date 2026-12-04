@@ -14,7 +14,7 @@ import {
   ReportSchemaVersion,
   regionFilter,
 } from './mediaprobe';
-import { combined, commandError, firstLine, run } from './run';
+import { combined, commandError, firstLine, run, runAsync } from './run';
 
 export interface FrameRunner {
   readonly env: Record<string, string>;
@@ -132,6 +132,36 @@ export function frameStats(runner: FrameRunner, file: string, atSeconds: number)
   const ffmpeg = runner.ffmpegPath();
   const output = rawFrame(runner.env, ffmpeg, file, atSeconds, statsSampleSize, 'gray');
   return grayStats(atSeconds, output);
+}
+
+/** 校验解码与非纯色画面，可同时保存预览图。调用方决定哪些画面允许刻意留白。 */
+export async function validateFrame(
+  runner: FrameRunner,
+  file: string,
+  at: number,
+  signal: AbortSignal,
+  preview?: string,
+): Promise<boolean> {
+  const output = [
+    '-frames:v',
+    '1',
+    '-vf',
+    `scale=${statsSampleSize}:${statsSampleSize},format=gray`,
+    '-f',
+    'rawvideo',
+    '-',
+  ];
+  if (preview) output.push('-frames:v', '1', '-c:v', 'png', preview);
+  const ran = await runAsync(
+    runner.ffmpegPath(),
+    ['-v', 'error', '-nostdin', '-ss', formatSeconds(at), '-i', file, ...output],
+    runner.env,
+    { signal, captureStdout: true, captureStderr: true },
+  );
+  if (ran.error || ran.stdout.length !== statsSampleSize ** 2) {
+    throw new Error(`画面无法解码：${commandError(ran) || '没有完整视频帧'}`);
+  }
+  return !isBlank(grayStats(at, ran.stdout));
 }
 
 /** 一次定位与解码同时写 PNG 和统计像素；统计仍取整帧，不能被裁剪区域改变。 */

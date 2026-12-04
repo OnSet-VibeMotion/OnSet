@@ -5,6 +5,7 @@ import type { RenderCheckResult } from '../../types';
 const browserWords: Record<RenderCheckResult['browser'], string> = {
   lent: '借用客户端自带的浏览器',
   own: '你自己指定的浏览器',
+  system: '这台电脑已安装的 Chrome',
   downloaded: '另外下载的渲染用浏览器',
 };
 
@@ -32,7 +33,7 @@ export function RenderCheck() {
       <button className="setup-link" onClick={() => void start()} disabled={state === 'running'}>
         {state === 'running' ? '正在试渲染…' : state === 'done' ? '再试一次' : '试渲染一个镜头'}
       </button>
-      {state === 'running' && <span className="render-check-note">在后台渲染一段 1 秒的小画面，十几秒就好。</span>}
+      {state === 'running' && <span className="render-check-note">正在后台渲染并校验一段 1 秒的小画面。</span>}
       {error && <span className="render-check-fail">{forUser(error)}</span>}
       {result && (
         <span className={'render-check-result' + (result.ok ? ' ok' : ' fail')}>

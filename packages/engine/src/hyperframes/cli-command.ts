@@ -91,7 +91,12 @@ export function cliEntry(dir: string): string {
 export function cliCommandFor(dir: string, env: Record<string, string>, args: string[]): CLICommandSpec {
   const out = { ...env };
   // Windows 的 experimental drawElement 路径会校准后回退；沿用客户端已经选择的稳定截图路径。
-  if (process.platform === 'win32') out.PRODUCER_EXPERIMENTAL_FAST_CAPTURE ??= 'false';
+  if (process.platform === 'win32') {
+    out.PRODUCER_EXPERIMENTAL_FAST_CAPTURE ??= 'false';
+    out.PRODUCER_PUPPETEER_PROTOCOL_TIMEOUT_MS ??= '45000';
+    out.PRODUCER_PUPPETEER_LAUNCH_TIMEOUT_MS ??= '30000';
+    out.PRODUCER_PAGE_NAVIGATION_TIMEOUT_MS ??= '30000';
+  }
   const browser = browserFor(env);
   if (browser !== '') out[HyperFramesBrowserEnv] = browser;
   for (const [tool, key] of [
