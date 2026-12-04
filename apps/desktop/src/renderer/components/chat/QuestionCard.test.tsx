@@ -146,8 +146,14 @@ describe('QuestionCard', () => {
     const summary = document.querySelector('[data-question-summary="q-req-1"]') as HTMLElement;
     expect(summary).toBeTruthy();
     expect(summary.textContent).toContain('已确认 2 项');
+    // 已确认的卡片默认折叠成一行摘要：答案胶囊与原题都收在「查看原题」后面，不再整卡堆在对话里。
+    expect(summary.querySelector('.q-sum-chip')).toBeNull();
+    expect(summary.textContent).not.toContain('前 15 秒希望用哪种钩子？');
     await user.click(within(summary).getByRole('button', { name: '查看原题' }));
+    expect(summary.textContent).toContain('直接抛核心反差数据');
     expect(summary.textContent).toContain('前 15 秒希望用哪种钩子？');
+    await user.click(within(summary).getByRole('button', { name: '收起' }));
+    expect(summary.querySelector('.q-sum-chip')).toBeNull();
 
     // 测试跳过逃生口：立刻回传 skipped 并把焦点还给输入框。
     await studio.emit([
