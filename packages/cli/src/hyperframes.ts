@@ -112,8 +112,10 @@ CLI 是前置资源，在客户端工具准备页装在用户级目录（默认 
           if (process.platform === 'win32' && argv[0] === 'render') {
             const metrics = windowsRenderMetrics(tail);
             if (metrics) {
+              const encodeLabel = metrics.encode_during_capture ? '编码（与取帧重叠）' : '编码';
+              const encodeSeconds = metrics.seconds.encode === undefined ? '未报告' : metrics.seconds.encode + 's';
               out.write(
-                `Windows 渲染：浏览器画面路径 ${metrics.browser_hardware.toUpperCase()}；取帧 ${metrics.seconds.capture ?? 0}s；编码 ${metrics.seconds.encode ?? 0}s\n`,
+                `Windows 渲染：浏览器画面路径 ${metrics.browser_hardware.toUpperCase()}，取帧 ${metrics.seconds.capture ?? 0}s，${encodeLabel} ${encodeSeconds}\n`,
               );
               if (env.ONSET_WINDOWS_RESOURCES_DIR) {
                 try {

@@ -1,11 +1,11 @@
 import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { renderWorkers, systemMemory } from '../schedule';
 import { analysisScript, analyzeScript } from '../beat/analyze';
 import { envPython } from '../beat/env';
 import { cliCommandFor } from '../hyperframes';
+import { renderWorkers, systemMemory } from '../schedule';
 import { onsetToolsServer } from '../tools';
-import path from 'node:path';
 import { windowsRenderMetrics, windowsRenderWorkers, windowsSceneJobs } from './performance';
 
 describe('Windows performance boundaries', () => {
@@ -35,16 +35,52 @@ describe('Windows performance boundaries', () => {
     expect(envPython('venv', 'darwin')).toBe(path.join('venv', 'bin', 'python'));
   });
   it('records the browser GPU path separately from encoding work', () => {
-    expect(windowsRenderMetrics('screenshot capture · hardware gpu · compile 0.5s · setup 1.1s · capture 7.8s · encode 0.1s · assemble 0.2s')).toEqual({ browser_hardware: 'gpu', seconds: { compile: 0.5, setup: 1.1, capture: 7.8, encode: 0.1, assemble: 0.2 } });
+    expect(
+      windowsRenderMetrics(
+        'screenshot capture · hardware gpu · compile 0.5s · setup 1.1s · capture 7.8s · encode 0.1s · assemble 0.2s',
+      ),
+    ).toEqual({
+      browser_hardware: 'gpu',
+      seconds: { compile: 0.5, setup: 1.1, capture: 7.8, encode: 0.1, assemble: 0.2 },
+    });
     expect(windowsRenderMetrics('render failed')).toBeUndefined();
-    expect(windowsRenderMetrics('screenshot capture · hardware gpu · setup 1m 43.0s · capture 1h 2m 3.5s · encode 8.5s')).toEqual({ browser_hardware: 'gpu', seconds: { setup: 103, capture: 3723.5, encode: 8.5 } });
+    expect(
+      windowsRenderMetrics('screenshot capture · hardware gpu · setup 1m 43.0s · capture 1h 2m 3.5s · encode 8.5s'),
+    ).toEqual({ browser_hardware: 'gpu', seconds: { setup: 103, capture: 3723.5, encode: 8.5 } });
   });
-  it.skipIf(process.platform !== 'win32')('carries stable capture and browser budgets through the renderer MCP boundary', () => {
-    const env = { PRODUCER_EXPERIMENTAL_FAST_CAPTURE: 'false', ONSET_RENDER_WORKERS: '2', DO_NOT_TRACK: '1', SECRET: 'excluded' };
-    const server = onsetToolsServer('onset', 'renderer', '.', env);
-    expect(server.env).toMatchObject({ PRODUCER_EXPERIMENTAL_FAST_CAPTURE: 'false', ONSET_RENDER_WORKERS: '2', DO_NOT_TRACK: '1' });
-    expect(server.env).not.toHaveProperty('SECRET');
-    expect(cliCommandFor('not-installed', {}, ['render']).env.PRODUCER_EXPERIMENTAL_FAST_CAPTURE).toBe('false');
-    expect(cliCommandFor('not-installed', { PRODUCER_EXPERIMENTAL_FAST_CAPTURE: 'true' }, ['render']).env.PRODUCER_EXPERIMENTAL_FAST_CAPTURE).toBe('true');
+
+  it('preserves overlapping encoder timing from the streaming summary', () => {
+    expect(
+      windowsRenderMetrics(
+        'screenshot capture · hardware gpu · capture 1m 2.6s · encode (during capture) 1m 2.6s · assemble 0.1s',
+      ),
+    ).toEqual({
+      browser_hardware: 'gpu',
+      seconds: { capture: 62.6, encode: 62.6, assemble: 0.1 },
+      encode_during_capture: true,
+    });
   });
+  it.skipIf(process.platform !== 'win32')(
+    'carries stable capture and browser budgets through the renderer MCP boundary',
+    () => {
+      const env = {
+        PRODUCER_EXPERIMENTAL_FAST_CAPTURE: 'false',
+        ONSET_RENDER_WORKERS: '2',
+        DO_NOT_TRACK: '1',
+        SECRET: 'excluded',
+      };
+      const server = onsetToolsServer('onset', 'renderer', '.', env);
+      expect(server.env).toMatchObject({
+        PRODUCER_EXPERIMENTAL_FAST_CAPTURE: 'false',
+        ONSET_RENDER_WORKERS: '2',
+        DO_NOT_TRACK: '1',
+      });
+      expect(server.env).not.toHaveProperty('SECRET');
+      expect(cliCommandFor('not-installed', {}, ['render']).env.PRODUCER_EXPERIMENTAL_FAST_CAPTURE).toBe('false');
+      expect(
+        cliCommandFor('not-installed', { PRODUCER_EXPERIMENTAL_FAST_CAPTURE: 'true' }, ['render']).env
+          .PRODUCER_EXPERIMENTAL_FAST_CAPTURE,
+      ).toBe('true');
+    },
+  );
 });
