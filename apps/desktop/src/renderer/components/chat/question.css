@@ -332,11 +332,17 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
   color: var(--accent-text);
   font-weight: 600;
 }
 
+.chat .q-sum-badge .ellipsis {
+  flex: 0 1 auto;
+}
+
 .chat .q-sum-toggle {
+  flex: none;
   font-size: 11px;
   color: var(--muted);
 }

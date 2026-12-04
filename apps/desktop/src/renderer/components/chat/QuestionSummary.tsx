@@ -3,7 +3,8 @@ import { Icon } from '../Icon';
 import type { TurnQuestion } from './model';
 
 /**
- * 对话流内已完成的结构化提问历史回显：默认紧凑一行摘要，点击可展开查看完整原题、候选与勾选结果。
+ * 对话流内已完成的结构化提问历史回显：默认折叠成一行紧凑摘要（只留结论与「查看原题」），
+ * 点开才展开答案胶囊、补充说明与完整原题——多轮提问确认后不再以整卡高度堆在对话末尾挡住内容。
  */
 export function QuestionSummary({ item }: { item: TurnQuestion }) {
   const [open, setOpen] = useState(false);
@@ -51,23 +52,29 @@ export function QuestionSummary({ item }: { item: TurnQuestion }) {
       <div className="q-sum-head">
         <span className="q-sum-badge">
           <Icon name="check" size={12} />
-          已确认 {request.questions.length} 项{request.title ? ` · ${request.title}` : ''}
+          <span className="ellipsis">
+            已确认 {request.questions.length} 项{request.title ? ` · ${request.title}` : ''}
+          </span>
         </span>
         <span className="spacer" />
         <button type="button" className="link q-sum-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? '收起原题' : '查看原题'}
+          {open ? '收起' : '查看原题'}
         </button>
       </div>
-      <div className="q-sum-chips">
-        {chips.map((chip) => (
-          <span key={chip.id} className="q-sum-chip">
-            <span className="q-sum-key">{chip.title}</span>
-            <span className="q-sum-val">{chip.value}</span>
-          </span>
-        ))}
-      </div>
-      {resolution.note && <p className="q-sum-note">补充：{resolution.note}</p>}
-      {open && <QuestionDetail item={item} />}
+      {open && (
+        <>
+          <div className="q-sum-chips">
+            {chips.map((chip) => (
+              <span key={chip.id} className="q-sum-chip">
+                <span className="q-sum-key">{chip.title}</span>
+                <span className="q-sum-val">{chip.value}</span>
+              </span>
+            ))}
+          </div>
+          {resolution.note && <p className="q-sum-note">补充：{resolution.note}</p>}
+          <QuestionDetail item={item} />
+        </>
+      )}
     </div>
   );
 }
