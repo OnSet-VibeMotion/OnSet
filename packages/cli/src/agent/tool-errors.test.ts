@@ -42,7 +42,7 @@ describe('compactToolResult', () => {
       expect(text).toContain('《页脚与引用列表》');
       expect(text).toContain('输出过长');
       expect(text).toContain('已省略中间部分');
-      const archive = /完整输出保存在：(\S+) …/.exec(text)?.[1] ?? '';
+      const archive = /完整输出保存在：(.+) …/.exec(text)?.[1] ?? '';
       expect(archive).not.toBe('');
       expect(fs.readFileSync(archive, 'utf8')).toContain('正文'.repeat(100));
       // 前后对比（可验证的瘦身样例）：约 72 KB 的网页全文 → 4,096 字符以内，头尾与截断标记都在。

@@ -10,7 +10,7 @@
 import { createHash } from 'node:crypto';
 import type { ParamValues } from './ops/op';
 import { normalizeSearchArgs, searchTools } from './toolsmcp_compact';
-import { ToolSearchName } from './toolsmcp_policy';
+import { LegacyToolHelpName, ToolSearchName } from './toolsmcp_policy';
 import type { ToolCatalog } from './toolsmcp_schema';
 
 /** 第一次见到某个查询时的记录。 */
@@ -56,7 +56,8 @@ export class ToolSearchDedup {
   /**
    * 与 searchTools 同语义：第一次查询照常返回完整结果；相同有效参数的重复查询返回一行指针，
    * 不再重复注入完整内容。input.fresh 为 true 时绕过指针、重新返回完整结果——早前的结果
-   * 被上下文压缩吃掉时 agent 靠它自救。
+   * 被上下文压缩吃掉时 agent 靠它自救。失败的检索（isError，如旧名 tool_help 查无此工具）
+   * 不登记：下次重查要照旧报错，不能回一个指向「完整结果」的成功指针。
    */
   search(
     catalog: ToolCatalog,
@@ -67,22 +68,39 @@ export class ToolSearchDedup {
     this.calls++;
     const hit = this.seen.get(key);
     if (hit && input.fresh !== true) {
+      // 指针要指回模型实际可调用的工具：渲染档位只有旧名 tool_help，没有 tool_search。
+      const retry = options.legacyHelp
+        ? `${LegacyToolHelpName}({"tool": "<原工具名>", "fresh": true})`
+        : `${ToolSearchName}({"query": "<原查询>", "fresh": true})`;
       return {
         text:
-          `与本次会话第 ${hit.call} 次 ${ToolSearchName} 调用的参数完全相同，完整结果见那次返回` +
-          `（约 ${hit.chars.toLocaleString('en-US')} 字），这里不再重复粘贴。` +
-          `若那次结果已不在上下文里（例如被压缩），用 ${ToolSearchName}({"query": "<原查询>", "fresh": true}) 重新获取完整内容。`,
+          `与本次会话第 ${hit.call} 次 ${options.legacyHelp ? LegacyToolHelpName : ToolSearchName} 调用的参数完全相同，` +
+          `完整结果见那次返回（约 ${hit.chars.toLocaleString('en-US')} 字），这里不再重复粘贴。` +
+          `若那次结果已不在上下文里（例如被压缩），用 ${retry} 重新获取完整内容。`,
         isError: false,
       };
     }
     const result = searchTools(catalog, input, options);
-    if (!hit) this.seen.set(key, { call: this.calls, chars: result.text.length });
+    if (!hit && !result.isError) this.seen.set(key, { call: this.calls, chars: result.text.length });
     return result;
   }
 
-  /** 去重键：legacy 别名标记 + 目录指纹 + 归一化后的有效参数（query/tool 合一、limit 夹取后）。 */
+  /**
+   * 去重键：legacy 别名标记 + 目录指纹 + 归一化后的有效参数（query/tool 合一、limit 夹取后）。
+   * 旧名 tool_help 的语义还取决于调用方给的是 tool 还是 query（searchTools 按 input.query === undefined
+   * 区分「没有这个工具」与模糊检索），键里必须留住这个差别，否则两种参数形式会互相借指针。
+   */
   private key(catalog: ToolCatalog, input: ParamValues, options: { legacyHelp?: boolean }): string {
     const { query, category, detail, limit } = normalizeSearchArgs(input);
-    return JSON.stringify([options.legacyHelp === true, catalogFingerprint(catalog), query, category, detail, limit]);
+    const legacyByTool = options.legacyHelp === true ? input.query === undefined : null;
+    return JSON.stringify([
+      options.legacyHelp === true,
+      legacyByTool,
+      catalogFingerprint(catalog),
+      query,
+      category,
+      detail,
+      limit,
+    ]);
   }
 }

@@ -119,4 +119,46 @@ describe('tool_search dedup', () => {
     expect(repeat.text).toContain('完全相同');
     expect(repeat.text.length).toBeLessThan(first.text.length / 4);
   });
+
+  // 失败的检索不登记：重查要照旧报错，不能回一个指向「完整结果」的成功指针。
+  it('never caches failed legacy lookups: repeats report the error again', () => {
+    const catalog = describeToolCatalog('renderer');
+    const dedup = new ToolSearchDedup();
+    const first = dedup.search(catalog, { tool: '不存在的工具xyz' }, { legacyHelp: true });
+    expect(first.isError).toBe(true);
+    expect(first.text).toContain('没有这个工具');
+    const repeat = dedup.search(catalog, { tool: '不存在的工具xyz' }, { legacyHelp: true });
+    expect(repeat.isError).toBe(true);
+    expect(repeat.text).toContain('没有这个工具');
+    expect(repeat.text).not.toContain('完全相同');
+  });
+
+  // 渲染档位只暴露旧名 tool_help：指针必须指回模型实际可调用的工具与参数。
+  it('points legacy repeats at tool_help itself, and fresh re-fetches the full help', () => {
+    const catalog = describeToolCatalog('renderer');
+    const dedup = new ToolSearchDedup();
+    const first = dedup.search(catalog, { tool: 'hyperframes' }, { legacyHelp: true });
+    expect(first.isError).toBe(false);
+    const repeat = dedup.search(catalog, { tool: 'hyperframes' }, { legacyHelp: true });
+    expect(repeat.text).toContain('tool_help');
+    expect(repeat.text).toContain('"fresh": true');
+    expect(repeat.text).not.toContain('tool_search');
+    const fresh = dedup.search(catalog, { tool: 'hyperframes', fresh: true }, { legacyHelp: true });
+    expect(fresh.text).toBe(first.text);
+    // 旧名 schema 得真的声明 fresh，否则指针教的调用过不了参数校验。
+    const helpDef = catalog.exposed.find((t) => t.name === 'tool_help')!;
+    expect(helpDef.inputSchema.properties).toHaveProperty('fresh');
+  });
+
+  // 旧名的语义取决于给的是 tool 还是 query：tool 查无此工具时报错，query 走模糊检索。
+  it('keys legacy lookups by whether the caller passed tool or query', () => {
+    const catalog = describeToolCatalog('renderer');
+    const dedup = new ToolSearchDedup();
+    const fuzzy = dedup.search(catalog, { query: 'hyperframes 渲染' }, { legacyHelp: true });
+    expect(fuzzy.isError).toBe(false);
+    const byTool = dedup.search(catalog, { tool: 'hyperframes 渲染' }, { legacyHelp: true });
+    expect(byTool.isError).toBe(true);
+    expect(byTool.text).toContain('没有这个工具');
+    expect(byTool.text).not.toContain('完全相同');
+  });
 });

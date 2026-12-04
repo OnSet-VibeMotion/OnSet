@@ -17,13 +17,16 @@ export function clockOf(time?: string): string {
  * cached_input_tokens 只是其中命中缓存（cache_read）的部分，所以「新输入」= 输入 − 缓存命中，
  * 不含 cache_read；缓存写入不是独立字段，留在「新输入」里——那些 token 这一轮确实新读了一遍，
  * 只是同时写进了缓存。旧账本与旧事件没有 cached 字段：按 0 处理，全部输入都算新输入，不显示缓存段。
+ * showZero：编排工具确实上报过用量、只是数值为 0 时（取消轮可能在停止前报了零值），
+ * 也照实摆出 0——「已上报」与「未上报」靠 usage 对象是否存在区分，不靠数值大小。
+ * 按额度计费（credits）的工具本就不报 token，这时不摆 token 的 0，只显示额度。
  */
-export function usageParts(usage: Usage): string[] {
+export function usageParts(usage: Usage, options: { showZero?: boolean } = {}): string[] {
   const input = usage.input_tokens ?? 0;
   const cached = usage.cached_input_tokens ?? 0;
   const output = usage.output_tokens ?? 0;
   const parts: string[] = [];
-  if (input + output > 0) {
+  if (input + output > 0 || (options.showZero && usage.credits == null)) {
     // 引擎保证 cached ≤ input；手写或损坏的旧数据越界时按 0 显示，不显示负数。
     parts.push(`新输入 ${Math.max(0, input - cached).toLocaleString()}`);
     if (cached > 0) parts.push(`缓存命中 ${cached.toLocaleString()}`);
@@ -94,9 +97,9 @@ export function TurnEnd(props: TurnEndProps) {
         <p className="pause-line">
           <Icon name="pause" size={12} />
           已停止这一轮
-          {parts.length > 0 ? (
+          {turn.usage ? (
             <span className="mono" title="停止前编排工具已上报的用量">
-              {parts.join(' · ')}
+              {usageParts(turn.usage, { showZero: true }).join(' · ')}
             </span>
           ) : (
             <span>（已取消，用量未上报）</span>
