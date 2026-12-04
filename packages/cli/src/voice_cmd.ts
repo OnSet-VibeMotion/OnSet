@@ -53,6 +53,7 @@ Breeze 的 voice 是音色库名称，留空取默认音色；参考音频和逐
 其他服务的 voice 是 voice_catalog 返回的 ID。speed 通常是倍率；腾讯沿用 -2..6 刻度（0 正常）；Breeze 和 MLX 用 instruction 指导语速。
 输出统一为 48kHz 双声道 WAV，同名 .tts 目录保存文本、原始音频、原始时间戳和 report.json。
 ElevenLabs 返回 alignment 路径，可交给 align_build；其他服务需继续强制对齐。已有产物不覆盖，重做用新的版本文件名。
+Windows Breeze 会复用当前项目中参数相同且校验通过的分段。需要有意生成一个新试听时传 reuse_segments: false。
 模型或工具缺失时回工具准备页；调用可用 job_cancel 取消，不自行安装、下载或重试失败请求。`,
   examples: [
     'voice_synthesize({"text_file":"production/audio/tts-text.txt","output":"production/audio/voice.wav"})',
@@ -71,6 +72,11 @@ ElevenLabs 返回 alignment 路径，可交给 align_build；其他服务需继�
     instruction: { type: 'string', description: 'Breeze、MLX 或百炼的语气指导，不用于更换 Breeze 音色' },
     pronunciation: { type: 'strings', description: 'MiniMax 发音替换，每项为 原文/读法，如 2025年/二零二五年' },
     ssml: { type: 'boolean', description: '仅百炼：文稿使用 SSML' },
+    reuse_segments: {
+      type: 'boolean',
+      description: 'Windows Breeze 是否复用相同分段。明确重做试听时传 false',
+      default: true,
+    },
     paragraph_pause_ms: {
       type: 'integer',
       description: `多段文稿（单换行分段）在段落之间插入的静音停顿毫秒数，默认 ${voice.DefaultParagraphPauseMs}（范围 0..${voice.MaxParagraphPauseMs}，0 关闭分段补静音）`,
@@ -97,6 +103,7 @@ ElevenLabs 返回 alignment 路径，可交给 align_build；其他服务需继�
       instruction: str(p.instruction),
       pronunciation: strs(p.pronunciation),
       ssml: bool(p.ssml),
+      reuseSegments: p.reuse_segments !== false,
       paragraphPauseMs,
       ...(chapterPauseMs !== undefined ? { chapterPauseMs } : {}),
       env: { ...envMap(), ...cfg.overlay },

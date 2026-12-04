@@ -5,8 +5,11 @@ import path from 'node:path';
 import type { TTSProvider } from '../config/providers';
 import { MissingError } from '../prereq';
 import { modelDir } from '../toolinstall';
+import { findOptional } from '../toolpath';
+import { windowsBreezePaths } from '../windowsruntime/breeze';
 import type { VoiceEntry } from './library';
 import { runVoice } from './runner';
+import { restoreSegment, segmentCacheEntry } from './segment_cache';
 import type { SynthesisOptions } from './synthesis';
 
 type AlignmentItem = { text: string; start: number; end: number };
@@ -27,7 +30,7 @@ export async function generateTake(
   reference: VoiceEntry | undefined,
   dir: string,
   text: string,
-): Promise<{ raw: string; alignment?: AlignmentItem[] }> {
+): Promise<{ raw: string; alignment?: AlignmentItem[]; cache?: string; reused?: boolean }> {
   const env = opts.env;
   let alignment: AlignmentItem[] | undefined;
   fs.writeFileSync(path.join(dir, 'text.txt'), text);
@@ -175,6 +178,15 @@ export async function generateTake(
       if (opts.instruction) args.push('--instruct', opts.instruction, ...(reference ? ['--cfg_scale', '4'] : []));
       break;
   }
+  let cache: string | undefined;
+  if (provider.id === 'breeze' && process.platform === 'win32' && reference && opts.reuseSegments !== false) {
+    const installed = windowsBreezePaths(env).bin;
+    const command = findOptional(provider.command, env);
+    if (path.resolve(command).toLowerCase() === path.resolve(installed).toLowerCase()) {
+      cache = segmentCacheEntry(opts.output, text, voice, reference.audio, args, installed);
+    }
+  }
+  if (cache && restoreSegment(cache, raw)) return { raw, reused: true };
   const response = await runVoice(provider.command, args, env, opts.signal);
   fs.writeFileSync(path.join(dir, 'response.txt'), response);
   if (provider.id === 'tencent' || provider.id === 'elevenlabs') {
@@ -210,5 +222,5 @@ export async function generateTake(
   }
   if (!fs.existsSync(raw) || fs.statSync(raw).size === 0) throw new Error('配音服务没有生成音频');
 
-  return { raw, alignment };
+  return { raw, alignment, cache };
 }

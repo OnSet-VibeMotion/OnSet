@@ -10,6 +10,7 @@ import { generateTake } from './adapters';
 import { designStatus } from './design';
 import { defaultDir } from './dir';
 import { defaultName, get } from './library';
+import { saveSegment } from './segment_cache';
 import { normalizeSegmentAudio, SegmentTailFadeSeconds } from './tail';
 
 export { SegmentTailFadeSeconds };
@@ -34,6 +35,8 @@ export interface SynthesisOptions {
   instruction?: string;
   pronunciation?: string[];
   ssml?: boolean;
+  /** 设 false 时明确生成新候选，即使存在参数完全相同的分段。 */
+  reuseSegments?: boolean;
   /** 段落（单换行）之间插入的静音停顿毫秒数；缺省为 DefaultParagraphPauseMs（650），0 表示关闭分段补静音。 */
   paragraphPauseMs?: number;
   /** 章节（空行 `\n\n`）之间插入的静音停顿毫秒数；缺省为 DefaultChapterPauseMs（1300，paragraphPauseMs=0 且未显式指定时跟随关闭）。 */
@@ -246,6 +249,7 @@ export async function synthesize(opts: SynthesisOptions): Promise<SynthesisResul
       abrupt_tail?: boolean;
       tail_silence_ms?: number;
       tail_50ms_db?: number;
+      reused?: true;
     }[] = [];
     const abruptSegments: number[] = [];
     const concatEntries: string[] = [];
@@ -272,6 +276,7 @@ export async function synthesize(opts: SynthesisOptions): Promise<SynthesisResul
       }
       const audio = path.join(dir, 'audio.wav');
       const { duration, tail } = await normalizeSegmentAudio(tc, raw, audio, opts.signal);
+      if (take.cache && duration > 0) saveSegment(take.cache, raw);
       if (tail?.abrupt) abruptSegments.push(index + 1);
       const relAudio = path.relative(work, audio).split(path.sep).join('/');
       segments.push({
@@ -279,6 +284,7 @@ export async function synthesize(opts: SynthesisOptions): Promise<SynthesisResul
         text: chunk.text,
         start_seconds: roundSec(elapsed),
         duration_seconds: duration,
+        ...(take.reused ? { reused: true } : {}),
         ...(chunk.pauseAfterMs > 0 ? { pause_after_ms: chunk.pauseAfterMs } : {}),
         ...(tail?.abrupt
           ? { abrupt_tail: true, tail_silence_ms: tail.tailSilenceMs, tail_50ms_db: tail.tail50msDb }

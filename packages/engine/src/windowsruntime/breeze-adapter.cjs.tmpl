@@ -39,8 +39,19 @@ try {
     const binaryDir = path.join(home, 'tools', 'audio-cpp', 'v0.9.4');
     console.error('[onset-breeze] backend=cuda; Breeze TTS 2 Q8_0; audio.cpp 0.9.4');
     const child = spawn(path.join(binaryDir, 'audiocpp_cli.exe'), args, { windowsHide: true, stdio: 'inherit', env: { ...process.env, PATH: binaryDir + path.delimiter + (process.env.PATH || process.env.Path || '') } });
-    child.once('error', error => { console.error(error.message); process.exitCode = 1; });
-    child.once('exit', code => { process.exitCode = code === null ? 1 : code; });
+    let timedOut = false;
+    const deadline = setTimeout(() => {
+      timedOut = true;
+      console.error('Breeze 合成超时，正在停止本次进程。');
+      if (!child.pid) return;
+      const taskkill = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
+      const cleanup = spawn(taskkill, ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      cleanup.once('error', () => child.kill());
+      cleanup.once('exit', (code) => { if (code !== 0) child.kill(); });
+    }, 15 * 60 * 1000);
+    deadline.unref();
+    child.once('error', error => { clearTimeout(deadline); console.error(error.message); process.exitCode = 1; });
+    child.once('exit', code => { clearTimeout(deadline); process.exitCode = timedOut ? 124 : code ?? 1; });
   }
 } catch (error) {
   console.error(error.message);
