@@ -20,7 +20,9 @@ import {
   stationOfPath,
 } from './progress_compute';
 import {
+  assertCoverAfterFilm,
   assertPilotGateUnlocked,
+  assertStoryboardGateUnlocked,
   bareWords,
   type GateRecord,
   gateFilesFor,
@@ -28,13 +30,16 @@ import {
   gatesPath,
   readGates,
   recordGate,
+  storyboardGateFor,
 } from './progress_gates';
 import { stationDefs } from './progress_judges';
 import { scheduleGateHandoff } from './sessions';
 import type { Server } from './studio';
 
 export {
+  assertCoverAfterFilm,
   assertPilotGateUnlocked,
+  assertStoryboardGateUnlocked,
   computeStations,
   gateIDs,
   gatesPath,
@@ -47,6 +52,7 @@ export {
   type StationTurn,
   stationDefs,
   stationOfPath,
+  storyboardGateFor,
 };
 
 /**
@@ -63,6 +69,11 @@ export function confirmGateFromChat(
 ): { gate: string; label: string; record: GateRecord } {
   const quote = said.trim();
   if (bareWords(quote).length < 2) throw new Error('said 要写用户确认时的原话');
+  // 问题卡片（studio_ask）提交后答案摘要就是这一轮用户消息的全文：卡片选项、修改意见、skipped/expired
+  // 都不算「明确肯定确认」，不能借此记关卡；明确的确认路径是页面上的确认按钮或用户亲口打出的话。
+  if (studioview.isQuestionAnswersSummary(message)) {
+    throw new Error('问题卡片的选择不算明确确认：请用户在对话里亲口确认（或在对应页面点确认按钮）后，才能记下关卡');
+  }
   if (!bareWords(message).includes(bareWords(quote))) {
     throw new Error('这一轮用户的话里没有「' + quote + '」：只有用户在对话里明确确认了，才能记下关卡');
   }

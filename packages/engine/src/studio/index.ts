@@ -2,7 +2,12 @@
 
 export { agentOrder } from './agents';
 export { startOperationBroker } from './opbroker';
-export { assertPilotGateUnlocked } from './progress';
+export {
+  assertCoverAfterFilm,
+  assertPilotGateUnlocked,
+  assertStoryboardGateUnlocked,
+  storyboardGateFor,
+} from './progress';
 export {
   type Attachment,
   attachmentText,

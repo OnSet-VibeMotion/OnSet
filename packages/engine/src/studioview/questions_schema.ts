@@ -237,6 +237,23 @@ export function normalizeQuestionResponse(req: QuestionRequest, raw: unknown): Q
   return { status: 'answered', answers, answer_map: answerMap, ...(note ? { note } : {}) };
 }
 
+/**
+ * 一段话是不是问题卡片答案的格式化摘要（formatQuestionAnswers 的输出）：deferred 卡片提交后它就是
+ * 下一轮用户消息的全文。审核关卡确认（studio/progress.confirmGateFromChat）据此拒绝把卡片选项当成
+ * 用户亲口确认——普通问题卡提交、修改意见、skipped/expired 都不算「明确肯定确认」。
+ */
+export function isQuestionAnswersSummary(text: string): boolean {
+  const t = text.trimStart();
+  return (
+    t.startsWith('已完成「') ||
+    t.startsWith('已完成选择（') ||
+    t.startsWith('用户跳过问题卡片') ||
+    t.startsWith('用户跳过了问题卡片') ||
+    t.startsWith('提问已取消。') ||
+    t.startsWith('本轮已结束，问题卡片未提交。')
+  );
+}
+
 /** 把结构化答案格式化成清晰可读的中文摘要，供工具返回或跨轮消息复用。 */
 export function formatQuestionAnswers(req: QuestionRequest, resp: QuestionResponse): string {
   if (resp.status === 'skipped') {
