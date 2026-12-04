@@ -25,11 +25,11 @@ import {
   parseRoutedArguments,
   prepareCall,
   type Spawner,
-  searchTools,
   spawnOp,
   spawnOpWithService,
   ToolCallName,
   type ToolDef,
+  ToolSearchDedup,
   ToolSearchName,
 } from '../toolsmcp';
 import { askTool } from './ask';
@@ -90,6 +90,8 @@ export function onsetTools(
 ): { tools: AgentTool[]; jobs: Jobs } {
   const jobs = new Jobs(spawner, archiveDir);
   const catalog = describeToolCatalog(profile, root, options);
+  // tool_search 会话内去重：与 MCP 档位同一份实现，一个制作人进程一份，不跨会话。
+  const searchDedup = new ToolSearchDedup();
   const defs = catalog.exposed.filter(
     (t) => t.name !== 'job_wait' && t.name !== 'job_cancel' && t.name !== studioview.StudioAskToolName,
   );
@@ -105,7 +107,7 @@ export function onsetTools(
       sequential: def.name !== ToolSearchName && def.name !== LegacyToolHelpName,
       async execute(input, signal) {
         if (def.name === ToolSearchName || def.name === LegacyToolHelpName) {
-          return searchTools(catalog, input as ParamValues, { legacyHelp: def.name === LegacyToolHelpName });
+          return searchDedup.search(catalog, input as ParamValues, { legacyHelp: def.name === LegacyToolHelpName });
         }
         if (def.name === ToolCallName || def.name === LegacyOnsetCallName) {
           const opName = String(input.tool ?? '').trim();

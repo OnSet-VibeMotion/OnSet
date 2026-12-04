@@ -39,7 +39,7 @@ export function defaultWaitSeconds(name: string, env: NodeJS.ProcessEnv = proces
     : DefaultWaitSeconds;
 }
 
-/** 返回给 agent 的输出上限：过长时落盘保存完整输出并保留结尾（错误与结论通常在最后）。 */
+/** 返回给 agent 的输出上限：过长时落盘保存完整输出并保留首尾（开头是清单与结论的引子，错误与结果行通常在最后）。 */
 const maxOutputChars = 8_000;
 /** 结构化结果附在文字后面的上限；更大的只给 structuredContent。 */
 const maxInlineDataChars = 4_000;
@@ -299,6 +299,10 @@ function compactedOutput(full: string): string {
   }
 }
 
+/**
+ * 超过 maxOutputChars 的输出截中段、留首尾：网页正文、清单这类内容的标题与开头在前面，
+ * 错误与结论行通常在最后，只留尾巴会把「这是什么」截掉。完整输出落盘，标记里给路径。
+ */
 function clip(text: string, archiveDir = toolOutputArchiveDir()): string {
   if (text.length <= maxOutputChars) return text;
   let saved = '';
@@ -311,5 +315,10 @@ function clip(text: string, archiveDir = toolOutputArchiveDir()): string {
   } catch {
     // 写临时文件失败时照常截短。
   }
-  return `[前面 ${text.length - maxOutputChars} 个字符略去${saved}]\n` + text.slice(-maxOutputChars);
+  // 头 1/3、尾 2/3：结论与错误偏尾部，但开头要留住内容的身份（标题、JSON 头、清单起始）。
+  const marker = (omitted: number) => `\n[中间 ${omitted} 个字符略去${saved}]\n`;
+  const budget = Math.max(0, maxOutputChars - marker(text.length - maxOutputChars).length);
+  const head = Math.floor(budget / 3);
+  const tail = budget - head;
+  return text.slice(0, head) + marker(text.length - head - tail) + text.slice(-tail);
 }

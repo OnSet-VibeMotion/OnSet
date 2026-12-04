@@ -8,7 +8,7 @@
 
 工具参数缺末尾大括号的兼容在 `agent/arguments.ts`：仅处理正常以 `toolUse` 结束的回复，从 pi 的 `argumentsError` 中取原始参数，只追加一个 `}`，且必须通过严格的 `JSON.parse` 并得到对象。字符串截断、错误转义、缺字段值、多层括号未闭合，以及 `length` / `aborted` / `error` 结束的回复均不补。`pi.ts` 在 `message_end` 扩展钩子中替换消息，之后仍由 pi 做工具参数校验，再过权限闸门；修正后的参数进入会话，原始错误留在 `onset_tool_arguments_completed` 诊断中。升级 pi 时同时跑 `arguments.test.ts` 和 `agent.test.ts`，确认原文标记格式与钩子的执行顺序没变。
 
-失败工具结果的文字超过 4,096 字符时，`agent/tool-errors.ts` 保留开头的原因和字段位置，把完整文字写进 `agent_dir/tool-errors/`，并在摘要末尾给出路径；成功的 `bash` 输出超过 4,096 字符时，`compactToolResult` 保留首尾并把完整输出写进 `agent_dir/tool-outputs/`。`message_end` 在会话持久化和界面事件之前应用这条规则，`context` 在续接旧会话时应用同样的规则，不改写历史记录。成功的源码读取（`read`）和图片结果仍按原样交付。
+失败工具结果的文字超过 4,096 字符时，`agent/tool-errors.ts` 保留开头的原因和字段位置，把完整文字写进 `agent_dir/tool-errors/`，并在摘要末尾给出路径；成功的 `bash` 与网页抓取、检索、列目录类大文本输出（`bulkyTextTools`：`web_fetch` / `webfetch` / `web_search` / `websearch` / `fetch` / `fetch_url` / `grep` / `find` / `ls`，名字按小写比）超过 4,096 字符时，`compactToolResult` 保留首尾、中间给截断标记，并把完整输出写进会话归档目录。`message_end` 在会话持久化和界面事件之前应用这条规则，`context` 在续接旧会话时应用同样的规则，不改写历史记录。成功的源码读取（`read`，改文件要逐字内容，pi 自己已按 50KB / 2000 行截断）和图片结果仍按原样交付；onset 操作的结果在 `Jobs.wait` 里已按 8,000 字截过，不在这里二次截断。
 
 制作人的 renderer 档位用 `agent/renderer-files.ts` 包装 pi 的文件工具。先用 `write` 新建带短锚点的可运行骨架（可同一轮并行 `write` 多个独立源文件如 `index.html`、`style.css`、`scene.js`），后续用 `edit` 补入独立代码块。常见合成源码只允许 `write` 新建。每次 `write` 的正文或每次 `edit` 的匹配加替换文本合计至多 8,192 字符（按 UTF-16 计），文件总长度照常由多个代码块累积。工具复用 pi 的参数校验、路径解析和文件写入队列，调用仍走原来的权限闸门。这项规则随制作人运行时下发，已有项目在下一次启动制作人渲染时得到新行为。
 
