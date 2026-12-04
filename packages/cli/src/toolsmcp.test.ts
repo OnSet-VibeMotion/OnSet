@@ -275,6 +275,24 @@ describe('onset tools MCP', () => {
     expect(reply.text).not.toContain('job_wait');
   });
 
+  // 超长输出截中段、留首尾：开头是内容的身份（标题、清单起始），结尾是错误与结论行，完整输出落盘。
+  it('clips oversized output in the middle, keeping head, tail and an archive path', async () => {
+    const body = `HEAD_MARK${'x'.repeat(20_000)}TAIL_MARK`;
+    const jobs = new Jobs(
+      fakeWorker(`printf '%s' '${body}'`, { ok: true, exit_code: 0 }, `process.stdout.write(${JSON.stringify(body)})`),
+    );
+    const reply = await jobs.wait(jobs.start('beat_bars', {}), undefined);
+    expect(reply.text).toContain('HEAD_MARK');
+    expect(reply.text).toContain('TAIL_MARK');
+    expect(reply.text).toContain('中间');
+    expect(reply.text).toContain('个字符略去');
+    // 8,000 字上限 + 截断标记与「[完成]」尾巴。
+    expect(reply.text.length).toBeLessThan(8_200);
+    const archive = /完整输出：([^\]]+)\]/.exec(reply.text)?.[1] ?? '';
+    expect(archive).not.toBe('');
+    expect(fs.readFileSync(archive, 'utf8')).toBe(body);
+  });
+
   it('waits up to the limit the launcher set for its client', () => {
     expect(maxWaitSeconds({})).toBe(600);
     expect(maxWaitSeconds({ ONSET_TOOLS_MAX_WAIT: '3000' })).toBe(3000);

@@ -86,6 +86,7 @@ export function toolSearchToolDef(compact: boolean): ToolDef {
         detail: { type: 'boolean' },
         limit: { type: 'integer' },
         tool: { type: 'string' },
+        fresh: { type: 'boolean' },
       },
       additionalProperties: false,
     },
@@ -96,7 +97,8 @@ export function toolSearchToolDef(compact: boolean): ToolDef {
       '  category（字符串）：按领域筛选，如 sfx、brand_kit、asset、media、series、cast、delivery、plugin\n' +
       '  detail（true / false）：true 时为全部命中项直接内联完整参数说明（命中 1–2 项时默认自动内联）\n' +
       '  limit（整数）：最多返回条数（缺省 8）\n' +
-      '  tool（字符串）：query 的精确工具名别名（兼容旧写法）\n\n' +
+      '  tool（字符串）：query 的精确工具名别名（兼容旧写法）\n' +
+      '  fresh（true / false）：true 时忽略会话内去重、重新返回完整结果（早前结果已被压缩出上下文时用）\n\n' +
       '例子：\n' +
       '  tool_search({"query": "品牌包"})\n' +
       '  tool_search({"query": "sfx_search"})\n' +
@@ -246,20 +248,34 @@ function scoreTool(tool: ToolDef, query: string, tokens: string[]): number {
   return score;
 }
 
-/** 统一 tool_search（兼旧别名 tool_help）查询执行器：MCP 与内置 director 共用。 */
-export function searchTools(
-  catalog: ToolCatalog,
-  input: ParamValues,
-  options: { legacyHelp?: boolean } = {},
-): { text: string; isError: boolean } {
-  const rawQuery = String(input.query ?? input.tool ?? '').trim();
-  const rawCategory = String(input.category ?? '')
+/** 归一化后的 tool_search 有效参数（query 与 tool 别名合一，limit 夹到 1–30）。 */
+export interface SearchArgs {
+  query: string;
+  category: string;
+  detail: boolean;
+  limit: number;
+}
+
+/** searchTools 与 ToolSearchDedup 共用同一份参数归一化，去重键与实际执行不会因为两处写法漂移而错位。 */
+export function normalizeSearchArgs(input: ParamValues): SearchArgs {
+  const query = String(input.query ?? input.tool ?? '').trim();
+  const category = String(input.category ?? '')
     .trim()
     .toLowerCase();
   const detail = input.detail === true;
   const rawLimit =
     typeof input.limit === 'number' && Number.isFinite(input.limit) ? Math.trunc(input.limit) : defaultSearchLimit;
   const limit = Math.max(1, Math.min(30, rawLimit));
+  return { query, category, detail, limit };
+}
+
+/** 统一 tool_search（兼旧别名 tool_help）查询执行器：MCP 与内置 director 共用。 */
+export function searchTools(
+  catalog: ToolCatalog,
+  input: ParamValues,
+  options: { legacyHelp?: boolean } = {},
+): { text: string; isError: boolean } {
+  const { query: rawQuery, category: rawCategory, detail, limit } = normalizeSearchArgs(input);
 
   const isWildcard = rawQuery === '*' || rawQuery.toLowerCase() === 'list';
   if ((rawQuery === '' || isWildcard) && rawCategory === '') {

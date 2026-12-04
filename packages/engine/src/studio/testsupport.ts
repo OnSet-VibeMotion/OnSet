@@ -200,6 +200,8 @@ export async function waitStudioTask(s: Server, id: string): Promise<Record<stri
  * 改写 scenes/scene-001/prompt.md，输出一组 stream-json。
  *
  * 子进程环境按安全模式白名单构造，测试用的开关要经 ONSET_PASSTHROUGH_ENV 透传。
+ * FAKE_SLEEP：启动后先睡再干活（取消用例）。FAKE_RESULT_THEN_SLEEP：打印 result 行后
+ * 建一个哨兵文件再挂住 30 秒——测试等哨兵出现再取消，用量行必定已被读到，没有竞态。
  */
 export const fakeClaude = `#!/bin/sh
 printf '%s' "$*" | tr '\\n' ' ' >> "$FAKE_ARGS_LOG"; echo >> "$FAKE_ARGS_LOG"
@@ -222,6 +224,7 @@ printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","
 printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}\\n'
 printf '{"type":"assistant","message":{"content":[{"type":"text","text":"改好了"}]}}\\n'
 printf '{"type":"result","subtype":"success","is_error":false,"result":"改好了","usage":{"input_tokens":3,"output_tokens":4},"total_cost_usd":0.01,"num_turns":1}\\n'
+if [ -n "$FAKE_RESULT_THEN_SLEEP" ]; then : > "$FAKE_RESULT_THEN_SLEEP"; sleep 30; fi
 `;
 
 export interface SessionFixture {
@@ -277,6 +280,10 @@ const fs = require('node:fs'), path = require('node:path');
   emit({type:'user',message:{content:[{type:'tool_result',tool_use_id:'t1',content:'ok'}]}});
   emit({type:'assistant',message:{content:[{type:'text',text:'改好了'}]}});
   emit({type:'result',subtype:'success',is_error:false,result:'改好了',usage:{input_tokens:3,output_tokens:4},total_cost_usd:0.01,num_turns:1});
+  if (process.env.FAKE_RESULT_THEN_SLEEP) {
+    fs.writeFileSync(process.env.FAKE_RESULT_THEN_SLEEP, '');
+    await new Promise(resolve => setTimeout(resolve, 30000));
+  }
 })().catch(error => { console.error(error); process.exit(1); });
 `,
     );
@@ -287,10 +294,14 @@ const fs = require('node:fs'), path = require('node:path');
   setEnv('RENDERER', 'claude');
   setEnv('FAKE_ARGS_LOG', argsLog);
   setEnv('FAKE_SLEEP', '');
+  setEnv('FAKE_RESULT_THEN_SLEEP', '');
   setEnv('FAKE_FAIL_RESUME', '');
   setEnv('FAKE_CONTENT', '');
   setEnv('FAKE_VIEW', '');
-  setEnv('ONSET_PASSTHROUGH_ENV', 'FAKE_ARGS_LOG,FAKE_SLEEP,FAKE_FAIL_RESUME,FAKE_CONTENT,FAKE_VIEW');
+  setEnv(
+    'ONSET_PASSTHROUGH_ENV',
+    'FAKE_ARGS_LOG,FAKE_SLEEP,FAKE_RESULT_THEN_SLEEP,FAKE_FAIL_RESUME,FAKE_CONTENT,FAKE_VIEW',
+  );
   const s = startStudio({ projectPath: root, configPath: path.join(tempDir(), 'projects.json') });
   // 服务端按 realpath 后的路径区分项目（macOS 的 /var → /private/var），测试要用同一个。
   return { root: s.currentProject().path, argsLog, s };

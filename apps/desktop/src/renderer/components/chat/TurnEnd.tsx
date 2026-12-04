@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ApiError, errorText, post } from '../../api';
+import type { Usage } from '../../types';
 import { DiffDialog } from '../DiffDialog';
 import { Icon } from '../Icon';
 import { formatElapsed, splitAttachmentText, type TurnBlock } from './model';
@@ -8,6 +9,31 @@ export function clockOf(time?: string): string {
   if (!time) return '';
   const date = new Date(time);
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+/**
+ * 一轮的用量拆成「新输入 / 缓存命中 / 输出」几段，没读到 token 时如实给空数组。
+ * 口径与引擎的 tools.Usage 一致：input_tokens 是全部输入（含缓存命中与缓存写入），
+ * cached_input_tokens 只是其中命中缓存（cache_read）的部分，所以「新输入」= 输入 − 缓存命中，
+ * 不含 cache_read；缓存写入不是独立字段，留在「新输入」里——那些 token 这一轮确实新读了一遍，
+ * 只是同时写进了缓存。旧账本与旧事件没有 cached 字段：按 0 处理，全部输入都算新输入，不显示缓存段。
+ * showZero：编排工具确实上报过用量、只是数值为 0 时（取消轮可能在停止前报了零值），
+ * 也照实摆出 0——「已上报」与「未上报」靠 usage 对象是否存在区分，不靠数值大小。
+ * 按额度计费（credits）的工具本就不报 token，这时不摆 token 的 0，只显示额度。
+ */
+export function usageParts(usage: Usage, options: { showZero?: boolean } = {}): string[] {
+  const input = usage.input_tokens ?? 0;
+  const cached = usage.cached_input_tokens ?? 0;
+  const output = usage.output_tokens ?? 0;
+  const parts: string[] = [];
+  if (input + output > 0 || (options.showZero && usage.credits == null)) {
+    // 引擎保证 cached ≤ input；手写或损坏的旧数据越界时按 0 显示，不显示负数。
+    parts.push(`新输入 ${Math.max(0, input - cached).toLocaleString()}`);
+    if (cached > 0) parts.push(`缓存命中 ${cached.toLocaleString()}`);
+    parts.push(`输出 ${output.toLocaleString()}`);
+  }
+  if (usage.credits != null) parts.push(`额度 ${usage.credits.toFixed(2)}`);
+  return parts;
 }
 
 const changeLabels = { added: '新增', modified: '修改', deleted: '删除' } as const;
@@ -30,7 +56,10 @@ export function TurnEnd(props: TurnEndProps) {
   const [diffPath, setDiffPath] = useState('');
   const [error, setError] = useState('');
   const [working, setWorking] = useState(false);
-  const tokens = turn.usage ? (turn.usage.input_tokens ?? 0) + (turn.usage.output_tokens ?? 0) : 0;
+  const shown = expanded ? changes : changes.slice(0, 4);
+  const retryText = turn.user ? splitAttachmentText(turn.user.text ?? '').body : '';
+  const parts = turn.usage ? usageParts(turn.usage) : [];
+  const totalTokens = turn.usage ? (turn.usage.input_tokens ?? 0) + (turn.usage.output_tokens ?? 0) : 0;
   const revert = async () => {
     setWorking(true);
     setError('');
@@ -45,8 +74,6 @@ export function TurnEnd(props: TurnEndProps) {
       setWorking(false);
     }
   };
-  const shown = expanded ? changes : changes.slice(0, 4);
-  const retryText = turn.user ? splitAttachmentText(turn.user.text ?? '').body : '';
   return (
     <div className="turn-end">
       {(turn.state === 'failed' || turn.state === 'interrupted') && (
@@ -70,6 +97,13 @@ export function TurnEnd(props: TurnEndProps) {
         <p className="pause-line">
           <Icon name="pause" size={12} />
           已停止这一轮
+          {turn.usage ? (
+            <span className="mono" title="停止前编排工具已上报的用量">
+              {usageParts(turn.usage, { showZero: true }).join(' · ')}
+            </span>
+          ) : (
+            <span>（已取消，用量未上报）</span>
+          )}
         </p>
       )}
       {changes.length > 0 && (
@@ -113,7 +147,16 @@ export function TurnEnd(props: TurnEndProps) {
         <footer className={'done-line' + (props.latest ? ' latest' : '')}>
           <span>✓ 已完成</span>
           <span>{formatElapsed(props.elapsed)}</span>
-          {tokens > 0 && <span className="mono">{tokens.toLocaleString()} tokens</span>}
+          {parts.length > 0 && (
+            <span
+              className="mono"
+              title={
+                totalTokens > 0 ? `合计 ${totalTokens.toLocaleString()} tokens（输入含缓存命中与缓存写入）` : undefined
+              }
+            >
+              {parts.join(' · ')}
+            </span>
+          )}
           {changes.length === 0 && <span>没有改动项目文件</span>}
           {(props.stations?.[end.turn_id ?? ''] ?? []).length > 0 && (
             <span className="turn-stations" title="这一轮推进到的制作环节">

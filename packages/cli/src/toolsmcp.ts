@@ -14,6 +14,7 @@ import * as studioview from '@onset/engine/studioview';
 import type { ParamValues } from './ops/op';
 import { toolOutputArchiveDir } from './output_archive';
 import { DirectOnlyTools, formatToolIndex, parseRoutedArguments, searchTools } from './toolsmcp_compact';
+import { ToolSearchDedup } from './toolsmcp_dedup';
 import {
   DefaultWaitSeconds,
   defaultWaitSeconds,
@@ -85,6 +86,7 @@ export {
   type ToolCatalog,
   ToolCategories,
   type ToolDef,
+  ToolSearchDedup,
   ToolSearchName,
   ToolsCompactEnv,
   ToolsFullEnv,
@@ -119,6 +121,8 @@ export async function serveToolsMCP(
   const catalog = describeToolCatalog(profile, process.cwd(), { compact });
   const tools = catalog.exposed;
   const allByName = new Map(catalog.all.map((t) => [t.name, t]));
+  // tool_search 会话内去重：同一进程（= 这一个编排会话）里相同查询不重复注入完整结果。
+  const searchDedup = new ToolSearchDedup();
   const jobs = new Jobs(spawner);
   const recentSceneRuns: number[] = [];
   const sceneRunWindowMs = 10 * 60 * 1000;
@@ -215,7 +219,7 @@ export async function serveToolsMCP(
               return reply(result);
             }
             if (name === ToolSearchName || name === LegacyToolHelpName) {
-              return reply(searchTools(catalog, input, { legacyHelp: name === LegacyToolHelpName }));
+              return reply(searchDedup.search(catalog, input, { legacyHelp: name === LegacyToolHelpName }));
             }
             if (name === studioview.StudioAskToolName && profile === 'orchestrator') {
               try {

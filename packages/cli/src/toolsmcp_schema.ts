@@ -204,7 +204,11 @@ function controlTools(profile: Profile, compact: boolean): ToolDef[] {
           description: '查一个工具的完整说明、参数与例子（参数怎么填、产出什么、和其他步骤的关系）。',
           inputSchema: {
             type: 'object',
-            properties: { tool: { type: 'string', description: '工具名' } },
+            properties: {
+              tool: { type: 'string', description: '工具名' },
+              // 会话内去重的自救口：早前返回被压缩出上下文时用它重取完整说明（见 toolsmcp_dedup.ts）。
+              fresh: { type: 'boolean', description: 'true 时忽略会话内去重、重新返回完整说明' },
+            },
             required: ['tool'],
             additionalProperties: false,
           },
