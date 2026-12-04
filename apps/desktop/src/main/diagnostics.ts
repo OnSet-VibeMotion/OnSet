@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { Task } from '@onset/engine/studio';
+import type { Server, Task } from '@onset/engine/studio';
 import { app, type BrowserWindow, dialog, ipcMain } from 'electron';
 
 type Diagnostic = {
@@ -67,8 +67,13 @@ export function watchMain(diagnostics: ReturnType<typeof createDiagnostics>): vo
 }
 
 /** 任务可能只是在等待上游工具；记录一次静默时长，交给用户选择等待或取消。 */
-export function watchTasks(tasks: () => Iterable<Task>, diagnostics: ReturnType<typeof createDiagnostics>): void {
+export function watchTasks(
+  tasks: () => Iterable<Task>,
+  sessions: () => ReturnType<Server['sessions']['values']> | [],
+  diagnostics: ReturnType<typeof createDiagnostics>,
+): void {
   let reported = new Map<string, string>();
+  let reportedSessions = new Set<string>();
   const timer = setInterval(() => {
     const now = Date.now();
     const stillQuiet = new Map<string, string>();
@@ -82,6 +87,27 @@ export function watchTasks(tasks: () => Iterable<Task>, diagnostics: ReturnType<
       diagnostics.note({ module: 'studio', kind: 'task_quiet', detail, durationMs: age });
     }
     reported = stillQuiet;
+    const quietSessions = new Set<string>();
+    for (const session of sessions()) {
+      const turn = session.meta.running_turn;
+      if (!turn || !session.cancel) continue;
+      const event = session.events.findLast((row) => row.turn_id === turn);
+      const age = now - Date.parse(event?.time ?? '');
+      if (!event || !Number.isFinite(age) || age < 120_000) continue;
+      const key = turn + '/' + event.seq;
+      quietSessions.add(key);
+      if (reportedSessions.has(key)) continue;
+      const detail =
+        event.compaction?.state === 'running'
+          ? 'compacting'
+          : event.kind === 'tool-call'
+            ? 'tool_pending'
+            : event.permission || event.question
+              ? 'waiting_for_user'
+              : 'awaiting_agent_event';
+      diagnostics.note({ module: 'studio', kind: 'session_quiet', detail, durationMs: age });
+    }
+    reportedSessions = quietSessions;
   }, 30_000);
   timer.unref();
   app.once('will-quit', () => clearInterval(timer));
@@ -138,7 +164,7 @@ export function watchWorkspace(
     stopping = true;
   };
   const gpuGone = (_event: Electron.Event, detail: Electron.Details) => {
-    if (detail.type !== 'GPU' || !['crashed', 'oom', 'launch-failed'].includes(detail.reason)) return;
+    if (detail.type !== 'GPU' || !['crashed', 'killed', 'oom', 'launch-failed'].includes(detail.reason)) return;
     if (!reloadOnce('gpu')) void recover('图形进程异常退出，工作台可能无法显示。');
   };
   app.on('before-quit', onQuit);

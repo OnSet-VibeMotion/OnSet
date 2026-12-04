@@ -289,7 +289,11 @@ if (singleInstance) {
         stationProxy: (url) => session.defaultSession.resolveProxy(url),
       });
       stopOperationBroker = startOperationBroker(backend);
-      watchTasks(() => backend?.tasks.tasks.values() ?? [], diagnostics);
+      watchTasks(
+        () => backend?.tasks.tasks.values() ?? [],
+        () => backend?.sessions.values() ?? [],
+        diagnostics,
+      );
       startup('studio_ready');
     } catch (err) {
       startup('studio_start_failed');
