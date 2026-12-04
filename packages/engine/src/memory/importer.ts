@@ -5,6 +5,7 @@ import { compareBytes } from '../gojson';
 import * as reads from '../reads';
 import { handoffBroken } from '../review';
 import {
+  type Attempt,
   attemptLog,
   CheckReviewHandoff,
   load as loadScene,
@@ -12,11 +13,10 @@ import {
   OutcomeVerificationFailed,
   parseAttempt,
   ReadsCheckPrefix,
-  type Attempt,
   type Scene,
 } from '../scene';
 import type { Finding } from './checks';
-import { newEpisode, saveEpisode, SourceRender, type Episode } from './episode';
+import { type Episode, newEpisode, SourceRender, saveEpisode } from './episode';
 import { EventEpisode } from './events';
 import { features } from './features';
 import { readDirSorted, walkDir } from './io';
@@ -76,7 +76,15 @@ const archiveNumber = /attempt-([0-9]+)/;
 export function importProject(s: Store, rootDir: string, opts: ImportOptions): ImportResult {
   const root = path.resolve(rootDir);
   const project = path.basename(root);
-  const result: ImportResult = { project, run: 'import:' + project, scenes: 0, attempts: 0, failures: 0, checks: 0, skipped: 0 };
+  const result: ImportResult = {
+    project,
+    run: 'import:' + project,
+    scenes: 0,
+    attempts: 0,
+    failures: 0,
+    checks: 0,
+    skipped: 0,
+  };
   const imported = new Set<string>();
   for (const e of s.episodes()) if (e.imported !== '') imported.add(e.imported);
   const scenes = discoverScenes(root);
@@ -86,7 +94,9 @@ export function importProject(s: Store, rootDir: string, opts: ImportOptions): I
     byID.set(sc.id, sc);
     const attempts: ImportedAttempt[] = [];
     const archiveRoot = path.join(sc.directory, 'attempts');
-    const archives = (readDirSorted(archiveRoot) ?? []).filter((e) => e.name.startsWith('attempt-')).map((e) => path.join(archiveRoot, e.name));
+    const archives = (readDirSorted(archiveRoot) ?? [])
+      .filter((e) => e.name.startsWith('attempt-'))
+      .map((e) => path.join(archiveRoot, e.name));
     for (const dir of archives) {
       let order = '0';
       const m = archiveNumber.exec(path.basename(dir));
@@ -174,11 +184,12 @@ const skipDirs = new Set(['attempts', 'node_modules', 'memory-exams', 'auditions
 /** 找出项目里的全部镜头，跳过归档与考场。 */
 function discoverScenes(root: string): Scene[] {
   const out: Scene[] = [];
+  const propagation = path.join(root, 'production', 'studio', 'memory-propagation');
   try {
     walkDir(root, (file, entry, isDir, err) => {
       if (err) return 'skip';
       const name = entry?.name ?? path.basename(file);
-      if (isDir && skipDirs.has(name)) return 'skip';
+      if (isDir && (skipDirs.has(name) || file === propagation)) return 'skip';
       if (isDir || name !== 'scene.json') return;
       try {
         out.push(loadScene(path.dirname(file)));

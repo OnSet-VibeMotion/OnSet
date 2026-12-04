@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { compareBytes } from '../gojson';
 import * as scene from '../scene';
-import { newUsage, usageAdd, usageJSON, type Usage } from '../tools';
+import { newUsage, type Usage, usageAdd, usageJSON } from '../tools';
 import { walkDir } from './turns';
 
 export interface SceneSummary {
@@ -68,7 +68,8 @@ function renderedFrom(dir: string, output: string, outputSize: number, files: st
   try {
     const record = JSON.parse(fs.readFileSync(path.join(dir, scene.RecordFile), 'utf8')) as Record<string, unknown>;
     const parts = record.parts as Record<string, string> | undefined;
-    if (record.output !== output || record.output_size !== outputSize || !parts || typeof record.schema !== 'number') return false;
+    if (record.output !== output || record.output_size !== outputSize || !parts || typeof record.schema !== 'number')
+      return false;
     // 逐字节相同的（cues 原样重写了一遍）不用读镜头；剩下的才按渲染记录的比法核对内容。
     const differ = files.filter((rel) => parts['file:' + rel] !== digestFile(path.join(dir, rel)));
     if (differ.length === 0) return true;
@@ -112,13 +113,14 @@ export function discoverScenes(root: string, platform: NodeJS.Platform = process
   const studioState = path.join(root, 'production', 'studio');
   const qc = path.join(root, 'production', 'visual-qc');
   const qcKey = sceneDirectoryKey(qc, platform);
-  const plannedQC = [...plannedDirs(root)].some(dir => {
+  const plannedQC = [...plannedDirs(root)].some((dir) => {
     const key = sceneDirectoryKey(dir, platform);
     return key === qcKey || key.startsWith(qcKey + path.sep);
   });
   walkDir(root, (file, entry) => {
     if (!entry) return;
-    if (entry.isDirectory()) return file === exams || file === studioState || (file === qc && !plannedQC) ? 'skip' : undefined;
+    if (entry.isDirectory())
+      return file === exams || file === studioState || (file === qc && !plannedQC) ? 'skip' : undefined;
     if (entry.name !== 'scene.json') return;
     let v: Record<string, unknown>;
     try {
@@ -180,6 +182,14 @@ export function discoverScenes(root: string, platform: NodeJS.Platform = process
   return currentScenes(root, out, platform);
 }
 
+/** 有明确分镜计划时以计划为准。旧项目以正式 scenes/ 下的直接子目录为准。 */
+export function discoverFormalScenes(root: string): SceneSummary[] {
+  const scenes = discoverScenes(root);
+  if (plannedDirs(root).size) return scenes;
+  const canonical = sceneDirectoryKey(path.join(root, 'scenes'), process.platform);
+  return scenes.filter((sc) => sceneDirectoryKey(path.dirname(sc.directory), process.platform) === canonical);
+}
+
 /**
  * 同一个镜头 id 只留一份。重做分镜时编排工具常把旧的一套整体挪进 `production/v1/scenes/` 之类的地方留底，
  * 两套 id 相同：不去重的话镜头列表出现两组，按 id 找镜头的地方（镜头页、渲染、校验）又先碰到旧的那份。
@@ -190,7 +200,7 @@ function currentScenes(root: string, scenes: SceneSummary[], platform: NodeJS.Pl
   const comparable = (directory: string) => sceneDirectoryKey(directory, platform);
   const plannedKeys = new Set([...planned].map(comparable));
   // 修订与复查会生成不同 id 的镜头副本；明确计划存在时，它们不能增加镜头数或触发返工。
-  if (plannedKeys.size > 0) scenes = scenes.filter(sc => plannedKeys.has(comparable(sc.directory)));
+  if (plannedKeys.size > 0) scenes = scenes.filter((sc) => plannedKeys.has(comparable(sc.directory)));
   const top = path.join(root, 'scenes') + path.sep;
   const rank = (sc: SceneSummary): number[] => [
     plannedKeys.has(comparable(sc.directory)) ? 0 : 1,
@@ -215,7 +225,9 @@ function currentScenes(root: string, scenes: SceneSummary[], platform: NodeJS.Pl
 function plannedDirs(root: string): Set<string> {
   const out = new Set<string>();
   try {
-    const plan = JSON.parse(fs.readFileSync(path.join(root, 'production', 'scene-plan.json'), 'utf8')) as { scenes?: unknown };
+    const plan = JSON.parse(fs.readFileSync(path.join(root, 'production', 'scene-plan.json'), 'utf8')) as {
+      scenes?: unknown;
+    };
     if (!Array.isArray(plan.scenes)) return out;
     for (const entry of plan.scenes) {
       const dir = (entry as { dir?: unknown } | null)?.dir;
@@ -230,6 +242,10 @@ function plannedDirs(root: string): Set<string> {
 /** 已存在的目录按真实路径比对，兼容 macOS 的路径别名与不区分大小写的卷。 */
 function sceneDirectoryKey(directory: string, platform: NodeJS.Platform): string {
   let resolved = path.resolve(directory);
-  try { resolved = fs.realpathSync(resolved); } catch { /* 计划可以先于镜头目录存在。 */ }
+  try {
+    resolved = fs.realpathSync(resolved);
+  } catch {
+    /* 计划可以先于镜头目录存在。 */
+  }
   return platform === 'win32' ? resolved.toLowerCase() : resolved;
 }

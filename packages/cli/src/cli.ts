@@ -33,6 +33,7 @@ import './projectzip_cmd';
 import './recreate_cmd';
 
 import './memory_cmd';
+import './propagation_cmd';
 import './reads_cmd';
 import './review_cmd';
 import './reviewcomments_cmd';

@@ -11,6 +11,7 @@ import { MemoryCard } from './memory/MemoryCard';
 import { RememberForm } from './memory/RememberForm';
 import { useMemoryData } from './memory/useMemoryData';
 import type { RunAction } from './Preview';
+import { Propagation } from './Propagation';
 
 interface Props {
   scene: Scene | null;
@@ -71,6 +72,7 @@ export function MemoryTab({ scene, version, run }: Props) {
           <h2>记忆</h2>
           <p>项目配置里写着 MEMORY=off：渲染时不会带上任何提醒，也不再记下新的问题。改回 on 就会继续。</p>
         </header>
+        <Propagation key={state.project} lessons={[]} enabled={false} labels={labels?.checks ?? {}} version={version} />
       </div>
     );
   }
@@ -240,6 +242,14 @@ export function MemoryTab({ scene, version, run }: Props) {
           </details>
         )}
       </section>
+
+      <Propagation
+        key={state.project}
+        lessons={activeLessons}
+        enabled={state.enabled}
+        labels={labels?.checks ?? {}}
+        version={version}
+      />
 
       {scene && recalled.length > 0 && (
         <section className="memory-section">

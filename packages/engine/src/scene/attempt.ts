@@ -2,9 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from '../fsutil';
 import { compareBytes, marshalIndent } from '../gojson';
-import { usageJSON, type Usage } from '../tools';
-import { ptrTo, sliceOf, unmarshal, type StructType } from './jsondecode';
-import { outputPath, stderrLog, streamLog, userLog, type Scene } from './scene';
+import { type Usage, usageJSON } from '../tools';
+import { ptrTo, type StructType, sliceOf, unmarshal } from './jsondecode';
+import { outputPath, type Scene, stderrLog, streamLog, userLog } from './scene';
 
 /** 本次渲染尝试的记录文件，与三份日志放在一起、一起归档。 */
 export function attemptLog(s: Pick<Scene, 'directory' | 'id'>): string {
@@ -200,7 +200,7 @@ function lexists(file: string): boolean {
  * 渲染开始前与调度层重试前都走这里：日志以截断方式重新打开，不先挪走的话，
  * 手动重跑一次镜头就抹掉了上一次的全部现场。
  */
-export function archiveAttempt(s: Scene, keepOutput = false): string {
+export function archiveAttempt(s: Scene, keepOutput = false, beforeArchive?: (destination: string) => void): string {
   const output = outputPath(s);
   const present = [output, streamLog(s), stderrLog(s), userLog(s), attemptLog(s)].filter(lexists);
   if (present.length === 0) return '';
@@ -223,6 +223,7 @@ export function archiveAttempt(s: Scene, keepOutput = false): string {
     number++;
     destination = name(number);
   }
+  beforeArchive?.(destination);
   try {
     fs.mkdirSync(destination, { recursive: true });
   } catch {
