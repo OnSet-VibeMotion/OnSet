@@ -3,6 +3,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { envMap } from '../envutil';
 import * as filmstyle from '../filmstyle';
 import { goClean, goTrimSpace } from '../gofmt';
@@ -130,6 +131,8 @@ export function projectsAPI(
 }
 
 const creating = new WeakSet<Server>();
+// 与打开项目使用的 realpathSync 保持同一规则。Windows 的 promises.realpath 会展开 8.3 路径，改变项目 ID。
+const resolveProjectParent = promisify(fs.realpath);
 
 export async function createProjectAPI(host: ProjectAPIHost, request: Request): Promise<Response> {
   if (request.method !== 'POST') return methodNotAllowed('POST');
@@ -237,7 +240,7 @@ async function createProject(
   const requestedParent = path.resolve(req.parent);
   if (!isWithinStudioBrowseRoot(requestedParent))
     return writeError(403, 'directory_outside_root', '只能在服务器用户目录下创建项目');
-  const parent = await fs.promises.realpath(requestedParent).catch(() => '');
+  const parent = await resolveProjectParent(requestedParent).catch(() => '');
   if (!(await fs.promises.stat(parent).catch(() => null))?.isDirectory())
     return writeError(400, 'directory_unavailable', '父目录不存在');
   const name = path.basename(goClean(req.name));

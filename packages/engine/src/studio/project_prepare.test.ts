@@ -47,6 +47,24 @@ function fixture() {
 }
 
 describe('Studio project preparation', () => {
+  it('registers a newly created project under the same directory identity when reopened', async () => {
+    const test = fixture();
+    try {
+      test.release();
+      const created = await test.create();
+      expect(created.status).toBe(201);
+      const { project } = await created.json();
+      const directory = path.join(test.root, '新项目');
+      expect(project.path).toBe(fs.realpathSync(directory));
+      const opened = await test.request('projects/open', { path: directory });
+      expect(opened.status).toBe(200);
+      expect((await opened.json()).project.id).toBe(project.id);
+      expect(test.server.registeredProjects()).toHaveLength(1);
+    } finally {
+      test.server.shutdown();
+    }
+  });
+
   it('keeps health and existing project opens independent of an in-flight create', async () => {
     const test = fixture();
     const pending = test.create();
