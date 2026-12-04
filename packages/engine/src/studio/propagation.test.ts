@@ -192,8 +192,10 @@ describe('production promotion using a simulated rendering worker', () => {
     const render = vi.fn(async () => {
       throw new Error('another render failed');
     });
-    await runAll(new AbortController().signal, [scene.load(f.dir('b'))], 1, 1, render);
+    const report = await runAll(new AbortController().signal, [scene.load(f.dir('b'))], 1, 1, render);
     expect(render).toHaveBeenCalledOnce();
+    expect(report.scenes[0].reason).toContain('another render failed');
+    expect(report.scenes[0].reason).toContain('尚未恢复');
     expect(fs.readFileSync(installed, 'utf8')).toBe('committed candidate');
     b.review = 'adopted';
     latestCandidate(b).decision = { kind: 'adopted', at: new Date().toISOString() };

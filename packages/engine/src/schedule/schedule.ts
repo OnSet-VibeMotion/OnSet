@@ -219,7 +219,7 @@ export async function runAll(
             release();
           }
         } catch (error) {
-          result.reason = errorMessage(error);
+          result.reason += `。重试前无法归档（${errorMessage(error)}）`;
           break;
         }
         current = scene.withRetryNote(s, retryNote(s, result.reason, archived));
