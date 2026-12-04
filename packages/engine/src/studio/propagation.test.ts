@@ -237,6 +237,34 @@ describe('production promotion using a simulated rendering worker', () => {
     expect(scanPropagation(f.root, name).ctx.blocked).toContain('当前规则版本');
   });
 
+  it('recognizes the same lesson version in a verified normal production render', async () => {
+    const f = await fixture();
+    expect((await f.examine()).verdict.pass).toBe(true);
+    const source = scene.load(f.dir('e'));
+    const recall = f.store.recallScene(source, { renderer, model, budget: 2000 });
+    const prepared = memory.attachRecall(recall, source);
+    const inputs = scene.fingerprint(prepared, renderer, {});
+    const ended = new Date();
+    const attempt = scene.newAttempt({
+      renderer,
+      model,
+      fingerprint: inputs.fingerprint,
+      outcome: scene.OutcomeSucceeded,
+      ended_at: ended.toISOString(),
+      seconds: 4,
+    });
+    writeStudioFile(scene.outputPath(source), 'first production output');
+    scene.writeRecord(source, inputs);
+    scene.writeAttempt(source, attempt);
+    const receipt = f.store.recordAttempt(prepared, attempt, { source: memory.SourceRender });
+    // Both timestamps can be serialized at second precision. Use the persisted receipt clock for the fixture.
+    scene.writeAttempt(source, { ...attempt, ended_at: receipt.created_at });
+    const row = () => scanPropagation(f.root, name).matches.find((m) => m.scene_id === 'e');
+    expect(row()).toMatchObject({ applied: true, eligible: false });
+    scene.writeAttempt(source, { ...attempt, ended_at: new Date(ended.getTime() + 60000).toISOString() });
+    expect(row()?.applied).toBe(false);
+  });
+
   it('runs the Studio job, shows durable candidates, adopts one and leaves rejected and confirmed film bytes intact', async () => {
     const f = await fixture();
     expect((await f.examine()).verdict.pass).toBe(true);

@@ -40,7 +40,16 @@ import { containedPath } from './sessions_types';
 export function scanPropagation(root: string, name: string) {
   const ctx = propagationContext(root, name);
   const summaries = discoverFormalScenes(root);
-  const excluded = excludedScenes(ctx);
+  const episodes = ctx.store.episodes();
+  const excluded = excludedScenes(ctx, episodes);
+  const priorRenders = new Map<string, memory.Episode[]>();
+  for (const episode of episodes) {
+    if (episode.source !== memory.SourceRender || !memory.passed(episode) || !episode.recalled?.includes(name))
+      continue;
+    const saved = priorRenders.get(episode.scene_dir) ?? [];
+    saved.push(episode);
+    priorRenders.set(episode.scene_dir, saved);
+  }
   const applied = new Map<string, Set<string>>();
   for (const batch of listPropagations(root).filter((b) => b.lesson === name && b.digest === ctx.digest)) {
     for (const row of batch.targets.filter((r) => r.review === 'adopted')) {
@@ -52,7 +61,13 @@ export function scanPropagation(root: string, name: string) {
     }
   }
   const matches = summaries.map((summary) =>
-    scanPropagationScene(ctx, summary, excluded, applied.get(relative(root, summary.directory)) ?? new Set()),
+    scanPropagationScene(
+      ctx,
+      summary,
+      excluded,
+      applied.get(relative(root, summary.directory)) ?? new Set(),
+      priorRenders.get(summary.directory) ?? [],
+    ),
   );
   const applicable = matches.filter(
     (m, i) => m.recalled && !ctx.blocked && !excluded.has(fs.realpathSync(summaries[i].directory)),

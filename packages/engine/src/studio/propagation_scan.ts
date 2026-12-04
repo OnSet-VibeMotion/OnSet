@@ -85,7 +85,7 @@ export function propagationContext(root: string, name: string) {
 
 export type PropagationContext = ReturnType<typeof propagationContext>;
 
-export function excludedScenes(ctx: PropagationContext): Map<string, string> {
+export function excludedScenes(ctx: PropagationContext, episodes: memory.Episode[]): Map<string, string> {
   const dirs = new Map<string, string>();
   const add = (dir: string, reason: string) => {
     if (!dir) return;
@@ -97,7 +97,7 @@ export function excludedScenes(ctx: PropagationContext): Map<string, string> {
   };
   const exam = ctx.store.exams().find((e) => e.id === ctx.exam);
   const questions = exam?.questions ?? [];
-  const byEpisode = new Map(ctx.store.episodes().map((e) => [e.id, e]));
+  const byEpisode = new Map(episodes.map((e) => [e.id, e]));
   const auditionIDs = [ctx.exam, ...(ctx.lesson.from_auditions ?? [])].filter((id) => id.startsWith('audition-'));
   if (auditionIDs.length) {
     const formal = new Map(discoverFormalScenes(ctx.root).map((sc) => [sc.id, sc.directory]));
@@ -141,11 +141,47 @@ export function recallForPropagation(ctx: PropagationContext, sc: scene.Scene, a
   });
 }
 
+/** 常规渲染的指纹可记录未探索的召回摘要，同时核对当前尝试和真实召回证据。 */
+function usedInProduction(
+  ctx: PropagationContext,
+  sc: scene.Scene,
+  record: scene.RenderRecord,
+  episodes: memory.Episode[],
+): boolean {
+  if (!episodes.length) return false;
+  let attempt: scene.Attempt;
+  try {
+    attempt = scene.parseAttempt(fs.readFileSync(scene.attemptLog(sc)));
+  } catch {
+    return false;
+  }
+  if (attempt.outcome !== scene.OutcomeSucceeded || attempt.fingerprint !== record.fingerprint) return false;
+  const ended = Date.parse(attempt.ended_at);
+  return episodes.some((episode) => {
+    const created = Date.parse(episode.created_at);
+    if (
+      episode.fingerprint !== record.fingerprint ||
+      episode.renderer !== attempt.renderer ||
+      episode.model !== attempt.model ||
+      episode.seconds !== attempt.seconds ||
+      Math.floor(created / 1000) !== Math.floor(ended / 1000)
+    ) {
+      return false;
+    }
+    const snapshot = episode.snapshot > 0 ? ctx.store.resolveSnapshot(episode.snapshot) : null;
+    return (
+      !!snapshot &&
+      memory.snapshotMemories(snapshot).some((m) => m.name === ctx.lesson.name && memory.ruleDigest(m) === ctx.digest)
+    );
+  });
+}
+
 export function scanPropagationScene(
   ctx: PropagationContext,
   summary: SceneSummary,
   excluded: Map<string, string>,
   appliedSHA: Set<string>,
+  priorRenders: memory.Episode[],
 ): PropagationMatch {
   const row: PropagationMatch = {
     scene_id: summary.id,
@@ -171,7 +207,7 @@ export function scanPropagationScene(
       model: recall.model,
       qualified: record !== null,
       recalled: ctx.cfg.memory.enabled && !!item,
-      applied: !!record && appliedSHA.has(record.output_sha256),
+      applied: !!record && (appliedSHA.has(record.output_sha256) || usedInProduction(ctx, sc, record, priorRenders)),
       match: item || omitted ? memory.recallReason((item ?? omitted)!) : '',
     });
     row.reason =
