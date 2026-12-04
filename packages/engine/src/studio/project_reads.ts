@@ -4,6 +4,7 @@ import { notFound, writeError, writeJSON } from './http';
 import { memoryAPI } from './memory';
 import { memoryRecallAPI } from './memory_recall';
 import { readProgressResponse } from './progress';
+import { hasValidatedFinalFilm } from './reviewreport';
 import { dirExists, type Project, projectLocation } from './studio_inspect';
 import { directoriesAPI, projectsAPI } from './studio_projects_api';
 import { stateAPI } from './studio_review_api';
@@ -81,6 +82,9 @@ export async function runProjectRead(input: ProjectRead): Promise<ProjectReadRes
       break;
     case '/api/progress':
       response = project ? readProgressResponse(project.path) : noProject();
+      break;
+    case '/internal/production-result':
+      response = project ? writeJSON(200, { validated: hasValidatedFinalFilm(project.path) }) : noProject();
       break;
     case '/api/memory':
       response = memoryAPI(host, request);

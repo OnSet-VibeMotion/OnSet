@@ -8,6 +8,7 @@ import type * as config from '../config';
 import { emitStudioEvent } from './events';
 import { nowTime } from './http';
 import { recordUtterance } from './memory';
+import { runProjectRead } from './project_reads';
 import { sessionConfig } from './sessions_agents';
 import { prepareTurn } from './sessions_prepare';
 import { attachmentText, scheduleGateHandoff, validateAttachments } from './sessions_prompt';
@@ -118,8 +119,21 @@ async function runTurn(
   for (const confirmed of confirmedGates) {
     scheduleGateHandoff(s, p.path, confirmed.gate, confirmed.label);
   }
+  let productionStatus: 'validated' | 'pending' | undefined;
+  if (sess.meta.kind === 'production' && !runErr && !signal.aborted) {
+    productionStatus = 'pending';
+    try {
+      const response = await (s.config.readProject ?? runProjectRead)({
+        url: 'onset://app/internal/production-result',
+        project: p,
+      });
+      if (response.status === 200 && JSON.parse(response.body).validated === true) productionStatus = 'validated';
+    } catch {
+      /* 读线程或文件不可用时，保留项目等待校验。 */
+    }
+  }
   const concurrentWrites = projectWrites.sharedAtStart || s.writeEpoch(p.path) !== projectWrites.epoch;
-  finishTurn(s, signal, p, sess, turn, runErr, concurrentWrites);
+  finishTurn(s, signal, p, sess, turn, runErr, concurrentWrites, productionStatus);
 }
 
 function finishTurn(
@@ -130,6 +144,7 @@ function finishTurn(
   turn: Turn,
   runErr: Error | null,
   concurrentWrites: boolean,
+  productionStatus?: 'validated' | 'pending',
 ): void {
   let scanErr: Error | null = null;
   try {
@@ -177,6 +192,7 @@ function finishTurn(
     kind: kindTurnEnd,
     text: turn.error || undefined,
     status: turn.status,
+    production_status: turn.status === 'succeeded' ? productionStatus : undefined,
     changes: turn.changes ?? undefined,
   });
   drainQueue(s, p, sess);

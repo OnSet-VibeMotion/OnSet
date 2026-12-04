@@ -95,6 +95,7 @@ export interface SessionEvent extends agentrun.Event {
   turn_id?: string;
   time: string;
   status?: string;
+  production_status?: 'validated' | 'pending';
   files?: string[];
   changes?: FileChange[];
   /** 标出 queued / unqueued 事件说的是哪一条排队的消息。 */
@@ -114,6 +115,7 @@ export function sessionEventJSON(e: SessionEvent): Record<string, unknown> {
     time: e.time,
     ...agentrun.eventJSON(e),
     status: e.status || undefined,
+    production_status: e.production_status || undefined,
     files: e.files && e.files.length > 0 ? e.files : undefined,
     changes:
       e.changes && e.changes.length > 0

@@ -22,6 +22,7 @@ import path from 'node:path';
 import type { Api, Model } from '@earendil-works/pi-ai';
 import {
   createAgentSession,
+  createBashTool,
   DefaultResourceLoader,
   type ExtensionAPI,
   type ExtensionFactory,
@@ -34,7 +35,9 @@ import { PreviewHistory } from './preview-history';
 import { rendererFileTools, rendererFileWorkflow } from './renderer-files';
 import { StreamWriter } from './stream';
 import { compactToolResult, toolOutputArchiveDir } from './tool-errors';
+import { RepeatedToolFailure, ToolRetries } from './tool-retries';
 import type { AgentModule, RunOptions } from './types';
+import { MissingGitBash, windowsGitBash } from './windows-bash';
 
 export { projectSessionDir, ServiceProvider, serviceModel };
 
@@ -101,6 +104,19 @@ export const runAgent: AgentModule['runAgent'] = async (o: RunOptions) => {
   o.onSessionID?.(realSessionID);
   const archiveDir = toolOutputArchiveDir(realSessionID);
   const registeredToolNames = new Set(o.tools.map((t) => t.name));
+  const retries = new ToolRetries();
+  let repeatedStops = 0;
+  let stopRepeatedCalls: (() => void) | undefined;
+  const shellPath = process.platform === 'win32' ? windowsGitBash() : undefined;
+  const missingBash =
+    shellPath === ''
+      ? {
+          ...createBashTool(workdir),
+          execute: async () => {
+            throw new Error(MissingGitBash);
+          },
+        }
+      : undefined;
   const gate: ExtensionFactory = (pi: ExtensionAPI) => {
     pi.on('session_before_compact', async () => {
       sentPreviews.clear();
@@ -149,10 +165,19 @@ export const runAgent: AgentModule['runAgent'] = async (o: RunOptions) => {
       return { messages: projected.messages };
     });
     pi.on('tool_call', async (event) => {
-      const reason = await o.gate(event.toolName, (event.input ?? {}) as Record<string, unknown>, o.signal);
-      return reason === null ? undefined : { block: true, reason };
+      const input = (event.input ?? {}) as Record<string, unknown>;
+      const reason = await o.gate(event.toolName, input, o.signal);
+      if (reason !== null) return { block: true, reason };
+      if (retries.blocked(event.toolName, input)) {
+        if (++repeatedStops >= 2) stopRepeatedCalls?.();
+        return { block: true, reason: RepeatedToolFailure };
+      }
+      return undefined;
     });
     pi.on('tool_result', async (event) => {
+      if (['bash', 'edit', 'write'].includes(event.toolName) || registeredToolNames.has(event.toolName)) {
+        retries.result(event.toolName, event.input, event.isError);
+      }
       if (event.toolName !== 'read') return;
       // pi 的 read 把解码/缩放失败当成功返回一句省略提示。明确报错，免得模型靠脚本猜画面。
       const omitted = event.content.some(
@@ -212,6 +237,7 @@ export const runAgent: AgentModule['runAgent'] = async (o: RunOptions) => {
   }
   const settings = SettingsManager.inMemory({
     enableInstallTelemetry: false,
+    ...(shellPath ? { shellPath } : {}),
     // 只在制作任务需要时调用模型，避免后台保温额外消耗 token。
     cacheWarming: 'off',
     // 全文摘要沿用 SDK 的安全阈值，避免提前改写大量已缓存的输入。
@@ -233,16 +259,35 @@ export const runAgent: AgentModule['runAgent'] = async (o: RunOptions) => {
     // tools 是这一会话启用的全部工具名：不把 onset 的工具列进去，它们就被藏起来（只登记不启用）。
     tools: [...builtinTools, ...o.tools.map((t) => t.name)],
     customTools: [
+      ...(missingBash ? [missingBash] : []),
       ...o.tools.map((tool) => toPiTool(tool, workdir, service.vision, sentPreviews)),
       ...(req.profile === 'renderer' ? rendererFileTools(workdir) : []),
     ],
   });
   const writer = new StreamWriter(o.write);
   const onAbort = () => void session.abort();
+  let stoppedForRetries = false;
+  stopRepeatedCalls = () => {
+    stoppedForRetries = true;
+    queueMicrotask(onAbort);
+  };
+  let compactionTimer: ReturnType<typeof setTimeout> | undefined;
+  let compactionTimedOut = false;
   try {
     await session.bindExtensions({});
     writer.init(session.sessionId, model);
-    session.subscribe((event) => writer.event(event));
+    session.subscribe((event) => {
+      if (event.type === 'compaction_start') {
+        clearTimeout(compactionTimer);
+        compactionTimer = setTimeout(() => {
+          compactionTimedOut = true;
+          session.abortCompaction();
+        }, 90_000);
+        compactionTimer.unref();
+      }
+      if (event.type === 'compaction_end') clearTimeout(compactionTimer);
+      writer.event(event);
+    });
     o.signal?.addEventListener('abort', onAbort, { once: true });
     let error = '';
     try {
@@ -251,10 +296,13 @@ export const runAgent: AgentModule['runAgent'] = async (o: RunOptions) => {
       error = (err as Error).message;
     }
     if (error === '') error = writer.error();
+    if (stoppedForRetries) error = RepeatedToolFailure;
+    if (compactionTimedOut) error = '整理上下文超时，本轮已保留。请在工作台从当前制作阶段继续。';
     if (o.signal?.aborted) error = '已取消';
     writer.result(error, droppedPreviews);
     return error === '' ? { ok: true } : { ok: false, error };
   } finally {
+    clearTimeout(compactionTimer);
     o.signal?.removeEventListener('abort', onAbort);
     session.dispose();
   }

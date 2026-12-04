@@ -107,6 +107,7 @@ export interface SessionEvent {
   session_id?: string;
   usage?: Usage;
   status?: string;
+  production_status?: 'validated' | 'pending';
   files?: string[];
   changes?: FileChange[];
   plan?: PlanItem[];

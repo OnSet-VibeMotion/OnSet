@@ -6,9 +6,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { canvasOf, contained } from '../scene';
 import { compareBytes } from '../gojson';
 import { deliverySpec, reviewSegments, scenePlanDigest } from '../review';
+import { canvasOf, contained } from '../scene';
 import { plan } from '../schedule';
 
 export interface ReviewReport {
@@ -95,15 +95,23 @@ export function studioReviewInputs(root: string, silent: boolean) {
 
 export function reviewApprovalDigest(root: string, report: ReviewReport | null): string {
   const sha = report?.data?.video_sha256;
-  if (!report?.video || !filmVideos.has(report.video) || report.data?.ok !== true ||
-      typeof sha !== 'string' || !/^[0-9a-f]{64}$/.test(sha)) return '';
+  if (
+    !report?.video ||
+    !filmVideos.has(report.video) ||
+    report.data?.ok !== true ||
+    typeof sha !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(sha)
+  )
+    return '';
   const saved = report.data.delivery_spec;
   if (!saved || typeof saved !== 'object') return '';
   const matchesCurrentPlan = () => {
     try {
       const { spec, planDigest } = studioReviewInputs(root, false);
-      return report.data?.scene_plan_sha256 === planDigest &&
-        Object.entries(spec).every(([field, value]) => (saved as Record<string, unknown>)[field] === value);
+      return (
+        report.data?.scene_plan_sha256 === planDigest &&
+        Object.entries(spec).every(([field, value]) => (saved as Record<string, unknown>)[field] === value)
+      );
     } catch {
       return false;
     }
@@ -120,6 +128,17 @@ export function canApproveLatestReview(root: string, video: string, digest: stri
     const latest = latestReviewReport(root, video, { exact: true });
     if (latest?.file === selected.file && latest.body === selected.body) return true;
     selected = latest;
+  }
+  return false;
+}
+
+/** 发布文件必须和通过当前镜头计划检查的报告匹配，允许发布阶段原样移交候选。 */
+export function hasValidatedFinalFilm(root: string): boolean {
+  for (const file of ['final.mp4', 'production/final.mp4']) {
+    const digest = projectVideoDigest(root, file);
+    if (digest && (canApproveLatestReview(root, file, digest) || canApproveLatestReview(root, candidateFilm, digest))) {
+      return true;
+    }
   }
   return false;
 }
@@ -143,8 +162,11 @@ export function projectVideoDigest(root: string, video: string): string {
     try {
       const buf = Buffer.allocUnsafe(1 << 20);
       for (let n; (n = fs.readSync(fd, buf, 0, buf.length, null)) > 0; ) hash.update(buf.subarray(0, n));
-      if (!sameFileState(info, fs.fstatSync(fd, { bigint: true })) ||
-          !sameFileState(info, fs.statSync(file, { bigint: true }))) return '';
+      if (
+        !sameFileState(info, fs.fstatSync(fd, { bigint: true })) ||
+        !sameFileState(info, fs.statSync(file, { bigint: true }))
+      )
+        return '';
     } finally {
       fs.closeSync(fd);
     }

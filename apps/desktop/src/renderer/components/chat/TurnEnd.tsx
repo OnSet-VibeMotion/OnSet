@@ -76,6 +76,8 @@ export function TurnEnd(props: TurnEndProps) {
   };
   return (
     <div className="turn-end">
+      {end.production_status === 'validated' && <p>本轮结束，已校验正式成片。</p>}
+      {end.production_status === 'pending' && <p>本轮结束，成片待交付或校验。可从制作路线继续。</p>}
       {(turn.state === 'failed' || turn.state === 'interrupted') && (
         <section className="error-card" role="alert">
           <h4>
