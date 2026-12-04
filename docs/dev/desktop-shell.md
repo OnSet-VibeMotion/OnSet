@@ -2,6 +2,8 @@
 
 > 从仓库根 `AGENTS.md` 拆出的开发约定。总则、命令与各份文件的索引见根 `AGENTS.md`；文中「见「某节」」指的节都能从那份索引找到。
 
+Windows 启动诊断在应用数据目录的 `desktop-diagnostics.jsonl`。启动事件记录到各节点的进程耗时，窗口首帧另记导航耗时。显示进程或可恢复 GPU 进程异常退出时自动重新载入一次工作台，短时间内再次失败显示原生恢复入口。恢复工作台复用当前主进程和制作会话。
+
 | 约定 | 原因 |
 |---|---|
 | 客户端在 `apps/desktop`（npm workspaces，根目录 `package.json`）：`src/main` 是 Electron 主进程，`src/renderer` 是 React 19 界面 | 一个 workspace 一个交付物，引擎与命令行各自独立构建 |

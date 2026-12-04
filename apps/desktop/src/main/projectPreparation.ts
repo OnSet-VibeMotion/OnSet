@@ -1,79 +1,86 @@
 import path from 'node:path';
-import { Worker } from 'node:worker_threads';
+import { start } from '@onset/engine/procgroup';
 import type { PreparationResult, ProjectPreparation, SkillInstaller } from '@onset/engine/studio';
+import { nodeCommand } from '@onset/engine/toolpath';
 
 const unavailable: PreparationResult = {
   ok: false,
   status: 503,
   code: 'project_create_unavailable',
-  message: '项目文件准备线程不可用，请稍后重试',
+  message: '项目文件准备进程不可用，请稍后重试',
 };
 
+/** 文件复制可能在原生文件系统调用中退出。单独进程隔离这类故障与待清理的目录。 */
 export class ProjectPreparationWorker {
-  private worker?: Worker;
-  private readonly skillWorkers = new Map<string, Worker>();
-  private closing = false;
+  private preparing = false;
+  private readonly skills = new Set<string>();
+  private readonly shutdown = new AbortController();
 
-  run = (prepare: ProjectPreparation): Promise<PreparationResult> => {
-    if (this.worker || this.closing) return Promise.resolve(unavailable);
-    let worker: Worker;
+  run = async (prepare: ProjectPreparation, signal: AbortSignal): Promise<PreparationResult> => {
+    if (this.preparing || this.shutdown.signal.aborted) return unavailable;
+    this.preparing = true;
+    let result = unavailable;
     try {
-      worker = new Worker(path.join(__dirname, 'projectReadWorker.js'), { workerData: { prepare } });
+      await this.execute({ prepare }, signal, (reply) => {
+        if (reply.result) result = reply.result;
+      });
+      return result;
     } catch {
-      return Promise.resolve(unavailable);
+      return unavailable;
+    } finally {
+      this.preparing = false;
     }
-    this.worker = worker;
-    return new Promise((resolve) => {
-      let result: PreparationResult = unavailable;
-      worker.once('message', (reply: PreparationResult) => {
-        result = reply;
-      });
-      worker.once('error', () => {
-        result = unavailable;
-      });
-      worker.once('exit', (code) => {
-        this.worker = undefined;
-        resolve(code === 0 ? result : unavailable);
-      });
-      worker.unref();
-    });
   };
 
-  installSkills: SkillInstaller = (signal, directory, report) => {
-    if (process.env.ONSET_STUDIO_SKIP_SKILL_INSTALL === '1') return Promise.resolve();
-    if (this.closing || this.skillWorkers.has(directory) || this.skillWorkers.size >= 2)
-      return Promise.reject(new Error('后台正在安装项目技能，请稍后重试'));
-    signal.throwIfAborted();
-    const worker = new Worker(path.join(__dirname, 'projectReadWorker.js'), { workerData: { skills: directory } });
-    this.skillWorkers.set(directory, worker);
-    return new Promise((resolve, reject) => {
-      let done = false;
-      let detail = '项目技能安装线程已退出';
-      const abort = () => {
-        worker.postMessage('cancel');
-        reject(new Error('项目技能安装超时，请稍后重试'));
-      };
-      worker.on('message', (reply: { progress?: Parameters<typeof report>[0]; done?: boolean; error?: string }) => {
+  installSkills: SkillInstaller = async (signal, directory, report) => {
+    if (process.env.ONSET_STUDIO_SKIP_SKILL_INSTALL === '1') return;
+    if (this.shutdown.signal.aborted || this.skills.has(directory) || this.skills.size >= 2)
+      throw new Error('后台正在安装项目技能，请稍后重试');
+    this.skills.add(directory);
+    let done = false;
+    let detail = '项目技能准备进程已退出，请稍后重试';
+    try {
+      await this.execute({ skills: directory }, signal, (reply) => {
         if (reply.progress && !signal.aborted) report(reply.progress);
         if (reply.error) detail = reply.error;
-        done = reply.done === true;
+        if (reply.done) done = true;
       });
-      worker.once('error', () => {});
-      worker.once('exit', (code) => {
-        signal.removeEventListener('abort', abort);
-        this.skillWorkers.delete(directory);
-        if (done && code === 0) resolve();
-        else reject(new Error(detail));
-      });
-      signal.addEventListener('abort', abort, { once: true });
-      if (signal.aborted) abort();
-      worker.unref();
-    });
+      if (!done) throw new Error(detail);
+    } finally {
+      this.skills.delete(directory);
+    }
   };
 
-  close(): void {
-    this.closing = true;
-    void this.worker?.terminate().catch(() => {});
-    for (const worker of this.skillWorkers.values()) worker.postMessage('cancel');
+  private async execute(
+    input: { prepare: ProjectPreparation } | { skills: string },
+    signal: AbortSignal,
+    receive: (reply: PreparationReply) => void,
+  ): Promise<void> {
+    const bounded = AbortSignal.any([signal, this.shutdown.signal]);
+    bounded.throwIfAborted();
+    const command = nodeCommand(path.join(__dirname, 'projectReadWorker.js'), []);
+    const started = await start(command.file, command.args, {
+      env: { ...process.env, ...command.env },
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+      signal: bounded,
+    });
+    const child = started.child;
+    child.on('message', receive);
+    child.send(input, (error) => {
+      if (error) child.kill();
+    });
+    await started.wait();
+    bounded.throwIfAborted();
   }
+
+  close(): void {
+    this.shutdown.abort();
+  }
+}
+
+interface PreparationReply {
+  result?: PreparationResult;
+  done?: boolean;
+  error?: string;
+  progress?: Parameters<Parameters<SkillInstaller>[2]>[0];
 }

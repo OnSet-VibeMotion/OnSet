@@ -1,4 +1,4 @@
-import { parentPort, workerData } from 'node:worker_threads';
+import { parentPort } from 'node:worker_threads';
 import {
   installCachedProjectSkills,
   type ProjectPreparation,
@@ -8,19 +8,8 @@ import {
 } from '@onset/engine/studio';
 
 const port = parentPort;
-if (workerData?.prepare && port) {
-  port.postMessage(prepareProject(workerData.prepare as ProjectPreparation));
-} else if (typeof workerData?.skills === 'string' && port) {
-  const cancel = new AbortController();
-  port.once('message', () => cancel.abort());
-  void installCachedProjectSkills(cancel.signal, workerData.skills, (progress) => port.postMessage({ progress }))
-    .then(
-      () => port.postMessage({ done: true }),
-      (error: Error) => port.postMessage({ error: error.message }),
-    )
-    .finally(() => port.close());
-} else
-  port?.on('message', async ({ id, input }: { id: number; input: ProjectRead }) => {
+if (port) {
+  port.on('message', async ({ id, input }: { id: number; input: ProjectRead }) => {
     try {
       port.postMessage({ id, result: await runProjectRead(input) });
     } catch {
@@ -28,3 +17,20 @@ if (workerData?.prepare && port) {
       port.postMessage({ id });
     }
   });
+} else if (process.send) {
+  const cancel = new AbortController();
+  process.once('disconnect', () => cancel.abort());
+  process.once('message', async (input: { prepare: ProjectPreparation } | { skills: string }) => {
+    try {
+      if ('prepare' in input) process.send?.({ result: prepareProject(input.prepare) });
+      else {
+        await installCachedProjectSkills(cancel.signal, input.skills, (progress) => process.send?.({ progress }));
+        process.send?.({ done: true });
+      }
+    } catch (error) {
+      if (process.connected) process.send?.({ error: (error as Error).message });
+    } finally {
+      if (process.connected) process.disconnect?.();
+    }
+  });
+}
