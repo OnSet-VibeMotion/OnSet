@@ -71,7 +71,8 @@ export function classifyTransfer(exit: number, headers: DownloadHeaders): Downlo
   if (exit === 63) return new DownloadError('integrity', '源文件大于固定版本的大小', false, true);
   if (exit === 23 || exit === 26)
     return new DownloadError('disk', '无法写入下载文件，请检查磁盘空间、目录权限或文件占用');
-  if ([35, 51, 58, 59, 60, 77, 82, 83, 90, 91].includes(exit))
+  if (exit === 35) return new DownloadError('connection', 'TLS 握手中断，请检查网络或代理连接', true, true);
+  if ([51, 58, 59, 60, 77, 82, 83, 90, 91].includes(exit))
     return new DownloadError('tls', 'TLS 或证书校验失败，请检查系统证书和网络代理');
   if (exit === 5 || exit === 97 || status === 407)
     return new DownloadError('proxy', '代理不可用或需要认证，请检查工具准备页的代理设置');

@@ -189,6 +189,7 @@ it.each([
   [6, 'dns', true],
   [23, 'disk', false],
   [28, 'timeout', true],
+  [35, 'connection', true],
   [56, 'connection', true],
   [60, 'tls', false],
 ] as const)('classifies curl exit %s as %s', (exit, kind, retryable) => {

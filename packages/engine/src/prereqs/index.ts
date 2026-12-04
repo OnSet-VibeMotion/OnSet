@@ -254,6 +254,27 @@ export function items(pick?: Selection): Item[] {
       },
     },
   ];
+  if (process.platform === 'win32' && process.arch === 'x64')
+    out.push({
+      group: 'ripgrep',
+      id: 'ripgrep',
+      name: 'ripgrep 文本搜索工具',
+      version: toolinstall.RipgrepVersion,
+      required: false,
+      ready: (env) => {
+        const status = toolinstall.ripgrepStatus(env);
+        return [status.ok, status.where];
+      },
+      prepare: async (run, signal) => {
+        await toolinstall.ensureRipgrep({
+          env: withProxy(run),
+          signal,
+          output: run.log,
+          downloadProgress: run.downloadProgress,
+          progress: (p) => run.stage(hyperframesStage(p), p.bytes),
+        });
+      },
+    });
   // 内置插件登记的前置资源（例如卡点的节拍分析环境）。
   for (const { value } of plugin.pluginPrereqs()) out.push(value);
   const tts = TTSProviders.find((p) => p.id === chosen.tts);

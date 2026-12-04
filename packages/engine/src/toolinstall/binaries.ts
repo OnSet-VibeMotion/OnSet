@@ -6,8 +6,8 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import zlib from 'node:zlib';
 import { lookPath } from '../envutil';
-import { binDir, bundled, findOptional } from '../toolpath';
-import { type Asset, download, type InstallOptions, platformKey, requireBinDir, run } from './download';
+import { binDir, findOptional } from '../toolpath';
+import { type Asset, download, type InstallOptions, mirrored, platformKey, requireBinDir, run } from './download';
 import { renameDownload } from './download-resume';
 
 /** ffmpeg-static（eugeneware/ffmpeg-static）的 release：ffmpeg 6.0 静态构建，含 libx264、aac、libmp3lame、libopus、libvpx。 */
@@ -56,10 +56,11 @@ const ffmpegAssets: Record<string, { ffmpeg: Asset; ffprobe: Asset }> = {
 
 /** uv（astral-sh/uv）：给 Python 类工具建环境，它自己下载独立的 Python，不依赖系统 Python。 */
 export const UVVersion = '0.13.1';
+export const RipgrepVersion = '15.1.0';
 
 const uvAssets: Record<string, Asset & { dir: string }> = {
   'win32/x64': {
-    url: 'https://github.com/astral-sh/uv/releases/download/' + UVVersion + '/uv-x86_64-pc-windows-msvc.zip',
+    url: `https://releases.astral.sh/github/uv/releases/download/${UVVersion}/uv-x86_64-pc-windows-msvc.zip`,
     sha256: '3b2661a463a5baea7f5076ea2b25ab71d77f36a6c0d809e5350651792f80a672',
     size: 15308685,
     officialFallback: 'https://api.github.com/repos/astral-sh/uv/releases/assets/639313211?download=1',
@@ -107,7 +108,7 @@ export async function ensureFFmpeg(opts: InstallOptions): Promise<string> {
   const total = assets.ffmpeg.size + assets.ffprobe.size;
   let base = 0;
   for (const name of ['ffmpeg', 'ffprobe'] as const) {
-    if (bundled(name, opts.env) !== '') {
+    if (findOptional(name, opts.env) !== '') {
       base += assets[name].size;
       continue;
     }
@@ -131,7 +132,7 @@ export async function ensureFFmpeg(opts: InstallOptions): Promise<string> {
   }
   fs.writeFileSync(path.join(dir, '.ffmpeg-release'), FFmpegRelease + '\n');
   report({ stage: 'ffmpeg 已就绪', percent: 100 });
-  return path.join(dir, executableName('ffmpeg'));
+  return findOptional('ffmpeg', opts.env);
 }
 
 /** uv 能找到（onset 下载的或 PATH 里的）。 */
@@ -154,12 +155,21 @@ export async function ensureUV(opts: InstallOptions): Promise<string> {
   }
   const dir = requireBinDir(opts.env);
   const archiveName = process.platform === 'win32' ? 'uv.zip' : 'uv.tar.gz';
-  const archive = await download(asset, dir, archiveName, opts, (bytes) =>
-    report({ stage: '下载 uv', percent: Math.min(99, (100 * bytes) / asset.size) }),
+  const github =
+    process.platform === 'win32'
+      ? `https://github.com/astral-sh/uv/releases/download/${UVVersion}/uv-x86_64-pc-windows-msvc.zip`
+      : '';
+  const archive = await download(
+    asset,
+    dir,
+    archiveName,
+    opts,
+    (bytes) => report({ stage: '下载 uv', percent: Math.min(99, (100 * bytes) / asset.size) }),
+    github ? [github, mirrored(github, opts.env)] : [],
   );
   const unpack = fs.mkdtempSync(path.join(dir, '.uv-'));
   try {
-    await run(lookPath('tar', opts.env.PATH || '/usr/bin:/bin'), ['-xf', archive, '-C', unpack], opts);
+    await run(archiveTar(opts.env), ['-xf', archive, '-C', unpack], opts);
     for (const name of ['uv', 'uvx']) {
       const from = path.join(unpack, asset.dir, executableName(name));
       if (!fs.existsSync(from)) {
@@ -175,4 +185,47 @@ export async function ensureUV(opts: InstallOptions): Promise<string> {
   fs.rmSync(archive, { force: true });
   report({ stage: 'uv 已就绪', percent: 100 });
   return path.join(dir, executableName('uv'));
+}
+
+export function archiveTar(env: Record<string, string>): string {
+  const windows = env.SystemRoot || env.windir;
+  if (process.platform === 'win32' && windows) {
+    const native = path.join(windows, 'System32', 'tar.exe');
+    if (fs.existsSync(native)) return native;
+  }
+  return lookPath('tar', env.PATH || '/usr/bin:/bin');
+}
+
+export function ripgrepStatus(env: Record<string, string | undefined>): { ok: boolean; where: string } {
+  const executable = findOptional('rg', env);
+  return executable ? { ok: true, where: executable } : { ok: false, where: binDir(env) };
+}
+
+export async function ensureRipgrep(opts: InstallOptions): Promise<string> {
+  const status = ripgrepStatus(opts.env);
+  if (status.ok) return status.where;
+  if (platformKey() !== 'win32/x64') throw new Error('请通过系统包管理器安装 ripgrep');
+  const release = `ripgrep-${RipgrepVersion}-x86_64-pc-windows-msvc`;
+  const asset = {
+    url: `https://github.com/BurntSushi/ripgrep/releases/download/${RipgrepVersion}/${release}.zip`,
+    size: 1_810_687,
+    sha256: '124510b94b6baa3380d051fdf4650eaa80a302c876d611e9dba0b2e18d87493a',
+  };
+  const directory = requireBinDir(opts.env);
+  const archive = await download(asset, directory, 'ripgrep.zip', opts, (bytes) =>
+    opts.progress?.({ stage: '下载 ripgrep', percent: Math.min(99, (100 * bytes) / asset.size) }),
+  );
+  const unpack = fs.mkdtempSync(path.join(directory, '.ripgrep-'));
+  const destination = path.join(directory, 'rg.exe');
+  try {
+    await run(archiveTar(opts.env), ['-xf', archive, '-C', unpack], opts);
+    const executable = path.join(unpack, release, 'rg.exe');
+    await run(executable, ['--version'], opts);
+    await renameDownload(executable, destination);
+    fs.rmSync(archive, { force: true });
+    opts.progress?.({ stage: 'ripgrep 已就绪', percent: 100 });
+    return destination;
+  } finally {
+    fs.rmSync(unpack, { recursive: true, force: true });
+  }
 }
