@@ -11,10 +11,11 @@ import * as beat from '@onset/engine/beat';
 import * as flow from '@onset/engine/flow';
 import { PinnedVersion } from '@onset/engine/hyperframes';
 import * as series from '@onset/engine/series';
+import * as toolpath from '@onset/engine/toolpath';
 import { describe, expect, it } from 'vitest';
 import { execute, newRoot } from './cli';
 import { ref } from './cobra';
-import { buildShimBody, installCliShim, isOwnedShim } from './install_cli_cmd';
+import { buildShimBody, installCliShim, isOwnedShim, resolveBundledNpmCli } from './install_cli_cmd';
 import { opCommand, renderCliExample } from './ops/cli';
 import { allOps, findOp, normalizeParams, normalizeToolParams } from './ops/op';
 import { Buffer, initProject, run, setenv, tempDir } from './testutil';
@@ -613,6 +614,13 @@ describe('CodeRabbit review regressions', () => {
     expect(JSON.parse(rerun.stdout).data.series.episode).toBe(5);
     expect(series.getSeries(sRoot, 'idem-series')?.next_episode).toBe(6);
 
+    // 模拟上次绑定写了第 5 期但推进 next_episode 失败（仍停在 5）：重跑应保留第 5 期并补齐推进到 6
+    series.updateSeries(sRoot, 'idem-series', { next_episode: 5 });
+    const recover = await runSplit(['init', epDir, '--series', 'idem-series', '--skip-hyperframes', '--json']);
+    expect(recover.code, recover.stderr).toBe(0);
+    expect(JSON.parse(recover.stdout).data.series.episode).toBe(5);
+    expect(series.getSeries(sRoot, 'idem-series')?.next_episode).toBe(6);
+
     // series bind 拒绝 --episode -1 且不破坏已有绑定
     const badBind = await runSplit(['series', 'bind', 'idem-series', '--project-root', epDir, '--episode', '-1']);
     expect(badBind.code).toBe(1);
@@ -811,5 +819,48 @@ describe('CodeRabbit review regressions', () => {
     };
     expect(beatData.gates.find((g) => g.id === 'gate-grid')?.status).toBe('confirmed');
     expect(beatData.pending_gates).not.toContain('gate-grid');
+  });
+
+  it('rejects __proto__ keys in --input-json before merging into op values', async () => {
+    const sRoot = tempDir();
+    setenv(series.DirEnv, sRoot);
+    series.createSeries(sRoot, { id: 'proto-series', name: '防污染专栏' });
+    const proj = await initProject();
+    series.bindProject(sRoot, 'proto-series', proj, { episode: 1 });
+    series.writeBrief(sRoot, 'proto-series', '原始规范');
+
+    const badJson = path.join(tempDir(), 'proto.json');
+    fs.writeFileSync(badJson, '{"__proto__":{"content":"被注入的正文"}}');
+    const res = await runSplit(['series', 'brief', '--input-json', badJson], proj);
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain('__proto__');
+    expect(series.readBrief(sRoot, 'proto-series').trim()).toBe('原始规范');
+  });
+
+  it('persists bundled Resources/npm/bin/npm-cli.js as ONSET_NPM_CLI in Electron shims so setup works without PATH npm', () => {
+    const appResources = path.join(tempDir(), '片场.app', 'Contents', 'Resources');
+    const target = path.join(appResources, 'cli', 'onset.cjs');
+    const npmCli = path.join(appResources, 'npm', 'bin', 'npm-cli.js');
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.mkdirSync(path.dirname(npmCli), { recursive: true });
+    fs.writeFileSync(target, '// onset\n');
+    fs.writeFileSync(npmCli, '// npm\n');
+
+    const detected = resolveBundledNpmCli(target);
+    expect(detected).toBe(npmCli);
+
+    const posix = buildShimBody(target, true, '/Applications/片场.app/Contents/MacOS/片场', 'darwin', detected);
+    expect(isOwnedShim(posix.content, 'darwin')).toBe(true);
+    expect(posix.content).toContain('export ELECTRON_RUN_AS_NODE=1');
+    expect(posix.content).toContain(`export ONSET_NPM_CLI='${detected}'`);
+
+    const win = buildShimBody(target, true, 'C:\\Program Files\\片场\\片场.exe', 'win32', detected);
+    expect(isOwnedShim(win.content, 'win32')).toBe(true);
+    expect(win.content).toContain('set ELECTRON_RUN_AS_NODE=1');
+    expect(win.content).toContain(`if "%ONSET_NPM_CLI%"=="" set "ONSET_NPM_CLI=${detected}"`);
+
+    // 即使 PATH 里没有任何 npm，只要 ONSET_NPM_CLI 指向客户端自带的 npm-cli.js，toolpath.npmCommand 仍可解析
+    const cmd = toolpath.npmCommand({ PATH: '', ONSET_NPM_CLI: detected }, ['--version']);
+    expect(cmd.args).toEqual([detected, '--version']);
   });
 });

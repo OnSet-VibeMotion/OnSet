@@ -174,10 +174,7 @@ onset setup 把它下载进缓存；缓存里没有时 onset init 写完项目�
         const reuseEpisode =
           !explicitEpisode && existingBinding?.series_id === seriesCfg.id && existingBinding.episode !== undefined;
         const ep = explicitEpisode ? episodeNum.value : reuseEpisode ? existingBinding.episode : seriesCfg.next_episode;
-        binding = series.bindProject(seriesRoot, seriesCfg.id, target, {
-          episode: ep,
-          advanceEpisode: !reuseEpisode,
-        });
+        binding = series.bindProject(seriesRoot, seriesCfg.id, target, { episode: ep });
         series.applySeriesDefaultsToProject(target, seriesCfg);
         syncedAssets = series.materializeSeriesIntoProject(seriesRoot, target).length;
         uiOut.write(

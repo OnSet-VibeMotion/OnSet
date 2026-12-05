@@ -138,7 +138,13 @@ export function opCommand(
           );
         }
         if (inputSource !== '') {
-          Object.assign(values, loadInputJson(inputSource, readStdin));
+          const fromJson = loadInputJson(inputSource, readStdin);
+          for (const key of Object.keys(fromJson)) {
+            if (!Object.hasOwn(op.params, key)) {
+              throw new ParamError(`onset ${op.cli.join(' ')} 的 --input-json 包含未知参数 ${key}`);
+            }
+            values[key] = fromJson[key];
+          }
         }
         // 仅对命令行显式传入的参数解析 @file / @-（--input-json 中的字符串按字面值保留，不做隐式文件读取）。
         for (const [key, spec] of Object.entries(op.params)) {

@@ -22,7 +22,7 @@ npm run onset -- --version
 npm run onset -- install-cli
 # Or build a standalone offline tarball (bundles assets/ and SKILL.md, runs without the repo or Desktop app):
 npm pack -w @onset/cli && npm i -g ./onset-cli-*.tgz
-# Or from a packaged macOS app without requiring system Node.js (uses the app's bundled Electron runtime):
+# Or from a packaged macOS app without requiring system Node.js/npm (persists the app's bundled Resources/npm/bin/npm-cli.js into ONSET_NPM_CLI for subsequent `onset setup` calls):
 ELECTRON_RUN_AS_NODE=1 "/Applications/片场.app/Contents/MacOS/片场" \
   "/Applications/片场.app/Contents/Resources/cli/onset.cjs" install-cli
 ```

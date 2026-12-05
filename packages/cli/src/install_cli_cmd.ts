@@ -47,17 +47,33 @@ function resolveTargetBundle(explicit: string): string {
   );
 }
 
+export function resolveBundledNpmCli(target: string, env: Record<string, string> = {}): string {
+  const fromEnv = (env.ONSET_NPM_CLI ?? '').trim();
+  if (fromEnv !== '' && fs.existsSync(fromEnv) && fs.statSync(fromEnv).isFile()) {
+    return path.resolve(fromEnv);
+  }
+  const sibling = path.resolve(path.dirname(target), '..', 'npm', 'bin', 'npm-cli.js');
+  if (fs.existsSync(sibling) && fs.statSync(sibling).isFile()) {
+    return sibling;
+  }
+  return '';
+}
+
 export function buildShimBody(
   target: string,
   isElectron: boolean,
   execPath: string,
   platform: NodeJS.Platform = process.platform,
+  bundledNpmCli = '',
 ): { filename: string; content: string } {
   if (platform === 'win32') {
     // 批处理按系统代码页解析，中文 Windows 为 GBK，必须先切 UTF-8 再引用含中文的路径（docs/dev/windows.md）。
     const lines = ['@echo off', `rem ${ShimMarker}`, 'chcp 65001 >nul'];
     if (isElectron) {
       lines.push('set ELECTRON_RUN_AS_NODE=1');
+      if (bundledNpmCli !== '') {
+        lines.push(`if "%ONSET_NPM_CLI%"=="" set "ONSET_NPM_CLI=${bundledNpmCli}"`);
+      }
       lines.push(`"${execPath}" "${target}" %*`);
     } else {
       lines.push(`node "${target}" %*`);
@@ -69,6 +85,9 @@ export function buildShimBody(
   const lines = ['#!/bin/sh', `# ${ShimMarker}`];
   if (isElectron) {
     lines.push('export ELECTRON_RUN_AS_NODE=1');
+    if (bundledNpmCli !== '') {
+      lines.push(`if [ -z "\${ONSET_NPM_CLI:-}" ]; then export ONSET_NPM_CLI=${shellSingleQuote(bundledNpmCli)}; fi`);
+    }
     lines.push(`exec ${quotedExec} ${quotedTarget} "$@"`);
   } else {
     lines.push('if command -v node >/dev/null 2>&1; then');
@@ -109,6 +128,7 @@ export interface InstallCliResult {
   shim: string;
   dir: string;
   target: string;
+  bundled_npm_cli?: string;
   in_path: boolean;
   dry_run: boolean;
   overwritten: boolean;
@@ -120,7 +140,8 @@ export function installCliShim(opts: InstallCliOptions = {}): InstallCliResult {
   const dir = path.resolve(opts.dir?.trim() || defaultInstallDir(env));
   const target = resolveTargetBundle(opts.target ?? '');
   const isElectron = Boolean((process.versions as Record<string, string | undefined>).electron);
-  const { filename, content } = buildShimBody(target, isElectron, process.execPath);
+  const bundledNpmCli = isElectron ? resolveBundledNpmCli(target, env) : '';
+  const { filename, content } = buildShimBody(target, isElectron, process.execPath, process.platform, bundledNpmCli);
   const shim = path.join(dir, filename);
 
   let overwritten = false;
@@ -161,7 +182,16 @@ export function installCliShim(opts: InstallCliOptions = {}): InstallCliResult {
       ? `请把 ${dir} 加入用户环境变量 PATH 后重开终端。`
       : `请将以下一行加入 ~/.zshrc 或 ~/.bashrc 后重开终端：\n  export PATH=${shellSingleQuote(dir)}:"$PATH"`;
 
-  return { shim, dir, target, in_path: inPath, dry_run: Boolean(opts.dryRun), overwritten, path_hint: pathHint };
+  return {
+    shim,
+    dir,
+    target,
+    ...(bundledNpmCli !== '' ? { bundled_npm_cli: bundledNpmCli } : {}),
+    in_path: inPath,
+    dry_run: Boolean(opts.dryRun),
+    overwritten,
+    path_hint: pathHint,
+  };
 }
 
 export function newInstallCliCommand(stdout: Out, stderr: Out, jsonMode: Ref<boolean>): Command {
