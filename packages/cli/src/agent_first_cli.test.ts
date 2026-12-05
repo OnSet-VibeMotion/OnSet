@@ -739,8 +739,9 @@ describe('CodeRabbit review regressions', () => {
       const fakeBundle = path.join(targetDir, 'onset.cjs');
       fs.writeFileSync(fakeBundle, 'process.stdout.write("win-utf8-ok:" + process.argv.slice(2).join(",") + "\\n");\n');
       const res = installCliShim({ dir, target: fakeBundle, env: { PATH: '' } });
-      const runCmd = spawnSync('cmd.exe', ['/d', '/c', `chcp 936 >nul && "${res.shim}" --check ok`], {
+      const runCmd = spawnSync('cmd.exe', ['/d', '/s', '/c', `"chcp 936 >nul && call "${res.shim}" --check ok"`], {
         encoding: 'utf8',
+        windowsVerbatimArguments: true,
       });
       expect(runCmd.status, runCmd.stderr).toBe(0);
       expect(runCmd.stdout.trim()).toBe('win-utf8-ok:--check,ok');
