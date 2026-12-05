@@ -8,7 +8,8 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const dir = path.dirname(fileURLToPath(import.meta.url));
+const entry = fs.realpathSync(fileURLToPath(import.meta.url));
+const dir = path.dirname(entry);
 const bundle = path.resolve(dir, '..', 'dist', 'onset.cjs');
 
 if (!fs.existsSync(bundle)) {
@@ -16,5 +17,5 @@ if (!fs.existsSync(bundle)) {
   process.exit(1);
 }
 
-const require = createRequire(import.meta.url);
+const require = createRequire(entry);
 require(bundle);

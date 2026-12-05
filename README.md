@@ -185,6 +185,8 @@
 # 在仓库中构建并安装 shim 到 ~/.local/bin/onset
 npm ci && npm run build -w @onset/cli
 npm run onset -- install-cli
+# 或打包成离线/独立 tarball（自带 assets 与 SKILL.md，可脱离源码仓库与桌面客户端直接安装）：
+# npm pack -w @onset/cli && npm i -g ./onset-cli-*.tgz
 # 仅安装了 macOS 客户端（无需本机安装 Node.js）时，直接复用客户端自带运行时安装 shim：
 # ELECTRON_RUN_AS_NODE=1 "/Applications/片场.app/Contents/MacOS/片场" \
 #   "/Applications/片场.app/Contents/Resources/cli/onset.cjs" install-cli
