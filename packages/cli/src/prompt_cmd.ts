@@ -4,6 +4,7 @@
  * 项目里不放提示词文件，提示词在开工时按锁文件记的流程从段落组合（project.runPrompt）。想看全文时用它：
  * 与客户端「开始制作」发给编排工具的是同一份。只给命令行与客户端后端（scopes 只有 cli）。
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import * as flow from '@onset/engine/flow';
 import * as project from '@onset/engine/project';
@@ -46,11 +47,13 @@ defineOp({
       // 读不出来、但这个项目用不到的插件：不混进提示词全文，放在结构化结果里。
       return { data: { flow: label, bytes: prompt.length, warnings } };
     } catch (err) {
-      // 仅对确实未初始化（缺少 onset.flow.json）的目录提示初始化，避免对缺插件或画幅配置错误误导覆盖。
+      // 仅对确实未初始化（既无 onset.flow.json 也无 onset.conf）的全新目录提示初始化，
+      // 避免对已有项目、损坏的流程文件、缺插件或画幅配置错误误导覆盖。
       if (
         err instanceof flow.MissingFlowRecordError &&
         !(err instanceof flow.MissingPluginFlowError) &&
-        flow.flowRecord(root) === null
+        !fs.existsSync(path.join(root, flow.LockFile)) &&
+        !fs.existsSync(path.join(root, 'onset.conf'))
       ) {
         throw new Error(
           `${err.message}\n提示：先在目标目录运行 \`onset init <dir> --canvas vertical-3x4\` 初始化项目。`,

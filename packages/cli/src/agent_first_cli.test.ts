@@ -702,7 +702,7 @@ describe('CodeRabbit review regressions', () => {
     expect(guideJson.data.stage).toBe('render');
     expect(guideJson.data.text).toContain('render');
 
-    // 已有 onset.flow.json 但画幅非法或缺失插件时，prompt show 不应建议 onset init
+    // 已有 onset.flow.json 但缺失插件、损坏流程文件或已有 onset.conf 时，prompt show 不应建议 onset init；全新空目录应建议
     const brokenFlow = tempDir();
     fs.writeFileSync(
       path.join(brokenFlow, 'onset.flow.json'),
@@ -711,7 +711,41 @@ describe('CodeRabbit review regressions', () => {
     const missingPlugin = await runSplit(['prompt', 'show', '--project-root', brokenFlow]);
     expect(missingPlugin.code).toBe(1);
     expect(missingPlugin.stderr).not.toContain('onset init');
+
+    const corruptFlow = tempDir();
+    fs.writeFileSync(path.join(corruptFlow, 'onset.flow.json'), '{ invalid json');
+    const corruptRes = await runSplit(['prompt', 'show', '--project-root', corruptFlow]);
+    expect(corruptRes.code).toBe(1);
+    expect(corruptRes.stderr).not.toContain('onset init');
+
+    const existingProj = tempDir();
+    fs.writeFileSync(path.join(existingProj, 'onset.conf'), 'RENDERER=claude\n');
+    const existingRes = await runSplit(['prompt', 'show', '--project-root', existingProj]);
+    expect(existingRes.code).toBe(1);
+    expect(existingRes.stderr).not.toContain('onset init');
+
+    const emptyDir = tempDir();
+    const emptyRes = await runSplit(['prompt', 'show', '--project-root', emptyDir]);
+    expect(emptyRes.code).toBe(1);
+    expect(emptyRes.stderr).toContain('onset init');
   });
+
+  it.skipIf(process.platform !== 'win32')(
+    'executes generated Windows .cmd shim with Chinese path under GBK codepage 936',
+    () => {
+      const dir = path.join(tempDir(), '片场入口');
+      const targetDir = path.join(tempDir(), '片场中文路径');
+      fs.mkdirSync(targetDir, { recursive: true });
+      const fakeBundle = path.join(targetDir, 'onset.cjs');
+      fs.writeFileSync(fakeBundle, 'process.stdout.write("win-utf8-ok:" + process.argv.slice(2).join(",") + "\\n");\n');
+      const res = installCliShim({ dir, target: fakeBundle, env: { PATH: '' } });
+      const runCmd = spawnSync('cmd.exe', ['/d', '/c', `chcp 936 >nul && "${res.shim}" --check ok`], {
+        encoding: 'utf8',
+      });
+      expect(runCmd.status, runCmd.stderr).toBe(0);
+      expect(runCmd.stdout.trim()).toBe('win-utf8-ok:--check,ok');
+    },
+  );
 
   it('preserves progress-computed gate-final and gate-grid statuses in onset status and gate list', async () => {
     // 1. 口播项目：approval.json 批准 candidate.mp4 -> gate-final 为 confirmed，改动后变为 changed
