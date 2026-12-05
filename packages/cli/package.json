@@ -2,8 +2,11 @@
   "name": "@onset/cli",
   "private": true,
   "version": "0.1.0",
-  "description": "onset 命令行：internal/cli 的 TypeScript 移植",
+  "description": "onset 命令行：片场 CLI 与 MCP 工具服务",
   "type": "module",
+  "bin": {
+    "onset": "./bin/onset.mjs"
+  },
   "scripts": {
     "build": "node build.mjs",
     "test": "vitest run",

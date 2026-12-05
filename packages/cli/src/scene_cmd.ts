@@ -216,12 +216,13 @@ strict_coverage 让它在渲染前直接失败——漏掉一镜要等全部渲�
     const scenes = only.length ? planned.filter((s) => selected.has(s.id)) : planned;
     const batchProjectRoot = scenes.length ? scene.findProjectRoot(scenes[0].directory) : '';
     if (batchProjectRoot) {
+      const inStudio = Boolean(studioSessionProjectRoot(scenes[0].directory));
       // 分镜审核硬闸门（仅客户端会话）：全量渲染要确认且确认后未再改；only_scenes 返修确认过一次即放行。
-      if (studioSessionProjectRoot(scenes[0].directory))
-        assertStoryboardGateUnlocked(batchProjectRoot, only.length === 0);
+      if (inStudio) assertStoryboardGateUnlocked(batchProjectRoot, only.length === 0);
       assertPilotGateUnlocked(
         batchProjectRoot,
         scenes.map((s) => s.id),
+        { cliMode: !inStudio },
       );
     }
     const priority = strs(p.priority_scenes);

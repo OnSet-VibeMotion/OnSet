@@ -5,16 +5,27 @@
  * 与客户端「开始制作」发给编排工具的是同一份。只给命令行与客户端后端（scopes 只有 cli）。
  */
 import path from 'node:path';
+import * as flow from '@onset/engine/flow';
 import * as project from '@onset/engine/project';
 import { defineGroup } from './ops/cli';
 import { projectRoot, str } from './ops/common';
 import { defineOp } from './ops/op';
 
+function stageSummaryLines(): string {
+  return Object.entries(flow.allStageTitles())
+    .map(([id, title]) => `  ${id.padEnd(18)} ${title}`)
+    .join('\n');
+}
+
+function stageIdList(): string {
+  return Object.keys(flow.allStageTitles()).join(' | ');
+}
+
 defineGroup({
   path: ['prompt'],
-  summary: '整片制作提示词：看这个项目现在组合出的全文',
+  summary: '整片制作提示词：看这个项目现在组合出的全文或按阶段读取规则',
   description: `项目里不放提示词文件：开工时按 onset.flow.json 记的流程（口播、卡点、歌曲讲解或第三方流程）与画幅，
-把 onset 自带的段落组合成整片制作提示词。这一组命令只给命令行与客户端后端，用来看全文。`,
+把 onset 自带的段落组合成整片制作提示词。支持查看全文（prompt show）或按阶段读取规则（prompt guide <stage>）。`,
 });
 
 defineOp({
@@ -27,11 +38,21 @@ defineOp({
   scopes: ['cli'],
   params: { project_root: projectRoot },
   run: (p, { out }) => {
-    const { prompt, label, warnings } = project.runPrompt(path.resolve(str(p.project_root)), '');
-    const text = prompt.toString('utf8');
-    out.write(text);
-    // 读不出来、但这个项目用不到的插件：不混进提示词全文，放在结构化结果里。
-    return { data: { flow: label, bytes: prompt.length, warnings } };
+    const root = path.resolve(str(p.project_root));
+    try {
+      const { prompt, label, warnings } = project.runPrompt(root, '');
+      const text = prompt.toString('utf8');
+      out.write(text);
+      // 读不出来、但这个项目用不到的插件：不混进提示词全文，放在结构化结果里。
+      return { data: { flow: label, bytes: prompt.length, warnings } };
+    } catch (err) {
+      if (err instanceof flow.MissingFlowRecordError) {
+        throw new Error(
+          `${err.message}\n提示：先在目标目录运行 \`onset init <dir> --canvas vertical-3x4\` 初始化项目。`,
+        );
+      }
+      throw err;
+    }
   },
 });
 
@@ -39,15 +60,29 @@ defineOp({
   name: 'flow_guide',
   cli: ['prompt', 'guide'],
   summary: '读取当前项目某个制作阶段的规则与关卡',
-  description: '沿用项目流程的原编号。stage 取制作路线列出的阶段 ID，例如 timeline、render 或 review。',
+  description:
+    `沿用项目流程的原编号，只展开指定阶段的规则与关卡（比读取整片全文大幅节省上下文）。\n\n内置阶段 ID：\n` +
+    stageSummaryLines(),
   examples: ['flow_guide({"stage":"render"})'],
   params: {
     project_root: projectRoot,
-    stage: { type: 'string', description: '制作阶段 ID', required: true, positional: 0 },
+    stage: { type: 'string', description: `制作阶段 ID（内置可选：${stageIdList()}）`, required: true, positional: 0 },
   },
   run: (p, { out }) => {
     const stage = str(p.stage);
-    if (!/^[a-z][a-z0-9-]*$/.test(stage)) throw new Error('stage 必须是制作路线中的阶段 ID');
-    out.write(project.composeProjectPrompt(path.resolve(str(p.project_root)), stage, true).text);
+    if (!/^[a-z][a-z0-9-]*$/.test(stage)) {
+      throw new Error(`stage 必须是制作路线中的阶段 ID（内置可选：${stageIdList()}）`);
+    }
+    const res = project.composeProjectPrompt(path.resolve(str(p.project_root)), stage, true);
+    out.write(res.text);
+    return {
+      data: {
+        stage,
+        flow: res.flow,
+        name: res.name,
+        bytes: Buffer.byteLength(res.text, 'utf8'),
+        warnings: res.warnings,
+      },
+    };
   },
 });

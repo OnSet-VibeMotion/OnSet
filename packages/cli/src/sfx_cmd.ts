@@ -15,8 +15,9 @@ import { defineOp, isParamProvided, ParamError } from './ops/op';
 
 defineGroup({
   path: ['assets'],
-  summary: '内置零版权（MIT）基础质感与基础音效素材',
-  description: '纯算法按需生成项目基础 SVG 质感素材（暖纸/胶片颗粒/工程网格）与 48kHz WAV 转场音效，不覆盖用户修改。',
+  summary: '本地程序化生成内置零版权（MIT）基础质感与转场音效（外部网站采集请用 asset）',
+  description:
+    '纯算法按需生成项目基础 SVG 质感素材（暖纸/胶片颗粒/工程网格）与 48kHz WAV 转场音效，落盘至 assets/builtin/ 且不覆盖用户修改。注意：抓取外部官网/品牌素材与截图请使用 `onset asset` 命令组。',
 });
 
 defineGroup({
@@ -106,6 +107,7 @@ defineOp({
       type: 'string',
       description: '排序方式（score / duration_asc / duration_desc / downloads_desc / rating_desc / created_desc）',
       default: 'score',
+      enum: [...ValidSortValues],
     },
   },
   run: async (p, { out, signal }) => {
@@ -155,6 +157,7 @@ defineOp({
       type: 'string',
       description: '下载流选择（preview-hq-mp3 / preview-hq-ogg / preview-lq-mp3 / original）',
       default: 'preview-hq-mp3',
+      enum: [...ValidQualities],
     },
     name: { type: 'string', description: '可选：落盘文件名前缀（自动清洗非法路径字符）' },
     target_rms_db: {

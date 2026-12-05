@@ -309,8 +309,8 @@ export class Command {
       return;
     }
     if (!cmd.runnable()) {
-      // 有子命令的根命令遇到不认识的词：unknown command + 建议（cobra legacyArgs）。
-      if (!cmd.parent && positional.length > 0 && cmd.children.length > 0) {
+      // 任何非可执行命令组遇到不认识的位置参数：unknown command + 拼写建议，非零退出。
+      if (positional.length > 0 && cmd.children.length > 0) {
         throw new Error(
           `unknown command ${goQuote(positional[0])} for ${goQuote(cmd.commandPath())}${suggestionsFor(cmd.commands(), positional[0])}`,
         );
@@ -319,7 +319,7 @@ export class Command {
       return;
     }
     if (cmd.args) cmd.args(cmd, positional);
-    else if (!cmd.parent && cmd.children.length > 0 && positional.length > 0) {
+    else if (cmd.children.length > 0 && positional.length > 0) {
       throw new Error(
         `unknown command ${goQuote(positional[0])} for ${goQuote(cmd.commandPath())}${suggestionsFor(cmd.commands(), positional[0])}`,
       );

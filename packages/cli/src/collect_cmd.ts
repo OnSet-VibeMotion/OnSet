@@ -14,9 +14,9 @@ import { defineOp, ParamError } from './ops/op';
 
 defineGroup({
   path: ['asset'],
-  summary: '网站与品牌真实素材采集（图标、主视觉、色板与高清截图）',
+  summary: '外部网站与品牌素材采集（图标、主视觉、色板与高清截图；本地内置纹理/音效请用 assets）',
   description:
-    '通过公网防 SSRF 安全边界抓取公开网站或品牌的真实视觉素材，按 SHA-256 去重并净化 SVG 后落盘到项目的 assets/collected/ 及 manifest.json。',
+    '通过公网防 SSRF 安全边界抓取公开网站或品牌的真实视觉素材，按 SHA-256 去重并净化 SVG 后落盘到项目的 assets/collected/ 及 manifest.json。注意：生成本地零版权基础纹理与转场音效请使用 `onset assets` 命令组。',
 });
 
 function isInsideDir(baseDir: string, candidate: string): boolean {

@@ -3,6 +3,20 @@
  */
 
 import { type Flag, FlagError, type FlagSet, goQuote } from './cobra_flags';
+import { levenshtein } from './cobra_help';
+
+function suggestFlags(flags: FlagSet, typed: string): string {
+  const lower = typed.toLowerCase();
+  const candidates = flags
+    .sorted()
+    .filter((f) => !f.hidden)
+    .map((f) => ({ name: f.name, dist: levenshtein(lower, f.name.toLowerCase()) }))
+    .filter((x) => x.dist <= 2 || (lower.length >= 3 && x.name.toLowerCase().startsWith(lower)))
+    .sort((a, b) => a.dist - b.dist || a.name.localeCompare(b.name))
+    .slice(0, 3)
+    .map((x) => `--${x.name}`);
+  return candidates.length > 0 ? ` (Did you mean ${candidates.join(', ')}?)` : '';
+}
 
 /** pflag 的 Parse（interspersed）：返回非 flag 参数。 */
 export function parseFlags(flags: FlagSet, args: string[]): string[] {
@@ -19,7 +33,7 @@ export function parseFlags(flags: FlagSet, args: string[]): string[] {
       const eq = body.indexOf('=');
       const name = eq >= 0 ? body.slice(0, eq) : body;
       const flag = flags.lookup(name);
-      if (!flag) throw new FlagError(`unknown flag: --${name}`);
+      if (!flag) throw new FlagError(`unknown flag: --${name}${suggestFlags(flags, name)}`);
       let value: string;
       if (eq >= 0) value = body.slice(eq + 1);
       else if (flag.noOptDefVal) value = flag.noOptDefVal;

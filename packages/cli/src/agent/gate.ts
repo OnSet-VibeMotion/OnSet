@@ -6,7 +6,7 @@
  *   参数里指向凭据（.env、制作人的数据目录）的直接拒绝，可能间接读到的改成问用户（secrets.ts）；
  * - 文件工具只在项目里（与记忆库、音色库这类可写目录）直接放行，.env 与制作人的数据目录一律不读不写；
  * - onset 自己的工具一律放行（它们本来就是给编排工具用的）；
- * - 其余的在客户端里经收件目录问用户（与审批 MCP、双向协议同一条路），不在客户端里（onset run）直接拒绝。
+ * - 其余的在客户端里经收件目录问用户（与审批 MCP、双向协议同一条路），不在客户端会话里直接拒绝。
  *
  * --unsafe 时什么都不拦，与其他几家的 --unsafe 相同。
  */
@@ -76,12 +76,21 @@ export function newGate(o: GateOptions): Gate {
   const scope = { workdir, agentDir, realish };
   const allowed = [...o.commands];
 
-  const ask = async (toolName: string, input: Record<string, unknown>, signal: AbortSignal | undefined): Promise<string | null> => {
+  const ask = async (
+    toolName: string,
+    input: Record<string, unknown>,
+    signal: AbortSignal | undefined,
+  ): Promise<string | null> => {
     if (o.inbox === '') return `安全模式下不允许${describe(toolName, input)}。换一种在白名单内的做法。`;
     // 审批卡片按 claude 的工具名显示（Bash 带命令行、能记「以后都允许」的前缀）。
     const shown = toolName === 'bash' ? 'Bash' : toolName;
     const req = studioview.writePermissionRequest(o.inbox, shown, input);
-    const resp = (await studioview.waitPermissionResponse(o.inbox, req.id, o.pollInterval ?? studioview.PermissionPollInterval, signal)) ?? { decision: 'expired' as const };
+    const resp = (await studioview.waitPermissionResponse(
+      o.inbox,
+      req.id,
+      o.pollInterval ?? studioview.PermissionPollInterval,
+      signal,
+    )) ?? { decision: 'expired' as const };
     if (resp.decision === 'allow') return null;
     if (resp.decision === 'always') {
       // 后端把前缀记进项目的 permissions.json，下一轮并进白名单；这一轮里先记在这里。
@@ -89,7 +98,9 @@ export function newGate(o: GateOptions): Gate {
       return null;
     }
     if (resp.message) return resp.message;
-    return resp.decision === 'expired' ? '这一轮已经结束，没人批准这条调用。' : '用户拒绝了这条调用。换一种不需要它的做法；确实非它不可时，先在回复里说明为什么要用它。';
+    return resp.decision === 'expired'
+      ? '这一轮已经结束，没人批准这条调用。'
+      : '用户拒绝了这条调用。换一种不需要它的做法；确实非它不可时，先在回复里说明为什么要用它。';
   };
 
   return async (toolName, input, signal) => {

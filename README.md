@@ -175,6 +175,53 @@
 
 想给制作流程加一站（例如自动发布），按 [docs/plugin-authoring.md](docs/plugin-authoring.md) 写一份 `onset-station.json`，在客户端设置页的「我的插件」里装上：装一次，这台电脑上的所有项目都能用，它带来的做法与风格在新建项目时就能选。
 
+## 外部 AI Agent 接入（CLI 与 MCP）
+
+除了桌面客户端，外部 AI Agent（Claude Code、Codex、Antigravity 等）和自动化脚本也可以直接接入 `onset`——完整操作手册见 [skills/onset-cli/SKILL.md](skills/onset-cli/SKILL.md)。
+
+### 方式一：命令行（Agent-First CLI）
+
+```bash
+# 在仓库中构建并安装 shim 到 ~/.local/bin/onset（也支持从已安装客户端直接安装）
+npm ci && npm run build -w @onset/cli
+npm run onset -- install-cli
+# 或使用已安装的 macOS 客户端：
+# node "/Applications/片场.app/Contents/Resources/cli/onset.cjs" install-cli
+
+# 检查前置环境与版本
+onset --version
+onset setup --check --json
+
+# 1 次自省命令目录与精确 JSON Schema（无需逐个遍历 --help）
+onset ops list --domain scene --json
+onset ops schema scene run-all --json
+
+# 初始化项目、查看进度、按阶段读取规则与管理审核关卡
+onset init my-video --canvas vertical-3x4 --json
+onset status --project-root my-video --json
+onset prompt guide render --project-root my-video --json
+onset gate list --project-root my-video --json
+onset gate confirm gate-pilot --said "代表镜确认通过" --project-root my-video --json
+
+# 复杂参数支持 --input-json <file|-> 与 @<filepath> 自动读文件
+onset presenter remap --segments-json @segments.json --cues-json @cues.json --json
+```
+
+### 方式二：MCP 工具服务（stdio）
+
+在支持 MCP 的客户端中配置（默认静态紧凑模式，核心工具直出 + `tool_search` / `tool_call` + `job_wait`）：
+
+```json
+{
+  "mcpServers": {
+    "onset": {
+      "command": "onset",
+      "args": ["studio", "tools-mcp", "--profile", "orchestrator", "--workdir", "/path/to/project"]
+    }
+  }
+}
+```
+
 ## 开发
 
 从源码构建需要 Node.js 22+：
@@ -186,13 +233,14 @@ npx tsc --noEmit -p packages/cli
 npm run typecheck -w onset-desktop
 npx vitest run --root packages/engine        # 单元与集成测试（缺 ffmpeg、rsvg-convert 的用例会跳过）
 npx vitest run --root packages/cli
-npm run build -w @onset/cli                     # onset → packages/cli/dist/onset.cjs
+npm run build -w @onset/cli                  # onset → packages/cli/dist/onset.cjs
+npm run onset -- --version                   # 通过官方 bin 入口运行 onset CLI
 npm run desktop                              # 构建并启动客户端（开发版开调试端口 9333：agent-browser --cdp 9333 可连）
-npm run test:e2e -w onset-desktop               # 客户端端到端测试（Playwright，Electron 模式，窗口不弹出）
-npm run dist -w onset-desktop                   # 打出本机平台的应用目录（apps/desktop/release/）
+npm run test:e2e -w onset-desktop            # 客户端端到端测试（Playwright，Electron 模式，窗口不弹出）
+npm run dist -w onset-desktop                # 打出本机平台的应用目录（apps/desktop/release/）
 ```
 
-`onset`（`packages/cli`）是客户端内部用的程序：后台任务直接调它，编排工具与渲染器经它的工具服务（MCP）调用，不对用户提供命令行。开发时可以用 `node packages/cli/dist/onset.cjs <命令>` 直接跑。改了画幅表或 `frame.md` 模板后要跑 `npm run generate -w @onset/engine` 并提交生成的 `assets/presets`。开发约定见 `AGENTS.md` 与 `packages/engine/CONVENTIONS.md`。
+`onset`（`packages/cli`）与客户端共用同一份引擎与操作表：既作为桌面客户端的后台引擎与 MCP 工具服务（`onset studio tools-mcp`），也通过 `packages/cli/bin/onset.mjs` 与 `onset install-cli` 提供面向外部 Agent 与终端的完整 CLI。改了画幅表或 `frame.md` 模板后要跑 `npm run generate -w @onset/engine` 并提交生成的 `assets/presets`。开发约定见 `AGENTS.md` 与 `packages/engine/CONVENTIONS.md`。
 
 发布时推送 `v<版本>` tag，或在 GitHub 发布对应 tag 的 Release，会构建 macOS arm64 / x64 DMG 与 Windows x64 安装程序；两平台都成功后才上传全部安装包及 SHA-256 校验文件。重跑会更新同一 Release 的附件。
 

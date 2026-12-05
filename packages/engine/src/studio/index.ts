@@ -6,6 +6,16 @@ export {
   assertCoverAfterFilm,
   assertPilotGateUnlocked,
   assertStoryboardGateUnlocked,
+  type GateRecord,
+  gateChanged,
+  gateFilesFor,
+  gateIDs,
+  gatesPath,
+  type ProgressResponse,
+  readGates,
+  readProgress,
+  recordGate,
+  resetGate,
   storyboardGateFor,
 } from './progress';
 export {
