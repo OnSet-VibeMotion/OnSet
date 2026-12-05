@@ -46,7 +46,12 @@ defineOp({
       // 读不出来、但这个项目用不到的插件：不混进提示词全文，放在结构化结果里。
       return { data: { flow: label, bytes: prompt.length, warnings } };
     } catch (err) {
-      if (err instanceof flow.MissingFlowRecordError) {
+      // 仅对确实未初始化（缺少 onset.flow.json）的目录提示初始化，避免对缺插件或画幅配置错误误导覆盖。
+      if (
+        err instanceof flow.MissingFlowRecordError &&
+        !(err instanceof flow.MissingPluginFlowError) &&
+        flow.flowRecord(root) === null
+      ) {
         throw new Error(
           `${err.message}\n提示：先在目标目录运行 \`onset init <dir> --canvas vertical-3x4\` 初始化项目。`,
         );
@@ -81,6 +86,7 @@ defineOp({
         flow: res.flow,
         name: res.name,
         bytes: Buffer.byteLength(res.text, 'utf8'),
+        text: res.text,
         warnings: res.warnings,
       },
     };

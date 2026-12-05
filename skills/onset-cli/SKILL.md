@@ -20,11 +20,12 @@ npm run onset -- --version
 
 # Install a user-level shim into ~/.local/bin/onset (checks PATH & refuses to clobber non-onset files)
 npm run onset -- install-cli
-# Or from a packaged macOS app:
-node "/Applications/片场.app/Contents/Resources/cli/onset.cjs" install-cli
+# Or from a packaged macOS app without requiring system Node.js (uses the app's bundled Electron runtime):
+ELECTRON_RUN_AS_NODE=1 "/Applications/片场.app/Contents/MacOS/片场" \
+  "/Applications/片场.app/Contents/Resources/cli/onset.cjs" install-cli
 ```
 
-Verify prerequisites without modifying disk:
+Prepare prerequisites once before `onset init` (either via the Desktop app setup page or `onset setup`; `setup --check` only inspects and does not download):
 
 ```bash
 onset setup --check --json
@@ -36,13 +37,13 @@ onset setup --check --json
 
 ### Core Conventions
 
-- **Global `--json`**: Available on every command (`init`, `setup --check`, `status`, `gate`, `ops`, `config`, `series`, `split`, `jianying`, `scene`, `review-comments`, etc.).
+- **Global `--json`**: Available on executable commands and `--version` (`init`, `setup --check`, `status`, `gate`, `ops`, `config`, `series`, `split`, `jianying`, `scene`, `review-comments`, etc.; `--help` and non-runnable group help output human help text — use `onset ops list --json` and `onset ops schema <cmd> --json` for machine-readable discovery).
   - Redirects human progress/status text to `stderr` so `stdout` is always a single valid JSON object:
     - Success: `{"ok": true, "command": "...", "op": "...", "data": ...}`
     - Failure (non-zero exit): `{"ok": false, "error": "...", "code": 1}`
   - Commands with pre-existing native `--json` (`film-style list/show/refs`, `usage`, `series info`, `split analyze/suggest`, `motion-effect`, `memory`) retain their native JSON payload shape for backward compatibility.
-- **Global `--input-json <path|->`**: Pass the full parameter object as JSON from a file or stdin (`-`); explicit CLI flags override JSON fields.
-- **`@file` / `@-` parameter loading**: Complex JSON or long-text flags (`--segments-json`, `--cues-json`, `--annotation-json`, `--element-json`, `--content`, `--params`, `--brief`, etc.) automatically read file content when prefixed with `@<path>` (or `@-` for stdin; `@@` escapes a literal `@`).
+- **Global `--input-json <path|->`**: Pass the full parameter object as JSON from a file or stdin (`-`); explicit CLI flags override JSON fields. String values inside `--input-json` are treated literally (no `@file` expansion).
+- **`@file` / `@-` parameter loading**: Complex JSON or long-text CLI flags (`--segments-json`, `--cues-json`, `--annotation-json`, `--element-json`, `--content`, `--params`, `--brief`, etc.) read file content when prefixed with `@<path>` (or `@-` for stdin; prefix with `@@` to pass a literal leading `@`). Only one stdin consumer (`-` or `@-`) may be active per invocation.
 - **Exit codes**: `0` success · `1` general/param/validation error · `127` missing external tool · `130` interrupted · other codes propagate child exit codes.
 
 ### Discover Commands in 1 Call (Never Guess Flags)
@@ -134,7 +135,7 @@ External agents supporting MCP over stdio (Claude Code, Codex, Antigravity, Open
 }
 ```
 
-Or without installing the shim, point `command` to `node` with `args: ["/Applications/片场.app/Contents/Resources/cli/onset.cjs", "studio", "tools-mcp", "--profile", "orchestrator", "--workdir", "/path/to/project"]`.
+Or without installing the shim on macOS (without requiring system Node.js), set `command` to `"/Applications/片场.app/Contents/MacOS/片场"`, `env: {"ELECTRON_RUN_AS_NODE": "1"}`, and `args: ["/Applications/片场.app/Contents/Resources/cli/onset.cjs", "studio", "tools-mcp", "--profile", "orchestrator", "--workdir", "/path/to/project"]`.
 
 - Default `--profile orchestrator` runs in **static compact mode**: core workflow tools are exposed directly, and extended/plugin tools are discovered via `tool_search` and executed via `tool_call`.
 - Long tasks (`scene_run_all`, `align_run`, `concat`) return a job handle after `wait_seconds`; resume with `job_wait` or cancel with `job_cancel`.

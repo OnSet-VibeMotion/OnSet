@@ -32,7 +32,12 @@ function buildInputSchema(op: Op): JSONSchema {
   const properties: Record<string, JSONSchema> = {};
   const required: string[] = [];
   for (const [key, spec] of Object.entries(op.params)) {
-    const enumPart = spec.enum && spec.enum.length > 0 ? { enum: spec.enum } : {};
+    const hasEnum = Boolean(spec.enum && spec.enum.length > 0);
+    const scalarEnum = hasEnum
+      ? !spec.required && !spec.enum!.includes('')
+        ? [...spec.enum!, '']
+        : [...spec.enum!]
+      : undefined;
     let prop: JSONSchema;
     switch (spec.type) {
       case 'boolean':
@@ -45,10 +50,14 @@ function buildInputSchema(op: Op): JSONSchema {
         prop = { type: 'number', description: spec.description };
         break;
       case 'strings':
-        prop = { type: 'array', items: { type: 'string', ...enumPart }, description: spec.description };
+        prop = {
+          type: 'array',
+          items: { type: 'string', ...(hasEnum ? { enum: spec.enum } : {}) },
+          description: spec.description,
+        };
         break;
       default:
-        prop = { type: 'string', ...enumPart, description: spec.description };
+        prop = { type: 'string', ...(scalarEnum ? { enum: scalarEnum } : {}), description: spec.description };
         break;
     }
     properties[key] = prop;

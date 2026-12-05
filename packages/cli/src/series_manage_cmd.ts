@@ -8,7 +8,7 @@ import * as projectinit from '@onset/engine/projectinit';
 import * as series from '@onset/engine/series';
 import { currentEnvironment } from './cli';
 import { bool, num, projectRoot, str } from './ops/common';
-import { defineOp } from './ops/op';
+import { defineOp, isParamProvided, ParamError } from './ops/op';
 
 function seriesRoot(): string {
   return series.defaultDir(currentEnvironment());
@@ -83,7 +83,12 @@ defineOp({
   },
   run: (p, { out }) => {
     const root = seriesRoot();
-    const nextEp = num(p.next_episode);
+    let nextEpisode: number | undefined;
+    if (isParamProvided(p, 'next_episode')) {
+      const n = num(p.next_episode);
+      if (!Number.isInteger(n) || n < 1) throw new ParamError('next_episode 必须是正整数');
+      nextEpisode = n;
+    }
     const defaults: series.SeriesDefaults = {
       ...(str(p.canvas) ? { canvas: str(p.canvas) } : {}),
       ...(str(p.delivery) ? { delivery: str(p.delivery) } : {}),
@@ -97,7 +102,7 @@ defineOp({
       accent: str(p.accent) || undefined,
       parent_dir: str(p.parent_dir) || undefined,
       naming_pattern: str(p.naming_pattern) || undefined,
-      next_episode: nextEp >= 1 ? nextEp : undefined,
+      next_episode: nextEpisode,
       defaults: Object.keys(defaults).length > 0 ? defaults : undefined,
       brief: str(p.brief) || undefined,
     });
@@ -127,8 +132,13 @@ defineOp({
     const root = seriesRoot();
     const proj = path.resolve(str(p.project_root) || '.');
     const id = str(p.series_id).trim();
-    const ep = num(p.episode);
-    const binding = series.bindProject(root, id, proj, ep >= 1 ? { episode: ep } : {});
+    let episode: number | undefined;
+    if (isParamProvided(p, 'episode')) {
+      const n = num(p.episode);
+      if (!Number.isInteger(n) || n < 1) throw new ParamError('episode 必须是正整数');
+      episode = n;
+    }
+    const binding = series.bindProject(root, id, proj, episode !== undefined ? { episode } : {});
     const cfg = series.getSeries(root, id);
     if (bool(p.apply_defaults) && cfg) series.applySeriesDefaultsToProject(proj, cfg);
     const synced = bool(p.sync_assets) ? series.materializeSeriesIntoProject(root, proj) : [];

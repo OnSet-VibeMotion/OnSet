@@ -182,13 +182,17 @@
 ### 方式一：命令行（Agent-First CLI）
 
 ```bash
-# 在仓库中构建并安装 shim 到 ~/.local/bin/onset（也支持从已安装客户端直接安装）
+# 在仓库中构建并安装 shim 到 ~/.local/bin/onset
 npm ci && npm run build -w @onset/cli
 npm run onset -- install-cli
-# 或使用已安装的 macOS 客户端：
-# node "/Applications/片场.app/Contents/Resources/cli/onset.cjs" install-cli
+# 仅安装了 macOS 客户端（无需本机安装 Node.js）时，直接复用客户端自带运行时安装 shim：
+# ELECTRON_RUN_AS_NODE=1 "/Applications/片场.app/Contents/MacOS/片场" \
+#   "/Applications/片场.app/Contents/Resources/cli/onset.cjs" install-cli
 
-# 检查前置环境与版本
+# 首次使用前须先准备前置资源（HyperFrames 技能与 CLI、浏览器、ffmpeg 等；构建 CLI 不会自动下载）：
+# 在客户端首页「召集你的摄制组」一键安装，或运行：
+onset setup
+# 只检查就绪状态（不下载资源）：
 onset --version
 onset setup --check --json
 
@@ -196,14 +200,14 @@ onset setup --check --json
 onset ops list --domain scene --json
 onset ops schema scene run-all --json
 
-# 初始化项目、查看进度、按阶段读取规则与管理审核关卡
+# 初始化项目（若离线测试或尚未准备 HyperFrames 缓存可追加 --skip-hyperframes）、查看进度、按阶段读取规则与管理审核关卡
 onset init my-video --canvas vertical-3x4 --json
 onset status --project-root my-video --json
 onset prompt guide render --project-root my-video --json
 onset gate list --project-root my-video --json
 onset gate confirm gate-pilot --said "代表镜确认通过" --project-root my-video --json
 
-# 复杂参数支持 --input-json <file|-> 与 @<filepath> 自动读文件
+# 复杂参数支持 --input-json <file|-> 与 @<filepath> 自动读文件（@@ 转义字面 @）
 onset presenter remap --segments-json @segments.json --cues-json @cues.json --json
 ```
 

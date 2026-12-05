@@ -12,8 +12,9 @@ import {
   renderCliExample,
   renderCliExamples,
   resolveAtFileValue,
+  supportsFileRef,
 } from './cli_format';
-import { allOps, normalizeParams, type Op, type ParamValues } from './op';
+import { allOps, normalizeParams, type Op, ParamError, type ParamValues } from './op';
 
 export { flagName, renderCliExample, renderCliExamples };
 
@@ -107,28 +108,43 @@ export function opCommand(
       if (op.passthrough) {
         values.args = args;
       } else {
-        if (inputJson.value.trim() !== '') {
-          Object.assign(values, loadInputJson(inputJson.value, readStdin));
-        }
+        const cliValues: ParamValues = {};
         for (const [key, spec] of Object.entries(op.params)) {
           if (spec.positional === undefined) {
             const r = refs.get(key)!;
             // 没在命令行里写的参数交给 normalizeParams 补缺省值，免得 flag 的零值盖过 Op 的缺省。
-            if (c.flags().changed(flagName(key, spec))) values[key] = r.value;
+            if (c.flags().changed(flagName(key, spec))) cliValues[key] = r.value;
             continue;
           }
           if (spec.positional === 'rest') {
             const start = Object.values(op.params).filter((s) => typeof s.positional === 'number').length;
             const rest = args.slice(start);
-            if (rest.length > 0) values[key] = rest;
+            if (rest.length > 0) cliValues[key] = rest;
           } else if (args[spec.positional] !== undefined) {
-            values[key] = args[spec.positional];
+            cliValues[key] = args[spec.positional];
           }
         }
+        // 在读取任何 stdin 前先检测重复消费冲突（如 --input-json - 与 @- 同时出现，或多个 @- 参数）。
+        const inputSource = inputJson.value.trim();
+        let stdinConsumers = inputSource === '-' ? 1 : 0;
         for (const [key, spec] of Object.entries(op.params)) {
-          if (typeof values[key] === 'string') {
-            values[key] = resolveAtFileValue(op, key, spec, values[key] as string, readStdin);
+          if (typeof cliValues[key] === 'string' && supportsFileRef(key, spec) && cliValues[key] === '@-') {
+            stdinConsumers++;
           }
+        }
+        if (stdinConsumers > 1) {
+          throw new ParamError(
+            `onset ${op.cli.join(' ')} 不能同时在多个参数中从 stdin（- / @-）读取输入，请改用文件路径或合并到一个 --input-json -`,
+          );
+        }
+        if (inputSource !== '') {
+          Object.assign(values, loadInputJson(inputSource, readStdin));
+        }
+        // 仅对命令行显式传入的参数解析 @file / @-（--input-json 中的字符串按字面值保留，不做隐式文件读取）。
+        for (const [key, spec] of Object.entries(op.params)) {
+          if (!Object.hasOwn(cliValues, key)) continue;
+          const raw = cliValues[key];
+          values[key] = typeof raw === 'string' ? resolveAtFileValue(op, key, spec, raw, readStdin) : raw;
         }
       }
       const normalized = normalizeParams(op, values, { mode: 'cli' });

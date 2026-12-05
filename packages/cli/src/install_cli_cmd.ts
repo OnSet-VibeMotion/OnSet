@@ -47,9 +47,15 @@ function resolveTargetBundle(explicit: string): string {
   );
 }
 
-function buildShimBody(target: string, isElectron: boolean, execPath: string): { filename: string; content: string } {
-  if (process.platform === 'win32') {
-    const lines = ['@echo off', `rem ${ShimMarker}`];
+export function buildShimBody(
+  target: string,
+  isElectron: boolean,
+  execPath: string,
+  platform: NodeJS.Platform = process.platform,
+): { filename: string; content: string } {
+  if (platform === 'win32') {
+    // 批处理按系统代码页解析，中文 Windows 为 GBK，必须先切 UTF-8 再引用含中文的路径（docs/dev/windows.md）。
+    const lines = ['@echo off', `rem ${ShimMarker}`, 'chcp 65001 >nul'];
     if (isElectron) {
       lines.push('set ELECTRON_RUN_AS_NODE=1');
       lines.push(`"${execPath}" "${target}" %*`);
@@ -62,15 +68,23 @@ function buildShimBody(target: string, isElectron: boolean, execPath: string): {
   const quotedExec = shellSingleQuote(execPath);
   const lines = ['#!/bin/sh', `# ${ShimMarker}`];
   if (isElectron) {
-    lines.push(`export ELECTRON_RUN_AS_NODE=1`);
+    lines.push('export ELECTRON_RUN_AS_NODE=1');
     lines.push(`exec ${quotedExec} ${quotedTarget} "$@"`);
   } else {
-    lines.push(`if command -v node >/dev/null 2>&1; then`);
+    lines.push('if command -v node >/dev/null 2>&1; then');
     lines.push(`  exec node ${quotedTarget} "$@"`);
-    lines.push(`fi`);
+    lines.push('fi');
     lines.push(`exec ${quotedExec} ${quotedTarget} "$@"`);
   }
   return { filename: 'onset', content: lines.join('\n') + '\n' };
+}
+
+export function isOwnedShim(content: string, platform: NodeJS.Platform = process.platform): boolean {
+  const normalized = content.replace(/\r\n/g, '\n');
+  if (platform === 'win32') {
+    return normalized.startsWith(`@echo off\nrem ${ShimMarker}\n`);
+  }
+  return normalized.startsWith(`#!/bin/sh\n# ${ShimMarker}\n`);
 }
 
 function dirInPath(dir: string, env: Record<string, string>): boolean {
@@ -110,9 +124,17 @@ export function installCliShim(opts: InstallCliOptions = {}): InstallCliResult {
   const shim = path.join(dir, filename);
 
   let overwritten = false;
-  if (fs.existsSync(shim)) {
-    const existing = fs.readFileSync(shim, 'utf8');
-    if (!existing.includes(ShimMarker) && !opts.force) {
+  const existingStat = fs.lstatSync(shim, { throwIfNoEntry: false });
+  if (existingStat) {
+    let owned = false;
+    if (!existingStat.isSymbolicLink() && existingStat.isFile()) {
+      try {
+        owned = isOwnedShim(fs.readFileSync(shim, 'utf8'));
+      } catch {
+        owned = false;
+      }
+    }
+    if (!owned && !opts.force) {
       throw new Error(`目标路径已存在且不是 onset 安装的 shim：${shim}（确认覆盖请传 --force）`);
     }
     overwritten = true;
@@ -120,8 +142,16 @@ export function installCliShim(opts: InstallCliOptions = {}): InstallCliResult {
 
   if (!opts.dryRun) {
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(shim, content, { mode: 0o755 });
-    if (process.platform !== 'win32') fs.chmodSync(shim, 0o755);
+    // 通过同目录临时文件 + rename 原子替换，绝不沿符号链接修改或 chmod 目标程序。
+    const tmpShim = path.join(dir, `.${filename}.${process.pid}.${Date.now()}.tmp`);
+    try {
+      fs.writeFileSync(tmpShim, content, { mode: 0o755 });
+      if (process.platform !== 'win32') fs.chmodSync(tmpShim, 0o755);
+      fs.renameSync(tmpShim, shim);
+    } catch (err) {
+      fs.rmSync(tmpShim, { force: true });
+      throw err;
+    }
   }
 
   const inPath = dirInPath(dir, env);
@@ -129,7 +159,7 @@ export function installCliShim(opts: InstallCliOptions = {}): InstallCliResult {
     ? ''
     : process.platform === 'win32'
       ? `请把 ${dir} 加入用户环境变量 PATH 后重开终端。`
-      : `请将以下一行加入 ~/.zshrc 或 ~/.bashrc 后重开终端：\n  export PATH="${dir}:$PATH"`;
+      : `请将以下一行加入 ~/.zshrc 或 ~/.bashrc 后重开终端：\n  export PATH=${shellSingleQuote(dir)}:"$PATH"`;
 
   return { shim, dir, target, in_path: inPath, dry_run: Boolean(opts.dryRun), overwritten, path_hint: pathHint };
 }

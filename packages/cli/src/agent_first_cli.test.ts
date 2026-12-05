@@ -1,17 +1,20 @@
 /**
  * Agent-First CLI（P0 / P1 / P2）综合单元测试与集成测试。
  */
+
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as beat from '@onset/engine/beat';
 import * as flow from '@onset/engine/flow';
 import { PinnedVersion } from '@onset/engine/hyperframes';
 import * as series from '@onset/engine/series';
 import { describe, expect, it } from 'vitest';
 import { execute, newRoot } from './cli';
 import { ref } from './cobra';
-import { installCliShim } from './install_cli_cmd';
+import { buildShimBody, installCliShim, isOwnedShim } from './install_cli_cmd';
 import { opCommand, renderCliExample } from './ops/cli';
 import { allOps, findOp, normalizeParams, normalizeToolParams } from './ops/op';
 import { Buffer, initProject, run, setenv, tempDir } from './testutil';
@@ -525,5 +528,253 @@ describe('legacy --json compatibility check', () => {
     expect(await run(['film-style', 'show', '--project-root', root, '--json'], out)).toBe(0);
     const parsed = JSON.parse(out.text) as { installed: boolean };
     expect(parsed.installed).toBe(false);
+  });
+});
+
+describe('CodeRabbit review regressions', () => {
+  it('writes chcp 65001 before Windows Chinese paths, checks strict shim header, protects symlinks, and escapes $ in PATH hint', () => {
+    const win = buildShimBody('C:\\Users\\片场\\onset.cjs', false, 'node', 'win32');
+    expect(win.filename).toBe('onset.cmd');
+    const chcpIdx = win.content.indexOf('chcp 65001 >nul');
+    const pathIdx = win.content.indexOf('C:\\Users\\片场\\onset.cjs');
+    expect(chcpIdx).toBeGreaterThan(-1);
+    expect(chcpIdx).toBeLessThan(pathIdx);
+
+    // 仅在正文提及标记的自定义脚本不算 onset shim
+    expect(isOwnedShim('#!/bin/sh\n# wrapper around onset-cli-shim\necho hi\n', 'darwin')).toBe(false);
+    expect(isOwnedShim('#!/bin/sh\n# onset-cli-shim\nexec node x\n', 'darwin')).toBe(true);
+
+    // 符号链接目标文件不会被 --force 修改或改权限
+    if (process.platform !== 'win32') {
+      const dir = path.join(tempDir(), 'onset-$cache', 'bin');
+      fs.mkdirSync(dir, { recursive: true });
+      const fakeBundle = path.join(tempDir(), 'onset.cjs');
+      fs.writeFileSync(fakeBundle, '// bundle\n');
+      const linkTarget = path.join(tempDir(), 'other-tool');
+      fs.writeFileSync(linkTarget, '#!/bin/sh\necho untouched\n', { mode: 0o644 });
+      const shimLink = path.join(dir, 'onset');
+      fs.symlinkSync(linkTarget, shimLink);
+
+      expect(() => installCliShim({ dir, target: fakeBundle, env: { PATH: '' } })).toThrow(/不是 onset 安装的 shim/);
+      const res = installCliShim({ dir, target: fakeBundle, force: true, env: { PATH: '' } });
+      expect(fs.lstatSync(res.shim).isSymbolicLink()).toBe(false);
+      expect(fs.readFileSync(linkTarget, 'utf8')).toBe('#!/bin/sh\necho untouched\n');
+      expect(fs.statSync(linkTarget).mode & 0o777).toBe(0o644);
+      expect(res.path_hint).toContain(`'${dir}':"$PATH"`);
+    }
+  });
+
+  it('preserves existing episode on init --series rerun and rejects non-positive episode/next_episode before mutation', async () => {
+    const sRoot = tempDir();
+    setenv(series.DirEnv, sRoot);
+
+    const badCreate = await runSplit(['series', 'create', '测试专栏', '--id', 'bad-ep', '--next-episode', '0']);
+    expect(badCreate.code).toBe(1);
+    expect(series.getSeries(sRoot, 'bad-ep')).toBeNull();
+
+    const created = await runSplit([
+      'series',
+      'create',
+      '幂等专栏',
+      '--id',
+      'idem-series',
+      '--canvas',
+      'vertical-3x4',
+      '--next-episode',
+      '5',
+    ]);
+    expect(created.code, created.stderr).toBe(0);
+
+    // 无效 --episode 在建项目前直接拒绝
+    const badInitDir = path.join(tempDir(), 'should-not-exist');
+    const badInit = await runSplit([
+      'init',
+      badInitDir,
+      '--series',
+      'idem-series',
+      '--episode',
+      '-1',
+      '--skip-hyperframes',
+    ]);
+    expect(badInit.code).toBe(1);
+    expect(fs.existsSync(badInitDir)).toBe(false);
+    expect(series.getSeries(sRoot, 'idem-series')?.next_episode).toBe(5);
+
+    // 首次初始化绑定第 5 期并推进到 6
+    const epDir = path.join(tempDir(), 'ep05');
+    const first = await runSplit(['init', epDir, '--series', 'idem-series', '--skip-hyperframes', '--json']);
+    expect(first.code, first.stderr).toBe(0);
+    expect(JSON.parse(first.stdout).data.series.episode).toBe(5);
+    expect(series.getSeries(sRoot, 'idem-series')?.next_episode).toBe(6);
+
+    // 同目录重跑 init（省略 --episode）保留第 5 期且不再推进计数
+    const rerun = await runSplit(['init', epDir, '--series', 'idem-series', '--skip-hyperframes', '--json']);
+    expect(rerun.code, rerun.stderr).toBe(0);
+    expect(JSON.parse(rerun.stdout).data.series.episode).toBe(5);
+    expect(series.getSeries(sRoot, 'idem-series')?.next_episode).toBe(6);
+
+    // series bind 拒绝 --episode -1 且不破坏已有绑定
+    const badBind = await runSplit(['series', 'bind', 'idem-series', '--project-root', epDir, '--episode', '-1']);
+    expect(badBind.code).toBe(1);
+    expect(series.readBinding(epDir)?.episode).toBe(5);
+  });
+
+  it('rejects duplicate stdin consumers, preserves literal @alice in --input-json, and unescapes @@ on CLI', async () => {
+    const sRoot = tempDir();
+    setenv(series.DirEnv, sRoot);
+    series.createSeries(sRoot, { id: 'brief-series', name: '规范专栏' });
+    const proj = await initProject();
+    series.bindProject(sRoot, 'brief-series', proj, { episode: 1 });
+    series.writeBrief(sRoot, 'brief-series', '原有规范');
+
+    // --input-json - 与 --content @- 冲突：执行前拒绝，不得清空 brief.md
+    const op = findOp('series_update_brief')!;
+    const prevCwd = process.cwd();
+    try {
+      process.chdir(proj);
+      const cmd = opCommand(op, new Buffer(), new Buffer(), ref(false), {
+        inputJson: ref('-'),
+        readStdin: () => '{"content":"from-stdin"}',
+      });
+      await expect(cmd.execute(['--content', '@-'])).rejects.toThrow(/不能同时在多个参数中从 stdin/);
+      expect(series.readBrief(sRoot, 'brief-series').trim()).toBe('原有规范');
+
+      // --input-json 中的 "@alice" 保持字面值，不触发文件读取
+      const jsonFile = path.join(tempDir(), 'brief.json');
+      fs.writeFileSync(jsonFile, JSON.stringify({ content: '@alice' }));
+      const literalRes = await runSplit(['series', 'brief', '--input-json', jsonFile, '--json'], proj);
+      expect(literalRes.code, literalRes.stderr).toBe(0);
+      expect(series.readBrief(sRoot, 'brief-series').trim()).toBe('@alice');
+
+      // CLI --content @@bob 反转义为字面 "@bob"
+      const escapedRes = await runSplit(['series', 'brief', '--content', '@@bob', '--json'], proj);
+      expect(escapedRes.code, escapedRes.stderr).toBe(0);
+      expect(series.readBrief(sRoot, 'brief-series').trim()).toBe('@bob');
+    } finally {
+      process.chdir(prevCwd);
+    }
+
+    // 多个 @- 参数同时出现时拒绝
+    const remapOp = findOp('presenter_remap')!;
+    const remapCmd = opCommand(remapOp, new Buffer(), new Buffer(), ref(false), {
+      readStdin: () => '[]',
+    });
+    await expect(remapCmd.execute(['--segments-json', '@-', '--cues-json', '@-'])).rejects.toThrow(
+      /不能同时在多个参数中从 stdin/,
+    );
+  });
+
+  it('handles --version --json, accurate --json=FALSE and operand parsing, optional enum schema, and prompt guide JSON text', async () => {
+    const ver = await runSplit(['--version', '--json']);
+    expect(ver.code, ver.stderr).toBe(0);
+    const verJson = JSON.parse(ver.stdout) as { ok: boolean; command: string; data: { version: string } };
+    expect(verJson.ok).toBe(true);
+    expect(verJson.command).toBe('version');
+    expect(verJson.data.version).not.toBe('');
+
+    // --json --json=FALSE --bogus 应走 stderr 文本报错，不写 stdout JSON
+    const falseRes = await runSplit(['series', 'info', '--json', '--json=FALSE', '--bogus']);
+    expect(falseRes.code).toBe(1);
+    expect(falseRes.stdout).toBe('');
+    expect(falseRes.stderr).toContain('unknown flag: --bogus');
+
+    // --text --json 中 --json 是 --text 的操作数，不能误判为开启 JSON 错误输出
+    const operandRes = await runSplit(['review-comments', 'add', '--text', '--json']);
+    expect(operandRes.code).toBe(1);
+    expect(operandRes.stdout).toBe('');
+    expect(operandRes.stderr).toContain('--scope');
+
+    // 可选标量枚举在 MCP 与 ops schema 中均包含 ""，必填枚举不含 ""
+    const mcpList = describeToolCatalog('orchestrator').all.find((t) => t.name === 'review_comments_list')!;
+    expect(mcpList.inputSchema.properties!.status.enum).toEqual(['open', 'resolved', '']);
+    const mcpAdd = describeToolCatalog('orchestrator').all.find((t) => t.name === 'review_comments_add')!;
+    expect(mcpAdd.inputSchema.properties!.scope.enum).toEqual(['project', 'frame', 'element']);
+
+    const cliListSchema = await runSplit(['ops', 'schema', 'review_comments_list', '--json']);
+    expect(JSON.parse(cliListSchema.stdout).data.input_schema.properties.status.enum).toEqual(['open', 'resolved', '']);
+
+    // prompt guide --json 的 stdout JSON 必须包含阶段规则正文 data.text
+    const root = await initProject();
+    const guide = await runSplit(['prompt', 'guide', 'render', '--project-root', root, '--json']);
+    expect(guide.code, guide.stderr).toBe(0);
+    const guideJson = JSON.parse(guide.stdout) as { ok: boolean; data: { stage: string; text: string } };
+    expect(guideJson.ok).toBe(true);
+    expect(guideJson.data.stage).toBe('render');
+    expect(guideJson.data.text).toContain('render');
+
+    // 已有 onset.flow.json 但画幅非法或缺失插件时，prompt show 不应建议 onset init
+    const brokenFlow = tempDir();
+    fs.writeFileSync(
+      path.join(brokenFlow, 'onset.flow.json'),
+      JSON.stringify({ version: 1, production: { id: 'x:missing-plugin', canvas: 'vertical-3x4' } }),
+    );
+    const missingPlugin = await runSplit(['prompt', 'show', '--project-root', brokenFlow]);
+    expect(missingPlugin.code).toBe(1);
+    expect(missingPlugin.stderr).not.toContain('onset init');
+  });
+
+  it('preserves progress-computed gate-final and gate-grid statuses in onset status and gate list', async () => {
+    // 1. 口播项目：approval.json 批准 candidate.mp4 -> gate-final 为 confirmed，改动后变为 changed
+    const speechRoot = await initProject();
+    const candidatePath = path.join(speechRoot, 'production', 'audio', 'candidate.mp4');
+    fs.mkdirSync(path.dirname(candidatePath), { recursive: true });
+    const bytesV1 = globalThis.Buffer.from('candidate-v1');
+    fs.writeFileSync(candidatePath, bytesV1);
+    const sha1 = crypto.createHash('sha256').update(bytesV1).digest('hex');
+    fs.writeFileSync(
+      path.join(speechRoot, 'production', 'approval.json'),
+      JSON.stringify({ approved_at: '2026-12-05T10:00:00+08:00', candidate: { sha256: `sha256:${sha1}` } }),
+    );
+
+    const stApproved = await runSplit(['status', '--project-root', speechRoot, '--json']);
+    expect(stApproved.code, stApproved.stderr).toBe(0);
+    const approvedData = JSON.parse(stApproved.stdout).data as {
+      gates: { id: string; status: string }[];
+      pending_gates: string[];
+    };
+    expect(approvedData.gates.find((g) => g.id === 'gate-final')?.status).toBe('confirmed');
+    expect(approvedData.pending_gates).not.toContain('gate-final');
+
+    // candidate.mp4 改动后，gate-final 应反映为 changed 并回到 pending_gates
+    fs.writeFileSync(candidatePath, 'candidate-v2');
+    const stChanged = await runSplit(['gate', 'list', '--project-root', speechRoot, '--json']);
+    expect(stChanged.code, stChanged.stderr).toBe(0);
+    const changedGates = JSON.parse(stChanged.stdout).data.gates as { id: string; status: string }[];
+    expect(changedGates.find((g) => g.id === 'gate-final')?.status).toBe('changed');
+
+    // 2. 卡点项目：beat/grid.json 存在 -> gate-grid 为 confirmed
+    const beatRoot = path.join(tempDir(), 'beat-proj');
+    const initBeat = await runSplit([
+      'init',
+      beatRoot,
+      '--canvas',
+      'vertical-9x16',
+      '--delivery',
+      'beat',
+      '--skip-hyperframes',
+    ]);
+    expect(initBeat.code, initBeat.stderr).toBe(0);
+    const gridPath = path.join(beatRoot, beat.GridFile);
+    fs.mkdirSync(path.dirname(gridPath), { recursive: true });
+    fs.writeFileSync(
+      gridPath,
+      JSON.stringify({
+        schema: 1,
+        audio_sha256: 'abc123',
+        duration_seconds: 8,
+        source: 'manual',
+        reviewed: true,
+        beats: [0, 0.5, 1, 1.5],
+        downbeats: [0, 2, 4, 6],
+      }),
+    );
+    const beatStatus = await runSplit(['status', '--project-root', beatRoot, '--json']);
+    expect(beatStatus.code, beatStatus.stderr).toBe(0);
+    const beatData = JSON.parse(beatStatus.stdout).data as {
+      gates: { id: string; status: string }[];
+      pending_gates: string[];
+    };
+    expect(beatData.gates.find((g) => g.id === 'gate-grid')?.status).toBe('confirmed');
+    expect(beatData.pending_gates).not.toContain('gate-grid');
   });
 });

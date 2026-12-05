@@ -27,7 +27,7 @@ defineGroup({
 interface GateView {
   id: string;
   label: string;
-  status: 'confirmed' | 'changed' | 'todo';
+  status: 'confirmed' | 'passed' | 'changed' | 'todo';
   bound_files: string[];
   existing_files: string[];
   can_confirm: boolean;
@@ -48,12 +48,12 @@ function resolveProjectDir(raw: unknown): string {
 function collectGates(root: string, progress: studio.ProgressResponse | null): GateView[] {
   const boundMap = studio.gateFilesFor(root);
   const records = studio.readGates(root);
-  const labels = new Map<string, string>();
+  const stationById = new Map<string, studio.ProgressResponse['stations'][number]>();
   const flowGateIds = new Set<string>();
   if (progress) {
     for (const st of progress.stations) {
       if (st.gate) {
-        labels.set(st.id, st.label);
+        stationById.set(st.id, st);
         flowGateIds.add(st.id);
       }
     }
@@ -68,17 +68,29 @@ function collectGates(root: string, progress: studio.ProgressResponse | null): G
     const bound = boundMap[id] ?? [];
     const existing = bound.filter((rel) => fs.existsSync(path.join(root, rel)));
     const rec = records[id];
+    const station = stationById.get(id);
     let status: GateView['status'] = 'todo';
-    if (rec) status = studio.gateChanged(root, rec, id) ? 'changed' : 'confirmed';
+    if (station) {
+      // 复用 readProgress 计算出的权威状态（涵盖 approval.json 的 gate-final、grid.json 的 gate-grid 及 passed）。
+      if (station.status === 'confirmed' || station.status === 'passed' || station.status === 'changed') {
+        status = station.status;
+      } else {
+        status = 'todo';
+      }
+    } else if (rec) {
+      status = studio.gateChanged(root, rec, id) ? 'changed' : 'confirmed';
+    }
+    const at = station?.at ?? rec?.at;
+    const said = station?.said ?? rec?.said;
     out.push({
       id,
-      label: labels.get(id) ?? (id === flow.PilotGateID ? flow.pilotGateNode.label : id),
+      label: station?.label ?? (id === flow.PilotGateID ? flow.pilotGateNode.label : id),
       status,
       bound_files: bound,
       existing_files: existing,
       can_confirm: bound.length > 0 && existing.length > 0,
-      ...(rec?.at ? { at: rec.at } : {}),
-      ...(rec?.said ? { said: rec.said } : {}),
+      ...(at ? { at } : {}),
+      ...(said ? { said } : {}),
     });
   }
   return out;
@@ -172,7 +184,7 @@ defineOp({
       ...(st.at ? { at: st.at } : {}),
     }));
     const currentStation = stations.find((st) => st.id === progress?.current);
-    const pendingGates = gates.filter((g) => g.status !== 'confirmed');
+    const pendingGates = gates.filter((g) => g.status !== 'confirmed' && g.status !== 'passed');
     const data = {
       project_root: root,
       flow: rec?.id ?? progress?.mode ?? '',
@@ -223,7 +235,14 @@ defineOp({
     if (gates.length > 0) {
       out.write('审核关卡：\n');
       for (const g of gates) {
-        const tag = g.status === 'confirmed' ? '已确认' : g.status === 'changed' ? '已变更需重确认' : '待确认';
+        const tag =
+          g.status === 'confirmed'
+            ? '已确认'
+            : g.status === 'passed'
+              ? '已通过'
+              : g.status === 'changed'
+                ? '已变更需重确认'
+                : '待确认';
         out.write(`  - ${g.id}（${g.label}）：${tag}${g.at ? ` @ ${g.at}` : ''}\n`);
       }
     }

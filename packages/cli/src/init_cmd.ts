@@ -111,6 +111,10 @@ onset setup 把它下载进缓存；缓存里没有时 onset init 写完项目�
       const env = currentEnvironment();
       const seriesRoot = series.defaultDir(env);
       const wantedSeries = seriesID.value.trim();
+      const explicitEpisode = cmd.flags().changed('episode');
+      if (explicitEpisode && (!Number.isInteger(episodeNum.value) || episodeNum.value < 1)) {
+        throw new Error('--episode 必须是正整数');
+      }
       let seriesCfg: series.SeriesConfig | null = null;
       if (wantedSeries !== '') {
         seriesCfg = series.getSeries(seriesRoot, wantedSeries);
@@ -166,8 +170,14 @@ onset setup 把它下载进缓存；缓存里没有时 onset init 写完项目�
       let binding: series.ProjectSeriesBinding | null = null;
       let syncedAssets = 0;
       if (seriesCfg) {
-        const ep = episodeNum.value > 0 ? episodeNum.value : seriesCfg.next_episode;
-        binding = series.bindProject(seriesRoot, seriesCfg.id, target, { episode: ep });
+        const existingBinding = series.readBinding(target);
+        const reuseEpisode =
+          !explicitEpisode && existingBinding?.series_id === seriesCfg.id && existingBinding.episode !== undefined;
+        const ep = explicitEpisode ? episodeNum.value : reuseEpisode ? existingBinding.episode : seriesCfg.next_episode;
+        binding = series.bindProject(seriesRoot, seriesCfg.id, target, {
+          episode: ep,
+          advanceEpisode: !reuseEpisode,
+        });
         series.applySeriesDefaultsToProject(target, seriesCfg);
         syncedAssets = series.materializeSeriesIntoProject(seriesRoot, target).length;
         uiOut.write(

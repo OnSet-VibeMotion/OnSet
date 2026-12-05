@@ -107,7 +107,6 @@ defineOp({
       type: 'string',
       description: '排序方式（score / duration_asc / duration_desc / downloads_desc / rating_desc / created_desc）',
       default: 'score',
-      enum: [...ValidSortValues],
     },
   },
   run: async (p, { out, signal }) => {
@@ -157,7 +156,6 @@ defineOp({
       type: 'string',
       description: '下载流选择（preview-hq-mp3 / preview-hq-ogg / preview-lq-mp3 / original）',
       default: 'preview-hq-mp3',
-      enum: [...ValidQualities],
     },
     name: { type: 'string', description: '可选：落盘文件名前缀（自动清洗非法路径字符）' },
     target_rms_db: {

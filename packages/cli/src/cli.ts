@@ -8,7 +8,7 @@ import * as envutil from '@onset/engine/envutil';
 import { formatFixed } from '@onset/engine/gofmt';
 import { marshalIndent } from '@onset/engine/gojson';
 import { PinnedVersion } from '@onset/engine/hyperframes';
-import { Command, ExitError, type Out, type PositionalArgs, type Ref, ref } from './cobra';
+import { Command, ExitError, type Out, type PositionalArgs, parseGoBool, type Ref, ref } from './cobra';
 // 各模块在加载时把自己的操作登记进操作表（ops/op.ts）；命令行与工具服务都从那张表来。
 import './align';
 import './audition_cmd';
@@ -91,7 +91,8 @@ export const rootLong = `片场竖屏 MG 视频制作工具。
 声音与发布交付的全流程。渲染由外部 AI CLI 完成，onset 负责契约、调度与校验。
 
 支持两种 Agent 接入方式：
-  CLI 模式   任意命令加 --json 输出纯净结构化 JSON，--input-json <file|-> 传入完整参数；
+  CLI 模式   可执行命令加 --json 输出纯净结构化 JSON（--help 与命令组帮助仍输出人类可读说明，机器可读发现请用 ops list/schema --json）；
+             --input-json <file|-> 传入完整参数对象，命令行显式 flag 可覆盖（CLI 复杂参数另支持 @file / @-，@@ 转义字面 @）；
              用 onset ops list --json / onset ops schema <cmd> --json 一次完成命令与 Schema 自省；
              用 onset status --json 与 onset gate list|confirm|reset 查看进度并管理审核关卡；
              用 onset install-cli 安装 shim 到 ~/.local/bin/onset。
@@ -126,7 +127,17 @@ export function newRoot(stdout: Out, stderr: Out): { root: Command; flags: RootF
   const json = ref(false);
   const inputJson = ref('');
   setToolVersion(Version);
-  const root = new Command({ use: 'onset', short: '片场竖屏 MG 视频制作工具', long: rootLong, version: Version });
+  const root = new Command({
+    use: 'onset',
+    short: '片场竖屏 MG 视频制作工具',
+    long: rootLong,
+    version: Version,
+    onVersion: (cmd) => {
+      if (!json.value) return false;
+      cmd.outOrStdout().write(marshalIndent({ ok: true, command: 'version', data: { version: cmd.version } }) + '\n');
+      return true;
+    },
+  });
   root.setOut(stdout);
   root.setErr(stderr);
   root
@@ -139,7 +150,12 @@ export function newRoot(stdout: Out, stderr: Out): { root: Command; flags: RootF
     );
   root
     .persistentFlags()
-    .boolVar(json, 'json', false, '以单条结构化 JSON 输出到 stdout（进度与人类日志重定向到 stderr）');
+    .boolVar(
+      json,
+      'json',
+      false,
+      '以单条结构化 JSON 输出到 stdout（进度与人类日志重定向到 stderr；--help 与命令组帮助除外，自省请用 ops list/schema --json）',
+    );
   root
     .persistentFlags()
     .stringVar(inputJson, 'input-json', '', '从 JSON 文件或 stdin（-）读取操作参数对象，命令行显式 flag 可覆盖');
@@ -154,13 +170,50 @@ export function newRoot(stdout: Out, stderr: Out): { root: Command; flags: RootF
   return { root, flags };
 }
 
-function hasJsonFlag(args: string[]): boolean {
-  if (args[0] === 'hyperframes') return false;
+/**
+ * 按目标命令的实际 flag 定义判定本次调用是否开启了 --json：
+ * 跳过带值参数的操作数（避免把 `--text --json` 误判为开关），并复用 pflag 完整的布尔值语义（含 TRUE/FALSE）。
+ */
+function isJsonRequested(root: Command, args: string[]): boolean {
+  const [cmd, rest] = root.resolveCommand(args);
+  if (cmd.disableFlagParsing) return false;
+  const flagSet = cmd.effectiveFlags();
   let enabled = false;
-  for (const arg of args) {
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i];
     if (arg === '--') break;
-    if (arg === '--json' || arg === '--json=true' || arg === '--json=1') enabled = true;
-    else if (arg === '--json=false' || arg === '--json=0') enabled = false;
+    if (arg.startsWith('--') && arg.length > 2) {
+      const body = arg.slice(2);
+      const eq = body.indexOf('=');
+      const name = eq >= 0 ? body.slice(0, eq) : body;
+      const flag = flagSet.lookup(name);
+      if (name === 'json') {
+        if (eq < 0) {
+          enabled = true;
+        } else {
+          try {
+            enabled = parseGoBool(body.slice(eq + 1));
+          } catch {
+            // 非法布尔值保持之前状态，交给原错误上报。
+          }
+        }
+        continue;
+      }
+      if (eq < 0 && flag && !flag.noOptDefVal && i + 1 < rest.length) i++;
+      continue;
+    }
+    if (arg.startsWith('-') && arg.length > 1) {
+      const shorts = arg.slice(1);
+      for (let j = 0; j < shorts.length; j++) {
+        const flag = flagSet.shorthandLookup(shorts[j]);
+        if (!flag) break;
+        if (shorts[j + 1] === '=') break;
+        if (!flag.noOptDefVal) {
+          if (j + 1 === shorts.length && i + 1 < rest.length) i++;
+          break;
+        }
+      }
+    }
   }
   return enabled;
 }
@@ -170,7 +223,7 @@ function hasJsonFlag(args: string[]): boolean {
  * 其余是 ExitError 透传的子进程退出码。错误写 stderr（--json 模式写结构化 JSON 到 stdout），失败时不打印 usage。
  */
 export async function execute(args: string[], stdout: Out, stderr: Out, signal?: AbortSignal): Promise<number> {
-  const { root, flags } = newRoot(stdout, stderr);
+  const { root } = newRoot(stdout, stderr);
   if (signal) root.setContext(signal);
   try {
     await root.execute(args);
@@ -187,7 +240,7 @@ export async function execute(args: string[], stdout: Out, stderr: Out, signal?:
     // 自己已经把结果完整打在屏幕上的命令（例如 onset setup）抛出不带消息的 ExitError，这里不再补一行。
     if (err instanceof ExitError && err.bare === '') return code;
     const message = String((err as Error)?.message ?? err);
-    if (flags.json.value || hasJsonFlag(args)) {
+    if (isJsonRequested(root, args)) {
       stdout.write(marshalIndent({ ok: false, error: message, code }) + '\n');
     } else {
       stderr.write(message + '\n');

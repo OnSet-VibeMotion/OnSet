@@ -77,7 +77,12 @@ function paramSchema(op: Op, key: string, spec: ParamSpec, profile: Profile): JS
       description: 'HyperFrames 子命令',
     };
   }
-  const enumPart = spec.enum && spec.enum.length > 0 ? { enum: spec.enum } : {};
+  const hasEnum = Boolean(spec.enum && spec.enum.length > 0);
+  const scalarEnum = hasEnum
+    ? !spec.required && !spec.enum!.includes('')
+      ? [...spec.enum!, '']
+      : [...spec.enum!]
+    : undefined;
   switch (spec.type) {
     case 'boolean':
       return { type: 'boolean', description };
@@ -86,10 +91,14 @@ function paramSchema(op: Op, key: string, spec: ParamSpec, profile: Profile): JS
     case 'number':
       return { type: 'number', description };
     case 'strings':
-      return { type: 'array', items: { type: 'string', ...enumPart }, description };
+      return {
+        type: 'array',
+        items: { type: 'string', ...(hasEnum ? { enum: spec.enum } : {}) },
+        description,
+      };
     default:
       // duration 也按字符串传（例如 "90s"）。
-      return { type: 'string', ...enumPart, description };
+      return { type: 'string', ...(scalarEnum ? { enum: scalarEnum } : {}), description };
   }
 }
 
