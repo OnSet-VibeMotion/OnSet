@@ -208,8 +208,8 @@ function newToolsMCPCommand(): Command {
     use: 'tools-mcp',
     hidden: true,
     short: '客户端内部用：onset 的工具服务（MCP，stdio）',
-    long: `把 onset 的每条命令做成一个 MCP 工具，给客户端里的编排工具（--profile orchestrator，默认静态紧凑模式）与
-镜头渲染器（--profile renderer，只有 hyperframes）用。每次调用起一个 onset 子进程执行，最多等 wait_seconds，
+    long: `把 onset 的每条命令做成一个 MCP 工具，给编排工具（--profile orchestrator，默认静态紧凑模式）与
+镜头渲染器（--profile renderer，含 hyperframes、scene_preview_check 等镜头内检查与渲染工具）用。每次调用起一个 onset 子进程执行，最多等 wait_seconds，
 没跑完返回任务号，用 job_wait 接着等。stdin / stdout 是 MCP 的 JSON-RPC，每行一条。`,
     example: `  # 客户端写进编排工具 MCP 配置里的就是这一条，由编排工具启动：
   onset studio tools-mcp --profile orchestrator --workdir /path/to/project`,
@@ -229,7 +229,12 @@ function newToolsMCPCommand(): Command {
   });
   cmd
     .flags()
-    .stringVar(profile, 'profile', 'orchestrator', '工具档位：orchestrator（编排）或 renderer（只有 hyperframes）');
+    .stringVar(
+      profile,
+      'profile',
+      'orchestrator',
+      '工具档位：orchestrator（编排）或 renderer（镜头内工具：hyperframes、scene_preview_check 等）',
+    );
   cmd.flags().stringVar(workdir, 'workdir', '', '工具在哪个目录里执行（编排工具是项目根，渲染器是镜头目录）');
   cmd.flags().boolVar(compact, 'compact', false, '显式启用紧凑模式（编排档位默认开启）');
   cmd.flags().boolVar(full, 'full', false, '应急退回全量模式：编排档位展开全部工具完整 schema');

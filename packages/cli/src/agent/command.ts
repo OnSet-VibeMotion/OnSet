@@ -1,5 +1,5 @@
 /**
- * onset studio agent：制作人（ORCHESTRATOR=director）。客户端与 onset run 按 tools.orchestratorInvocation 启动它，
+ * onset studio agent：制作人（ORCHESTRATOR=director）。客户端按 tools.orchestratorInvocation 启动它，
  * 请求经 stdin 一行 JSON（director.Request），输出 claude 系的 stream-json，由 agentrun 解析。
  *
  * onset 的制作工具不经 MCP，直接在这个进程里做成 agent 的工具：工具目录与参数校验与工具服务（toolsmcp）
@@ -238,7 +238,7 @@ export function newAgentCommand(): Command {
     use: 'agent',
     hidden: true,
     short: '客户端内部用：制作人（编排工具 director）',
-    long: `制作人：不用另装 AI CLI，配一个模型服务（base URL 与 API key）就能做编排。由客户端（或 onset run）按
+    long: `制作人：不用另装 AI CLI，配一个模型服务（base URL 与 API key）就能做编排。由客户端按
 ORCHESTRATOR=director 启动，人不直接运行。请求经 stdin 一行 JSON，输出 claude 系的 stream-json。`,
     example: `  # 客户端里换成制作人后，每一轮都这样启动：
   echo '{"workdir":"/path/to/project","prompt":"…","agent_dir":"…"}' | onset studio agent`,

@@ -1,6 +1,6 @@
 # 仓库规则
 
-本仓库是片场的工具本体，交付物是 macOS 桌面客户端（`apps/desktop`，Electron）。`onset`（`packages/cli`，打成一个 JS 文件，由客户端自带的 Electron 当 Node 运行）只随客户端留在 .app 里给客户端自己用——后台任务直接调它，编排工具与渲染器经它的工具服务（MCP，见「onset 的工具服务」）调用——**命令行不对外提供**：没有安装到终端的入口，README 不教终端用法，提示词不教 `onset <命令>`。开发与 CI 照常在终端里用它。客户端与 onset 共用一份 TypeScript 引擎 `packages/engine`。它**不是**视频项目：这里不制作视频，也不存放任何单片内容。给视频项目用的规则是 `assets/shared/templates/project-rules.md`，那份文件随项目骨架下发到用户项目的 `templates/project-rules.md`，不约束本仓库的开发。
+本仓库是片场的工具本体，交付物是 macOS 桌面客户端（`apps/desktop`，Electron）与 Agent-First CLI `onset`（`packages/cli`，打成单文件 `onset.cjs`）：客户端后台任务直接调它，客户端托管会话内的编排工具与渲染器经工具服务（MCP，见「onset 的工具服务」）调用并保持 `ONSET_STUDIO_INBOX` / `AgentAmStub` 沙箱隔离，项目内置提示词与 `orchestrator`/`renderer` 操作说明仍按 MCP 工具写法维护（`toolsmcp.test.ts` 守卫）；外部 AI Agent 与脚本既可挂载 `onset studio tools-mcp`，也可经 `packages/cli/bin/onset.mjs` 或 `onset install-cli` 直接使用 CLI（使用说明见 `README.md` 与 `skills/onset-cli/SKILL.md`）。客户端与 onset 共用一份 TypeScript 引擎 `packages/engine`。它**不是**视频项目：这里不制作视频，也不存放任何单片内容。给视频项目用的规则是 `assets/shared/templates/project-rules.md`，那份文件随项目骨架下发到用户项目的 `templates/project-rules.md`，不约束本仓库的开发。
 
 | 目录 | 内容 |
 |---|---|

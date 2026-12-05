@@ -2,10 +2,26 @@
   "name": "@onset/cli",
   "private": true,
   "version": "0.1.0",
-  "description": "onset 命令行：internal/cli 的 TypeScript 移植",
+  "description": "onset 命令行：片场 CLI 与 MCP 工具服务",
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "onset": "./bin/onset.mjs"
+  },
+  "files": [
+    "bin/onset.mjs",
+    "dist/onset.cjs",
+    "dist/onset-agent.cjs",
+    "dist/photon_rs_bg.wasm",
+    "assets",
+    "skills/onset-cli/SKILL.md"
+  ],
   "scripts": {
     "build": "node build.mjs",
+    "prepack": "node build.mjs && node scripts/pack-stage.mjs stage",
+    "postpack": "node scripts/pack-stage.mjs clean",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p ."
   },

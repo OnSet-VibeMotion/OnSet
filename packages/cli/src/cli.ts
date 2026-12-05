@@ -6,8 +6,9 @@
  */
 import * as envutil from '@onset/engine/envutil';
 import { formatFixed } from '@onset/engine/gofmt';
+import { marshalIndent } from '@onset/engine/gojson';
 import { PinnedVersion } from '@onset/engine/hyperframes';
-import { Command, ExitError, type Out, type PositionalArgs, ref } from './cobra';
+import { Command, ExitError, type Out, type PositionalArgs, parseGoBool, type Ref, ref } from './cobra';
 // 各模块在加载时把自己的操作登记进操作表（ops/op.ts）；命令行与工具服务都从那张表来。
 import './align';
 import './audition_cmd';
@@ -41,9 +42,12 @@ import './scene_preview';
 import './seams_cmd';
 import './scene_cues';
 import './series_cmd';
+import './series_manage_cmd';
 import './sfx_cmd';
 import './split_cmd';
 import './station_cmd';
+import './status_gate_cmd';
+import './ops_introspect_cmd';
 import './usage_cmd';
 import './validate_cmd';
 // 内置插件登记的操作（例如发布的 validate_publish）。
@@ -53,17 +57,18 @@ import './promptopt_cmd';
 import './voice_cmd';
 import './windows_cmd';
 import { setToolVersion } from '@onset/engine/scene';
+import { newInstallCliCommand } from './install_cli_cmd';
 import { mountOps } from './ops/cli';
 import { newInitCommand } from './project_cmds';
 import { newSetupCommand } from './setup';
 import { newStudioCommand } from './studio';
 
 /**
- * `onset --version` 的版本号。由发布流程在构建时注入（esbuild --define:ONSET_VERSION），本地构建是 dev。
- * 版本号必须只有 tag 这一个来源：曾经写死过 1.0.0，发新版时没人改，下载到的程序一直自称 1.0.0。
+ * `onset --version` 的版本号。构建时由 build.mjs 注入（优先 ONSET_VERSION，缺省读 package.json）；
+ * 源码直接运行（未打包测试环境）时为 dev。
  */
 declare const ONSET_VERSION: string | undefined;
-export const Version = typeof ONSET_VERSION === 'string' ? ONSET_VERSION : 'dev';
+export const Version = typeof ONSET_VERSION === 'string' && ONSET_VERSION.trim() !== '' ? ONSET_VERSION.trim() : 'dev';
 
 /** 本包内的简写，真相在 hyperframes.PinnedVersion（也是下发提示词里锁定指令的取值来源）。 */
 export const hyperframesVersion = PinnedVersion;
@@ -85,8 +90,13 @@ export const rootLong = `片场竖屏 MG 视频制作工具。
 把定稿 SRT 拆成并发渲染的动画镜头，或从文章/口播稿走完 TTS、字幕、封面、
 声音与发布交付的全流程。渲染由外部 AI CLI 完成，onset 负责契约、调度与校验。
 
-onset 只随片场客户端使用：后台任务直接调用，编排工具与渲染器经
-onset studio tools-mcp（MCP）调用，不对外提供命令行。
+支持两种 Agent 接入方式：
+  CLI 模式   可执行命令加 --json 输出纯净结构化 JSON（--help 与命令组帮助仍输出人类可读说明，机器可读发现请用 ops list/schema --json）；
+             --input-json <file|-> 传入完整参数对象，命令行显式 flag 可覆盖（CLI 复杂参数另支持 @file / @-，@@ 转义字面 @）；
+             用 onset ops list --json / onset ops schema <cmd> --json 一次完成命令与 Schema 自省；
+             用 onset status --json 与 onset gate list|confirm|reset 查看进度并管理审核关卡；
+             用 onset install-cli 安装 shim 到 ~/.local/bin/onset。
+  MCP 模式   外部编排工具可挂载 onset studio tools-mcp --profile orchestrator --workdir <项目目录>。
 
 配置解析优先级（高到低）：环境变量 > 项目 .env > onset.conf > 客户端设置页的全局设置 > 内置默认。
 用 onset config get 读取解析结果，不要自己解析配置文件。
@@ -103,17 +113,31 @@ onset studio tools-mcp（MCP）调用，不对外提供命令行。
   130  被中断（SIGINT / 上下文取消）
   其他 透传子进程退出码：onset scene run-all 用镜头汇总退出码
 
-所有错误写 stderr，正常输出写 stdout；失败时不打印 usage，只打印一行错误。`;
+所有错误写 stderr（--json 模式下向 stdout 输出规范错误 JSON），正常输出写 stdout；失败时不打印 usage，只打印一行错误。`;
 
-/** 全局参数 --unsafe 的值，由各个会启动 AI CLI 的命令读取。 */
+/** 全局持久参数，由各命令与操作表适配层读取。 */
 export interface RootFlags {
-  unsafe: { value: boolean };
+  unsafe: Ref<boolean>;
+  json: Ref<boolean>;
+  inputJson: Ref<string>;
 }
 
 export function newRoot(stdout: Out, stderr: Out): { root: Command; flags: RootFlags } {
   const unsafe = ref(false);
+  const json = ref(false);
+  const inputJson = ref('');
   setToolVersion(Version);
-  const root = new Command({ use: 'onset', short: '片场竖屏 MG 视频制作工具', long: rootLong, version: Version });
+  const root = new Command({
+    use: 'onset',
+    short: '片场竖屏 MG 视频制作工具',
+    long: rootLong,
+    version: Version,
+    onVersion: (cmd) => {
+      if (!json.value) return false;
+      cmd.outOrStdout().write(marshalIndent({ ok: true, command: 'version', data: { version: cmd.version } }) + '\n');
+      return true;
+    },
+  });
   root.setOut(stdout);
   root.setErr(stderr);
   root
@@ -122,18 +146,81 @@ export function newRoot(stdout: Out, stderr: Out): { root: Command; flags: RootF
       unsafe,
       'unsafe',
       false,
-      '关闭 AI CLI 的权限隔离（危险）。只对会启动 AI CLI 的 run / studio / scene run / scene run-all 生效，对 init、config、validate、archive 无作用；会传递给嵌套镜头任务',
+      '关闭 AI CLI 的权限隔离（危险）。只对会启动 AI CLI 的 studio / scene run / scene run-all 生效，对 init、config、validate、archive 无作用；会传递给嵌套镜头任务',
     );
-  const flags: RootFlags = { unsafe };
-  // 只给开发与客户端自己用的入口：准备前置资源、建项目、两个 MCP 服务。其余命令都来自操作表。
-  root.addCommand(newSetupCommand(stdout, stderr), newInitCommand(stdout, stderr), newStudioCommand(stdout));
-  mountOps(root, stdout, stderr, unsafe);
+  root
+    .persistentFlags()
+    .boolVar(
+      json,
+      'json',
+      false,
+      '以单条结构化 JSON 输出到 stdout（进度与人类日志重定向到 stderr；--help 与命令组帮助除外，自省请用 ops list/schema --json）',
+    );
+  root
+    .persistentFlags()
+    .stringVar(inputJson, 'input-json', '', '从 JSON 文件或 stdin（-）读取操作参数对象，命令行显式 flag 可覆盖');
+  const flags: RootFlags = { unsafe, json, inputJson };
+  root.addCommand(
+    newSetupCommand(stdout, stderr, json),
+    newInitCommand(stdout, stderr, json),
+    newInstallCliCommand(stdout, stderr, json),
+    newStudioCommand(stdout),
+  );
+  mountOps(root, stdout, stderr, unsafe, { json, inputJson });
   return { root, flags };
 }
 
 /**
+ * 按目标命令的实际 flag 定义判定本次调用是否开启了 --json：
+ * 跳过带值参数的操作数（避免把 `--text --json` 误判为开关），并复用 pflag 完整的布尔值语义（含 TRUE/FALSE）。
+ */
+function isJsonRequested(root: Command, args: string[]): boolean {
+  const [cmd, rest] = root.resolveCommand(args);
+  if (cmd.disableFlagParsing) return false;
+  const flagSet = cmd.effectiveFlags();
+  let enabled = false;
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i];
+    if (arg === '--') break;
+    if (arg.startsWith('--') && arg.length > 2) {
+      const body = arg.slice(2);
+      const eq = body.indexOf('=');
+      const name = eq >= 0 ? body.slice(0, eq) : body;
+      const flag = flagSet.lookup(name);
+      if (name === 'json') {
+        if (eq < 0) {
+          enabled = true;
+        } else {
+          try {
+            enabled = parseGoBool(body.slice(eq + 1));
+          } catch {
+            // 非法布尔值保持之前状态，交给原错误上报。
+          }
+        }
+        continue;
+      }
+      if (eq < 0 && flag && !flag.noOptDefVal && i + 1 < rest.length) i++;
+      continue;
+    }
+    if (arg.startsWith('-') && arg.length > 1) {
+      const shorts = arg.slice(1);
+      for (let j = 0; j < shorts.length; j++) {
+        const flag = flagSet.shorthandLookup(shorts[j]);
+        if (!flag) break;
+        if (shorts[j + 1] === '=') break;
+        if (!flag.noOptDefVal) {
+          if (j + 1 === shorts.length && i + 1 < rest.length) i++;
+          break;
+        }
+      }
+    }
+  }
+  return enabled;
+}
+
+/**
  * 执行一条 onset 命令并返回退出码：0 成功，1 一般失败，127 缺外部命令，130 被中断，
- * 其余是 ExitError 透传的子进程退出码。错误写 stderr，失败时不打印 usage，只打印一行错误。
+ * 其余是 ExitError 透传的子进程退出码。错误写 stderr（--json 模式写结构化 JSON 到 stdout），失败时不打印 usage。
  */
 export async function execute(args: string[], stdout: Out, stderr: Out, signal?: AbortSignal): Promise<number> {
   const { root } = newRoot(stdout, stderr);
@@ -142,12 +229,23 @@ export async function execute(args: string[], stdout: Out, stderr: Out, signal?:
     await root.execute(args);
     return 0;
   } catch (err) {
+    const code =
+      err instanceof ExitError
+        ? err.code
+        : signal?.aborted
+          ? 130
+          : String((err as Error)?.message ?? '').includes(envutil.MissingToolPrefix)
+            ? 127
+            : 1;
     // 自己已经把结果完整打在屏幕上的命令（例如 onset setup）抛出不带消息的 ExitError，这里不再补一行。
-    if (!(err instanceof ExitError) || err.bare !== '') stderr.write(String((err as Error)?.message ?? err) + '\n');
-    if (err instanceof ExitError) return err.code;
-    if (signal?.aborted) return 130;
-    if (String((err as Error)?.message ?? '').includes(envutil.MissingToolPrefix)) return 127;
-    return 1;
+    if (err instanceof ExitError && err.bare === '') return code;
+    const message = String((err as Error)?.message ?? err);
+    if (isJsonRequested(root, args)) {
+      stdout.write(marshalIndent({ ok: false, error: message, code }) + '\n');
+    } else {
+      stderr.write(message + '\n');
+    }
+    return code;
   }
 }
 

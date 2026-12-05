@@ -4,15 +4,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { goQuote } from '@onset/engine/gofmt';
-import { SetupCommand } from '@onset/engine/prereq';
+import { marshalIndent } from '@onset/engine/gojson';
 import * as plugin from '@onset/engine/plugin';
+import { SetupCommand } from '@onset/engine/prereq';
 import * as prereqs from '@onset/engine/prereqs';
 import { currentEnvironment, hyperframesVersion, noArgs } from './cli';
-import { Command, ExitError, type Out, ref } from './cobra';
+import { Command, ExitError, type Out, type Ref, ref } from './cobra';
 import { sourceSummary } from './filmstyle';
 import { clock, homeShort, pad, SetupView, tailLines, ViewState } from './setupview';
 
-export function newSetupCommand(stdout: Out, _stderr?: Out): Command {
+export function newSetupCommand(stdout: Out, stderr: Out = stdout, jsonMode: Ref<boolean> = ref(false)): Command {
   const check = ref(false);
   const only = ref<string[]>([]);
   const proxy = ref('');
@@ -67,13 +68,22 @@ styles:<来源>。--check 只报告哪些已就绪、哪些缺，不下载；有
       const env = currentEnvironment();
       // 在项目目录里运行时，配音与对齐工具按项目配置挑；不在项目里按环境变量与缺省值。
       const selected = selectSetupItems(prereqs.items(prereqs.selection(env, process.cwd())), only.value);
-      if (check.value) return setupCheck(stdout, env, selected);
-      return setupPrepare(c.context(), stdout, env, selected, proxy.value, npmRegistry.value);
+      if (check.value) return setupCheck(stdout, env, selected, jsonMode.value);
+      return setupPrepare(c.context(), stdout, stderr, env, selected, proxy.value, npmRegistry.value, jsonMode.value);
     },
   });
   cmd.flags().boolVar(check, 'check', false, '只检查哪些已就绪，不下载；有缺项时退出码为 1');
-  cmd.flags().stringSliceVar(only, 'only', [], `只准备其中几项：${onlyGroups().join('、')} 或 styles:<来源>（可逗号分隔）`);
-  cmd.flags().stringVar(proxy, 'proxy', '', 'git 下载（GitHub）、浏览器与节拍模型权重用的代理，例如 http://127.0.0.1:7890；不影响 npm 与 pip');
+  cmd
+    .flags()
+    .stringSliceVar(only, 'only', [], `只准备其中几项：${onlyGroups().join('、')} 或 styles:<来源>（可逗号分隔）`);
+  cmd
+    .flags()
+    .stringVar(
+      proxy,
+      'proxy',
+      '',
+      'git 下载（GitHub）、浏览器与节拍模型权重用的代理，例如 http://127.0.0.1:7890；不影响 npm 与 pip',
+    );
   cmd.flags().stringVar(npmRegistry, 'npm-registry', '', 'npm 用的源，覆盖 ~/.npmrc 的 registry');
   return cmd;
 }
@@ -90,7 +100,10 @@ function pluginPrereqSummary(): string {
   return plugin
     .pluginPrereqs()
     .filter(({ value }) => value.group !== 'styles')
-    .map(({ value }) => `  ${value.group.padEnd(8)} ${value.name}${value.version ? ' ' + value.version : ''}${value.later ? '：' + value.later.title + '用，' + value.later.desc : ''}\n`)
+    .map(
+      ({ value }) =>
+        `  ${value.group.padEnd(8)} ${value.name}${value.version ? ' ' + value.version : ''}${value.later ? '：' + value.later.title + '用，' + value.later.desc : ''}\n`,
+    )
     .join('');
 }
 
@@ -99,7 +112,9 @@ export function selectSetupItems(items: prereqs.Item[], only: string[]): prereqs
   for (const value of only) for (const id of value.split(',')) if (id.trim() !== '') wanted.add(id.trim());
   for (const id of wanted) {
     if (!items.some((item) => item.id === id || item.group === id)) {
-      throw new Error(`--only 不认 ${goQuote(id)}（可选：${onlyGroups().join('、')}、${items.map((item) => item.id).join('、')}）`);
+      throw new Error(
+        `--only 不认 ${goQuote(id)}（可选：${onlyGroups().join('、')}、${items.map((item) => item.id).join('、')}）`,
+      );
     }
   }
   return items.filter((item) => wanted.size === 0 || wanted.has(item.id) || wanted.has(item.group));
@@ -115,22 +130,37 @@ function newItemsView(stdout: Out, items: prereqs.Item[]): SetupView {
 }
 
 /** 只报告：每项一行，已就绪 / 缺，附位置。 */
-function setupCheck(stdout: Out, env: Record<string, string>, items: prereqs.Item[]): void {
+function setupCheck(stdout: Out, env: Record<string, string>, items: prereqs.Item[], asJson = false): void {
+  const results = items.map((item) => {
+    const [ready, location] = item.ready(env);
+    return { id: item.id, group: item.group, name: item.name, version: item.version, ready, location };
+  });
+  const missing = results.filter((r) => !r.ready).length;
+  if (asJson) {
+    stdout.write(
+      marshalIndent({
+        ok: missing === 0,
+        command: 'setup',
+        data: { mode: 'check', ready: missing === 0, missing, items: results },
+      }) + '\n',
+    );
+    if (missing > 0) throw new ExitError(1, '');
+    return;
+  }
   const view = newItemsView(stdout, items);
   const [nameWidth, versionWidth] = view.widths();
   stdout.write('\n');
-  let missing = 0;
-  for (const item of items) {
-    const [ok, where] = item.ready(env);
+  for (const r of results) {
     let icon = view.paint('32', '✓');
     let state = '已就绪';
-    if (!ok) {
+    if (!r.ready) {
       icon = view.paint('31', '✗');
       state = view.paint('31', '缺');
-      missing++;
     }
-    const version = versionWidth > 0 ? view.paint('2', pad(item.version, versionWidth)) + '  ' : '';
-    stdout.write(`  ${icon} ${pad(item.name, nameWidth)}  ${version}${pad(state, 6)}  ${view.paint('2', homeShort(where))}\n`);
+    const version = versionWidth > 0 ? view.paint('2', pad(r.version, versionWidth)) + '  ' : '';
+    stdout.write(
+      `  ${icon} ${pad(r.name, nameWidth)}  ${version}${pad(state, 6)}  ${view.paint('2', homeShort(r.location))}\n`,
+    );
   }
   stdout.write('\n');
   if (missing > 0) {
@@ -149,11 +179,14 @@ export function setupLogPath(env: Record<string, string>): string {
 async function setupPrepare(
   signal: AbortSignal,
   stdout: Out,
+  stderr: Out,
   env: Record<string, string>,
   items: prereqs.Item[],
   proxy: string,
   npmRegistry: string,
+  asJson = false,
 ): Promise<void> {
+  const uiOut: Out = asJson ? { write: (t) => stderr.write(t), isTTY: false } : stdout;
   const logPath = setupLogPath(env);
   fs.mkdirSync(path.dirname(logPath), { recursive: true });
   let logFd: number;
@@ -166,10 +199,10 @@ async function setupPrepare(
   try {
     const run = prereqs.newRun(env, proxy, npmRegistry, log);
 
-    const view = newItemsView(stdout, items);
+    const view = newItemsView(uiOut, items);
     let header = 'onset setup · 准备前置资源';
     if (proxy !== '') header += view.paint('2', '（git 代理 ' + proxy + '）');
-    stdout.write(`\n${header}\n\n`);
+    uiOut.write(`\n${header}\n\n`);
     items.forEach((item, i) => {
       if (item.ready(env)[0]) view.markReady(i);
     });
@@ -190,21 +223,46 @@ async function setupPrepare(
         view.stop();
         fs.fsyncSync(logFd);
         const body = fs.readFileSync(logPath, 'utf8');
-        stdout.write(`\n${view.paint('31', '✗')} ${item.name} 没准备好：${message}\n`);
+        uiOut.write(`\n${view.paint('31', '✗')} ${item.name} 没准备好：${message}\n`);
         // 日志最后一行是 onset 自己记的错误，上面已经打过，不重复。
         const cut = body.lastIndexOf('\n[onset] ');
         const tail = tailLines(body.slice(0, Math.max(0, cut)).replace(/\n+$/, ''), 12);
         if (tail.length > 0) {
-          stdout.write(view.paint('2', '\n  日志最后几行：') + '\n');
-          for (const line of tail) stdout.write(view.paint('2', '  │ ' + line) + '\n');
+          uiOut.write(view.paint('2', '\n  日志最后几行：') + '\n');
+          for (const line of tail) uiOut.write(view.paint('2', '  │ ' + line) + '\n');
         }
-        stdout.write(`\n完整日志：${homeShort(logPath)}\n再运行一次 onset setup 会接着下；GitHub 慢可以加 --proxy。\n`);
+        uiOut.write(`\n完整日志：${homeShort(logPath)}\n再运行一次 onset setup 会接着下；GitHub 慢可以加 --proxy。\n`);
+        if (asJson) {
+          stdout.write(
+            marshalIndent({
+              ok: false,
+              command: 'setup',
+              error: message,
+              code: 1,
+              data: { failed_item: item.id, log_path: logPath },
+            }) + '\n',
+          );
+        }
         throw new ExitError(1, '');
       }
       view.set(i, ViewState.Done, '');
     }
     view.stop();
-    stdout.write(`\n全部就绪，用时 ${clock(Date.now() - started)}。\n`);
+    const elapsedMs = Date.now() - started;
+    uiOut.write(`\n全部就绪，用时 ${clock(elapsedMs)}。\n`);
+    if (asJson) {
+      const results = items.map((item) => {
+        const [ready, location] = item.ready(env);
+        return { id: item.id, group: item.group, name: item.name, version: item.version, ready, location };
+      });
+      stdout.write(
+        marshalIndent({
+          ok: true,
+          command: 'setup',
+          data: { mode: 'prepare', ready: true, elapsed_ms: elapsedMs, log_path: logPath, items: results },
+        }) + '\n',
+      );
+    }
   } finally {
     fs.closeSync(logFd);
   }

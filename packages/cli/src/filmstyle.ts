@@ -21,7 +21,7 @@ import {
   writeFullStyleList,
 } from './filmstyle_format';
 import { defineGroup } from './ops/cli';
-import { bool, str } from './ops/common';
+import { bool, num, str } from './ops/common';
 import { defineOp, type ParamSpec } from './ops/op';
 // 已装的第三方插件带来的风格来源由 flow 加载时交给 filmstyle（flow/styles.ts）。
 import '@onset/engine/flow';
@@ -79,17 +79,21 @@ defineOp({
   cli: ['film-style', 'list'],
   summary: '列出各风格来源里的全部风格',
   description: `按来源、再按分类列出全部风格：标识（来源/目录名）、中文名、英文名、适用题材与说明。
-不联网。source 只列一个来源；compact 为精简目录（每行一条，推荐编排选风格用）；category 或 query 可按分类/关键词筛选；"json": true 输出机器可读的列表。`,
+不联网。source 只列一个来源；compact 为精简目录（每行一条，推荐编排选风格用）；limit 可限制返回条数避免大输出刷屏；category 或 query 可按分类/关键词筛选；"json": true 输出机器可读的列表。`,
   examples: [
     'film_style_list()',
-    'film_style_list({"compact": true})',
+    'film_style_list({"compact": true, "limit": 20})',
     'film_style_list({"query": "水墨", "compact": true})',
     'film_style_list({"source": "lemo-opuscar"})',
     'film_style_list({"json": true})',
   ],
   params: {
     json: { type: 'boolean', description: '以 JSON 输出' },
-    compact: { type: 'boolean', description: '精简目录（每行一种风格：标识、名称、适用题材与一句摘要）' },
+    compact: {
+      type: 'boolean',
+      description: '精简目录（每行一种风格：标识、名称、适用题材与一句摘要；配合 json 输出精简 JSON）',
+    },
+    limit: { type: 'integer', description: '最多返回风格条数（0 表示不限，缺省 0）', default: 0 },
     source: { type: 'string', description: '只列一个风格来源' },
     category: { type: 'string', description: '按分类名筛选（子串匹配）' },
     query: { type: 'string', description: '按关键词筛选（匹配标识、名称、标签、适用题材与说明）' },
@@ -103,7 +107,10 @@ defineOp({
       sources = [source];
     }
     const matches = styleMatcher(str(p.category).trim().toLowerCase(), str(p.query).trim().toLowerCase());
-    const styles = sources.flatMap((source) => source.catalog()).filter(matches);
+    const allMatched = sources.flatMap((source) => source.catalog()).filter(matches);
+    const limit = Math.max(0, Math.trunc(num(p.limit)));
+    const styles = limit > 0 ? allMatched.slice(0, limit) : allMatched;
+    const truncated = allMatched.length > styles.length;
     if (bool(p.compact)) {
       let current = '';
       try {
@@ -113,12 +120,43 @@ defineOp({
       } catch {
         /* 不在项目里时省略默认标记。 */
       }
+      if (bool(p.json)) {
+        const compactRows = styles.map((s) => ({
+          key: filmstyle.styleKey(s),
+          cn: s.cn,
+          en: s.en,
+          category: s.category_cn,
+          uses: (s.uses ?? []).slice(0, 3),
+          summary: s.summary.length > 64 ? s.summary.slice(0, 64) + '…' : s.summary,
+          ...(filmstyle.styleKey(s) === current ? { is_default: true } : {}),
+        }));
+        out.write(encodeLine(compactRows, { indent: '  ' }));
+        return {
+          data: {
+            count: styles.length,
+            total: allMatched.length,
+            truncated,
+            default: current || undefined,
+            compact: true,
+            styles: compactRows,
+          },
+        };
+      }
       writeCompactStyleList(out, styles, current);
-      return { data: { count: styles.length, default: current || undefined, compact: true } };
+      if (truncated) out.write(`… 仅显示前 ${styles.length}/${allMatched.length} 项（传 limit=0 查看全部）\n`);
+      return {
+        data: {
+          count: styles.length,
+          total: allMatched.length,
+          truncated,
+          default: current || undefined,
+          compact: true,
+        },
+      };
     }
     if (bool(p.json)) {
       out.write(encodeLine(styles.length ? styles : null, { indent: '  ' }));
-      return { data: { styles } };
+      return { data: { styles, total: allMatched.length, truncated } };
     }
     let current = '';
     let extras = new Set<string>();
@@ -130,8 +168,13 @@ defineOp({
     } catch {
       // 不在项目里时照样列出，只是不标当前风格。
     }
-    writeFullStyleList(out, sources, matches, current, extras);
-    return { data: { styles, default: current, extras: [...extras] } };
+    const allowedSet = truncated ? new Set(styles.map((s) => filmstyle.styleKey(s))) : null;
+    const filteredMatches = allowedSet
+      ? (s: filmstyle.Style) => matches(s) && allowedSet.has(filmstyle.styleKey(s))
+      : matches;
+    writeFullStyleList(out, sources, filteredMatches, current, extras);
+    if (truncated) out.write(`… 仅显示前 ${styles.length}/${allMatched.length} 项（传 limit=0 查看全部）\n`);
+    return { data: { styles, total: allMatched.length, truncated, default: current, extras: [...extras] } };
   },
 });
 
