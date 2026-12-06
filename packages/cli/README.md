@@ -41,6 +41,7 @@ onset film-style use <style-key> --json
 onset align text --script production/script-final.md --out production/audio/tts-text.txt --json
 onset voice synthesize --text-file production/audio/tts-text.txt --voice "<voice>" --output production/audio/voice.wav --json
 onset align run --publish --json
+# Build & check root transcription-production.srt from production/audio/voice.srt, then generate timing-report.json:
 onset audio timing-report --closing-hold-frames 15 --max-closing-hold-frames 30 --json
 
 # Stage craft rules, scene setup, cues & batch render
@@ -54,6 +55,7 @@ onset concat scenes/ --out production/silent-master.mp4 --json
 onset media frame-qc production/silent-master.mp4 --scenes scenes/ --out production/review/frame-qc.json --json
 onset audio mix --json
 onset review production/audio/candidate.mp4 --scenes scenes/ --out production/review --json
+cp production/audio/candidate.mp4 .final.mp4.tmp && mv .final.mp4.tmp final.mp4
 onset validate video final.mp4 --audio --check-frame-zero --json
 ```
 
