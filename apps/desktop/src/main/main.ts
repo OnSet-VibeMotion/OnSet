@@ -9,7 +9,7 @@ import { createDiagnostics, watchMain, watchTasks, watchWorkspace } from './diag
 import { installDirectoryPicker } from './directory';
 import { installKeyCodec } from './keycodec';
 import { installMenu } from './menu';
-import { installNetworkFetch } from './network';
+import { installNetworkFetch, networkSession } from './network';
 import { createPet, installPetIPC, mainWindow, petPreferred, setPetVisible } from './pet';
 import { ProjectPreparationWorker } from './projectPreparation';
 import { ProjectReads } from './projectReads';
@@ -287,6 +287,7 @@ if (singleInstance) {
         installProjectSkills: projectPreparation.installSkills,
         stationBrowser: (request) => stationBrowsers.lease(request),
         stationProxy: (url) => session.defaultSession.resolveProxy(url),
+        setupProxy: async (url) => (await networkSession()).resolveProxy(url),
       });
       stopOperationBroker = startOperationBroker(backend);
       watchTasks(

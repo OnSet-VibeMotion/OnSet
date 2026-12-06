@@ -1,4 +1,4 @@
-import { type CSSProperties, useCallback, useEffect, useState } from 'react';
+import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react';
 import { api, errorText, forUser, post } from '../api';
 import '../setup.css';
 import type { SetupStatus } from '../types';
@@ -22,6 +22,7 @@ export interface SetupHandle {
   recheck: () => Promise<void>;
   /** 开始安装：only 为空时装全部必需项与配音、对齐工具。 */
   start: (only?: string[]) => Promise<void>;
+  starting?: boolean;
   cancel: () => Promise<void>;
   /** 开始安装时被拒的原因（例如代理写错）。 */
   startError: string;
@@ -44,15 +45,24 @@ export function useSetup(): SetupHandle {
   const [status, setStatus] = useState<SetupStatus | null>(null);
   const [checking, setChecking] = useState(false);
   const [startError, setStartError] = useState('');
+  const [starting, setStarting] = useState(false);
+  const startingRef = useRef(false);
+  const statusRequest = useRef(0);
+  const shownStatus = useRef(0);
   const [proxy, setProxyState] = useState(loadProxy);
   const recheck = useCallback(async () => {
+    const request = ++statusRequest.current;
     setChecking(true);
     try {
-      setStatus(await api<SetupStatus>('/api/setup'));
+      const next = await api<SetupStatus>('/api/setup');
+      if (request > shownStatus.current) {
+        shownStatus.current = request;
+        setStatus(next);
+      }
     } catch {
       // 读不到就保持上一次的状态。
     } finally {
-      setChecking(false);
+      if (request === statusRequest.current) setChecking(false);
     }
   }, []);
   useEffect(() => {
@@ -67,13 +77,29 @@ export function useSetup(): SetupHandle {
   }, [missing, running, recheck]);
   const start = useCallback(
     async (only?: string[]) => {
+      if (startingRef.current) return;
+      startingRef.current = true;
+      setStarting(true);
       setStartError('');
       try {
-        await post('/api/setup/run', { only: only ?? [], proxy: proxy.trim() });
+        const { task } = await post<Pick<SetupStatus, 'task'>>('/api/setup/run', {
+          only: only ?? [],
+          proxy: proxy.trim(),
+        });
+        if (task) {
+          shownStatus.current = ++statusRequest.current;
+          setStatus((current) => (current ? { ...current, task } : current));
+        }
       } catch (err) {
         setStartError(errorText(err));
+      } finally {
+        try {
+          await recheck();
+        } finally {
+          startingRef.current = false;
+          setStarting(false);
+        }
       }
-      await recheck();
     },
     [proxy, recheck],
   );
@@ -92,7 +118,7 @@ export function useSetup(): SetupHandle {
       // 存不下就只在这次会话里用。
     }
   }, []);
-  return { status, checking, recheck, start, cancel, startError, proxy, setProxy };
+  return { status, checking, recheck, start, starting, cancel, startError, proxy, setProxy };
 }
 
 export function SetupGuide(props: { setup: SetupHandle; compact?: boolean }) {
@@ -107,13 +133,13 @@ export function SetupGuide(props: { setup: SetupHandle; compact?: boolean }) {
   const states = core.map((c) => crewState(c, task));
   const readyCount = states.filter((s) => s.state === 'ready').length;
   const coreMissing = core.length - readyCount;
-  const stoppedTask = task && !task.running && task.error ? task : null;
+  const unfinished = Object.keys(task?.items ?? {}).filter(
+    (id) => task?.items[id].state !== 'done' && status.items.some((item) => item.id === id && !item.ready),
+  );
+  const stoppedTask = task && !task.running && task.error && unfinished.length > 0 ? task : null;
   const paused =
     stoppedTask !== null && Object.values(stoppedTask.items).some((p) => p.state === 'failed' && p.error === '已取消');
   const failed = paused ? null : stoppedTask;
-  const unfinished = Object.keys(stoppedTask?.items ?? {}).filter(
-    (id) => stoppedTask?.items[id].state !== 'done' && status.items.some((item) => item.id === id && !item.ready),
-  );
   const allReady = coreMissing === 0 && later.every((c) => c.items.every((i) => i.ready));
   const toggle = (which: 'network' | 'advanced') => setDrawer(drawer === which ? '' : which);
 
@@ -148,8 +174,8 @@ export function SetupGuide(props: { setup: SetupHandle; compact?: boolean }) {
     title = '摄制组暂停待命';
     lead = '已经下好的都留着，点「继续」从刚才的进度接着来。';
   } else if (failed) {
-    eyebrow = '暂停';
-    title = '有人在路上耽搁了';
+    eyebrow = '安装中断';
+    title = '工具安装未完成';
     lead = forUser(failed.error ?? '工具准备中断，可以继续未完成的项目。');
   } else if (!showCrew) {
     eyebrow = '按需';
@@ -193,9 +219,10 @@ export function SetupGuide(props: { setup: SetupHandle; compact?: boolean }) {
             (showCrew || unfinished.length > 0) && (
               <button
                 className="primary setup-go"
+                disabled={setup.starting}
                 onClick={() => void setup.start(unfinished.length ? unfinished : undefined)}
               >
-                {failed || paused ? '继续' : '开始准备'}
+                {setup.starting ? '正在准备…' : failed || paused ? '继续' : '开始准备'}
               </button>
             )
           )}
@@ -218,6 +245,7 @@ export function SetupGuide(props: { setup: SetupHandle; compact?: boolean }) {
               crew={c}
               task={task}
               index={i}
+              starting={setup.starting}
               onInstall={() => void setup.start(c.items.filter((item) => !item.ready).map((item) => item.id))}
             />
           ))}
@@ -237,7 +265,7 @@ export function SetupGuide(props: { setup: SetupHandle; compact?: boolean }) {
                 className={'later-pill ' + state + (idle ? ' idle' : '')}
                 style={{ '--p': `${percent}%` } as CSSProperties}
                 title={c.desc + '\n\n' + technical(c)}
-                disabled={running || state === 'ready'}
+                disabled={setup.starting || running || state === 'ready'}
                 onClick={() => void setup.start(c.items.filter((i) => !i.ready).map((i) => i.id))}
               >
                 <span className="later-icon">{laterIcons[c.icon ?? c.key] ?? laterIcons.styles}</span>
@@ -277,7 +305,7 @@ export function SetupGuide(props: { setup: SetupHandle; compact?: boolean }) {
               spellCheck={false}
             />
           </label>
-          <p className="setup-fine">下载很慢或总是中断时再填；不知道是什么可以不填。</p>
+          <p className="setup-fine">留空时，剪辑工具沿用客户端的网络设置和系统代理。需要单独设置时再填写。</p>
         </div>
       )}
       {drawer === 'advanced' && (

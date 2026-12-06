@@ -55,6 +55,49 @@ function truncateConnection(res: http.ServerResponse, prefix: number): void {
 }
 
 describe.skipIf(!curl)('download through curl against a local HTTP service', () => {
+  it('uses the resolved desktop proxy on the first request and respects an explicit proxy', async () => {
+    const received: string[] = [];
+    const proxy = await fixture((req, res) => {
+      received.push(req.url ?? '');
+      send(res, 0);
+    });
+    const url = 'http://127.0.0.1:1/unreachable-directly';
+    const asset = { ...proxy.asset, url };
+    const proxyURL = new URL(proxy.url).origin;
+    const resolutions: string[] = [];
+    const resolveProxy = async (source: string) => {
+      resolutions.push(source);
+      return proxyURL;
+    };
+    for (const options of [
+      { env, resolveProxy },
+      { env: { ...env, http_proxy: proxyURL }, resolveProxy },
+    ]) {
+      const target = await download(asset, proxy.dir, `binary-${received.length}`, options, () => {});
+      expect(fs.readFileSync(target).equals(bytes)).toBe(true);
+    }
+    expect(resolutions).toEqual([url]);
+    expect(received).toEqual([url, url]);
+  });
+
+  it('switches from a forbidden source within the same install without retrying the denied source', async () => {
+    const requests: string[] = [];
+    const { url, dir, asset } = await fixture((req, res) => {
+      requests.push(req.url ?? '');
+      if (req.url === '/asset') res.writeHead(403).end();
+      else send(res, 0);
+    });
+    const target = await download(
+      { ...asset, url, officialFallback: new URL('/alternate', url).href },
+      dir,
+      'binary',
+      { env },
+      () => {},
+    );
+    expect(requests).toEqual(['/asset', '/alternate']);
+    expect(fs.readFileSync(target).equals(bytes)).toBe(true);
+  });
+
   it.each([0.1, 0.5, 0.9])(
     'resumes a connection reset at %s of the pinned file',
     async (fraction) => {

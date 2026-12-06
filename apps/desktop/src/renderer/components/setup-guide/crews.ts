@@ -85,7 +85,7 @@ export function crewState(c: Crew, task: SetupStatus['task']): { state: State; p
   const done = c.items.map((item, i) => item.ready || progress[i]?.state === 'done');
   const finished = done.filter(Boolean).length;
   // 用户点了暂停：后端把那一项记成失败、原因是「已取消」，在界面上不算出错。
-  const stopped = progress.find((p) => p?.state === 'failed');
+  const stopped = progress.find((p, i) => !c.items[i].ready && p?.state === 'failed');
   if (stopped) {
     return { state: stopped.error === '已取消' ? 'paused' : 'failed', percent: (100 * finished) / c.items.length };
   }

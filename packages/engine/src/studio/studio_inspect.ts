@@ -28,6 +28,8 @@ export interface Config {
   installProjectSkills?: SkillInstaller;
   /** 桌面端按来源地址解析系统/PAC 代理；只用于插件的 Git 下载，返回 Chromium resolveProxy 的原样结果。 */
   stationProxy?: (url: string) => Promise<string>;
+  /** 桌面安装剪辑工具时使用的 Chromium 代理解析，安装页显式代理优先。 */
+  setupProxy?: (url: string) => Promise<string>;
   /** 只有桌面端提供；插件逻辑仍在子进程，不加载到宿主。 */
   stationBrowser?: (request: flow.StationBrowserRequest) => Promise<flow.StationBrowserLease>;
   projectPath?: string;

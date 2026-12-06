@@ -1,4 +1,5 @@
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
+import { forUser } from '../../api';
 import type { PrereqStatus, SetupStatus } from '../../types';
 import { CrewStage, paceWord, stageKind, usePace } from '../CrewStage';
 import {
@@ -67,8 +68,15 @@ function Check() {
   );
 }
 
-export function CrewCard(props: { crew: Crew; task: SetupStatus['task']; index: number; onInstall: () => void }) {
+export function CrewCard(props: {
+  crew: Crew;
+  task: SetupStatus['task'];
+  index: number;
+  onInstall: () => void;
+  starting?: boolean;
+}) {
   const { state, percent } = crewState(props.crew, props.task);
+  const failure = props.crew.items.map((item) => props.task?.items[item.id]?.error).find(Boolean);
   const idle = props.task?.running && !inTask(props.crew, props.task);
   // 赶来的速度就是下载速度：量得出百分比的按百分比算，只知道字节数的按字节算，后端说好一会儿没动静就算停住。
   const step = runningStep(props.crew, props.task);
@@ -108,8 +116,15 @@ export function CrewCard(props: { crew: Crew; task: SetupStatus['task']; index: 
       <span className="crew-state">
         {state === 'working' ? `${working}${word ? ' · ' + word : ''}` : stateLabel[state]}
       </span>
+      {props.crew.key === 'media' && state === 'failed' && failure && (
+        <span className="setup-fine crew-error">{forUser(failure)}</span>
+      )}
       {state !== 'ready' && (
-        <button className="setup-link crew-install" onClick={props.onInstall} disabled={!!props.task?.running}>
+        <button
+          className="setup-link crew-install"
+          onClick={props.onInstall}
+          disabled={props.starting || !!props.task?.running}
+        >
           {state === 'working'
             ? '正在准备…'
             : state === 'waiting'

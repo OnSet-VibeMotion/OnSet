@@ -45,6 +45,8 @@ export interface InstallOptions {
   progress?: (p: Progress) => void;
   signal?: AbortSignal;
   downloadProgress?: (p: DownloadProgress) => void;
+  /** 桌面端为固定下载读取系统或客户端代理，显式代理环境优先。 */
+  resolveProxy?: (url: string) => Promise<string>;
 }
 
 export function platformKey(): string {
@@ -56,6 +58,31 @@ export function requireBinDir(env: Record<string, string | undefined>): string {
   if (dir === '') throw new Error('无法确定工具的安装目录：环境里没有 HOME');
   fs.mkdirSync(dir, { recursive: true });
   return dir;
+}
+
+async function transferOptions(url: URL, opts: InstallOptions): Promise<InstallOptions> {
+  if (
+    !opts.resolveProxy ||
+    Object.entries(opts.env).some(([name, value]) => value && /^(https?|all)_proxy$/i.test(name))
+  )
+    return opts;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const proxy = await Promise.race([
+      opts.resolveProxy(url.href),
+      new Promise<string>((resolve) => {
+        timer = setTimeout(() => resolve(''), 4000);
+      }),
+    ]);
+    if (!proxy) return opts;
+    const name = url.protocol === 'http:' ? 'http_proxy' : 'https_proxy';
+    return { ...opts, env: { ...opts.env, [name]: proxy } };
+  } catch {
+    opts.output?.write('无法读取客户端代理，使用当前下载环境\n');
+    return opts;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** 镜像改写：只改 GitHub 的地址。 */
@@ -112,10 +139,14 @@ export async function download(
       onBytes(asset.size);
       return target;
     }
-    const curl =
-      process.platform === 'darwin' && fs.existsSync('/usr/bin/curl')
-        ? '/usr/bin/curl'
-        : lookPath('curl', opts.env.PATH ?? '');
+    const windows = opts.env.SystemRoot || opts.env.windir;
+    const systemCurl =
+      process.platform === 'win32' && windows
+        ? path.join(windows, 'System32', 'curl.exe')
+        : process.platform === 'darwin'
+          ? '/usr/bin/curl'
+          : '';
+    const curl = systemCurl && fs.existsSync(systemCurl) ? systemCurl : lookPath('curl', opts.env.PATH ?? '');
     const urls = new Set(
       [asset.url, asset.officialFallback, mirrored(asset.url, opts.env), ...alternatives].filter(
         (value): value is string => Boolean(value),
@@ -129,7 +160,7 @@ export async function download(
           url,
           asset,
           target,
-          opts,
+          await transferOptions(url, opts),
           (progress) => {
             onBytes(progress.bytes);
             opts.downloadProgress?.({ ...progress, resource: name });

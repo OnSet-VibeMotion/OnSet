@@ -20,6 +20,7 @@ import { SetupCommand } from '../prereq';
 import * as prereqs from '../prereqs';
 import type { DownloadProgress } from '../toolinstall';
 import { methodNotAllowed, writeError, writeJSON } from './http';
+import { gitProxy } from './stationproxy';
 
 /** 一项在这次安装里的进展。 */
 export interface ItemProgress {
@@ -193,6 +194,7 @@ export async function setupRunAPI(
   request: Request,
   projectRoot = '',
   run: (fn: () => Promise<void>) => void = (fn) => void fn(),
+  resolveProxy?: (url: string) => Promise<string>,
 ): Promise<Response> {
   if (request.method !== 'POST') return methodNotAllowed('POST');
   if (task?.running) return writeError(409, 'setup_running', '已经在安装了');
@@ -256,6 +258,7 @@ export async function setupRunAPI(
         },
       };
       const prep = prereqs.newRun(env, proxy, '', writer);
+      if (resolveProxy) prep.downloadProxy = async (url) => gitProxy(await resolveProxy(url));
       for (const item of todo) {
         const progress = current.items[item.id];
         progress.state = 'running';

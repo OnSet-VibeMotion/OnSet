@@ -8,10 +8,19 @@ import zlib from 'node:zlib';
 import { lookPath } from '../envutil';
 import { binDir, findOptional } from '../toolpath';
 import { type Asset, download, type InstallOptions, mirrored, platformKey, requireBinDir, run } from './download';
+import { DownloadError } from './download-http';
 import { renameDownload } from './download-resume';
 
-/** ffmpeg-static（eugeneware/ffmpeg-static）的 release：ffmpeg 6.0 静态构建，含 libx264、aac、libmp3lame、libopus、libvpx。 */
+/** ffmpeg-static（eugeneware/ffmpeg-static）的静态构建，含 libx264、aac、libmp3lame、libopus、libvpx。 */
 export const FFmpegRelease = 'b6.1.1';
+const ffmpegTools = ['ffmpeg', 'ffprobe'] as const;
+// FFmpeg.org 下载页列出的 Windows 构建提供方。固定版本，避免 latest 更新后校验值失效。
+const windowsFallbackBuild = 'ffmpeg-9.0.2-essentials_build';
+const windowsFallback: Asset = {
+  url: `https://www.gyan.dev/ffmpeg/builds/packages/${windowsFallbackBuild}.7z`,
+  sha256: '4705843ccaaf54257c16ad90f3e952ece33c17df964ecf7bfdbb0f49c7171077',
+  size: 35_430_500,
+};
 
 const ffmpegAssets: Record<string, { ffmpeg: Asset; ffprobe: Asset }> = {
   'win32/x64': {
@@ -107,16 +116,33 @@ export async function ensureFFmpeg(opts: InstallOptions): Promise<string> {
   const dir = requireBinDir(opts.env);
   const total = assets.ffmpeg.size + assets.ffprobe.size;
   let base = 0;
-  for (const name of ['ffmpeg', 'ffprobe'] as const) {
+  let release = FFmpegRelease;
+  for (const name of ffmpegTools) {
     if (findOptional(name, opts.env) !== '') {
       base += assets[name].size;
       continue;
     }
     const asset = assets[name];
     const offset = base;
-    const archive = await download(asset, dir, name + '.gz', opts, (bytes) =>
-      report({ stage: `下载 ${name}`, percent: Math.min(99, (100 * (offset + bytes)) / total) }),
-    );
+    let archive: string;
+    try {
+      archive = await download(asset, dir, name + '.gz', opts, (bytes) =>
+        report({ stage: `下载 ${name}`, percent: Math.min(99, (100 * (offset + bytes)) / total) }),
+      );
+    } catch (error) {
+      const cause = error instanceof Error ? error.cause : undefined;
+      if (
+        platformKey() !== 'win32/x64' ||
+        !(cause instanceof DownloadError) ||
+        !cause.switchSource ||
+        !['connection', 'dns', 'http', 'timeout'].includes(cause.kind)
+      )
+        throw error;
+      opts.output?.write('主下载渠道不可用，切换到备用剪辑工具下载\n');
+      await installWindowsFFmpegFallback(dir, opts);
+      release = windowsFallbackBuild;
+      break;
+    }
     const target = path.join(dir, executableName(name));
     const tmp = target + '.' + process.pid + '.tmp';
     try {
@@ -124,15 +150,39 @@ export async function ensureFFmpeg(opts: InstallOptions): Promise<string> {
         signal: opts.signal,
       });
       await renameDownload(tmp, target);
-      fs.rmSync(archive, { force: true });
     } finally {
       fs.rmSync(tmp, { force: true });
     }
+    await fs.promises.rm(archive, { force: true }).catch(() => {});
     base += asset.size;
   }
-  fs.writeFileSync(path.join(dir, '.ffmpeg-release'), FFmpegRelease + '\n');
+  const installed = ffmpegStatus(opts.env);
+  if (!installed.ok) throw new Error('剪辑工具安装后缺少 FFmpeg 或 FFprobe，请检查安全软件和安装目录权限');
+  fs.writeFileSync(path.join(dir, '.ffmpeg-release'), release + '\n');
   report({ stage: 'ffmpeg 已就绪', percent: 100 });
-  return findOptional('ffmpeg', opts.env);
+  return installed.where;
+}
+
+async function installWindowsFFmpegFallback(dir: string, opts: InstallOptions): Promise<void> {
+  const missing = ffmpegTools.filter((name) => findOptional(name, opts.env) === '');
+  if (missing.length === 0) return;
+  const archive = await download(windowsFallback, dir, 'ffmpeg-windows-essentials.7z', opts, (bytes) =>
+    opts.progress?.({ stage: '下载备用剪辑工具', percent: Math.min(99, (100 * bytes) / windowsFallback.size) }),
+  );
+  const unpack = await fs.promises.mkdtemp(path.join(dir, '.ffmpeg-'));
+  const entries = missing.map((name) => `${windowsFallbackBuild}/bin/${executableName(name)}`);
+  try {
+    opts.progress?.({ stage: '解压并检查剪辑工具', percent: 99 });
+    await run(archiveTar(opts.env), ['-xf', archive, '-C', unpack, ...entries], opts);
+    for (const entry of entries) await run(path.join(unpack, entry), ['-version'], opts);
+    for (const entry of entries) {
+      if (!findOptional(path.basename(entry, '.exe'), opts.env))
+        await renameDownload(path.join(unpack, entry), path.join(dir, path.basename(entry)));
+    }
+  } finally {
+    await fs.promises.rm(unpack, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+  }
+  await fs.promises.rm(archive, { force: true }).catch(() => {});
 }
 
 /** uv 能找到（onset 下载的或 PATH 里的）。 */

@@ -36,6 +36,7 @@ export interface Run {
   /** 这一步在做什么；bytes 是没有可量进度时这一步落到磁盘的字节数（Progress.bytes）。 */
   stage: (text: string, bytes?: number) => void;
   downloadProgress?: (p: toolinstall.DownloadProgress) => void;
+  downloadProxy?: (url: string) => Promise<string>;
 }
 
 /** git / npm 等的原始输出日志：<数据目录>/onset/setup.log，每次准备覆盖。onset setup 与客户端的安装页共用。 */
@@ -248,6 +249,7 @@ export function items(pick?: Selection): Item[] {
           env: withProxy(run),
           output: run.log,
           downloadProgress: run.downloadProgress,
+          resolveProxy: run.downloadProxy,
           progress: (p) => run.stage(hyperframesStage(p), p.bytes),
           signal,
         });
