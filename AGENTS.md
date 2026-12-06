@@ -21,14 +21,14 @@ npm run typecheck -w onset-desktop
 npx vitest run --root packages/engine
 npx vitest run --root packages/cli
 npx vitest run --root apps/desktop     # 客户端界面里的纯函数
-npm run build -w @onset/cli          # → packages/cli/dist/onset.cjs
+npm run build -w @onset-vibemotion/cli # → packages/cli/dist/onset.cjs
 npm run build -w onset-desktop       # → apps/desktop/out/
 npm run test:e2e -w onset-desktop    # Playwright 的 Electron 模式，会先构建命令行与客户端
 npm run dist -w onset-desktop        # 本机出一份应用目录（apps/desktop/release/）
 npm run generate -w @onset/engine    # 由画幅表与模板重新生成 assets/presets/<画幅>/frame.md
 ```
 
-CI（`.github/workflows/ci.yml`）跑类型检查、引擎、命令行与客户端的 Vitest、构建、生成器幂等与 e2e；发布（`.github/workflows/release.yml`）在推 `v*` tag 或发布 GitHub Release 时构建 macOS arm64 / x64 DMG 与 Windows x64 NSIS 安装程序；两平台成功后统一上传及生成 SHA-256 校验文件。打包脚本回归测试在两平台 CI 中必须通过，Windows 运行功能仍处于移植阶段。
+CI（`.github/workflows/ci.yml`）跑类型检查、引擎、命令行与客户端的 Vitest、构建、生成器幂等与 e2e；发布（`.github/workflows/release.yml`）在推 `v*` tag 或发布 GitHub Release 时同步客户端与 `@onset-vibemotion/cli` 版本号，构建 macOS arm64 / x64 DMG、Windows x64 NSIS 安装程序与独立 CLI `.tgz`，两平台成功后统一上传 GitHub Release、生成 SHA-256 校验文件并经 npm OIDC Trusted Publishing 自动同号发布 `@onset-vibemotion/cli`。打包脚本回归测试在两平台 CI 中必须通过，Windows 运行功能仍处于移植阶段。
 
 ## 开发约定在哪
 

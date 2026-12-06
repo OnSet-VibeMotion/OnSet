@@ -8,18 +8,27 @@ import { build } from 'esbuild';
 
 const common = { bundle: true, platform: 'node', format: 'cjs', target: 'node22', logLevel: 'warning' };
 
+function readPackageVersion(rel) {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(new URL(rel, import.meta.url), 'utf8'));
+    if (typeof pkg.version === 'string' && pkg.version.trim() !== '') return pkg.version.trim();
+  } catch {
+    // 忽略缺省或无法读取的包清单，继续尝试下一个来源。
+  }
+  return null;
+}
+
 function resolveBuildVersion() {
   const envVersion = (process.env.ONSET_VERSION ?? '').trim();
   if (envVersion !== '') return envVersion;
-  for (const rel of ['../../apps/desktop/package.json', './package.json']) {
-    try {
-      const pkg = JSON.parse(fs.readFileSync(new URL(rel, import.meta.url), 'utf8'));
-      if (typeof pkg.version === 'string' && pkg.version.trim() !== '') return pkg.version.trim();
-    } catch {
-      // 忽略缺省或无法读取的包清单，继续尝试下一个来源。
-    }
+  const cliVersion = readPackageVersion('./package.json');
+  const desktopVersion = readPackageVersion('../../apps/desktop/package.json');
+  if (cliVersion && desktopVersion && cliVersion !== desktopVersion) {
+    throw new Error(
+      `CLI 与客户端版本号不一致：packages/cli/package.json=${cliVersion}，apps/desktop/package.json=${desktopVersion}`,
+    );
   }
-  return 'dev';
+  return cliVersion ?? desktopVersion ?? 'dev';
 }
 
 const version = resolveBuildVersion();

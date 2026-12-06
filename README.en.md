@@ -319,7 +319,7 @@ npx tsc --noEmit -p packages/cli
 npm run typecheck -w onset-desktop
 npx vitest run --root packages/engine        # unit and integration tests (cases needing ffmpeg or rsvg-convert skip without them)
 npx vitest run --root packages/cli
-npm run build -w @onset/cli                     # onset → packages/cli/dist/onset.cjs
+npm run build -w @onset-vibemotion/cli          # onset → packages/cli/dist/onset.cjs
 npm run desktop                              # build and launch the client
 npm run test:e2e -w onset-desktop               # client end-to-end tests (Playwright, Electron mode, no windows pop up)
 npm run dist -w onset-desktop                   # build an unpacked app for the host OS (apps/desktop/release/)

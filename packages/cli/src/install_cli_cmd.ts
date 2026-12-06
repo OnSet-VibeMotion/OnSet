@@ -43,7 +43,7 @@ function resolveTargetBundle(explicit: string): string {
     if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
   }
   throw new Error(
-    '找不到可安装的 onset.cjs：请先运行 `npm run build -w @onset/cli`，或使用 `--target <path/to/onset.cjs>` 显式指定路径',
+    '找不到可安装的 onset.cjs：请先运行 `npm run build -w @onset-vibemotion/cli`，或使用 `--target <path/to/onset.cjs>` 显式指定路径',
   );
 }
 
