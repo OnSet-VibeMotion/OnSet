@@ -30,20 +30,68 @@ async function loadPackStage() {
   };
 }
 
-describe('standalone @onset/cli npm pack', () => {
-  it('declares standalone packaging metadata without dropping private guard', () => {
+function countFilesFiltered(rootDir: string): number {
+  const skipped = new Set(['.DS_Store', 'Thumbs.db']);
+  let count = 0;
+  function walk(dir: string) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (skipped.has(entry.name)) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) count += 1;
+      else if (entry.isSymbolicLink()) {
+        const stat = fs.statSync(full);
+        if (stat.isDirectory()) walk(full);
+        else if (stat.isFile()) count += 1;
+      }
+    }
+  }
+  walk(rootDir);
+  return count;
+}
+
+describe('standalone @onset-vibemotion/cli npm pack', () => {
+  it('declares public npm metadata and keeps version strictly synced with desktop app', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(cliDir, 'package.json'), 'utf8')) as {
+      name?: string;
+      version?: string;
       private?: boolean;
+      description?: string;
+      license?: string;
+      repository?: { type?: string; url?: string; directory?: string };
+      homepage?: string;
+      bugs?: { url?: string };
+      keywords?: string[];
+      publishConfig?: { access?: string };
       bin?: Record<string, string>;
       engines?: Record<string, string>;
       files?: string[];
       scripts?: Record<string, string>;
     };
-    expect(pkg.private).toBe(true);
+    const desktopPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'apps', 'desktop', 'package.json'), 'utf8')) as {
+      version?: string;
+    };
+
+    expect(pkg.name).toBe('@onset-vibemotion/cli');
+    expect(pkg.private).toBeUndefined();
+    expect(pkg.version).toMatch(/^\d+\.\d+\.\d+/);
+    expect(pkg.version).toBe(desktopPkg.version);
+    expect(pkg.description?.trim().length).toBeGreaterThan(0);
+    expect(pkg.license).toBe('Apache-2.0');
+    expect(pkg.publishConfig?.access).toBe('public');
+    expect(pkg.repository).toEqual({
+      type: 'git',
+      url: 'git+https://github.com/OnSet-VibeMotion/OnSet.git',
+      directory: 'packages/cli',
+    });
+    expect(pkg.homepage).toContain('github.com/OnSet-VibeMotion/OnSet');
+    expect(pkg.bugs?.url).toContain('github.com/OnSet-VibeMotion/OnSet/issues');
+    expect(pkg.keywords?.length).toBeGreaterThan(0);
     expect(pkg.bin?.onset).toBe('./bin/onset.mjs');
     expect(pkg.engines?.node).toBe('>=22');
     expect(pkg.files).toEqual(
       expect.arrayContaining([
+        'README.md',
         'bin/onset.mjs',
         'dist/onset.cjs',
         'dist/onset-agent.cjs',
@@ -54,6 +102,8 @@ describe('standalone @onset/cli npm pack', () => {
     );
     expect(pkg.scripts?.prepack).toContain('pack-stage.mjs stage');
     expect(pkg.scripts?.postpack).toContain('pack-stage.mjs clean');
+    expect(fs.existsSync(path.join(cliDir, 'README.md'))).toBe(true);
+    expect(fs.readFileSync(path.join(cliDir, 'README.md'), 'utf8').trim().length).toBeGreaterThan(0);
   });
 
   it('stages and cleans assets/skills cleanly while skipping .DS_Store and validating dist', async () => {
@@ -109,14 +159,18 @@ describe('standalone @onset/cli npm pack', () => {
 
     // 在独立临时目录构建，避免覆盖仓库 packages/cli/dist 与其他测试并发冲突。
     const distDir = path.join(pkgDir, 'dist');
+    const buildEnv = { ...process.env };
+    delete buildEnv.ONSET_VERSION;
     const built = spawnSync(process.execPath, ['build.mjs', distDir], {
       cwd: cliDir,
+      env: buildEnv,
       encoding: 'utf8',
       timeout: 60_000,
     });
     expect(built.status, built.stderr).toBe(0);
 
     fs.copyFileSync(path.join(cliDir, 'package.json'), path.join(pkgDir, 'package.json'));
+    fs.copyFileSync(path.join(cliDir, 'README.md'), path.join(pkgDir, 'README.md'));
     fs.mkdirSync(path.join(pkgDir, 'bin'), { recursive: true });
     fs.copyFileSync(path.join(cliDir, 'bin', 'onset.mjs'), path.join(pkgDir, 'bin', 'onset.mjs'));
 
@@ -140,8 +194,12 @@ describe('standalone @onset/cli npm pack', () => {
     expect(fs.existsSync(path.join(pkgDir, 'assets'))).toBe(false);
     expect(fs.existsSync(path.join(pkgDir, 'skills'))).toBe(false);
 
+    const desktopPkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'apps', 'desktop', 'package.json'), 'utf8')) as {
+      version: string;
+    };
+
     const tgzFiles = fs.readdirSync(tarDir).filter((name) => name.endsWith('.tgz'));
-    expect(tgzFiles.length).toBe(1);
+    expect(tgzFiles).toEqual([`onset-vibemotion-cli-${desktopPkg.version}.tgz`]);
 
     // 传相对路径给 tar，兼容 Windows 上 GNU tar / bsdtar（避免 C:\ 被误判为远端主机）。
     const extracted = spawnSync('tar', ['-xzf', `tgz/${tgzFiles[0]}`, '-C', 'unpacked'], {
@@ -152,8 +210,21 @@ describe('standalone @onset/cli npm pack', () => {
     expect(extracted.status, extracted.stderr).toBe(0);
 
     const pkgRoot = path.join(unpackedDir, 'package');
+    const unpackedPkg = JSON.parse(fs.readFileSync(path.join(pkgRoot, 'package.json'), 'utf8')) as {
+      name?: string;
+      version?: string;
+      private?: boolean;
+      publishConfig?: { access?: string };
+    };
+    expect(unpackedPkg.name).toBe('@onset-vibemotion/cli');
+    expect(unpackedPkg.version).toBe(desktopPkg.version);
+    expect(unpackedPkg.private).toBeUndefined();
+    expect(unpackedPkg.publishConfig?.access).toBe('public');
+
     const entryBin = path.join(pkgRoot, 'bin', 'onset.mjs');
     expect(fs.existsSync(entryBin)).toBe(true);
+    expect(fs.existsSync(path.join(pkgRoot, 'README.md'))).toBe(true);
+    expect(fs.readFileSync(path.join(pkgRoot, 'README.md'), 'utf8')).toContain('@onset-vibemotion/cli');
     expect(fs.existsSync(path.join(pkgRoot, 'dist', 'onset.cjs'))).toBe(true);
     expect(fs.existsSync(path.join(pkgRoot, 'dist', 'onset-agent.cjs'))).toBe(true);
     expect(fs.existsSync(path.join(pkgRoot, 'dist', 'photon_rs_bg.wasm'))).toBe(true);
@@ -162,6 +233,7 @@ describe('standalone @onset/cli npm pack', () => {
     expect(fs.existsSync(path.join(pkgRoot, 'assets', 'shared', '.agents', 'skills', 'scene-kit', 'SKILL.md'))).toBe(
       true,
     );
+    expect(countFilesFiltered(path.join(pkgRoot, 'assets'))).toBe(countFilesFiltered(path.join(repoRoot, 'assets')));
     expect(fs.existsSync(path.join(pkgRoot, 'skills', 'onset-cli', 'SKILL.md'))).toBe(true);
 
     const cleanEnv = { ...process.env };
@@ -174,7 +246,7 @@ describe('standalone @onset/cli npm pack', () => {
       timeout: 30_000,
     });
     expect(ver.status, ver.stderr).toBe(0);
-    expect(ver.stdout.trim()).toMatch(/^onset version \d+\.\d+\.\d+/);
+    expect(ver.stdout.trim()).toBe(`onset version ${desktopPkg.version}`);
 
     const opsList = spawnSync(process.execPath, [entryBin, 'ops', 'list', '--json'], {
       cwd: workDir,

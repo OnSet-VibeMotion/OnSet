@@ -8,11 +8,16 @@
 
 **和智能体聊着天，就把想法做成一支视频。**
 
-片场是一个桌面客户端（macOS、Windows）：你在对话里说想做什么，智能体像一个剧组那样替你写稿、配音、对字幕、拆分镜、并发渲染动画镜头、拼接、出封面与发布，遇到要你拍板的地方停下来问你。手里有文章或口播稿可以直接丢给它，没有也行；也能做没有配音、画面踩着音乐节拍走的卡点片，竖屏、横屏都可以。
+片场现已同时提供两种形态，共享同一套 TypeScript 引擎与确定性制作操作表：
 
-制作由你选的 AI 编排工具（Codex、Claude Code、Qoder（国内版或国际版）、CodeBuddy、OpenCode、MiniMax Code、Antigravity CLI）在客户端里完成，你通过对话告诉它要什么、在关卡上拍板。项目 Prompt、发布模板与技能随客户端内置，HyperFrames 技能按固定官方版本装进项目，项目因此自包含——整个目录拷到另一台装了客户端的机器上就能接着做。
+- **桌面端应用（OnSet Studio，macOS / Windows）**：你在对话里说想做什么，智能体像一个剧组那样替你写稿、配音、对字幕、拆分镜、并发渲染动画镜头、拼接、出封面与发布，遇到要你拍板的地方停下来问你。手里有文章或口播稿可以直接丢给它，没有也行；也能做没有配音、画面踩着音乐节拍走的卡点片，竖屏、横屏都可以。
+- **独立 CLI（[`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli)，Node.js 22+）**：已上线 npm，面向终端用户、CI 流水线与外部 AI Agent（Claude Code、Codex、Antigravity、OpenCode 等），提供 Agent-First 命令行（全局 `--json` / `--input-json` / `@file`、`ops list/schema` 自省）、纯 CLI 自主闭环制片（`prompt guide --mode cli` + `scene run-all --skip-pilot-gate`）与 stdio MCP 工具服务（`onset studio tools-mcp`）。详见 [CLI 文档](packages/cli/README.md) 与 [Agent Skill 手册](skills/onset-cli/SKILL.md)。
+
+桌面端内由你选的 AI 编排工具（Codex、Claude Code、Qoder（国内版或国际版）、CodeBuddy、OpenCode、MiniMax Code、Antigravity CLI 或内置「制作人」）完成制作，你通过对话告诉它要什么、在关卡上拍板。项目 Prompt、发布模板与技能随客户端和独立 CLI 一并内置，HyperFrames 技能按固定官方版本装进项目，项目因此自包含——整个目录拷到另一台装了片场桌面端或独立 CLI 的机器上就能接着做。
 
 ## 安装
+
+### 桌面端应用（OnSet Studio）
 
 [下载最新版本](https://github.com/OnSet-VibeMotion/OnSet/releases/latest)。GitHub Releases 提供以下安装包，可用同页的 `checksums.txt` 校验：
 
@@ -21,10 +26,10 @@
 
 新的 macOS 发布流程要求签名并通过 Apple 公证。旧版未签名安装包第一次打开时，可到「系统设置 → 隐私与安全性」里点「仍要打开」。
 
-运行需要：
+桌面端运行需要：
 
 - macOS（Apple Silicon 或 Intel）或 Windows x64
-- Codex、Claude Code、Qoder（国内版或国际版）、CodeBuddy、OpenCode、MiniMax Code（`mcode`）、Antigravity CLI（`agy`）中至少一个已登录的 CLI
+- Codex、Claude Code、Qoder（国内版或国际版）、CodeBuddy、OpenCode、MiniMax Code（`mcode`）、Antigravity CLI（`agy`）中至少一个已登录的 CLI（或直接使用内置「制作人」配置自定义模型服务）
 - 配音默认用本机的 Breeze TTS 2（Apple Silicon，离线、不用账号，第一次在安装页下载约 4.6 GB 的模型）；Intel Mac 默认 MiniMax，要它的账号。都能在「设置」里换
 
 不需要另外装 Node.js、Python、FFmpeg、Git 或 Homebrew：渲染用的 Chromium 与运行时都是客户端自带的，其余工具在第一次打开时由首页的「召集你的摄制组」一键下载（画面、剪辑、配音、字幕四组，约几分钟），之后所有项目共用。机器上已经有 FFmpeg 的直接用现成的。GitHub 下载慢时在安装页的「网络」里填代理，断了重试会接着下。节拍分析环境、整片风格库这类动辄上 GB 的资源放在「以后可能用到」里，用到时再装。
@@ -32,6 +37,34 @@
 除了安装页，客户端的其他地方都不联网下载：建项目、换风格、渲染缺了什么，都会提示回安装页准备，不会在半路卡住。
 
 从 Finder 或 Dock 启动的客户端会读取登录 shell 里的 `PATH`，所以装在 Homebrew、asdf、nvm 下的编排工具不用另外配置。
+
+### 独立 CLI（`@onset-vibemotion/cli`）
+
+独立 CLI 已发布到 npm（[`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli)，附 GitHub Actions OIDC / SLSA Provenance 溯源签名），支持四种安装方式：
+
+```bash
+# 1. 从 npm 全局安装（需要 Node.js 22+）
+npm install -g @onset-vibemotion/cli
+
+# 2. 免全局安装临时运行（需要 Node.js 22+；不会把 `onset` 写入 PATH，后续命令请将 `onset` 替换为 `npx @onset-vibemotion/cli`）
+npx @onset-vibemotion/cli --version
+
+# 3. 从 GitHub Releases 下载离线包安装（可用同页 checksums.txt 校验，自带 assets/ 与 SKILL.md）
+npm install -g ./onset-vibemotion-cli-<版本>.tgz
+
+# 4. 已安装 macOS 桌面端时，直接复用客户端自带运行时安装 shim 到 ~/.local/bin/onset（无需本机安装 Node.js / npm）
+ELECTRON_RUN_AS_NODE=1 "/Applications/片场.app/Contents/MacOS/片场" \
+  "/Applications/片场.app/Contents/Resources/cli/onset.cjs" install-cli
+```
+
+首次使用独立 CLI 建项目或渲染前，先准备本地前置资源（HyperFrames 技能与 CLI、渲染浏览器、ffmpeg、配音/对齐工具等；已在桌面端首页完成过「召集你的摄制组」时其余工具会自动复用，但独立 CLI 不使用桌面端内置 Chromium，若本机尚未缓存 `chrome-headless-shell` 仍会下载约 390 MB 的渲染浏览器）。若未全局安装而是使用 `npx`，将下方 `onset` 替换为 `npx @onset-vibemotion/cli`：
+
+```bash
+onset setup --check --json
+onset setup --json
+```
+
+更多 CLI 命令、AI Agent 自主制片与 MCP 挂载方式见下方「[外部 AI Agent 接入（CLI 与 MCP）](#外部-ai-agent-接入cli-与-mcp)」、[`packages/cli/README.md`](packages/cli/README.md) 与 [`skills/onset-cli/SKILL.md`](skills/onset-cli/SKILL.md)。
 
 ## 创建项目
 
@@ -177,35 +210,57 @@
 
 ## 外部 AI Agent 接入（CLI 与 MCP）
 
-除了桌面客户端，外部 AI Agent（Claude Code、Codex、Antigravity 等）和自动化脚本也可以直接接入 `onset`——完整操作手册见 [skills/onset-cli/SKILL.md](skills/onset-cli/SKILL.md)。
+除了桌面客户端，外部 AI Agent（Claude Code、Codex、Antigravity、OpenCode 等）和自动化脚本可以直接使用独立 CLI（[`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli)）或挂载 MCP 工具服务完成从建项、写稿、配音、对齐、分镜、渲染、质检到交付的全流程。
+
+- npm 包：[`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli)
+- CLI 文档：[`packages/cli/README.md`](packages/cli/README.md)
+- Agent Skill 手册（随 npm 包与仓库一并分发）：[`skills/onset-cli/SKILL.md`](skills/onset-cli/SKILL.md)
 
 ### 方式一：命令行（Agent-First CLI）
 
-```bash
-# 在仓库中构建并安装 shim 到 ~/.local/bin/onset
-npm ci && npm run build -w @onset/cli
-npm run onset -- install-cli
-# 或打包成离线/独立 tarball（自带 assets 与 SKILL.md，可脱离源码仓库与桌面客户端直接安装）：
-# npm pack -w @onset/cli && npm i -g ./onset-cli-*.tgz
-# 仅安装了 macOS 客户端（无需本机安装 Node.js / npm）时，复用客户端自带运行时安装 shim（会自动持久化内置 Resources/npm/bin/npm-cli.js 到 ONSET_NPM_CLI，供后续 onset setup 使用）：
-# ELECTRON_RUN_AS_NODE=1 "/Applications/片场.app/Contents/MacOS/片场" \
-#   "/Applications/片场.app/Contents/Resources/cli/onset.cjs" install-cli
+#### 核心命令速览
 
-# 首次使用前须先准备前置资源（HyperFrames 技能与 CLI、浏览器、ffmpeg 等；构建 CLI 不会自动下载）：
-# 在客户端首页「召集你的摄制组」一键安装，或运行：
-onset setup
-# 只检查就绪状态（不下载资源）：
-onset --version
+| 命令 | 用途 |
+|---|---|
+| `onset --help` / `onset --version` | 查看命令总览、退出码说明与版本号 |
+| `onset setup [--check] [--only ...] --json` | 检查或下载本地前置资源（HyperFrames 技能与 CLI、浏览器、ffmpeg、配音/对齐工具、风格库） |
+| `onset ops list --json` / `onset ops schema <cmd> --json` | 1 次自省全部操作目录与精确 JSON Schema（含参数、枚举与真实示例） |
+| `onset init` / `onset status` / `onset config get\|set` | 初始化项目、查看画幅/制作进度/关卡状态、读写解析后的配置 |
+| `onset film-style` / `onset voice` / `onset align` / `onset audio` | 选用整片风格、合成配音、强制对齐字幕、生成时长报告与声音混音 |
+| `onset prompt show` / `onset prompt guide <stage>` | 输出完整制作提示词或按阶段读取规则（`--mode cli\|studio`，纯 CLI 默认 `--mode cli` 自主执行模式） |
+| `onset scene prepare\|cues\|run\|run-all\|qa-probe` | 生成镜头骨架、换算帧区间、并发渲染（`--skip-pilot-gate` 跳过纯 CLI 打样硬闸门）与质检 |
+| `onset gate list\|confirm\|reset` | 纯 CLI 模式下查看、确认或重置审核关卡（桌面端托管会话内自动禁用以防绕过人工确认） |
+| `onset concat` / `onset media frame-qc` / `onset review` / `onset validate video` | 拼接静音母版、帧级质检、整片复查与交付规格校验 |
+| `onset split` / `onset series` | 长片零重渲多集拆分与跨期专栏资产管理 |
+| `onset install-cli` | 从源码构建产物或已安装的桌面客户端安装用户级 shim 到 `~/.local/bin/onset` |
+
+#### 常用操作与 AI Agent 自主制片
+
+外部 AI Agent（如 Claude Code、Codex、Antigravity）装入 [`skills/onset-cli/SKILL.md`](skills/onset-cli/SKILL.md)（npm 包安装目录内自带同一份 `skills/onset-cli/SKILL.md`）后，即可在纯 CLI 模式下「开片一次对齐（题材、画幅、风格、音色），后续全自动闭环出片」：
+
+```bash
+# 安装（任选其一）：npm / npx / GitHub Releases 离线 .tgz / 源码构建
+npm install -g @onset-vibemotion/cli
+# npx @onset-vibemotion/cli --version
+# npm install -g ./onset-vibemotion-cli-<版本>.tgz
+# npm ci && npm run build -w @onset-vibemotion/cli && npm run onset -- install-cli
+
+# 检查或准备前置资源（构建或安装 CLI 不会自动下载前置依赖）
 onset setup --check --json
+onset setup --json
 
 # 1 次自省命令目录与精确 JSON Schema（无需逐个遍历 --help）
 onset ops list --domain scene --json
 onset ops schema scene run-all --json
 
-# 初始化项目（若离线测试或尚未准备 HyperFrames 缓存可追加 --skip-hyperframes）、查看进度、按阶段读取规则与管理审核关卡
+# 初始化项目（离线测试或尚未准备 HyperFrames 缓存可追加 --skip-hyperframes）、查看进度与按阶段读规则
 onset init my-video --canvas vertical-3x4 --json
 onset status --project-root my-video --json
-onset prompt guide render --project-root my-video --json
+onset prompt guide render --project-root my-video --mode cli --json
+
+# 完成写稿、配音对齐、分镜并通过 `onset scene prepare` 与 `onset scene cues` 生成 `my-video/scenes/<镜头 id>/scene.json` 后，
+# 在项目目录内执行纯 CLI 批量渲染（确保读取 `my-video/onset.conf`；`--skip-pilot-gate` 跳过打样硬闸门，如需单镜打样可用 `onset gate confirm` 放行）
+(cd my-video && onset scene run-all scenes --skip-pilot-gate --json)
 onset gate list --project-root my-video --json
 onset gate confirm gate-pilot --said "代表镜确认通过" --project-root my-video --json
 
@@ -215,7 +270,7 @@ onset presenter remap --segments-json @segments.json --cues-json @cues.json --js
 
 ### 方式二：MCP 工具服务（stdio）
 
-在支持 MCP 的客户端中配置（默认静态紧凑模式，核心工具直出 + `tool_search` / `tool_call` + `job_wait`）：
+在支持 MCP 的客户端（Claude Code、Codex、Antigravity、OpenCode 等）中配置（默认静态紧凑模式，核心工具直出 + `tool_search` / `tool_call` + `job_wait`）：
 
 ```json
 {
@@ -239,18 +294,18 @@ npx tsc --noEmit -p packages/cli
 npm run typecheck -w onset-desktop
 npx vitest run --root packages/engine        # 单元与集成测试（缺 ffmpeg、rsvg-convert 的用例会跳过）
 npx vitest run --root packages/cli
-npm run build -w @onset/cli                  # onset → packages/cli/dist/onset.cjs
+npm run build -w @onset-vibemotion/cli       # onset → packages/cli/dist/onset.cjs
 npm run onset -- --version                   # 通过官方 bin 入口运行 onset CLI
 npm run desktop                              # 构建并启动客户端（开发版开调试端口 9333：agent-browser --cdp 9333 可连）
 npm run test:e2e -w onset-desktop            # 客户端端到端测试（Playwright，Electron 模式，窗口不弹出）
 npm run dist -w onset-desktop                # 打出本机平台的应用目录（apps/desktop/release/）
 ```
 
-`onset`（`packages/cli`）与客户端共用同一份引擎与操作表：既作为桌面客户端的后台引擎与 MCP 工具服务（`onset studio tools-mcp`），也通过 `packages/cli/bin/onset.mjs` 与 `onset install-cli` 提供面向外部 Agent 与终端的完整 CLI。改了画幅表或 `frame.md` 模板后要跑 `npm run generate -w @onset/engine` 并提交生成的 `assets/presets`。开发约定见 `AGENTS.md` 与 `packages/engine/CONVENTIONS.md`。
+`onset`（`packages/cli`，独立发布包 [`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli)）与客户端共用同一份引擎与操作表：既作为桌面客户端的后台引擎与 MCP 工具服务（`onset studio tools-mcp`），也通过 npm 包、`packages/cli/bin/onset.mjs` 与 `onset install-cli` 提供面向外部 Agent 与终端的完整 CLI。改了画幅表或 `frame.md` 模板后要跑 `npm run generate -w @onset/engine` 并提交生成的 `assets/presets`。开发约定见 `AGENTS.md` 与 `packages/engine/CONVENTIONS.md`。
 
-发布时推送 `v<版本>` tag，或在 GitHub 发布对应 tag 的 Release，会构建 macOS arm64 / x64 DMG 与 Windows x64 安装程序；两平台都成功后才上传全部安装包及 SHA-256 校验文件。重跑会更新同一 Release 的附件。
+发布时推送 `v<版本>` tag，或在 GitHub 发布对应 tag 的 Release，会同步将版本号写入桌面客户端与 `@onset-vibemotion/cli`，构建 macOS arm64 / x64 DMG、Windows x64 安装程序以及独立 CLI `.tgz`；两平台都成功后才统一上传 GitHub Release 附件及 SHA-256 校验文件，并由 `publish-npm` 任务通过 OIDC Trusted Publishing（带 SLSA Provenance 溯源签名）自动同号发布 `@onset-vibemotion/cli` 到 npm（预发布版带 `-` 自动发往 `next` dist-tag，正式版发往 `latest`；已存在同版本时自动跳过）。重跑会更新同一 Release 的附件。
 
-macOS 发布前须配置签名证书与公证 Secrets，步骤见 [macOS 签名与公证](docs/macos-signing.md)。手动运行 Release 工作流也执行签名和公证，只上传 Actions artifacts，不创建 Release。
+npm 自动发包采用官方 OIDC Trusted Publishing（无需长期 `NPM_TOKEN` Secret）：在 npmjs.com 的 `@onset-vibemotion/cli` 包设置中已绑定 Trusted Publisher（组织/仓库 `OnSet-VibeMotion/OnSet`、Workflow 文件名 `release.yml`）。macOS 发布前须配置签名证书与公证 Secrets，步骤见 [macOS 签名与公证](docs/macos-signing.md)。手动运行 Release 工作流（`workflow_dispatch`）也会执行 macOS 签名公证与 CLI 打包冒烟验证，只上传 Actions artifacts，不创建 Release、也不执行 `npm publish`。
 
 项目采用 [Apache License 2.0](./LICENSE)。HyperFrames 是独立的 Apache-2.0 项目，片场初始化时使用固定版本，不在本仓库复制本机技能目录。
 

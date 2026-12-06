@@ -1,8 +1,9 @@
 /**
  * onset 的根命令与命令之间共用的小工具。
  *
- * 命令行只给开发与 CI 用，不对外提供：制作步骤都是操作表里的操作（ops/），由 mountOps 挂进命令树；
- * 这里另挂几个客户端自己的入口（setup、init、studio 下的两个 MCP 服务）。
+ * 既是独立发布的 Agent-First CLI（@onset-vibemotion/cli），也是桌面客户端的后台运行器与 MCP 工具服务：
+ * 制作步骤都是操作表里的操作（ops/），由 mountOps 挂进命令树；
+ * 这里另挂几个核心入口（setup、init、install-cli 与 studio 下的两个 MCP 服务）。
  */
 import * as envutil from '@onset/engine/envutil';
 import { formatFixed } from '@onset/engine/gofmt';
@@ -85,7 +86,7 @@ export function addExecutableLocation(env: Record<string, string>, stderr: Out):
   }
 }
 
-export const rootLong = `片场竖屏 MG 视频制作工具。
+export const rootLong = `片场（OnSet）MG 视频制作工具（独立 CLI：@onset-vibemotion/cli，支持竖屏 3:4 / 9:16 与横屏 16:9）。
 
 把定稿 SRT 拆成并发渲染的动画镜头，或从文章/口播稿走完 TTS、字幕、封面、
 声音与发布交付的全流程。渲染由外部 AI CLI 完成，onset 负责契约、调度与校验。
@@ -94,8 +95,9 @@ export const rootLong = `片场竖屏 MG 视频制作工具。
   CLI 模式   可执行命令加 --json 输出纯净结构化 JSON（--help 与命令组帮助仍输出人类可读说明，机器可读发现请用 ops list/schema --json）；
              --input-json <file|-> 传入完整参数对象，命令行显式 flag 可覆盖（CLI 复杂参数另支持 @file / @-，@@ 转义字面 @）；
              用 onset ops list --json / onset ops schema <cmd> --json 一次完成命令与 Schema 自省；
+             用 onset prompt guide <stage> --mode cli|studio 按阶段读取规则，onset scene run-all scenes --skip-pilot-gate 支持纯 CLI 自主批量渲染；
              用 onset status --json 与 onset gate list|confirm|reset 查看进度并管理审核关卡；
-             用 onset install-cli 安装 shim 到 ~/.local/bin/onset。
+             可通过 npm i -g @onset-vibemotion/cli 安装，或用 onset install-cli 安装 shim 到 ~/.local/bin/onset。
   MCP 模式   外部编排工具可挂载 onset studio tools-mcp --profile orchestrator --workdir <项目目录>。
 
 配置解析优先级（高到低）：环境变量 > 项目 .env > onset.conf > 客户端设置页的全局设置 > 内置默认。
@@ -129,7 +131,7 @@ export function newRoot(stdout: Out, stderr: Out): { root: Command; flags: RootF
   setToolVersion(Version);
   const root = new Command({
     use: 'onset',
-    short: '片场竖屏 MG 视频制作工具',
+    short: '片场（OnSet）MG 视频制作工具（@onset-vibemotion/cli）',
     long: rootLong,
     version: Version,
     onVersion: (cmd) => {

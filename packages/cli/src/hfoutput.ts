@@ -7,7 +7,7 @@
  * 之后每一步都要重读一遍：2026-11 统计 101 个镜头，这个工具的输出占渲染器上下文增长的四分之一，
  * 每个镜头约 2.7 万 token。
  *
- * 只在工具服务里用（toolsmcp 的 Jobs，内置制作人共用）；开发用命令行照旧原样输出。
+ * 只在工具服务里用（toolsmcp 的 Jobs，内置制作人共用）；直接 CLI 调用照旧原样输出。
  * 只删确定没用的：进度、调试跟踪、宣传语与 Electron 的安全提示（客户端借用自带的 Electron 当浏览器才有，
  * 与镜头无关）；错误、警告、结论与 JSON 里的问题一条不少，完整输出写进临时文件、末尾给路径。
  */
@@ -53,7 +53,13 @@ export function compactHyperFrames(output: string): Compacted {
     if (jsonEnd === jsonStart) jsonEnd = lines.length - 1;
   }
   let tail = jsonStart >= 0 ? lines.slice(jsonStart, jsonEnd + 1).join('\n') : '';
-  const trailer = jsonStart >= 0 ? lines.slice(jsonEnd + 1).join('\n').trim() : '';
+  const trailer =
+    jsonStart >= 0
+      ? lines
+          .slice(jsonEnd + 1)
+          .join('\n')
+          .trim()
+      : '';
   let trimmed = false;
 
   const kept: string[] = [];

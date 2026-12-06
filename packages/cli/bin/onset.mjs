@@ -13,7 +13,9 @@ const dir = path.dirname(entry);
 const bundle = path.resolve(dir, '..', 'dist', 'onset.cjs');
 
 if (!fs.existsSync(bundle)) {
-  process.stderr.write(`找不到已构建的 onset CLI：${bundle}\n请先在仓库根目录运行：npm run build -w @onset/cli\n`);
+  process.stderr.write(
+    `找不到已构建的 onset CLI：${bundle}\n请先在仓库根目录运行：npm run build -w @onset-vibemotion/cli\n`,
+  );
   process.exit(1);
 }
 
