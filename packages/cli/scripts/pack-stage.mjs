@@ -49,7 +49,7 @@ export function stagePackResources({ cliDir, repoRoot } = defaultDirs()) {
   for (const rel of REQUIRED_DIST_FILES) {
     const full = path.join(cliDir, rel);
     if (!fs.existsSync(full) || !fs.statSync(full).isFile()) {
-      throw new Error(`缺少构建产物 ${rel}：请先运行 npm run build -w @onset/cli`);
+      throw new Error(`缺少构建产物 ${rel}：请先运行 npm run build -w @onset-vibemotion/cli`);
     }
   }
 

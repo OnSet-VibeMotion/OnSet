@@ -25,7 +25,7 @@
 改了任何一家挂 MCP 的方式，在本机用真实 CLI 跑一遍（答案放在 agent 读不到的 `.env` 里，答对说明真的调了工具）：
 
 ```bash
-npm run build -w @onset/cli
+npm run build -w @onset-vibemotion/cli
 ONSET_TEST_TOOLS_MCP=claude,codex,qoder,codebuddy,opencode,mcode,agy npx vitest run --root packages/engine src/agentrun -t RealToolsMCP
 ```
 

@@ -182,11 +182,16 @@
 ### 方式一：命令行（Agent-First CLI）
 
 ```bash
-# 在仓库中构建并安装 shim 到 ~/.local/bin/onset
-npm ci && npm run build -w @onset/cli
+# 从 npm 安装（需要 Node.js 22+）
+npm i -g @onset-vibemotion/cli
+# 或免全局安装直接运行
+npx @onset-vibemotion/cli --version
+
+# 从仓库构建并安装 shim 到 ~/.local/bin/onset
+npm ci && npm run build -w @onset-vibemotion/cli
 npm run onset -- install-cli
 # 或打包成离线/独立 tarball（自带 assets 与 SKILL.md，可脱离源码仓库与桌面客户端直接安装）：
-# npm pack -w @onset/cli && npm i -g ./onset-cli-*.tgz
+# npm pack -w @onset-vibemotion/cli && npm i -g ./onset-vibemotion-cli-*.tgz
 # 仅安装了 macOS 客户端（无需本机安装 Node.js / npm）时，复用客户端自带运行时安装 shim（会自动持久化内置 Resources/npm/bin/npm-cli.js 到 ONSET_NPM_CLI，供后续 onset setup 使用）：
 # ELECTRON_RUN_AS_NODE=1 "/Applications/片场.app/Contents/MacOS/片场" \
 #   "/Applications/片场.app/Contents/Resources/cli/onset.cjs" install-cli
@@ -239,7 +244,7 @@ npx tsc --noEmit -p packages/cli
 npm run typecheck -w onset-desktop
 npx vitest run --root packages/engine        # 单元与集成测试（缺 ffmpeg、rsvg-convert 的用例会跳过）
 npx vitest run --root packages/cli
-npm run build -w @onset/cli                  # onset → packages/cli/dist/onset.cjs
+npm run build -w @onset-vibemotion/cli       # onset → packages/cli/dist/onset.cjs
 npm run onset -- --version                   # 通过官方 bin 入口运行 onset CLI
 npm run desktop                              # 构建并启动客户端（开发版开调试端口 9333：agent-browser --cdp 9333 可连）
 npm run test:e2e -w onset-desktop            # 客户端端到端测试（Playwright，Electron 模式，窗口不弹出）
@@ -248,9 +253,9 @@ npm run dist -w onset-desktop                # 打出本机平台的应用目录
 
 `onset`（`packages/cli`）与客户端共用同一份引擎与操作表：既作为桌面客户端的后台引擎与 MCP 工具服务（`onset studio tools-mcp`），也通过 `packages/cli/bin/onset.mjs` 与 `onset install-cli` 提供面向外部 Agent 与终端的完整 CLI。改了画幅表或 `frame.md` 模板后要跑 `npm run generate -w @onset/engine` 并提交生成的 `assets/presets`。开发约定见 `AGENTS.md` 与 `packages/engine/CONVENTIONS.md`。
 
-发布时推送 `v<版本>` tag，或在 GitHub 发布对应 tag 的 Release，会构建 macOS arm64 / x64 DMG 与 Windows x64 安装程序；两平台都成功后才上传全部安装包及 SHA-256 校验文件。重跑会更新同一 Release 的附件。
+发布时推送 `v<版本>` tag，或在 GitHub 发布对应 tag 的 Release，会同步将版本号写入桌面客户端与 `@onset-vibemotion/cli`，构建 macOS arm64 / x64 DMG、Windows x64 安装程序以及独立 CLI `.tgz`；两平台都成功后才统一上传 GitHub Release 附件及 SHA-256 校验文件，并由 `publish-npm` 任务自动同号发布 `@onset-vibemotion/cli` 到 npm（预发布版带 `-` 自动发往 `next` dist-tag，正式版发往 `latest`；已存在同版本时自动跳过）。重跑会更新同一 Release 的附件。
 
-macOS 发布前须配置签名证书与公证 Secrets，步骤见 [macOS 签名与公证](docs/macos-signing.md)。手动运行 Release 工作流也执行签名和公证，只上传 Actions artifacts，不创建 Release。
+npm 自动发包采用官方 OIDC Trusted Publishing（无需长期 `NPM_TOKEN` Secret）：首次需先在本地完成包初始化发布，随后在 npmjs.com 的 `@onset-vibemotion/cli` 包设置中绑定 Trusted Publisher——组织/仓库填 `OnSet-VibeMotion/OnSet`、Workflow 文件名填 `release.yml`。macOS 发布前须配置签名证书与公证 Secrets，步骤见 [macOS 签名与公证](docs/macos-signing.md)。手动运行 Release 工作流（`workflow_dispatch`）也会执行 macOS 签名公证与 CLI 打包冒烟验证，只上传 Actions artifacts，不创建 Release、也不执行 `npm publish`。
 
 项目采用 [Apache License 2.0](./LICENSE)。HyperFrames 是独立的 Apache-2.0 项目，片场初始化时使用固定版本，不在本仓库复制本机技能目录。
 

@@ -1,8 +1,8 @@
 {
-  "name": "@onset/cli",
-  "private": true,
-  "version": "0.1.0",
-  "description": "onset 命令行：片场 CLI 与 MCP 工具服务",
+  "name": "@onset-vibemotion/cli",
+  "version": "2.0.0",
+  "description": "OnSet (片场) Agent-First CLI and MCP tool server for motion-graphics video production",
+  "license": "Apache-2.0",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -11,6 +11,7 @@
     "onset": "./bin/onset.mjs"
   },
   "files": [
+    "README.md",
     "bin/onset.mjs",
     "dist/onset.cjs",
     "dist/onset-agent.cjs",
@@ -18,6 +19,28 @@
     "assets",
     "skills/onset-cli/SKILL.md"
   ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OnSet-VibeMotion/OnSet.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://github.com/OnSet-VibeMotion/OnSet#readme",
+  "bugs": {
+    "url": "https://github.com/OnSet-VibeMotion/OnSet/issues"
+  },
+  "keywords": [
+    "onset",
+    "cli",
+    "mcp",
+    "motion-graphics",
+    "video",
+    "hyperframes",
+    "ai-agent",
+    "vibemotion"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "node build.mjs",
     "prepack": "node build.mjs && node scripts/pack-stage.mjs stage",
