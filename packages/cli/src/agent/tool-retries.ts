@@ -4,7 +4,11 @@ export const RepeatedToolFailure =
 function requestKey(tool: string, input: Record<string, unknown>): string {
   return JSON.stringify({ tool, input }, (_key, value) =>
     value && typeof value === 'object' && !Array.isArray(value)
-      ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]))
+      ? Object.fromEntries(
+          Object.keys(value)
+            .sort()
+            .map((key) => [key, value[key]]),
+        )
       : value,
   );
 }
