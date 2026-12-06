@@ -1,9 +1,9 @@
 // onset memory 整组命令推迟到 memory 那一轮移植，这里遍历的命令树暂时不含它。
 import { describe, expect, it } from 'vitest';
-import { Buffer, run } from './testutil';
 import { newRoot } from './cli';
 import type { Command } from './cobra';
 import { allOps } from './ops/op';
+import { Buffer, run } from './testutil';
 
 /** 遍历命令树，跳过 cobra 自动生成的 help / completion。 */
 function walk(cmd: Command, visit: (cmd: Command) => void): void {
@@ -45,10 +45,11 @@ describe('help', () => {
         return;
       }
       // 样例必须真的调用这个命令，否则是复制粘贴留下的错样例。来自操作表的命令按工具写法举例
-      //（scene run → scene_run(…)），只给开发用的命令（init、setup）按命令行写法。
+      //（scene run → scene_run(…)），非操作表命令（init、setup、install-cli）按命令行写法。
       const route = cmd.commandPath().replace(/^onset /, '');
-      const tool = allOps().find(op => op.cli.join(' ') === route)?.name ?? route.replace(/[ -]/g, '_');
-      if (!cmd.example.includes(cmd.commandPath()) && !cmd.example.includes(tool + '(')) problems.push(`${cmd.commandPath()} 的 Example 里没有出现该命令本身：${cmd.example}`);
+      const tool = allOps().find((op) => op.cli.join(' ') === route)?.name ?? route.replace(/[ -]/g, '_');
+      if (!cmd.example.includes(cmd.commandPath()) && !cmd.example.includes(tool + '('))
+        problems.push(`${cmd.commandPath()} 的 Example 里没有出现该命令本身：${cmd.example}`);
     });
     expect(problems).toEqual([]);
   });
@@ -68,7 +69,10 @@ describe('help', () => {
       expect(await run(args, new Buffer(), out), `${args.join(' ')} 应以退出码 1 失败`).toBe(1);
       const message = out.text;
       expect(message).toContain(want);
-      expect(message.includes('accepts') || message.includes('arg(s)'), `${args.join(' ')} 仍在使用 cobra 的英文默认信息：${message}`).toBe(false);
+      expect(
+        message.includes('accepts') || message.includes('arg(s)'),
+        `${args.join(' ')} 仍在使用 cobra 的英文默认信息：${message}`,
+      ).toBe(false);
       // 用法行要能直接照着补参数。
       expect(message).toContain('用法：');
     }

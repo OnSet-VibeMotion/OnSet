@@ -1,20 +1,27 @@
 # @onset-vibemotion/cli
 
-OnSet (片场) Agent-First CLI and MCP tool server for autonomous motion-graphics video production.
+OnSet (片场) standalone Agent-First CLI and MCP tool server for autonomous motion-graphics video production — sharing the same engine and operation registry as the [OnSet Studio desktop app](https://github.com/OnSet-VibeMotion/OnSet/releases/latest).
 
-> Requires **Node.js >= 22**.
+> Requires **Node.js >= 22** (or reuse the bundled runtime inside the macOS OnSet Studio desktop app).
 
 ## Install & Quick Start
 
 ```bash
-# Install globally
-npm i -g @onset-vibemotion/cli
+# Install globally from npm
+npm install -g @onset-vibemotion/cli
 
 # Or run directly without global install
 npx @onset-vibemotion/cli --version
+
+# Or install the offline tarball from GitHub Releases (verify with checksums.txt)
+npm install -g ./onset-vibemotion-cli-<version>.tgz
+
+# Or reuse the packaged macOS desktop app runtime (no system Node.js/npm needed)
+ELECTRON_RUN_AS_NODE=1 "/Applications/片场.app/Contents/MacOS/片场" \
+  "/Applications/片场.app/Contents/Resources/cli/onset.cjs" install-cli
 ```
 
-Prepare local prerequisites (HyperFrames CLI & skills, headless browser, ffmpeg, etc.) once before creating projects:
+Prepare local prerequisites (HyperFrames CLI & skills, headless browser, ffmpeg, voice/alignment tools) once before creating projects:
 
 ```bash
 onset setup --check --json
@@ -24,9 +31,26 @@ onset setup --json
 Discover every available command and its exact JSON Schema in one call:
 
 ```bash
+onset --help
 onset ops list --json
 onset ops schema scene run-all --json
 ```
+
+## Core Commands
+
+| Command | Purpose |
+|---|---|
+| `onset --help` / `onset --version` | Top-level help, exit codes, and version |
+| `onset setup [--check] [--only ...] --json` | Check or download local prerequisites |
+| `onset ops list --json` / `onset ops schema <cmd> --json` | One-call command catalog and exact JSON Schema introspection |
+| `onset init` / `onset status` / `onset config get\|set` | Initialize a project, inspect progress/gates, and read or set resolved config |
+| `onset film-style` / `onset voice` / `onset align` / `onset audio` | Pick a film style, synthesize voice-over, align subtitles, compute timing reports, and mix audio |
+| `onset prompt show` / `onset prompt guide <stage>` | Print full prompt or stage craft rules (`--mode cli\|studio`; pure CLI defaults to `--mode cli`) |
+| `onset scene prepare\|cues\|run\|run-all\|qa-probe` | Prepare scenes, compute cues, batch-render (`--skip-pilot-gate` in pure CLI), and run QA probes |
+| `onset gate list\|confirm\|reset` | Manage review gates in pure CLI mode (blocked inside Desktop Studio sessions) |
+| `onset concat` / `onset media frame-qc` / `onset review` / `onset validate video` | Concatenate scenes, run frame QC, review candidate film, and validate final delivery |
+| `onset split` / `onset series` | Zero-rerender episode splitting and cross-episode series management |
+| `onset studio tools-mcp` | Start the stdio MCP tool server (`--profile orchestrator\|renderer`) |
 
 ## Autonomous CLI Production
 
@@ -59,7 +83,7 @@ cp production/audio/candidate.mp4 .final.mp4.tmp && mv .final.mp4.tmp final.mp4
 onset validate video final.mp4 --audio --check-frame-zero --json
 ```
 
-This package bundles the full built-in `assets/` and the agent skill runbook at `skills/onset-cli/SKILL.md`.
+This package bundles the full built-in `assets/` and the `onset-cli` Agent Skill runbook at `skills/onset-cli/SKILL.md` (for Claude Code, Codex, Antigravity, OpenCode, and other external AI agents).
 
 ## MCP Tool Server (`tools-mcp`)
 
@@ -78,6 +102,9 @@ Attach OnSet as a stdio MCP server in Claude Code, Codex, Antigravity, OpenCode,
 
 ## Links & License
 
+- npm Package: [`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli)
 - Repository: [OnSet-VibeMotion/OnSet](https://github.com/OnSet-VibeMotion/OnSet)
+- Releases & Desktop App: [GitHub Releases](https://github.com/OnSet-VibeMotion/OnSet/releases/latest)
+- Agent Skill Runbook: [skills/onset-cli/SKILL.md](https://github.com/OnSet-VibeMotion/OnSet/blob/main/skills/onset-cli/SKILL.md)
 - Issues: [GitHub Issues](https://github.com/OnSet-VibeMotion/OnSet/issues)
 - License: Apache-2.0
