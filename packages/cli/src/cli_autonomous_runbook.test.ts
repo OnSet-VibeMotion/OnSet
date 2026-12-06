@@ -59,16 +59,21 @@ describe('Change 1: skills/onset-cli/SKILL.md autonomous runbook', () => {
     expect(content.split('\n').length).toBeLessThan(200);
     for (const token of [
       '片场',
+      'onset setup --json',
       'onset film-style list --compact --limit 20 --json',
       'onset voice catalog --json',
       'onset init',
       'onset film-style use',
       'production/script-final.md',
+      'onset align text --script production/script-final.md --out production/audio/tts-text.txt --json',
       'onset voice synthesize',
+      '--voice',
       'onset align run',
       'onset align build',
+      'transcription-production.srt',
+      'onset audio timing-report',
+      'onset scene prepare --json',
       'onset scene cues',
-      'onset scene prepare',
       'onset scene run-all scenes --skip-pilot-gate --json',
       'onset scene qa-probe',
       'onset media frame-qc',
@@ -77,12 +82,15 @@ describe('Change 1: skills/onset-cli/SKILL.md autonomous runbook', () => {
       'onset sfx render-events',
       'onset audio mix',
       'onset review',
-      'onset validate video',
+      'production/audio/candidate.mp4',
+      'onset validate video final.mp4',
       'studio_show',
       'studio_confirm',
     ]) {
       expect(content).toContain(token);
     }
+    // scene prepare 必须排在 scene cues 之前
+    expect(content.indexOf('onset scene prepare --json')).toBeLessThan(content.indexOf('onset scene cues scenes/'));
   });
 });
 
@@ -96,6 +104,8 @@ describe('Change 2: prompt guide / prompt show --mode cli | studio', () => {
     const guidePlain = await runSplit(['prompt', 'guide', 'render', '--project-root', root]);
     expect(guidePlain.code, guidePlain.stderr).toBe(0);
     expect(guidePlain.stdout).toContain('纯 CLI 自主执行模式覆盖说明');
+    expect(guidePlain.stdout).toContain('覆盖正文中的 MCP 执行约定');
+    expect(guidePlain.stdout).toContain('onset ops schema');
     expect(guidePlain.stdout).toContain('studio_show');
     expect(guidePlain.stdout).toContain('studio_confirm');
     expect(guidePlain.stdout).toContain('--skip-pilot-gate');
@@ -193,6 +203,24 @@ describe('Change 2: prompt guide / prompt show --mode cli | studio', () => {
     const studioShow = await runSplit(['prompt', 'show', '--project-root', root, '--json']);
     expect(studioShow.code, studioShow.stderr).toBe(0);
     expect(JSON.parse(studioShow.stdout).data).toMatchObject({ mode: 'studio', text: rawShow });
+
+    // 客户端会话下即便显式传 --mode cli，也不得建议托管会话必然拒绝的 --skip-pilot-gate 或 onset gate confirm
+    const explicitCliInStudio = await runSplit([
+      'prompt',
+      'guide',
+      'render',
+      '--project-root',
+      root,
+      '--mode',
+      'cli',
+      '--json',
+    ]);
+    expect(explicitCliInStudio.code, explicitCliInStudio.stderr).toBe(0);
+    const explicitData = JSON.parse(explicitCliInStudio.stdout).data as { mode: string; text: string };
+    expect(explicitData.mode).toBe('cli');
+    expect(explicitData.text).toContain('ONSET_STUDIO_INBOX');
+    expect(explicitData.text).not.toContain('--skip-pilot-gate');
+    expect(explicitData.text).not.toContain('onset gate confirm');
   });
 });
 
@@ -286,7 +314,10 @@ describe('Change 3: scene run-all --skip-pilot-gate with strict Desktop/MCP isol
         false,
       );
       expect(code).toBe(1);
-      expect(parseWorkerOutput(workerOut.text).result?.error).toContain('单镜打样闸门');
+      const workerErr = parseWorkerOutput(workerOut.text).result?.error ?? '';
+      expect(workerErr).toContain('单镜打样闸门');
+      // 非直接 CLI（MCP / __op worker）调用不得显示不可用的 --skip-pilot-gate 跳过提示
+      expect(workerErr).not.toContain('--skip-pilot-gate');
     } finally {
       process.chdir(prev);
     }

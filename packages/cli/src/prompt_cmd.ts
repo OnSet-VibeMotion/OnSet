@@ -24,27 +24,37 @@ const promptModeParam = {
   cliOnly: true,
 } as const;
 
-const CLI_AUTONOMOUS_HEADER = [
-  '## 纯 CLI 自主执行模式覆盖说明（`--mode cli`）',
-  '',
-  '当前通过纯命令行（非桌面客户端）运行本指南，请遵循以下覆盖规则：',
-  '1. **保留全部质量标准**：下方所有文案工艺、分镜设计、镜头构图、字幕节奏、音效混音与 QA 质检标准仍然全部适用。',
-  '2. **自主连续推进，不中途停轮**：忽略下文面向桌面客户端的 `studio_show`、`studio_confirm`、提问卡片及「每阶段停下来等用户确认」的交互要求；仅在开片前对齐一次素材/画幅/风格/音色（用户已指定或授权自选则直接开工），或仅在用户显式要求停下审看时暂停。',
-  '3. **批量渲染与打样闸门**：全量渲染可直接运行 `onset scene run-all scenes --skip-pilot-gate --json`；若用户要求先看单镜打样，仍可渲染代表镜后用 `onset gate confirm gate-pilot --said "..."` 放行。',
-  '',
-  '---',
-  '',
-].join('\n');
+function isStudioSession(): boolean {
+  return (currentEnvironment()[studioview.ViewInboxEnv] ?? '') !== '';
+}
 
-function resolvePromptMode(raw: unknown, invocation: 'cli' | 'worker' | undefined): PromptMode {
+function buildCliAutonomousHeader(inStudio: boolean): string {
+  const gateLine = inStudio
+    ? '4. **客户端托管会话闸门保护**：当前检测到 `ONSET_STUDIO_INBOX`，桌面客户端的分镜与单镜打样硬闸门继续生效，请由用户在界面点击确认按钮或通过 `studio_confirm` 放行。'
+    : '4. **批量渲染与打样闸门**：全量渲染可直接运行 `onset scene run-all scenes --skip-pilot-gate --json`；若用户要求先看单镜打样，仍可渲染代表镜后用 `onset gate confirm gate-pilot --said "..."` 放行。';
+  return [
+    '## 纯 CLI 自主执行模式覆盖说明（`--mode cli`）',
+    '',
+    '当前通过纯命令行（非桌面客户端）运行本指南，请遵循以下覆盖规则：',
+    '1. **保留全部质量标准**：下方所有文案工艺、分镜设计、镜头构图、字幕节奏、音效混音与 QA 质检标准仍然全部适用。',
+    '2. **覆盖正文中的 MCP 执行约定**：忽略下文「只能经 MCP 工具调用、不要在 Bash 里找或运行 `onset`」的限制；直接执行对应 `onset <命令> --json`，用 `onset ops list --json` / `onset ops schema <命令> --json` 查参数，长任务直接同步等待命令退出（无需 `job_wait`）。',
+    '3. **自主连续推进，不中途停轮**：忽略下文面向桌面客户端的 `studio_show`、`studio_confirm`、提问卡片及「每阶段停下来等用户确认」的交互要求；仅在开片前对齐一次素材/画幅/风格/音色（用户已指定或授权自选则直接开工），或仅在用户显式要求停下审看时暂停。',
+    gateLine,
+    '',
+    '---',
+    '',
+  ].join('\n');
+}
+
+function resolvePromptMode(raw: unknown, invocation: 'cli' | 'worker' | undefined, inStudio: boolean): PromptMode {
   const explicit = str(raw).trim();
   if (explicit === 'cli' || explicit === 'studio') return explicit;
   if (invocation !== 'cli') return 'studio';
-  return (currentEnvironment()[studioview.ViewInboxEnv] ?? '') !== '' ? 'studio' : 'cli';
+  return inStudio ? 'studio' : 'cli';
 }
 
-function applyPromptMode(rawText: string, mode: PromptMode): string {
-  return mode === 'cli' ? CLI_AUTONOMOUS_HEADER + rawText : rawText;
+function applyPromptMode(rawText: string, mode: PromptMode, inStudio: boolean): string {
+  return mode === 'cli' ? buildCliAutonomousHeader(inStudio) + rawText : rawText;
 }
 
 function stageSummaryLines(): string {
@@ -78,10 +88,11 @@ defineOp({
   },
   run: (p, { out, invocation }) => {
     const root = path.resolve(str(p.project_root));
-    const mode = resolvePromptMode(p.mode, invocation);
+    const inStudio = isStudioSession();
+    const mode = resolvePromptMode(p.mode, invocation, inStudio);
     try {
       const { prompt, label, warnings } = project.runPrompt(root, '');
-      const text = applyPromptMode(prompt.toString('utf8'), mode);
+      const text = applyPromptMode(prompt.toString('utf8'), mode, inStudio);
       out.write(text);
       // 读不出来、但这个项目用不到的插件：不混进提示词全文，放在结构化结果里。
       return { data: { mode, flow: label, bytes: Buffer.byteLength(text, 'utf8'), text, warnings } };
@@ -121,9 +132,10 @@ defineOp({
     if (!/^[a-z][a-z0-9-]*$/.test(stage)) {
       throw new Error(`stage 必须是制作路线中的阶段 ID（内置可选：${stageIdList()}）`);
     }
-    const mode = resolvePromptMode(p.mode, invocation);
+    const inStudio = isStudioSession();
+    const mode = resolvePromptMode(p.mode, invocation, inStudio);
     const res = project.composeProjectPrompt(path.resolve(str(p.project_root)), stage, true);
-    const text = applyPromptMode(res.text, mode);
+    const text = applyPromptMode(res.text, mode, inStudio);
     out.write(text);
     return {
       data: {

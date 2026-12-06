@@ -297,7 +297,7 @@ export function candidateIsApproved(root: string, approvalFile: string): boolean
 export function assertPilotGateUnlocked(
   root: string,
   batchSceneIds: readonly string[],
-  options: { cliMode?: boolean } = {},
+  options: { cliMode?: boolean; allowSkipPilotHint?: boolean } = {},
 ): void {
   if (!root || !flow.isPilotGateEnabled(root)) return;
   const pilotId = resolvePilotScene(root).id || 'scene-001';
@@ -305,7 +305,7 @@ export function assertPilotGateUnlocked(
   const confirmCmd = options.cliMode
     ? `onset gate confirm ${flow.PilotGateID} --said "<用户原话>"`
     : `studio_confirm({"gate":"${flow.PilotGateID}","said":"<用户原话>"})`;
-  const skipHint = options.cliMode ? '（纯 CLI 自主出片可追加 --skip-pilot-gate 跳过）' : '';
+  const skipHint = options.allowSkipPilotHint ? '（纯 CLI 自主出片可追加 --skip-pilot-gate 跳过）' : '';
   const record = readGates(root)[flow.PilotGateID];
   if (!record) {
     throw new Error(

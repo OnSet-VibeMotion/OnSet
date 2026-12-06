@@ -190,7 +190,7 @@ strict_coverage 让它在渲染前直接失败——漏掉一镜要等全部渲�
       cliOnly: true,
     },
   },
-  run: async (p, { out, err, signal, unsafe }) => {
+  run: async (p, { out, err, signal, unsafe, invocation }) => {
     const srtPath = str(p.srt);
     const tolerance = num(p.duration_tolerance);
     let jobs = num(p.jobs);
@@ -208,7 +208,7 @@ strict_coverage 让它在渲染前直接失败——漏掉一镜要等全部渲�
       throw new Error('only_scenes 必须是计划中不重复的镜头 ID');
     }
     const scenes = only.length ? planned.filter((s) => selected.has(s.id)) : planned;
-    assertBatchSceneGates(scenes, only.length, bool(p.skip_pilot_gate), currentEnvironment());
+    assertBatchSceneGates(scenes, only.length, bool(p.skip_pilot_gate), currentEnvironment(), invocation);
     const priority = strs(p.priority_scenes);
     if (new Set(priority).size !== priority.length || priority.some((id) => !scenes.some((s) => s.id === id))) {
       throw new Error('priority_scenes 必须是本批中不重复的镜头 ID');

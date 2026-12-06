@@ -27,10 +27,11 @@ ELECTRON_RUN_AS_NODE=1 "/Applications/片场.app/Contents/MacOS/片场" \
   "/Applications/片场.app/Contents/Resources/cli/onset.cjs" install-cli
 ```
 
-Prepare prerequisites once before `onset init` (`setup --check` only inspects and does not download):
+Prepare prerequisites once before `onset init` (via `onset setup` or the Desktop app setup page; `setup --check` only inspects and does not download):
 
 ```bash
 onset setup --check --json
+onset setup --json   # downloads missing local prerequisites if any are reported above
 ```
 
 ---
@@ -46,7 +47,7 @@ Ask **at most once** before starting, and **only for fields the user did not spe
 1. **Topic / source material**（主题、文稿、参考素材路径）
 2. **Canvas**（画幅：`vertical-3x4` / `landscape-16x9` / `vertical-9x16`）
 3. **Visual style**（视觉风格：先用 `onset film-style list --compact --limit 20 --json` 选出候选）
-4. **Voice**（音色：先用 `onset voice catalog --json` 查看可用音色）
+4. **Voice**（音色：先用 `onset voice catalog --json` 查看可用音色；Breeze 使用音色库名称，其余服务使用返回的音色 ID）
 
 ### Steps 1–7: Autonomous Closed-Loop Execution（后续全自动一条龙闭环）
 
@@ -57,15 +58,17 @@ Do **not** stop mid-pipeline to wait for human approval unless the user explicit
 onset init my-video --canvas vertical-3x4 --json && cd my-video
 onset film-style use <style-key> --json
 
-# 2. Write production/script-final.md, synthesize voiceover & align subtitles
-onset voice synthesize --text-file production/audio/tts-text.txt --output production/audio/voice.wav --json
-onset align run --publish --json                          # or `onset align build` for manual chunks
+# 2. Write production/script-final.md, extract TTS text, synthesize voiceover & align subtitles
+onset align text --script production/script-final.md --out production/audio/tts-text.txt --json
+onset voice synthesize --text-file production/audio/tts-text.txt --voice "<Step-0-voice>" --output production/audio/voice.wav --json
+onset align run --publish --json   # or `onset align build` for manual chunks; writes production/audio/voice.srt
+# Build & check root transcription-production.srt from production/audio/voice.srt, then generate timing-report.json:
+onset audio timing-report --closing-hold-frames 15 --max-closing-hold-frames 30 --json
 
-# 3. Read stage craft rules as needed (defaults to `--mode cli` in terminal), plan & prepare scenes
+# 3. Read stage craft rules on demand (defaults to `--mode cli`), write scene-plan.json & scene-briefs.json, prepare THEN compute cues
 onset prompt guide render --json
-# Write storyboard (production/scene-plan.json & scenes/*/prompt.md), compute timing & prepare scenes:
-onset scene cues scenes/ --plan production/scene-plan.json --srt transcription-production.srt --total-frames <N> --json
-onset scene prepare --json
+onset scene prepare --json         # creates scenes/<id>/ + scene.json + prompt.md + transcript copy
+onset scene cues scenes/ --plan production/scene-plan.json --srt transcription-production.srt --total-frames <total-frames> --json
 
 # 4. Batch render all scenes without stopping for pilot gate
 onset scene run-all scenes --skip-pilot-gate --json
@@ -74,18 +77,20 @@ onset scene run-all scenes --skip-pilot-gate --json
 onset scene qa-probe scenes/<scene-id> --json
 onset concat scenes/ --out production/silent-master.mp4 --json
 onset media frame-qc production/silent-master.mp4 --scenes scenes/ --out production/review/frame-qc.json --json
-onset scene run scenes/<scene-id> --json                  # repair any flagged scene, then re-concat
+onset scene run scenes/<scene-id> --json   # repair any flagged scene, then re-concat
 
-# 6. Render SFX events & mix final audio into candidate.mp4 / final.mp4
+# 6. Conditional SFX & audio mix -> outputs production/audio/candidate.mp4
+# Run sfx render-events ONLY if scenes define sfx-events.json or ambience is configured; otherwise skip and pass an empty cue sheet to audio mix
 onset sfx render-events --json
 onset audio mix --json
 
-# 7. Final quality review & validation, then deliver final.mp4 + summary in one reply
+# 7. Review candidate.mp4, atomically promote to root final.mp4, validate & deliver summary in one reply
 onset review production/audio/candidate.mp4 --scenes scenes/ --out production/review --json
+cp production/audio/candidate.mp4 .final.mp4.tmp && mv .final.mp4.tmp final.mp4
 onset validate video final.mp4 --audio --check-frame-zero --json
 ```
 
-> **CLI Override Rule**: In pure CLI mode (no `ONSET_STUDIO_INBOX`), `onset prompt guide` and `onset prompt show` default to `--mode cli`. Follow all craft, storyboard, composition, subtitle, audio, and QA quality standards in those guides, while **ignoring Desktop-only `studio_show` / `studio_confirm` / end-turn user-confirmation pauses** unless the user explicitly requested a review stop. (If the user asks for a manual pilot check, render the pilot scene and unlock with `onset gate confirm gate-pilot --said "..."`.)
+> **CLI Override Rule**: In pure CLI mode (no `ONSET_STUDIO_INBOX`), `onset prompt guide` and `onset prompt show` default to `--mode cli`. Follow all craft, storyboard, composition, subtitle, audio, and QA quality standards in those guides, while **ignoring Desktop-only MCP prohibitions and `studio_show` / `studio_confirm` / end-turn confirmation pauses** unless the user explicitly requested a review stop. (If the user asks for a manual pilot check, render the pilot scene and unlock with `onset gate confirm gate-pilot --said "..."`.)
 
 ---
 
@@ -94,8 +99,8 @@ onset validate video final.mp4 --audio --check-frame-zero --json
 ### Core Conventions
 
 - **Global `--json`**: Available on executable commands and `--version` (`--help` outputs human text; use `onset ops list --json` and `onset ops schema <cmd> --json` for machine discovery). Redirects human progress text to `stderr` so `stdout` is always one JSON object:
-  - Success: `{"ok": true, "command": "...", "op": "...", "data": ...}`
-  - Failure: `{"ok": false, "error": "...", "code": 1}`
+  - Op success: `{"ok": true, "command": "...", "op": "...", "data": ...}` (non-op commands `init`, `--version`, `setup`, `install-cli` omit `op`).
+  - General error (non-zero exit): `{"ok": false, "error": "...", "code": 1}` (exception: `onset setup --check --json` with missing items exits `1` and returns `{"ok": false, "command": "setup", "data": {"mode": "check", "ready": false, "missing": N, "items": [...]}}` without `error`/`code`).
   - Commands with pre-existing native `--json` (`film-style list/show/refs`, `usage`, `series info`, `split analyze/suggest`, `motion-effect`, `memory`) retain their native JSON shape.
 - **Global `--input-json <path|->`**: Pass the full parameter object from a file or stdin (`-`); explicit CLI flags override JSON fields. String values inside `--input-json` are literal (no `@file` expansion).
 - **`@file` / `@-` parameter loading**: Complex JSON/text flags (`--segments-json`, `--cues-json`, `--annotation-json`, `--content`, `--params`, `--brief`, etc.) read files via `@<path>` or stdin via `@-` (use `@@` for a literal leading `@`; only one stdin consumer per call).

@@ -23,6 +23,7 @@ export function assertBatchSceneGates(
   onlyCount: number,
   skipPilotGate: boolean,
   env: Record<string, string | undefined>,
+  invocation?: 'cli' | 'worker',
 ): void {
   const inStudio = isStudioSession(env);
   if (skipPilotGate && inStudio) {
@@ -38,7 +39,7 @@ export function assertBatchSceneGates(
     assertPilotGateUnlocked(
       batchProjectRoot,
       scenes.map((s) => s.id),
-      { cliMode: !inStudio },
+      { cliMode: !inStudio, allowSkipPilotHint: invocation === 'cli' && !inStudio },
     );
   }
 }
