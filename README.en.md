@@ -48,7 +48,7 @@ The standalone CLI is published on npm ([`@onset-vibemotion/cli`](https://www.np
 # 1. Install globally from npm (requires Node.js 22+)
 npm install -g @onset-vibemotion/cli
 
-# 2. Run directly without global install (requires Node.js 22+)
+# 2. Run on demand without global install (requires Node.js 22+; does not add `onset` to PATH—prefix later commands with `npx @onset-vibemotion/cli`)
 npx @onset-vibemotion/cli --version
 
 # 3. Install the offline tarball from GitHub Releases (verify with checksums.txt; bundles assets/ and SKILL.md)
@@ -59,7 +59,7 @@ ELECTRON_RUN_AS_NODE=1 "/Applications/片场.app/Contents/MacOS/片场" \
   "/Applications/片场.app/Contents/Resources/cli/onset.cjs" install-cli
 ```
 
-Prepare local prerequisites once before creating projects or rendering (HyperFrames CLI & skills, headless browser, ffmpeg, voice/alignment tools; automatically reused if you already ran "Assemble your crew" in OnSet Studio):
+Prepare local prerequisites once before creating projects or rendering (HyperFrames CLI & skills, headless browser, ffmpeg, voice/alignment tools; automatically reused if you already ran "Assemble your crew" in OnSet Studio, except the headless browser—standalone CLI does not use the desktop app's bundled Chromium and downloads `chrome-headless-shell`, ~390 MB, unless a cache exists). If using `npx` without global install, replace `onset` below with `npx @onset-vibemotion/cli`:
 
 ```bash
 onset setup --check --json
@@ -391,8 +391,9 @@ onset init my-video --canvas vertical-3x4 --json
 onset status --project-root my-video --json
 onset prompt guide render --project-root my-video --mode cli --json
 
-# Batch render in pure CLI mode (--skip-pilot-gate bypasses the pilot gate; or confirm manually via onset gate confirm)
-onset scene run-all my-video/scenes --skip-pilot-gate --json
+# After scripting, alignment, storyboarding, and generating `my-video/scenes/<scene-id>/scene.json` via `onset scene prepare` and `onset scene cues`,
+# run batch rendering from inside the project directory so `my-video/onset.conf` is loaded (`--skip-pilot-gate` bypasses the pilot gate; or confirm manually via `onset gate confirm`)
+(cd my-video && onset scene run-all scenes --skip-pilot-gate --json)
 onset gate list --project-root my-video --json
 onset gate confirm gate-pilot --said "Pilot scene approved" --project-root my-video --json
 

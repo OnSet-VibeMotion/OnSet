@@ -18,7 +18,7 @@ export function newStudioCommand(_stdout?: Out): Command {
     short: '与片场客户端打交道',
     long: `片场客户端是制作视频的界面（浏览器版 Studio 已去掉）。
 
-这里有编排工具在客户端对话里使用的 show / step / confirm，以及供客户端与外部 AI Agent 使用的 MCP 工具服务（tools-mcp / permission-mcp）。`,
+这里有编排工具在客户端对话里使用的 show / step / confirm，以及供客户端与外部 AI Agent 使用的 MCP 工具服务（tools-mcp），和客户端内部使用的权限审批服务（permission-mcp）。`,
   });
   cmd.addCommand(newPermissionMCPCommand());
   cmd.addCommand(newToolsMCPCommand());

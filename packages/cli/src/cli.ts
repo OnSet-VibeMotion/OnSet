@@ -95,7 +95,7 @@ export const rootLong = `片场（OnSet）MG 视频制作工具（独立 CLI：@
   CLI 模式   可执行命令加 --json 输出纯净结构化 JSON（--help 与命令组帮助仍输出人类可读说明，机器可读发现请用 ops list/schema --json）；
              --input-json <file|-> 传入完整参数对象，命令行显式 flag 可覆盖（CLI 复杂参数另支持 @file / @-，@@ 转义字面 @）；
              用 onset ops list --json / onset ops schema <cmd> --json 一次完成命令与 Schema 自省；
-             用 onset prompt guide <stage> --mode cli|studio 按阶段读取规则，onset scene run-all --skip-pilot-gate 支持纯 CLI 自主批量渲染；
+             用 onset prompt guide <stage> --mode cli|studio 按阶段读取规则，onset scene run-all scenes --skip-pilot-gate 支持纯 CLI 自主批量渲染；
              用 onset status --json 与 onset gate list|confirm|reset 查看进度并管理审核关卡；
              可通过 npm i -g @onset-vibemotion/cli 安装，或用 onset install-cli 安装 shim 到 ~/.local/bin/onset。
   MCP 模式   外部编排工具可挂载 onset studio tools-mcp --profile orchestrator --workdir <项目目录>。

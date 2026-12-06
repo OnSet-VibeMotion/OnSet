@@ -46,7 +46,7 @@
 # 1. 从 npm 全局安装（需要 Node.js 22+）
 npm install -g @onset-vibemotion/cli
 
-# 2. 免全局安装直接运行（需要 Node.js 22+）
+# 2. 免全局安装临时运行（需要 Node.js 22+；不会把 `onset` 写入 PATH，后续命令请将 `onset` 替换为 `npx @onset-vibemotion/cli`）
 npx @onset-vibemotion/cli --version
 
 # 3. 从 GitHub Releases 下载离线包安装（可用同页 checksums.txt 校验，自带 assets/ 与 SKILL.md）
@@ -57,7 +57,7 @@ ELECTRON_RUN_AS_NODE=1 "/Applications/片场.app/Contents/MacOS/片场" \
   "/Applications/片场.app/Contents/Resources/cli/onset.cjs" install-cli
 ```
 
-首次使用独立 CLI 建项目或渲染前，先准备本地前置资源（HyperFrames 技能与 CLI、渲染浏览器、ffmpeg 等；已在桌面端首页完成过「召集你的摄制组」则自动复用）：
+首次使用独立 CLI 建项目或渲染前，先准备本地前置资源（HyperFrames 技能与 CLI、渲染浏览器、ffmpeg、配音/对齐工具等；已在桌面端首页完成过「召集你的摄制组」时其余工具会自动复用，但独立 CLI 不使用桌面端内置 Chromium，若本机尚未缓存 `chrome-headless-shell` 仍会下载约 390 MB 的渲染浏览器）。若未全局安装而是使用 `npx`，将下方 `onset` 替换为 `npx @onset-vibemotion/cli`：
 
 ```bash
 onset setup --check --json
@@ -258,8 +258,9 @@ onset init my-video --canvas vertical-3x4 --json
 onset status --project-root my-video --json
 onset prompt guide render --project-root my-video --mode cli --json
 
-# 纯 CLI 批量渲染（--skip-pilot-gate 跳过打样硬闸门；如需手动单镜打样，可用 onset gate confirm 放行）
-onset scene run-all my-video/scenes --skip-pilot-gate --json
+# 完成写稿、配音对齐、分镜并通过 `onset scene prepare` 与 `onset scene cues` 生成 `my-video/scenes/<镜头 id>/scene.json` 后，
+# 在项目目录内执行纯 CLI 批量渲染（确保读取 `my-video/onset.conf`；`--skip-pilot-gate` 跳过打样硬闸门，如需单镜打样可用 `onset gate confirm` 放行）
+(cd my-video && onset scene run-all scenes --skip-pilot-gate --json)
 onset gate list --project-root my-video --json
 onset gate confirm gate-pilot --said "代表镜确认通过" --project-root my-video --json
 

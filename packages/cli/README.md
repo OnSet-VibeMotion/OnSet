@@ -10,7 +10,7 @@ OnSet (片场) standalone Agent-First CLI and MCP tool server for autonomous mot
 # Install globally from npm
 npm install -g @onset-vibemotion/cli
 
-# Or run directly without global install
+# Or run on demand without global install (prefix later commands with `npx @onset-vibemotion/cli`)
 npx @onset-vibemotion/cli --version
 
 # Or install the offline tarball from GitHub Releases (verify with checksums.txt)
