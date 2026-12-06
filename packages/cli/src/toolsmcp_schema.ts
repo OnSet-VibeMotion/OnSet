@@ -9,6 +9,7 @@ import {
   normalizeToolParams,
   type Op,
   opScopes,
+  ParamError,
   type ParamSpec,
   type ParamValues,
 } from './ops/op';
@@ -349,6 +350,9 @@ export function describeTools(profile: Profile, root = '', options: DescribeTool
 export function prepareCall(tool: ToolDef, input: ParamValues): ParamValues {
   const op = tool.op!;
   const { wait_seconds: _wait, ...rest } = input;
+  if (op.name === 'scene_run_all' && Object.hasOwn(rest, 'skip_pilot_gate') && rest.skip_pilot_gate !== undefined) {
+    throw new ParamError('scene_run_all 不支持参数 skip_pilot_gate');
+  }
   const params = normalizeToolParams(op, rest);
   if (op.name === 'hyperframes') {
     normalizeHyperFramesParams(tool.profile, params);

@@ -1,13 +1,13 @@
 ---
 name: onset-cli
-description: Use the OnSet (片场) CLI or MCP tool server to initialize, inspect, render, validate, and export motion-graphics videos from Claude Code, Codex, Antigravity, or other external AI Agents.
+description: Use the OnSet (片场) CLI (`onset`) or MCP tool server (`tools-mcp`) to create, script, voice, storyboard, render, QA-repair, assemble, split episodes, and export motion-graphics videos end-to-end from Claude Code, Codex, Antigravity, or other external AI Agents. 使用片场 CLI / `onset` 自主创建口播/卡点/多角色动画视频、剪辑拼接、长片拆集或挂载 MCP 工具服务时触发。
 ---
 
 # OnSet (片场) Agent-First CLI & MCP Guide
 
 OnSet exposes the same operation registry through two agent-friendly surfaces:
 
-1. **Direct CLI (`onset`)** — best for shell-native agents, CI, and scripted pipelines.
+1. **Direct CLI (`onset`)** — best for shell-native agents, autonomous end-to-end video production, CI, and scripted pipelines.
 2. **MCP Tool Server (`onset studio tools-mcp`)** — best for long-running interactive orchestration with `job_wait` / `job_cancel` and automatic output compaction.
 
 ---
@@ -22,12 +22,12 @@ npm run onset -- --version
 npm run onset -- install-cli
 # Or build a standalone offline tarball (bundles assets/ and SKILL.md, runs without the repo or Desktop app):
 npm pack -w @onset/cli && npm i -g ./onset-cli-*.tgz
-# Or from a packaged macOS app without requiring system Node.js/npm (persists the app's bundled Resources/npm/bin/npm-cli.js into ONSET_NPM_CLI for subsequent `onset setup` calls):
+# Or from a packaged macOS app without requiring system Node.js/npm (persists bundled npm-cli.js into ONSET_NPM_CLI):
 ELECTRON_RUN_AS_NODE=1 "/Applications/片场.app/Contents/MacOS/片场" \
   "/Applications/片场.app/Contents/Resources/cli/onset.cjs" install-cli
 ```
 
-Prepare prerequisites once before `onset init` (either via the Desktop app setup page or `onset setup`; `setup --check` only inspects and does not download):
+Prepare prerequisites once before `onset init` (`setup --check` only inspects and does not download):
 
 ```bash
 onset setup --check --json
@@ -35,94 +35,115 @@ onset setup --check --json
 
 ---
 
-## 2. Mode A: Direct CLI (Machine-First I/O)
+## 2. End-to-End Autonomous Production Workflow（纯 CLI 自主制片流程）
+
+Default operating model in pure CLI mode: **align once up front, then run end-to-end to `final.mp4` without mid-pipeline pauses**.
+
+### Step 0: Single Up-Front Alignment（开片唯一一次人工对齐）
+
+Ask **at most once** before starting, and **only for fields the user did not specify** (if the user already gave everything or asked you to decide, start immediately without asking):
+
+1. **Topic / source material**（主题、文稿、参考素材路径）
+2. **Canvas**（画幅：`vertical-3x4` / `landscape-16x9` / `vertical-9x16`）
+3. **Visual style**（视觉风格：先用 `onset film-style list --compact --limit 20 --json` 选出候选）
+4. **Voice**（音色：先用 `onset voice catalog --json` 查看可用音色）
+
+### Steps 1–7: Autonomous Closed-Loop Execution（后续全自动一条龙闭环）
+
+Do **not** stop mid-pipeline to wait for human approval unless the user explicitly asked to pause at a specific stage:
+
+```bash
+# 1. Initialize project, enter project dir & apply visual style
+onset init my-video --canvas vertical-3x4 --json && cd my-video
+onset film-style use <style-key> --json
+
+# 2. Write production/script-final.md, synthesize voiceover & align subtitles
+onset voice synthesize --text-file production/audio/tts-text.txt --output production/audio/voice.wav --json
+onset align run --publish --json                          # or `onset align build` for manual chunks
+
+# 3. Read stage craft rules as needed (defaults to `--mode cli` in terminal), plan & prepare scenes
+onset prompt guide render --json
+# Write storyboard (production/scene-plan.json & scenes/*/prompt.md), compute timing & prepare scenes:
+onset scene cues scenes/ --plan production/scene-plan.json --srt transcription-production.srt --total-frames <N> --json
+onset scene prepare --json
+
+# 4. Batch render all scenes without stopping for pilot gate
+onset scene run-all scenes --skip-pilot-gate --json
+
+# 5. Automated QA & targeted repair loop (probe suspect scenes / QC assembled frames, then re-render flagged scenes)
+onset scene qa-probe scenes/<scene-id> --json
+onset concat scenes/ --out production/silent-master.mp4 --json
+onset media frame-qc production/silent-master.mp4 --scenes scenes/ --out production/review/frame-qc.json --json
+onset scene run scenes/<scene-id> --json                  # repair any flagged scene, then re-concat
+
+# 6. Render SFX events & mix final audio into candidate.mp4 / final.mp4
+onset sfx render-events --json
+onset audio mix --json
+
+# 7. Final quality review & validation, then deliver final.mp4 + summary in one reply
+onset review production/audio/candidate.mp4 --scenes scenes/ --out production/review --json
+onset validate video final.mp4 --audio --check-frame-zero --json
+```
+
+> **CLI Override Rule**: In pure CLI mode (no `ONSET_STUDIO_INBOX`), `onset prompt guide` and `onset prompt show` default to `--mode cli`. Follow all craft, storyboard, composition, subtitle, audio, and QA quality standards in those guides, while **ignoring Desktop-only `studio_show` / `studio_confirm` / end-turn user-confirmation pauses** unless the user explicitly requested a review stop. (If the user asks for a manual pilot check, render the pilot scene and unlock with `onset gate confirm gate-pilot --said "..."`.)
+
+---
+
+## 3. Mode A: Direct CLI (Machine-First I/O)
 
 ### Core Conventions
 
-- **Global `--json`**: Available on executable commands and `--version` (`init`, `setup --check`, `status`, `gate`, `ops`, `config`, `series`, `split`, `jianying`, `scene`, `review-comments`, etc.; `--help` and non-runnable group help output human help text — use `onset ops list --json` and `onset ops schema <cmd> --json` for machine-readable discovery).
-  - Redirects human progress/status text to `stderr` so `stdout` is always a single valid JSON object:
-    - Success: `{"ok": true, "command": "...", "op": "...", "data": ...}`
-    - Failure (non-zero exit): `{"ok": false, "error": "...", "code": 1}`
-  - Commands with pre-existing native `--json` (`film-style list/show/refs`, `usage`, `series info`, `split analyze/suggest`, `motion-effect`, `memory`) retain their native JSON payload shape for backward compatibility.
-- **Global `--input-json <path|->`**: Pass the full parameter object as JSON from a file or stdin (`-`); explicit CLI flags override JSON fields. String values inside `--input-json` are treated literally (no `@file` expansion).
-- **`@file` / `@-` parameter loading**: Complex JSON or long-text CLI flags (`--segments-json`, `--cues-json`, `--annotation-json`, `--element-json`, `--content`, `--params`, `--brief`, etc.) read file content when prefixed with `@<path>` (or `@-` for stdin; prefix with `@@` to pass a literal leading `@`). Only one stdin consumer (`-` or `@-`) may be active per invocation.
-- **Exit codes**: `0` success · `1` general/param/validation error · `127` missing external tool · `130` interrupted · other codes propagate child exit codes.
+- **Global `--json`**: Available on executable commands and `--version` (`--help` outputs human text; use `onset ops list --json` and `onset ops schema <cmd> --json` for machine discovery). Redirects human progress text to `stderr` so `stdout` is always one JSON object:
+  - Success: `{"ok": true, "command": "...", "op": "...", "data": ...}`
+  - Failure: `{"ok": false, "error": "...", "code": 1}`
+  - Commands with pre-existing native `--json` (`film-style list/show/refs`, `usage`, `series info`, `split analyze/suggest`, `motion-effect`, `memory`) retain their native JSON shape.
+- **Global `--input-json <path|->`**: Pass the full parameter object from a file or stdin (`-`); explicit CLI flags override JSON fields. String values inside `--input-json` are literal (no `@file` expansion).
+- **`@file` / `@-` parameter loading**: Complex JSON/text flags (`--segments-json`, `--cues-json`, `--annotation-json`, `--content`, `--params`, `--brief`, etc.) read files via `@<path>` or stdin via `@-` (use `@@` for a literal leading `@`; only one stdin consumer per call).
+- **Exit codes**: `0` success · `1` error · `127` missing external tool · `130` interrupted · others propagate child exit codes.
 
 ### Discover Commands in 1 Call (Never Guess Flags)
 
 ```bash
-# List all operations (optionally filter by --domain or --query)
-onset ops list --json
-onset ops list --domain scene --json
-onset ops list --query 字幕 --json
-
-# Inspect full JSON Schema, required flags, enums, @file support, and real CLI examples
-onset ops schema scene run-all --json
+onset ops list --json                                # or filter: --domain scene | --query 字幕
+onset ops schema scene run-all --json                # full JSON Schema, flags, enums, CLI examples
 onset ops schema review_comments_add --json
 ```
 
-### Project Lifecycle, Status & Gates
+### Status, Prompt Modes, Gates & Series
 
 ```bash
-# 1. Initialize a project (non-interactive requires --canvas, or inherit from --series)
-onset init my-video --canvas vertical-3x4 --json
-
-# 2. Inspect project canvas, flow progress, gates, and artifact readiness
 onset status --project-root my-video --json
-
-# 3. Read stage-specific production rules on demand (avoids loading 57 KB full prompt)
-onset prompt guide --help
-onset prompt guide render --project-root my-video --json
-
-# 4. Manage review gates in pure CLI mode (e.g. unlocking gate-pilot)
+onset prompt guide render --project-root my-video --mode cli --json   # or --mode studio for raw Desktop prompt
 onset gate list --project-root my-video --json
 onset gate confirm gate-pilot --said "代表镜确认通过" --project-root my-video --json
 onset gate reset gate-pilot --project-root my-video --json
-```
 
-> **Desktop Studio boundary**: Inside a Desktop-managed session (`ONSET_STUDIO_INBOX` set), `onset gate confirm/reset` is intentionally blocked so agents cannot bypass user-quote verification (`studio_confirm` / UI button).
-
-### Series & High-Volume Query Guardrails
-
-```bash
-# Series lifecycle
+# Series & episode splitting
 onset series list --json
 onset series create "硬核科普周刊" --id tech-weekly --canvas vertical-3x4 --json
 onset init ep01 --series tech-weekly --skip-hyperframes --json
 onset series bind tech-weekly --project-root ./existing-proj --episode 2 --json
 onset series unbind --project-root ./existing-proj --json
-
-# Keep large catalog outputs compact
-onset film-style list --compact --limit 20 --json
 ```
 
-### Passing Complex Payloads Without Shell Escaping
+> **Desktop Studio boundary**: Inside a Desktop-managed session (`ONSET_STUDIO_INBOX` set), `onset gate confirm/reset` and `onset scene run-all --skip-pilot-gate` are intentionally blocked so agents cannot bypass user confirmation (`studio_confirm` / UI button).
+
+### Complex Payloads & HyperFrames Boundary
 
 ```bash
-# Via --input-json from stdin
 cat <<'EOF' | onset review-comments add --input-json - --json
-{
-  "project_root": ".",
-  "scope": "frame",
-  "target": "scenes/scene-001/scene.mp4",
-  "scene_id": "scene-001",
-  "time_seconds": 2.4,
-  "text": "标题偏右"
-}
+{"project_root": ".", "scope": "frame", "target": "scenes/scene-001/scene.mp4", "scene_id": "scene-001", "time_seconds": 2.4, "text": "标题偏右"}
 EOF
 
-# Via @file on complex parameters
 onset presenter remap --segments-json @segments.json --cues-json @cues.json --json
 onset series brief --content @brief.md --json
 ```
 
-### HyperFrames Wrapper Boundary
-
-`onset hyperframes <subcommand> ...` passes flags directly to the pinned HyperFrames CLI (`onset hyperframes --help` shows upstream help). To inspect OnSet's wrapper help and version info, run `onset help hyperframes`.
+`onset hyperframes <subcommand> ...` passes flags directly to the pinned HyperFrames CLI (`onset hyperframes --help` shows upstream help; run `onset help hyperframes` for OnSet's wrapper help and version).
 
 ---
 
-## 3. Mode B: MCP Tool Server (`tools-mcp`)
+## 4. Mode B: MCP Tool Server (`tools-mcp`)
 
 External agents supporting MCP over stdio (Claude Code, Codex, Antigravity, OpenCode, etc.) can attach OnSet directly:
 
@@ -137,7 +158,7 @@ External agents supporting MCP over stdio (Claude Code, Codex, Antigravity, Open
 }
 ```
 
-Or without installing the shim on macOS (without requiring system Node.js), set `command` to `"/Applications/片场.app/Contents/MacOS/片场"`, `env: {"ELECTRON_RUN_AS_NODE": "1"}`, and `args: ["/Applications/片场.app/Contents/Resources/cli/onset.cjs", "studio", "tools-mcp", "--profile", "orchestrator", "--workdir", "/path/to/project"]`.
+Or on macOS without installing the shim (no system Node.js needed): set `command` to `"/Applications/片场.app/Contents/MacOS/片场"`, `env: {"ELECTRON_RUN_AS_NODE": "1"}`, and `args: ["/Applications/片场.app/Contents/Resources/cli/onset.cjs", "studio", "tools-mcp", "--profile", "orchestrator", "--workdir", "/path/to/project"]`.
 
 - Default `--profile orchestrator` runs in **static compact mode**: core workflow tools are exposed directly, and extended/plugin tools are discovered via `tool_search` and executed via `tool_call`.
 - Long tasks (`scene_run_all`, `align_run`, `concat`) return a job handle after `wait_seconds`; resume with `job_wait` or cancel with `job_cancel`.

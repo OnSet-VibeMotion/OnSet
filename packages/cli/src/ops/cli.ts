@@ -161,6 +161,7 @@ export function opCommand(
         err: stderr,
         signal: c.context(),
         unsafe: unsafe.value,
+        invocation: 'cli',
       });
       if (wrapJson) {
         stdout.write(

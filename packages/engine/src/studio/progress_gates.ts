@@ -305,14 +305,17 @@ export function assertPilotGateUnlocked(
   const confirmCmd = options.cliMode
     ? `onset gate confirm ${flow.PilotGateID} --said "<用户原话>"`
     : `studio_confirm({"gate":"${flow.PilotGateID}","said":"<用户原话>"})`;
+  const skipHint = options.cliMode ? '（纯 CLI 自主出片可追加 --skip-pilot-gate 跳过）' : '';
   const record = readGates(root)[flow.PilotGateID];
   if (!record) {
     throw new Error(
-      `项目已开启单镜打样闸门（${flow.PilotGateID}）：请先仅渲染代表镜头 ${pilotId} 供用户审看，待用户通过 ${confirmCmd} 确认方向后再解锁全量 scene_run_all 渲染`,
+      `项目已开启单镜打样闸门（${flow.PilotGateID}）：请先仅渲染代表镜头 ${pilotId} 供用户审看，待用户通过 ${confirmCmd} 确认方向后再解锁全量 scene_run_all 渲染${skipHint}`,
     );
   }
   if (gateChanged(root, record, flow.PilotGateID)) {
-    throw new Error(`打样镜头 ${pilotId} 在确认后发生变化，请重新请用户审看并通过 ${confirmCmd} 确认后再全量渲染`);
+    throw new Error(
+      `打样镜头 ${pilotId} 在确认后发生变化，请重新请用户审看并通过 ${confirmCmd} 确认后再全量渲染${skipHint}`,
+    );
   }
 }
 

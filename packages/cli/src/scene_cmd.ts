@@ -14,8 +14,6 @@ import * as plugin from '@onset/engine/plugin';
 import * as scene from '@onset/engine/scene';
 import * as schedule from '@onset/engine/schedule';
 import * as srt from '@onset/engine/srt';
-import { assertPilotGateUnlocked, assertStoryboardGateUnlocked } from '@onset/engine/studio';
-import * as studioview from '@onset/engine/studioview';
 import { newUsage, type Usage, usageAdd } from '@onset/engine/tools';
 import { currentEnvironment, validateTolerance } from './cli';
 import { ExitError } from './cobra';
@@ -24,6 +22,7 @@ import { defineGroup } from './ops/cli';
 import { bool, num, str, strs } from './ops/common';
 import { defineOp } from './ops/op';
 import { reuseDecision } from './reuse';
+import { assertBatchSceneGates, assertSingleSceneGates } from './scene_gates';
 import { attachWaitingToReport, collectWaitingScenes, deferDependentStageShots } from './scene_waiting';
 // 镜头组里的其余操作（frames、cues、lint、usage）在各自的模块里登记。
 import './components_cmd';
@@ -70,15 +69,6 @@ const durationTolerance = {
   default: 0.15,
 } as const;
 
-/**
- * 客户端会话（这一轮有收件目录）里镜头所在的项目根；不在客户端会话、或镜头不在项目里时为空。
- * 分镜审核硬闸门只在客户端会话里生效：纯终端 CLI 没有界面可确认，既有自动化保持兼容。
- */
-function studioSessionProjectRoot(sceneDir: string): string {
-  if ((currentEnvironment()[studioview.ViewInboxEnv] ?? '') === '') return '';
-  return scene.findProjectRoot(sceneDir);
-}
-
 defineOp({
   name: 'scene_run',
   cli: ['scene', 'run'],
@@ -111,8 +101,7 @@ defineOp({
     const cfg = config.load('.', null);
     let s = scene.load(str(p.scene));
     // 分镜审核硬闸门：桌面/编排会话里分镜未经用户确认时，连单镜试渲染（smoke test）也不放行。
-    const gateRoot = studioSessionProjectRoot(s.directory);
-    if (gateRoot) assertStoryboardGateUnlocked(gateRoot, false);
+    assertSingleSceneGates(s.directory, currentEnvironment());
     const budget = schedule.renderBudget(os.availableParallelism(), schedule.systemMemory(), os.freemem(), 1, 1);
     s = scene.withRenderWorkers(s, budget.workers);
     s = attachMemory(s, cfg, err, newRunID());
@@ -195,6 +184,11 @@ strict_coverage 让它在渲染前直接失败——漏掉一镜要等全部渲�
       description: '项目 production/ 内的新 JSONL 文件，记录派发、完成、并发和补位空闲时间；缺省自动创建',
     },
     strict_coverage: { type: 'boolean', description: '覆盖校验不通过时直接失败，而不是只打印警告' },
+    skip_pilot_gate: {
+      type: 'boolean',
+      description: '纯 CLI 自主模式下跳过单镜打样闸门（客户端托管会话禁止使用）',
+      cliOnly: true,
+    },
   },
   run: async (p, { out, err, signal, unsafe }) => {
     const srtPath = str(p.srt);
@@ -214,17 +208,7 @@ strict_coverage 让它在渲染前直接失败——漏掉一镜要等全部渲�
       throw new Error('only_scenes 必须是计划中不重复的镜头 ID');
     }
     const scenes = only.length ? planned.filter((s) => selected.has(s.id)) : planned;
-    const batchProjectRoot = scenes.length ? scene.findProjectRoot(scenes[0].directory) : '';
-    if (batchProjectRoot) {
-      const inStudio = Boolean(studioSessionProjectRoot(scenes[0].directory));
-      // 分镜审核硬闸门（仅客户端会话）：全量渲染要确认且确认后未再改；only_scenes 返修确认过一次即放行。
-      if (inStudio) assertStoryboardGateUnlocked(batchProjectRoot, only.length === 0);
-      assertPilotGateUnlocked(
-        batchProjectRoot,
-        scenes.map((s) => s.id),
-        { cliMode: !inStudio },
-      );
-    }
+    assertBatchSceneGates(scenes, only.length, bool(p.skip_pilot_gate), currentEnvironment());
     const priority = strs(p.priority_scenes);
     if (new Set(priority).size !== priority.length || priority.some((id) => !scenes.some((s) => s.id === id))) {
       throw new Error('priority_scenes 必须是本批中不重复的镜头 ID');

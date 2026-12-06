@@ -1,16 +1,51 @@
 /**
- * prompt_show：打印这个项目现在组合出的整片制作提示词。
+ * prompt_show / flow_guide：打印整片制作提示词或按阶段读取制作规则。
  *
- * 项目里不放提示词文件，提示词在开工时按锁文件记的流程从段落组合（project.runPrompt）。想看全文时用它：
- * 与客户端「开始制作」发给编排工具的是同一份。只给命令行与客户端后端（scopes 只有 cli）。
+ * 项目里不放提示词文件，提示词在开工时按锁文件记的流程从段落组合（project.runPrompt / composeProjectPrompt）。
+ * 纯 CLI 调用（未设 ONSET_STUDIO_INBOX）默认以 `--mode cli` 输出，在头部附带纯 CLI 自主执行覆盖说明；
+ * 客户端会话（ONSET_STUDIO_INBOX 存在）与 MCP 工具调用默认 `--mode studio` 原样输出，保持客户端零回归。
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import * as flow from '@onset/engine/flow';
 import * as project from '@onset/engine/project';
+import * as studioview from '@onset/engine/studioview';
+import { currentEnvironment } from './cli';
 import { defineGroup } from './ops/cli';
 import { projectRoot, str } from './ops/common';
 import { defineOp } from './ops/op';
+
+type PromptMode = 'cli' | 'studio';
+
+const promptModeParam = {
+  type: 'string',
+  description: '输出模式：cli 附带纯 CLI 自主执行覆盖说明；studio 原样输出桌面客户端规则（默认按会话环境自动判断）',
+  enum: ['cli', 'studio'],
+  cliOnly: true,
+} as const;
+
+const CLI_AUTONOMOUS_HEADER = [
+  '## 纯 CLI 自主执行模式覆盖说明（`--mode cli`）',
+  '',
+  '当前通过纯命令行（非桌面客户端）运行本指南，请遵循以下覆盖规则：',
+  '1. **保留全部质量标准**：下方所有文案工艺、分镜设计、镜头构图、字幕节奏、音效混音与 QA 质检标准仍然全部适用。',
+  '2. **自主连续推进，不中途停轮**：忽略下文面向桌面客户端的 `studio_show`、`studio_confirm`、提问卡片及「每阶段停下来等用户确认」的交互要求；仅在开片前对齐一次素材/画幅/风格/音色（用户已指定或授权自选则直接开工），或仅在用户显式要求停下审看时暂停。',
+  '3. **批量渲染与打样闸门**：全量渲染可直接运行 `onset scene run-all scenes --skip-pilot-gate --json`；若用户要求先看单镜打样，仍可渲染代表镜后用 `onset gate confirm gate-pilot --said "..."` 放行。',
+  '',
+  '---',
+  '',
+].join('\n');
+
+function resolvePromptMode(raw: unknown, invocation: 'cli' | 'worker' | undefined): PromptMode {
+  const explicit = str(raw).trim();
+  if (explicit === 'cli' || explicit === 'studio') return explicit;
+  if (invocation !== 'cli') return 'studio';
+  return (currentEnvironment()[studioview.ViewInboxEnv] ?? '') !== '' ? 'studio' : 'cli';
+}
+
+function applyPromptMode(rawText: string, mode: PromptMode): string {
+  return mode === 'cli' ? CLI_AUTONOMOUS_HEADER + rawText : rawText;
+}
 
 function stageSummaryLines(): string {
   return Object.entries(flow.allStageTitles())
@@ -34,18 +69,22 @@ defineOp({
   cli: ['prompt', 'show'],
   summary: '打印这个项目现在组合出的整片制作提示词',
   description:
-    '按项目 onset.flow.json 记的流程与画幅，把制作提示词的段落组合出来原样打印：已装的第三方插件的补充与说明照样插进去，与「开始制作」发给编排工具的是同一份。没有流程记录的目录直接报错。',
+    '按项目 onset.flow.json 记的流程与画幅，把制作提示词的段落组合出来打印：已装的第三方插件的补充与说明照样插进去。纯 CLI 默认以 --mode cli 附带自主执行说明，传 --mode studio 或在客户端会话内原样输出。没有流程记录的目录直接报错。',
   examples: ['prompt_show({})'],
   scopes: ['cli'],
-  params: { project_root: projectRoot },
-  run: (p, { out }) => {
+  params: {
+    project_root: projectRoot,
+    mode: promptModeParam,
+  },
+  run: (p, { out, invocation }) => {
     const root = path.resolve(str(p.project_root));
+    const mode = resolvePromptMode(p.mode, invocation);
     try {
       const { prompt, label, warnings } = project.runPrompt(root, '');
-      const text = prompt.toString('utf8');
+      const text = applyPromptMode(prompt.toString('utf8'), mode);
       out.write(text);
       // 读不出来、但这个项目用不到的插件：不混进提示词全文，放在结构化结果里。
-      return { data: { flow: label, bytes: prompt.length, warnings } };
+      return { data: { mode, flow: label, bytes: Buffer.byteLength(text, 'utf8'), text, warnings } };
     } catch (err) {
       // 仅对确实未初始化（既无 onset.flow.json 也无 onset.conf）的全新目录提示初始化，
       // 避免对已有项目、损坏的流程文件、缺插件或画幅配置错误误导覆盖。
@@ -75,21 +114,25 @@ defineOp({
   params: {
     project_root: projectRoot,
     stage: { type: 'string', description: `制作阶段 ID（内置可选：${stageIdList()}）`, required: true, positional: 0 },
+    mode: promptModeParam,
   },
-  run: (p, { out }) => {
+  run: (p, { out, invocation }) => {
     const stage = str(p.stage);
     if (!/^[a-z][a-z0-9-]*$/.test(stage)) {
       throw new Error(`stage 必须是制作路线中的阶段 ID（内置可选：${stageIdList()}）`);
     }
+    const mode = resolvePromptMode(p.mode, invocation);
     const res = project.composeProjectPrompt(path.resolve(str(p.project_root)), stage, true);
-    out.write(res.text);
+    const text = applyPromptMode(res.text, mode);
+    out.write(text);
     return {
       data: {
         stage,
+        mode,
         flow: res.flow,
         name: res.name,
-        bytes: Buffer.byteLength(res.text, 'utf8'),
-        text: res.text,
+        bytes: Buffer.byteLength(text, 'utf8'),
+        text,
         warnings: res.warnings,
       },
     };

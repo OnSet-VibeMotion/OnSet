@@ -47,6 +47,8 @@ export interface OpContext {
   signal: AbortSignal;
   /** 关闭 AI CLI 权限隔离（危险）；只对会启动 AI CLI 的操作有意义。 */
   unsafe: boolean;
+  /** 调用来源：cli 表示经命令行直接触发，worker 表示经 MCP / 客户端执行进程（__op）触发。 */
+  invocation?: 'cli' | 'worker';
 }
 
 /** 处理函数的结构化结果。文字部分是写进 ctx.out 的内容。 */
