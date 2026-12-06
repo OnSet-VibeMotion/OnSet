@@ -117,7 +117,9 @@ export function CrewCard(props: {
         {state === 'working' ? `${working}${word ? ' · ' + word : ''}` : stateLabel[state]}
       </span>
       {props.crew.key === 'media' && state === 'failed' && failure && (
-        <span className="setup-fine crew-error">{forUser(failure)}</span>
+        <span className="setup-fine" style={{ overflowWrap: 'anywhere' }}>
+          {forUser(failure)}
+        </span>
       )}
       {state !== 'ready' && (
         <button

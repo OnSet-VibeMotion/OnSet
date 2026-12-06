@@ -219,10 +219,6 @@
   color: var(--accent-text);
 }
 
-.setup-guide .crew-error {
-  overflow-wrap: anywhere;
-}
-
 .setup-guide .crew-card.working .crew-state {
   color: var(--accent-text);
 }
