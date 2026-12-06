@@ -1,9 +1,9 @@
 /**
  * 操作表：onset 的每一条制作步骤是一个 Op——名字、说明、具名参数、处理函数。
  *
- * 编排工具与渲染器经工具服务（MCP）调用的工具、客户端后端跑的写任务，都直接从这张表来：
- * 工具名就是 Op 的 name，参数就是 params，结果是处理函数写下的文字加结构化的 data。
- * 命令行（`onset beat import …`）只是给开发与 CI 用的一层适配（ops/cli.ts），不对外提供。
+ * 编排工具与渲染器经工具服务（MCP）调用的工具、客户端后端跑的写任务，以及独立 CLI（`@onset-vibemotion/cli`），
+ * 都直接从这张表来：工具名就是 Op 的 name，参数就是 params，结果是处理函数写下的文字加结构化的 data；
+ * 命令行（`onset beat import …`）由 ops/cli.ts 适配。
  *
  * 说明与例子按工具的写法写（`beat_cues({"scenes": "scenes/"})`），不写 `onset <命令>`：
  * agent 拿到什么就照着调什么，写成命令行它就会去终端里找 onset。
@@ -33,7 +33,7 @@ export interface ParamSpec {
   flag?: string;
   /** 命令行适配：单字母简写。 */
   shorthand?: string;
-  /** 只给开发命令行用：不进工具列表，工具服务与客户端执行进程忽略调用方传来的值。 */
+  /** 仅 CLI 模式可用：不进 MCP 工具列表，工具服务与客户端执行进程忽略调用方传来的值。 */
   cliOnly?: boolean;
 }
 

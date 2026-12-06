@@ -1,11 +1,11 @@
 # 仓库规则
 
-本仓库是片场的工具本体，交付物是 macOS 桌面客户端（`apps/desktop`，Electron）与 Agent-First CLI `onset`（`packages/cli`，打成单文件 `onset.cjs`）：客户端后台任务直接调它，客户端托管会话内的编排工具与渲染器经工具服务（MCP，见「onset 的工具服务」）调用并保持 `ONSET_STUDIO_INBOX` / `AgentAmStub` 沙箱隔离，项目内置提示词与 `orchestrator`/`renderer` 操作说明仍按 MCP 工具写法维护（`toolsmcp.test.ts` 守卫）；外部 AI Agent 与脚本既可挂载 `onset studio tools-mcp`，也可经 `packages/cli/bin/onset.mjs` 或 `onset install-cli` 直接使用 CLI（使用说明见 `README.md` 与 `skills/onset-cli/SKILL.md`）。客户端与 onset 共用一份 TypeScript 引擎 `packages/engine`。它**不是**视频项目：这里不制作视频，也不存放任何单片内容。给视频项目用的规则是 `assets/shared/templates/project-rules.md`，那份文件随项目骨架下发到用户项目的 `templates/project-rules.md`，不约束本仓库的开发。
+本仓库是片场的工具本体，交付物是桌面客户端（`apps/desktop`，Electron，macOS / Windows）与独立发布的 Agent-First CLI `@onset-vibemotion/cli`（`packages/cli`，打成单文件 `onset.cjs`，同步发布至 npm 与 GitHub Releases `.tgz`）：客户端后台任务直接调它，客户端托管会话内的编排工具与渲染器经工具服务（MCP，见「onset 的工具服务」）调用并保持 `ONSET_STUDIO_INBOX` / `AgentAmStub` 沙箱隔离，项目内置提示词与 `orchestrator`/`renderer` 操作说明仍按 MCP 工具写法维护（`toolsmcp.test.ts` 守卫）；外部 AI Agent 与脚本既可挂载 `onset studio tools-mcp`，也可经 npm 包 `@onset-vibemotion/cli`、`packages/cli/bin/onset.mjs` 或 `onset install-cli` 直接使用 CLI（使用说明见 `README.md`、`packages/cli/README.md` 与 `skills/onset-cli/SKILL.md`）。客户端与 onset 共用一份 TypeScript 引擎 `packages/engine`。它**不是**视频项目：这里不制作视频，也不存放任何单片内容。给视频项目用的规则是 `assets/shared/templates/project-rules.md`，那份文件随项目骨架下发到用户项目的 `templates/project-rules.md`，不约束本仓库的开发。
 
 | 目录 | 内容 |
 |---|---|
 | `packages/engine/src/<包>/` | 引擎。包的公开 API 从各自的 `index.ts` 导出，外部用 `@onset/engine/<包>` 引用。编码约定见 `packages/engine/CONVENTIONS.md`——为了与用户已有的项目文件、记忆库和渲染指纹逐字节兼容，JSON、数字格式、正则都有固定写法 |
-| `packages/cli/src/` | onset：制作步骤是操作表里的操作（`ops/op.ts` 的 `defineOp`，各模块加载时登记，例如 `scene_cmd.ts`；内置插件的操作经 `plugin_ops.ts` 订阅登记表），工具服务、客户端后端与开发用的命令行都从这张表来；`cli.ts` 只另挂 setup、init 与两个 MCP 服务。esbuild 打成 `packages/cli/dist/onset.cjs` |
+| `packages/cli/src/` | onset（`@onset-vibemotion/cli`）：制作步骤是操作表里的操作（`ops/op.ts` 的 `defineOp`，各模块加载时登记，例如 `scene_cmd.ts`；内置插件的操作经 `plugin_ops.ts` 订阅登记表），工具服务、客户端后端与独立 CLI 都从这张表来；`cli.ts` 只另挂 setup、init、install-cli 与两个 MCP 服务。esbuild 打成 `packages/cli/dist/onset.cjs` |
 | `apps/desktop/` | Electron 客户端：主进程 `src/main/`，React 19 界面 `src/renderer/`，端到端测试 `e2e/` |
 | `assets/` | 随客户端下发的内置资产，运行时从磁盘读，见「内置资产」 |
 

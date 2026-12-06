@@ -14,19 +14,23 @@ OnSet exposes the same operation registry through two agent-friendly surfaces:
 
 ## 1. Entry & Installation
 
+Standalone CLI package on npm: [`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli) (see also [CLI README](https://github.com/OnSet-VibeMotion/OnSet/blob/main/packages/cli/README.md)).
+
 ```bash
 # Install from npm (requires Node.js >= 22)
-npm i -g @onset-vibemotion/cli
+npm install -g @onset-vibemotion/cli
 # Or run directly without global install
 npx @onset-vibemotion/cli --version
+# Or install the offline tarball from GitHub Releases (verify with checksums.txt; bundles assets/ and SKILL.md)
+npm install -g ./onset-vibemotion-cli-<version>.tgz
 
 # From the repository root (after npm ci && npm run build -w @onset-vibemotion/cli)
 npm run onset -- --version
 
 # Install a user-level shim into ~/.local/bin/onset (checks PATH & refuses to clobber non-onset files)
 npm run onset -- install-cli
-# Or build a standalone offline tarball (bundles assets/ and SKILL.md, runs without the repo or Desktop app):
-npm pack -w @onset-vibemotion/cli && npm i -g ./onset-vibemotion-cli-*.tgz
+# Or build a standalone offline tarball locally:
+npm pack -w @onset-vibemotion/cli && npm install -g ./onset-vibemotion-cli-*.tgz
 # Or from a packaged macOS app without requiring system Node.js/npm (persists bundled npm-cli.js into ONSET_NPM_CLI):
 ELECTRON_RUN_AS_NODE=1 "/Applications/片场.app/Contents/MacOS/片场" \
   "/Applications/片场.app/Contents/Resources/cli/onset.cjs" install-cli

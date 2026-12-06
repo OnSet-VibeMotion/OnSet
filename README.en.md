@@ -8,11 +8,16 @@
 
 **Talk with an agent, and turn an idea into a video.**
 
-OnSet (片场, "film set") is a desktop client for macOS and Windows. You say what you want in a chat, and an agent works like a film crew: it writes the script, records the voice-over, times the subtitles, plans the shots, renders the motion-graphics scenes in parallel, cuts them together, makes covers and gets the film ready to publish, stopping to ask you whenever a decision is yours. Hand it an article or a narration script if you have one, or start from nothing. It can also make beat-synced films with no voice-over, where the picture follows the music, in vertical or landscape.
+OnSet (片场, "film set") now ships in two forms sharing the same TypeScript engine and deterministic operation registry:
 
-An AI orchestrator of your choice does the production inside the client: Codex, Claude Code, Qoder (China or international edition), CodeBuddy, OpenCode, MiniMax Code, or Antigravity CLI. You tell it what you want in the chat and make the calls at each checkpoint. Project prompts, publishing templates, and skills ship inside the client. The HyperFrames skills are installed into the project at a pinned official release, so a project is self-contained: copy the directory to another machine with the client installed and carry on.
+- **Desktop App (OnSet Studio, macOS & Windows)**: Say what you want in a chat, and an agent works like a film crew—writing the script, recording the voice-over, timing the subtitles, planning the shots, rendering the motion-graphics scenes in parallel, cutting them together, making covers, and getting the film ready to publish, stopping to ask you whenever a decision is yours. Hand it an article or narration script, or start from nothing; it also supports beat-synced films with no voice-over, in vertical or landscape.
+- **Standalone CLI ([`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli), Node.js 22+)**: Published on npm for terminal users, CI pipelines, and external AI agents (Claude Code, Codex, Antigravity, OpenCode, etc.). It exposes an Agent-First CLI (global `--json` / `--input-json` / `@file`, one-call `ops list/schema` introspection), autonomous end-to-end CLI production (`prompt guide --mode cli` + `scene run-all --skip-pilot-gate`), and a stdio MCP tool server (`onset studio tools-mcp`). See the [CLI README](packages/cli/README.md) and the [Agent Skill runbook](skills/onset-cli/SKILL.md).
+
+Inside the desktop app, an AI orchestrator of your choice does the production: Codex, Claude Code, Qoder (China or international edition), CodeBuddy, OpenCode, MiniMax Code, Antigravity CLI, or the built-in Producer ("制作人"). You tell it what you want in the chat and make the calls at each checkpoint. Project prompts, publishing templates, and skills ship inside both the desktop app and the standalone CLI. The HyperFrames skills are installed into the project at a pinned official release, so a project is self-contained: copy the directory to another machine with OnSet Studio or `@onset-vibemotion/cli` installed and carry on.
 
 ## Install
+
+### Desktop app (OnSet Studio)
 
 [Download the latest release](https://github.com/OnSet-VibeMotion/OnSet/releases/latest). GitHub Releases provides these installers, with `checksums.txt` for verification:
 
@@ -21,10 +26,10 @@ An AI orchestrator of your choice does the production inside the client: Codex, 
 
 The new macOS release workflow requires code signing and Apple notarization. For older unsigned installers, you may need to go to System Settings → Privacy & Security and click "Open Anyway" on first launch.
 
-Requirements:
+Desktop requirements:
 
 - macOS (Apple Silicon or Intel) or Windows x64
-- At least one logged-in CLI among Codex, Claude Code, Qoder (China or international edition), CodeBuddy, OpenCode, MiniMax Code (`mcode`), and Antigravity CLI (`agy`)
+- At least one logged-in CLI among Codex, Claude Code, Qoder (China or international edition), CodeBuddy, OpenCode, MiniMax Code (`mcode`), and Antigravity CLI (`agy`) — or use the built-in Producer ("制作人") with a custom model service
 - Voice defaults to the local Breeze TTS 2 on Apple Silicon (offline, no account; the setup page downloads its ~4.6 GB model once). Intel Macs default to MiniMax, which needs an account. Either can be changed in Settings
 
 You do not need to install Node.js, Python, FFmpeg, Git, or Homebrew. The Chromium used for rendering and the runtime both ship with the client. Everything else is downloaded with one click on the first launch, from "Assemble your crew" on the home page. It comes in four groups (picture, editing, voice, subtitles), takes a few minutes, and is shared by every project afterwards. An existing FFmpeg on the machine is used as is.
@@ -34,6 +39,34 @@ If GitHub is slow, enter a proxy under "Network" on the setup page; a retry resu
 Nothing else in the client downloads from the network. If creating a project, switching styles, or rendering finds something missing, it points you back to the setup page instead of stalling halfway.
 
 The client reads `PATH` from your login shell even when launched from Finder or the Dock, so orchestrators installed through Homebrew, asdf, or nvm need no extra setup.
+
+### Standalone CLI (`@onset-vibemotion/cli`)
+
+The standalone CLI is published on npm ([`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli)) via GitHub Actions OIDC Trusted Publishing with SLSA provenance. Four ways to install or run it:
+
+```bash
+# 1. Install globally from npm (requires Node.js 22+)
+npm install -g @onset-vibemotion/cli
+
+# 2. Run on demand without global install (requires Node.js 22+; does not add `onset` to PATH—prefix later commands with `npx @onset-vibemotion/cli`)
+npx @onset-vibemotion/cli --version
+
+# 3. Install the offline tarball from GitHub Releases (verify with checksums.txt; bundles assets/ and SKILL.md)
+npm install -g ./onset-vibemotion-cli-<version>.tgz
+
+# 4. Install a user-level shim (~/.local/bin/onset) from an installed macOS desktop app (no system Node.js/npm needed)
+ELECTRON_RUN_AS_NODE=1 "/Applications/片场.app/Contents/MacOS/片场" \
+  "/Applications/片场.app/Contents/Resources/cli/onset.cjs" install-cli
+```
+
+Prepare local prerequisites once before creating projects or rendering (HyperFrames CLI & skills, headless browser, ffmpeg, voice/alignment tools; automatically reused if you already ran "Assemble your crew" in OnSet Studio, except the headless browser—standalone CLI does not use the desktop app's bundled Chromium and downloads `chrome-headless-shell`, ~390 MB, unless a cache exists). If using `npx` without global install, replace `onset` below with `npx @onset-vibemotion/cli`:
+
+```bash
+onset setup --check --json
+onset setup --json
+```
+
+See [External AI Agents (CLI & MCP)](#external-ai-agents-cli--mcp), [`packages/cli/README.md`](packages/cli/README.md), and [`skills/onset-cli/SKILL.md`](skills/onset-cli/SKILL.md) for the full CLI command reference and autonomous workflow.
 
 ## Create a project
 
@@ -308,6 +341,81 @@ Beat analysis uses [beat-this](https://github.com/CPJKU/beat_this) (ISMIR 2024; 
 
 To add a step to the production flow (for example, automatic publishing), write an `onset-station.json` as described in [docs/plugin-authoring.md](docs/plugin-authoring.md) (Chinese) and install it under "我的插件" in the client's settings. A plugin is installed once for this computer and applies to every project; the kinds of video and styles it brings can be picked when creating a project.
 
+## External AI Agents (CLI & MCP)
+
+Outside the desktop app, external AI agents (Claude Code, Codex, Antigravity, OpenCode, etc.) and automation scripts can use the standalone CLI ([`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli)) or attach the stdio MCP tool server to run the full workflow from project creation through rendering, QA, and delivery.
+
+- npm package: [`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli)
+- CLI guide: [`packages/cli/README.md`](packages/cli/README.md)
+- Agent Skill runbook (bundled in both the repo and the npm package): [`skills/onset-cli/SKILL.md`](skills/onset-cli/SKILL.md)
+
+### Mode 1: Agent-First CLI (`onset`)
+
+#### Core commands
+
+| Command | Purpose |
+|---|---|
+| `onset --help` / `onset --version` | Top-level help, exit codes, and version |
+| `onset setup [--check] [--only ...] --json` | Check or download local prerequisites (HyperFrames CLI & skills, browser, ffmpeg, voice/align tools, style libraries) |
+| `onset ops list --json` / `onset ops schema <cmd> --json` | Discover all 160+ operations and exact JSON Schemas (flags, enums, CLI examples) in one call |
+| `onset init` / `onset status` / `onset config get\|set` | Initialize a project, inspect canvas/progress/gates, and read or update resolved settings |
+| `onset film-style` / `onset voice` / `onset align` / `onset audio` | Pick a film style, synthesize voice-over, run forced alignment, compute timing reports, and mix audio |
+| `onset prompt show` / `onset prompt guide <stage>` | Print the assembled production prompt or read stage rules (`--mode cli\|studio`; pure CLI defaults to `--mode cli`) |
+| `onset scene prepare\|cues\|run\|run-all\|qa-probe` | Create scene folders, compute frame ranges, batch-render (`--skip-pilot-gate` for autonomous CLI), and run QA probes |
+| `onset gate list\|confirm\|reset` | Inspect, confirm, or reset review gates in pure CLI mode (blocked inside Desktop-managed sessions) |
+| `onset concat` / `onset media frame-qc` / `onset review` / `onset validate video` | Concatenate scenes, run frame-level QC, review the candidate film, and validate final delivery |
+| `onset split` / `onset series` | Zero-rerender episode splitting and cross-episode series management |
+| `onset install-cli` | Install a user-level shim (`~/.local/bin/onset`) from a repo build or an installed desktop app |
+
+#### Autonomous production & `onset-cli` Skill integration
+
+Equip your external AI agent (Claude Code, Codex, Antigravity, etc.) with [`skills/onset-cli/SKILL.md`](skills/onset-cli/SKILL.md) (also shipped inside the `@onset-vibemotion/cli` npm package). In pure CLI mode, the agent aligns once up front (topic, canvas, visual style, voice) and runs end-to-end to `final.mp4` without mid-pipeline pauses:
+
+```bash
+# Install (choose one): npm / npx / GitHub Releases offline .tgz / source build
+npm install -g @onset-vibemotion/cli
+# npx @onset-vibemotion/cli --version
+# npm install -g ./onset-vibemotion-cli-<version>.tgz
+# npm ci && npm run build -w @onset-vibemotion/cli && npm run onset -- install-cli
+
+# Inspect or download prerequisites once (installing/building the CLI does not auto-download them)
+onset setup --check --json
+onset setup --json
+
+# Introspect commands and exact JSON Schemas in one call
+onset ops list --domain scene --json
+onset ops schema scene run-all --json
+
+# Initialize a project (add --skip-hyperframes if offline), check status, and read stage craft rules
+onset init my-video --canvas vertical-3x4 --json
+onset status --project-root my-video --json
+onset prompt guide render --project-root my-video --mode cli --json
+
+# After scripting, alignment, storyboarding, and generating `my-video/scenes/<scene-id>/scene.json` via `onset scene prepare` and `onset scene cues`,
+# run batch rendering from inside the project directory so `my-video/onset.conf` is loaded (`--skip-pilot-gate` bypasses the pilot gate; or confirm manually via `onset gate confirm`)
+(cd my-video && onset scene run-all scenes --skip-pilot-gate --json)
+onset gate list --project-root my-video --json
+onset gate confirm gate-pilot --said "Pilot scene approved" --project-root my-video --json
+
+# Pass complex JSON/text payloads via --input-json <file|-> or @<filepath> (use @@ for a literal leading @)
+onset presenter remap --segments-json @segments.json --cues-json @cues.json --json
+```
+
+### Mode 2: MCP tool server (stdio)
+
+Configure `onset` as a stdio MCP server in any MCP-compatible client (default static compact mode: core tools exposed directly plus `tool_search` / `tool_call` and `job_wait`):
+
+```json
+{
+  "mcpServers": {
+    "onset": {
+      "command": "onset",
+      "args": ["studio", "tools-mcp", "--profile", "orchestrator", "--workdir", "/path/to/project"]
+    }
+  }
+}
+```
+
 ## Development
 
 Building from source needs Node.js 22+:
@@ -319,19 +427,20 @@ npx tsc --noEmit -p packages/cli
 npm run typecheck -w onset-desktop
 npx vitest run --root packages/engine        # unit and integration tests (cases needing ffmpeg or rsvg-convert skip without them)
 npx vitest run --root packages/cli
-npm run build -w @onset-vibemotion/cli          # onset → packages/cli/dist/onset.cjs
+npm run build -w @onset-vibemotion/cli       # onset → packages/cli/dist/onset.cjs
+npm run onset -- --version                   # run the onset CLI via its official bin entry
 npm run desktop                              # build and launch the client
-npm run test:e2e -w onset-desktop               # client end-to-end tests (Playwright, Electron mode, no windows pop up)
-npm run dist -w onset-desktop                   # build an unpacked app for the host OS (apps/desktop/release/)
+npm run test:e2e -w onset-desktop            # client end-to-end tests (Playwright, Electron mode, no windows pop up)
+npm run dist -w onset-desktop                # build an unpacked app for the host OS (apps/desktop/release/)
 ```
 
-`onset` (`packages/cli`) is a program the client uses internally. Background jobs call it directly, and the orchestrator and renderers call it through its tool service (MCP). It is not offered to users as a command line. During development you can run it with `node packages/cli/dist/onset.cjs <command>`.
+`onset` (`packages/cli`, published as [`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli)) shares the same engine and operation registry with the desktop client: it serves both as the desktop app's background runner and MCP tool server (`onset studio tools-mcp`), and as a standalone Agent-First CLI via npm, `packages/cli/bin/onset.mjs`, and `onset install-cli`.
 
 After changing the canvas table or the `frame.md` template, run `npm run generate -w @onset/engine` and commit the generated `assets/presets`. Development conventions are in `AGENTS.md` and `packages/engine/CONVENTIONS.md`.
 
-Push a `v<version>` tag or publish its GitHub Release to build macOS arm64 / x64 DMGs and a Windows x64 installer. All installers and SHA-256 checksums are uploaded after both platforms succeed. Reruns replace the assets on the same Release.
+Push a `v<version>` tag or publish its GitHub Release to sync the version into both `onset-desktop` and `@onset-vibemotion/cli`, build macOS arm64 / x64 DMGs, the Windows x64 installer, and the standalone CLI `.tgz`, upload all assets and SHA-256 `checksums.txt` once both platforms succeed, and publish `@onset-vibemotion/cli` to npm automatically via OIDC Trusted Publishing with SLSA provenance (`next` dist-tag for prereleases containing `-`, `latest` for stable releases; skipped if the version already exists). Reruns replace the assets on the same Release.
 
-Before releasing for macOS, configure the signing certificate and notarization Secrets described in [macOS signing and notarization](docs/macos-signing.md) (Chinese). Manual Release workflow runs also sign and notarize, but only upload Actions artifacts without publishing a Release.
+Before releasing for macOS, configure the signing certificate and notarization Secrets described in [macOS signing and notarization](docs/macos-signing.md) (Chinese). Manual Release workflow runs (`workflow_dispatch`) also sign, notarize, and smoke-test the standalone CLI tarball, uploading Actions artifacts only without publishing a Release or running `npm publish`.
 
 OnSet is licensed under the [Apache License 2.0](./LICENSE). HyperFrames is an independent Apache-2.0 project, used at a pinned release when a project is created.
 
