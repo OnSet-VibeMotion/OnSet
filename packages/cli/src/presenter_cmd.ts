@@ -27,7 +27,7 @@ defineOp({
   params: {
     segments_json: { type: 'string', description: '剪辑选段 JSON 数组（EditSegment[]）', required: true },
     cues_json: { type: 'string', description: '源字幕/关键词 JSON 数组（SourceCue[]）', required: true },
-    format: { type: 'string', description: '导出格式：srt 或 vtt，默认 srt' },
+    format: { type: 'string', description: '导出格式：srt 或 vtt，默认 srt', enum: ['srt', 'vtt'] },
     out_file: { type: 'string', description: '可选：写出字幕文件路径' },
   },
   run: async (p, { out }) => {
@@ -65,8 +65,12 @@ defineOp({
     html_file: { type: 'string', description: '目标合成 HTML 路径', required: true },
     track_id: { type: 'string', description: '受管轨道 ID，默认 main' },
     cues_json: { type: 'string', description: '输出字幕 JSON 数组（OutputCue[]）', required: true },
-    preset: { type: 'string', description: '样式预设：minimal / highlight / box / editorial' },
-    position: { type: 'string', description: '位置：bottom / center / top' },
+    preset: {
+      type: 'string',
+      description: '样式预设：minimal / highlight / box / editorial',
+      enum: ['minimal', 'highlight', 'box', 'editorial'],
+    },
+    position: { type: 'string', description: '位置：bottom / center / top', enum: ['bottom', 'center', 'top'] },
     visible: { type: 'boolean', description: '是否显示', default: true },
   },
   run: async (p, { out }) => {

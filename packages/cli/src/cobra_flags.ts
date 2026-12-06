@@ -103,7 +103,7 @@ function parseGoFloat(raw: string): number {
   throw new Error(`strconv.ParseFloat: parsing ${goQuote(raw)}: invalid syntax`);
 }
 
-function parseGoBool(raw: string): boolean {
+export function parseGoBool(raw: string): boolean {
   if (['1', 't', 'T', 'TRUE', 'true', 'True'].includes(raw)) return true;
   if (['0', 'f', 'F', 'FALSE', 'false', 'False'].includes(raw)) return false;
   throw new Error(`strconv.ParseBool: parsing ${goQuote(raw)}: invalid syntax`);

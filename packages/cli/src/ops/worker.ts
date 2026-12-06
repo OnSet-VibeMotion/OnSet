@@ -100,7 +100,7 @@ export async function runOpWorker(
         signal,
       );
     }
-    const result = await op.run(params, { out, err: out, signal, unsafe });
+    const result = await op.run(params, { out, err: out, signal, unsafe, invocation: 'worker' });
     return finish({ ok: true, data: result ? result.data : undefined, exit_code: 0 });
   } catch (err) {
     const message = err instanceof ExitError ? err.bare : String((err as Error)?.message ?? err);

@@ -12,7 +12,7 @@ import { renderBudgetArgs } from '@onset/engine/schedule';
 import { assertCoverAfterFilm } from '@onset/engine/studio';
 import * as studioview from '@onset/engine/studioview';
 import { windowsRenderMetrics } from '@onset/engine/windowsruntime';
-import { currentEnvironment, hyperframesVersion } from './cli';
+import { currentEnvironment } from './cli';
 import { ExitError } from './cobra';
 import { RenderAdvice, SnapshotAdvice, SnapshotMaxWidth, shouldShrinkSnapshot, snapshotStills } from './hfsnapshot';
 import { str, strs } from './ops/common';
@@ -34,11 +34,11 @@ defineOp({
   summary: '运行 onset 管理的固定版本 HyperFrames CLI',
   description:
     `用固定版本 ` +
-    hyperframesVersion +
+    hyperframes.PinnedVersion +
     ` 的 HyperFrames CLI 执行 subcommand 与 args，工作目录不变，退出码透传。
 
 CLI 是前置资源，在客户端工具准备页装在用户级目录（默认 ~/.local/share/onset/hyperframes/cli-` +
-    hyperframesVersion +
+    hyperframes.PinnedVersion +
     `，
 可用 ` +
     hyperframes.CLIDirEnv +

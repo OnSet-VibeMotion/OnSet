@@ -20,6 +20,10 @@ export interface ParamSpec {
   default?: string | number | boolean | string[];
   /** 必填。 */
   required?: boolean;
+  /** 合法枚举值（可选）；normalizeParams 校验并在 --help 与 JSON Schema 中列出。 */
+  enum?: readonly string[];
+  /** CLI 模式下允许用 @<path> 或 @- 从文件/stdin 读取长文本或 JSON 参数。 */
+  fileRef?: boolean;
   /**
    * 命令行适配：作为位置参数时的次序（0 起）。`'rest'` 收下剩余的全部位置参数（只能用于 strings）。
    * 不写的参数在命令行里是 --flag。
@@ -43,6 +47,8 @@ export interface OpContext {
   signal: AbortSignal;
   /** 关闭 AI CLI 权限隔离（危险）；只对会启动 AI CLI 的操作有意义。 */
   unsafe: boolean;
+  /** 调用来源：cli 表示经命令行直接触发，worker 表示经 MCP / 客户端执行进程（__op）触发。 */
+  invocation?: 'cli' | 'worker';
 }
 
 /** 处理函数的结构化结果。文字部分是写进 ctx.out 的内容。 */
@@ -158,27 +164,54 @@ export function serializeWorkerParams(params: ParamValues): ParamValues {
   return out;
 }
 
+export interface NormalizeOptions {
+  /** 调用上下文：mcp（默认，输出工具名与 tool_help）或 cli（输出 onset 命令与 --kebab-case flag）。 */
+  mode?: 'mcp' | 'cli';
+}
+
+function formatCaller(op: Op, mode: 'mcp' | 'cli'): string {
+  return mode === 'cli' && op.cli.length > 0 ? `onset ${op.cli.join(' ')}` : op.name;
+}
+
+function formatParamName(key: string, spec: ParamSpec | undefined, mode: 'mcp' | 'cli'): string {
+  if (mode !== 'cli') return key;
+  if (spec?.positional !== undefined) return `位置参数 ${key.toUpperCase()}`;
+  return `--${spec?.flag ?? key.replace(/_/g, '-')}`;
+}
+
 /**
- * 校验并补齐一次调用的参数：未知参数、类型不对、缺必填都抛 ParamError。
+ * 校验并补齐一次调用的参数：未知参数、类型不对、缺必填或枚举越界都抛 ParamError。
  * 工具服务与客户端后端都经这里，命令行适配已经按类型解析过，也再过一遍。
  */
-export function normalizeParams(op: Op, input: ParamValues): ParamValues {
+export function normalizeParams(op: Op, input: ParamValues, options: NormalizeOptions = {}): ParamValues {
+  const mode = options.mode ?? 'mcp';
+  const caller = formatCaller(op, mode);
   const out: ParamValues = {};
   const provided = new Set<string>();
   for (const key of Object.keys(input)) {
     if (input[key] === undefined || input[key] === null) continue;
-    if (!op.params[key])
-      throw new ParamError(`${op.name} 没有参数 ${key}（参数怎么填用 tool_help({"tool": "${op.name}"}) 查）`);
+    if (!op.params[key]) {
+      const hint =
+        mode === 'cli' ? `用 \`${caller} --help\` 查看用法` : `参数怎么填用 tool_help({"tool": "${op.name}"}) 查`;
+      throw new ParamError(`${caller} 没有参数 ${formatParamName(key, undefined, mode)}（${hint}）`);
+    }
   }
   for (const [key, spec] of Object.entries(op.params)) {
     const raw = input[key];
     if (raw === undefined || raw === null) {
-      if (spec.required) throw new ParamError(`${op.name} 缺少参数 ${key}：${spec.description}`);
+      if (spec.required) {
+        const paramLabel = formatParamName(key, spec, mode);
+        const enumHint = spec.enum && spec.enum.length > 0 ? `（可选：${spec.enum.join(' | ')}）` : '';
+        const helpHint = mode === 'cli' ? `；用 \`${caller} --help\` 查看用法` : '';
+        throw new ParamError(`${caller} 缺少参数 ${paramLabel}：${spec.description}${enumHint}${helpHint}`);
+      }
       out[key] = defaultValue(spec);
       continue;
     }
     provided.add(key);
-    out[key] = coerce(op, key, spec, raw);
+    const coerced = coerce(op, key, spec, raw, mode);
+    validateEnum(op, key, spec, coerced, mode);
+    out[key] = coerced;
   }
   Object.defineProperty(out, ProvidedParamsKey, { value: provided, enumerable: false });
   return out;
@@ -188,11 +221,36 @@ export function normalizeParams(op: Op, input: ParamValues): ParamValues {
 export function normalizeToolParams(op: Op, input: ParamValues): ParamValues {
   const values = { ...input };
   for (const [key, spec] of Object.entries(op.params)) if (spec.cliOnly) delete values[key];
-  return normalizeParams(op, values);
+  return normalizeParams(op, values, { mode: 'mcp' });
 }
 
-function coerce(op: Op, key: string, spec: ParamSpec, raw: unknown): unknown {
-  const bad = (want: string) => new ParamError(`${op.name} 的参数 ${key} 要是${want}，收到 ${JSON.stringify(raw)}`);
+function validateEnum(op: Op, key: string, spec: ParamSpec, value: unknown, mode: 'mcp' | 'cli'): void {
+  if (!spec.enum || spec.enum.length === 0) return;
+  const caller = formatCaller(op, mode);
+  const paramLabel = formatParamName(key, spec, mode);
+  const allowed = spec.enum.join(' | ');
+  if (spec.type === 'strings' && Array.isArray(value)) {
+    for (const item of value) {
+      if (!spec.enum.includes(String(item))) {
+        throw new ParamError(
+          `${caller} 的参数 ${paramLabel} 包含不支持的值 ${JSON.stringify(item)}（可选：${allowed}）`,
+        );
+      }
+    }
+    return;
+  }
+  const text = String(value);
+  if (!spec.required && text === '') return;
+  if (!spec.enum.includes(text)) {
+    throw new ParamError(`${caller} 的参数 ${paramLabel} 不支持 ${JSON.stringify(text)}（可选：${allowed}）`);
+  }
+}
+
+function coerce(op: Op, key: string, spec: ParamSpec, raw: unknown, mode: 'mcp' | 'cli'): unknown {
+  const caller = formatCaller(op, mode);
+  const paramLabel = formatParamName(key, spec, mode);
+  const bad = (want: string) =>
+    new ParamError(`${caller} 的参数 ${paramLabel} 要是${want}，收到 ${JSON.stringify(raw)}`);
   switch (spec.type) {
     case 'boolean':
       if (typeof raw === 'boolean') return raw;

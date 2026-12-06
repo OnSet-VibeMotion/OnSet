@@ -23,6 +23,7 @@ export {
   Minute,
   Nanosecond,
   parseDuration,
+  parseGoBool,
   type Ref,
   ref,
   Second,
@@ -93,6 +94,8 @@ export interface CommandOptions {
   disableFlagParsing?: boolean;
   args?: PositionalArgs;
   runE?: (cmd: Command, args: string[]) => void | Promise<void>;
+  /** 可选：自定义 --version 输出，返回 true 表示已处理。 */
+  onVersion?: (cmd: Command) => boolean;
 }
 
 export class Command {
@@ -106,6 +109,7 @@ export class Command {
   disableFlagParsing: boolean;
   args?: PositionalArgs;
   runE?: (cmd: Command, args: string[]) => void | Promise<void>;
+  onVersion?: (cmd: Command) => boolean;
   parent?: Command;
   private readonly children: Command[] = [];
   private readonly local = new FlagSet();
@@ -125,6 +129,7 @@ export class Command {
     this.disableFlagParsing = options.disableFlagParsing ?? false;
     this.args = options.args;
     this.runE = options.runE;
+    this.onVersion = options.onVersion;
   }
 
   name(): string {
@@ -194,6 +199,18 @@ export class Command {
     const set = this.localFlags();
     for (const f of this.inheritedFlags().formal.values()) set.addFlag(f);
     return set;
+  }
+
+  /** 返回本命令生效的全部 flag（含本地、自身持久与继承的持久 flag）。 */
+  effectiveFlags(): FlagSet {
+    this.initDefaultFlags();
+    return this.allFlags();
+  }
+
+  /** 按 argv 解析出最终命中的子命令与剩余参数（不执行）。 */
+  resolveCommand(argv: string[]): [Command, string[]] {
+    this.addHelpCommand();
+    return this.find(argv);
   }
 
   private initDefaultFlags(): void {
@@ -305,12 +322,14 @@ export class Command {
       return;
     }
     if (cmd.version && cmd.local.lookup('version')?.changed) {
-      cmd.outOrStdout().write(`${cmd.name()} version ${cmd.version}\n`);
+      if (!cmd.onVersion?.(cmd)) {
+        cmd.outOrStdout().write(`${cmd.name()} version ${cmd.version}\n`);
+      }
       return;
     }
     if (!cmd.runnable()) {
-      // 有子命令的根命令遇到不认识的词：unknown command + 建议（cobra legacyArgs）。
-      if (!cmd.parent && positional.length > 0 && cmd.children.length > 0) {
+      // 任何非可执行命令组遇到不认识的位置参数：unknown command + 拼写建议，非零退出。
+      if (positional.length > 0 && cmd.children.length > 0) {
         throw new Error(
           `unknown command ${goQuote(positional[0])} for ${goQuote(cmd.commandPath())}${suggestionsFor(cmd.commands(), positional[0])}`,
         );
@@ -319,7 +338,7 @@ export class Command {
       return;
     }
     if (cmd.args) cmd.args(cmd, positional);
-    else if (!cmd.parent && cmd.children.length > 0 && positional.length > 0) {
+    else if (cmd.children.length > 0 && positional.length > 0) {
       throw new Error(
         `unknown command ${goQuote(positional[0])} for ${goQuote(cmd.commandPath())}${suggestionsFor(cmd.commands(), positional[0])}`,
       );

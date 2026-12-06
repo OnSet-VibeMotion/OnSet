@@ -20,7 +20,7 @@ defineOp({
   examples: ['review_comments_list({"project_root": ".", "status": "open"})'],
   params: {
     project_root: projectRoot,
-    status: { type: 'string', description: '状态过滤：open 或 resolved，留空返回全部' },
+    status: { type: 'string', description: '状态过滤：open 或 resolved，留空返回全部', enum: ['open', 'resolved'] },
     scene_id: { type: 'string', description: '只看指定镜头的批注' },
   },
   run: async (p, { out }) => {
@@ -48,7 +48,12 @@ defineOp({
   ],
   params: {
     project_root: projectRoot,
-    scope: { type: 'string', description: '作用域：project / frame / element', required: true },
+    scope: {
+      type: 'string',
+      description: '作用域：project / frame / element',
+      required: true,
+      enum: ['project', 'frame', 'element'],
+    },
     target: { type: 'string', description: '项目内目标文件路径', required: true },
     scene_id: { type: 'string', description: '关联镜头 ID（可选）' },
     time_seconds: { type: 'number', description: '时间点（秒，frame/element 必填）' },
@@ -92,7 +97,7 @@ defineOp({
     project_root: projectRoot,
     id: { type: 'string', description: '批注 ID', required: true, positional: 0 },
     expected_revision: { type: 'integer', description: '当前版本号（乐观锁）', required: true },
-    status: { type: 'string', description: '新状态：open 或 resolved' },
+    status: { type: 'string', description: '新状态：open 或 resolved', enum: ['open', 'resolved'] },
     text: { type: 'string', description: '新正文（可选）' },
     request_id: { type: 'string', description: '可选：稳定幂等键' },
   },
