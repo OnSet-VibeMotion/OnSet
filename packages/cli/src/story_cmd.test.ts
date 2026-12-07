@@ -276,6 +276,51 @@ describe('onset story CLI commands (--json, --input-json, @file, series continui
     expect(promptStudioJson.data.mode).toBe('studio');
     expect(promptStudioJson.data.text).not.toContain('纯 CLI 自主执行模式覆盖说明');
     expect(promptStudioJson.data.text).toContain('gate-bible');
+
+    // 7. 联动已注册的离线 story-theater-styles 插件：既能通过 --visual-style 写入专栏默认 film_style，也能在下一集 init 时自动安装风格。
+    const theaterEp1 = path.join(tempDir(), 'theater-ep01');
+    const tInit1 = await runJson([
+      'init',
+      theaterEp1,
+      '--delivery',
+      'story',
+      '--canvas',
+      'landscape-16x9',
+      '--film-style',
+      'story-theater/voxel-theater-3d',
+      '--skip-hyperframes',
+      '--json',
+    ]);
+    expect(tInit1.code, tInit1.stderr).toBe(0);
+    const tStoryInit = await runJson([
+      'story',
+      'init',
+      '--project-root',
+      theaterEp1,
+      '--mode',
+      'series',
+      '--series-id',
+      'voxel-chronicles',
+      '--create-series',
+      '--series-name',
+      '体素剧场',
+      '--episode',
+      '1',
+      '--title',
+      '第一夜',
+      '--visual-style',
+      'story-theater/voxel-theater-3d',
+      '--json',
+    ]);
+    expect(tStoryInit.code, tStoryInit.stderr).toBe(0);
+    expect(series.getSeries(seriesRoot, 'voxel-chronicles')?.defaults.film_style).toBe(
+      'story-theater/voxel-theater-3d',
+    );
+    const theaterEp2 = path.join(tempDir(), 'theater-ep02');
+    const tInit2 = await runJson(['init', theaterEp2, '--series', 'voxel-chronicles', '--skip-hyperframes', '--json']);
+    expect(tInit2.code, tInit2.stderr).toBe(0);
+    expect(fs.existsSync(path.join(theaterEp2, '.agents', 'skills', 'onset-film-style', 'STYLE.md'))).toBe(true);
+    expect(fs.existsSync(path.join(theaterEp2, 'production', 'story', 'story-bible.json'))).toBe(true);
   });
 });
 
