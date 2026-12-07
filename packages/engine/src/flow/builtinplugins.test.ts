@@ -49,6 +49,7 @@ describe('builtin plugins', () => {
       'lemo-styles',
       'mg-styles',
       'papercraft-styles',
+      'pixelcore-styles',
       'publishing',
       'shader3d-styles',
       'skins',
