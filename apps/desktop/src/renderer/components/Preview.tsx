@@ -1,7 +1,16 @@
 import { Fragment, useCallback, useMemo, useRef, useState } from 'react';
-import type { Attachment, ProgressState, ProjectState, ProjectUsage, Scene, TreeFile } from '../types';
+import type {
+  Attachment,
+  ProgressState,
+  ProjectState,
+  ProjectUsage,
+  Scene,
+  SceneTimelineSpan,
+  TreeFile,
+} from '../types';
 import { AuditionTab } from './Audition';
 import { EvidenceTab } from './Evidence';
+import type { QuickSendResult } from './frame-annotation';
 import { MemoryTab } from './Memory';
 import { MotionEffects } from './MotionEffects';
 import { ProgressTab } from './Progress';
@@ -80,6 +89,7 @@ interface Props {
   onTab?: (tab: Tab) => void;
   state: ProjectState | null;
   scenes: Scene[];
+  timelineSpans?: SceneTimelineSpan[];
   usage: ProjectUsage | null;
   sceneId: string;
   filePath: string;
@@ -93,7 +103,7 @@ interface Props {
   busy: string;
   onAttach: (attachment: Attachment) => void;
   /** 把一条消息交给对话：draftOnly 为 true 时只填进输入框。 */
-  onQuick: (text: string, attachments: Attachment[], draftOnly?: boolean, appendDraft?: boolean) => void;
+  onQuick: (text: string, attachments: Attachment[], draftOnly?: boolean, appendDraft?: boolean) => QuickSendResult;
   onFile: (path: string) => void;
   onScene: (id: string) => void;
   /** 跳到对话里的某一轮（制作路线里点「做了什么」）。 */
@@ -207,7 +217,17 @@ export function Preview(props: Props) {
         {props.tab === 'scene' && <SceneTab {...guardedProps} scene={scene} onRegisterExitGuard={registerExitGuard} />}
         {props.tab === 'compose' && <ComposeTab {...guardedProps} scene={scene} />}
         {props.tab === 'final' && (
-          <FinalTab {...film} tree={props.tree} version={props.version} run={props.run} onTab={guardedOnTab} />
+          <FinalTab
+            {...film}
+            tree={props.tree}
+            version={props.version}
+            run={props.run}
+            onTab={guardedOnTab}
+            scenes={props.scenes}
+            timelineSpans={props.timelineSpans}
+            state={props.state}
+            onQuick={props.onQuick}
+          />
         )}
         {props.tab === 'style' && (
           <StyleTab

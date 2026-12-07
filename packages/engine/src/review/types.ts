@@ -1,6 +1,17 @@
 import { atomicWrite } from '../fsutil';
 import { marshalIndent } from '../gojson';
-import { type FrameQCSummary, type FrameStats, type Media, mediaToJSON, type ProgramLoudness } from '../mediaprobe';
+import {
+  type ContactSheetOptions,
+  type ContactSheetResult,
+  type CutMotionContinuity,
+  type FilmMetricsSummary,
+  type FrameQCSummary,
+  type FrameStats,
+  type Media,
+  mediaToJSON,
+  type ProgramLoudness,
+  type VideoContactSample,
+} from '../mediaprobe';
 import type { DeliverySpec } from './delivery';
 
 /** Prober 是复查用到的全部媒体操作；mediaprobe.Toolchain 满足它。 */
@@ -10,6 +21,13 @@ export interface Prober {
   frameStats(file: string, atSeconds: number): FrameStats;
   frameDifference(file: string, a: number, b: number): number;
   contactSheet(file: string, atSeconds: number[], columns: number, thumbWidth: number, dest: string): void;
+  /** 可选：生成带帧号与时间戳徽章的联系表（真实 Toolchain 均实现，测试桩可省略）。 */
+  labeledContactSheet?(
+    file: string,
+    samples: readonly VideoContactSample[],
+    dest: string,
+    options?: ContactSheetOptions,
+  ): ContactSheetResult;
   measureProgramLoudness(file: string): ProgramLoudness;
 }
 
@@ -71,6 +89,8 @@ export interface Options {
   thumbWidth?: number;
   /** 可选：显式指定已生成的 frame-qc.json 路径；省略时若 outDir 下存在 frame-qc.json 会自动透出摘要。 */
   frameQCPath?: string;
+  /** 可选：显式指定已生成的 film-metrics.json 路径；省略时若 outDir 下存在 film-metrics.json 会自动透出视觉指标摘要。 */
+  filmMetricsPath?: string;
 }
 
 /** Tile 是联系表里的一格。position 是 start / middle / end / sample（交界条带里是 before / after）。scene_id 为空时不写出。 */
@@ -122,6 +142,10 @@ export interface Report {
   seams: Sheet[];
   /** 可选：由 frame-qc.json 透出的全流帧检摘要。 */
   frame_qc?: FrameQCSummary;
+  /** 可选：由 film-metrics.json 透出的渲染后视觉质量指标摘要。 */
+  film_metrics?: FilmMetricsSummary;
+  /** 可选：内部切点前后 2 帧运动连续性详情。 */
+  cut_continuity?: CutMotionContinuity[];
 }
 
 /** ReportSchemaVersion 是 Report 的结构版本。 */
@@ -180,6 +204,8 @@ export function reportToJSON(r: Report): unknown {
     sheets: r.sheets.map(sheetJSON),
     seams: r.seams.length > 0 ? r.seams.map(sheetJSON) : undefined,
     frame_qc: r.frame_qc,
+    film_metrics: r.film_metrics,
+    cut_continuity: r.cut_continuity && r.cut_continuity.length > 0 ? r.cut_continuity : undefined,
   };
 }
 

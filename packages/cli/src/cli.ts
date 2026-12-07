@@ -20,6 +20,7 @@ import './collect_cmd';
 
 import './timing_report';
 
+import './film_metrics_cmd';
 import './filmstyle';
 import './filmstyle_refs_cmd';
 import './font_cmd';

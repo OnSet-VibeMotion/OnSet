@@ -6,6 +6,7 @@
  */
 import fs from 'node:fs';
 import { goPathError } from '../gofmt';
+import { parseTelemetryTrack, type SfxTelemetryTrack } from './telemetry';
 
 export const SfxEventsSchemaVersion = 1;
 export const SfxEventsFile = 'sfx-events.json';
@@ -109,6 +110,7 @@ export interface SfxEventsDocument {
   schema: 1;
   scene_id?: string;
   ambience?: SfxAmbienceConfig;
+  telemetry?: SfxTelemetryTrack;
   events: SfxEvent[];
 }
 
@@ -117,7 +119,7 @@ const PaperPresetSet = new Set<string>(PaperPresetIds);
 const FoleyPresetSet = new Set<string>(FoleyPresetIds);
 const AmbiencePresetSet = new Set<string>(AmbiencePresetIds);
 
-const AllowedDocKeys = new Set(['schema', 'scene_id', 'ambience', 'events']);
+const AllowedDocKeys = new Set(['schema', 'scene_id', 'ambience', 'telemetry', 'events']);
 const AllowedEventKeys = new Set([
   'id',
   'frame',
@@ -329,6 +331,9 @@ export function parseSfxEvents(raw: unknown, label = SfxEventsFile): SfxEventsDo
   }
   if (obj.ambience !== undefined) {
     out.ambience = parseAmbienceConfig(obj.ambience, `${label}.ambience`);
+  }
+  if (obj.telemetry !== undefined) {
+    out.telemetry = parseTelemetryTrack(obj.telemetry, `${label}.telemetry`);
   }
   return out;
 }

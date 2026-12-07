@@ -6,7 +6,7 @@
 // 一帧、交界处闪一帧黑。这些要等成片发布后才被观众发现。
 import path from 'node:path';
 import { formatFixed } from '../gofmt';
-import { isBlank, type Media, readFrameQCForVideo } from '../mediaprobe';
+import { isBlank, type Media, readFilmMetricsForVideo, readFrameQCForVideo } from '../mediaprobe';
 import { writeSeams, writeSheets } from './sheets';
 import {
   type Cut,
@@ -97,6 +97,38 @@ export function run(p: Prober, options: Options): Report {
       if (qc.summary.verdict === 'warn' || qc.summary.verdict === 'fail') {
         report.hints.push(
           `全流帧检 verdict=${qc.summary.verdict}（fail ${qc.summary.fail_count} / warn ${qc.summary.warn_count} / info ${qc.summary.info_count}），详情见 ${path.basename(qcPath)}`,
+        );
+      }
+    }
+  }
+  const fmPath = options.filmMetricsPath || (opts.outDir ? path.join(opts.outDir, 'film-metrics.json') : '');
+  if (fmPath) {
+    const fm = readFilmMetricsForVideo(fmPath, opts.video);
+    if (fm.stale) {
+      report.hints.push(
+        `视觉指标报告 ${path.basename(fmPath)} 与当前视频 SHA-256 不一致，已忽略旧摘要，请重新运行 media_film_metrics 扫描`,
+      );
+    } else if (fm.summary) {
+      report.film_metrics = fm.summary;
+      if (fm.cut_continuity.length > 0) report.cut_continuity = fm.cut_continuity;
+      if (fm.summary.blackout_ratio > 0.05) {
+        report.hints.push(
+          `视觉指标检测到黑场帧占比 ${formatFixed(fm.summary.blackout_ratio * 100, 1)}%（${fm.summary.blackout_frames} 帧），核对是否存在异常黑屏`,
+        );
+      }
+      if (fm.summary.flash_ratio > 0.02) {
+        report.hints.push(
+          `视觉指标检测到高光闪白帧占比 ${formatFixed(fm.summary.flash_ratio * 100, 1)}%（${fm.summary.flash_frames} 帧），核对是否过曝闪烁`,
+        );
+      }
+      if (fm.summary.unintentional_held_ratio > 0.5) {
+        report.hints.push(
+          `视觉指标检测到非刻意静止帧占比 ${formatFixed(fm.summary.unintentional_held_ratio * 100, 1)}%，检查是否存在动画卡顿或长停帧`,
+        );
+      }
+      if ((fm.summary.abrupt_cut_count ?? 0) > 0) {
+        report.hints.push(
+          `视觉指标检测到 ${fm.summary.abrupt_cut_count} 处切点前后 2 帧运动速率突兀断裂，建议结合 seam 条带与 scene_seams 检查`,
         );
       }
     }

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { discoverScenes } from './scenes';
+import { concatTimelineSpans, discoverScenes } from './scenes';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -27,10 +27,18 @@ describe('discoverScenes', () => {
     const root = project();
     writeScene(root, 'scenes/scene-001', 'scene-001');
     writeScene(root, 'production/visual-qc/candidate-source', 'candidate-qc');
-    expect(discoverScenes(root, 'win32').map(s => s.id)).toEqual(['scene-001']);
-    expect(discoverScenes(root, 'darwin').map(s => s.id)).toEqual(['scene-001']);
-    fs.writeFileSync(path.join(root, 'production/scene-plan.json'), JSON.stringify({scenes:[{id:'scene-001',dir:'scenes/scene-001'},{id:'candidate-qc',dir:'production/visual-qc/candidate-source'}]}));
-    expect(discoverScenes(root, 'win32').map(s => s.id)).toEqual(['candidate-qc','scene-001']);
+    expect(discoverScenes(root, 'win32').map((s) => s.id)).toEqual(['scene-001']);
+    expect(discoverScenes(root, 'darwin').map((s) => s.id)).toEqual(['scene-001']);
+    fs.writeFileSync(
+      path.join(root, 'production/scene-plan.json'),
+      JSON.stringify({
+        scenes: [
+          { id: 'scene-001', dir: 'scenes/scene-001' },
+          { id: 'candidate-qc', dir: 'production/visual-qc/candidate-source' },
+        ],
+      }),
+    );
+    expect(discoverScenes(root, 'win32').map((s) => s.id)).toEqual(['candidate-qc', 'scene-001']);
   });
 
   it('counts only planned directories on all platforms, retaining unplanned-project discovery', () => {
@@ -38,13 +46,13 @@ describe('discoverScenes', () => {
     writeScene(root, 'scenes/scene-001', 'scene-001');
     writeScene(root, 'production/revisions/scene005-alignment-v03', 'candidate-qc-scene005-v03');
     expect(discoverScenes(root, 'win32')).toHaveLength(2);
-    const plan = path.join(root,'production/scene-plan.json');
-    fs.writeFileSync(plan,JSON.stringify({scenes:[{id:'scene-001',dir:'scenes/scene-001'}]}));
-    expect(discoverScenes(root,'win32').map(s=>s.id)).toEqual(['scene-001']);
-    expect(discoverScenes(root,'darwin')).toHaveLength(1);
-    expect(discoverScenes(root,'linux')).toHaveLength(1);
-    fs.writeFileSync(plan,JSON.stringify({scenes:[{id:'scene-001',dir:'SCENES/SCENE-001'}]}));
-    expect(discoverScenes(root,'win32').map(s=>s.id)).toEqual(['scene-001']);
+    const plan = path.join(root, 'production/scene-plan.json');
+    fs.writeFileSync(plan, JSON.stringify({ scenes: [{ id: 'scene-001', dir: 'scenes/scene-001' }] }));
+    expect(discoverScenes(root, 'win32').map((s) => s.id)).toEqual(['scene-001']);
+    expect(discoverScenes(root, 'darwin')).toHaveLength(1);
+    expect(discoverScenes(root, 'linux')).toHaveLength(1);
+    fs.writeFileSync(plan, JSON.stringify({ scenes: [{ id: 'scene-001', dir: 'SCENES/SCENE-001' }] }));
+    expect(discoverScenes(root, 'win32').map((s) => s.id)).toEqual(['scene-001']);
   });
   it('lists each scene once when an older plan was archived with the same ids', () => {
     const root = project();
@@ -66,10 +74,13 @@ describe('discoverScenes', () => {
     writeScene(root, 'production/revisions/candidate', 'candidate');
     const alias = path.join(project(), 'project-link');
     fs.symlinkSync(root, alias, process.platform === 'win32' ? 'junction' : 'dir');
-    fs.writeFileSync(path.join(root, 'production/scene-plan.json'), JSON.stringify({
-      scenes: [{ id: 'scene-001', dir: path.join(alias, 'scenes/scene-001') }],
-    }));
-    expect(discoverScenes(root).map(scene => scene.id)).toEqual(['scene-001']);
+    fs.writeFileSync(
+      path.join(root, 'production/scene-plan.json'),
+      JSON.stringify({
+        scenes: [{ id: 'scene-001', dir: path.join(alias, 'scenes/scene-001') }],
+      }),
+    );
+    expect(discoverScenes(root).map((scene) => scene.id)).toEqual(['scene-001']);
   });
 
   it('prefers the directory the scene plan points to', () => {
@@ -124,7 +135,15 @@ describe('discoverScenes', () => {
     fs.utimesSync(path.join(dir, 'scene-001.mp4'), old, old);
     const digest = crypto.createHash('sha256').update(fs.readFileSync(sceneFile)).digest('hex');
     const record = (sceneDigest: string, size = 5) =>
-      fs.writeFileSync(path.join(dir, '.onset-render.json'), JSON.stringify({ schema: 1, output: 'scene-001.mp4', output_size: size, parts: { 'file:scene.json': sceneDigest } }));
+      fs.writeFileSync(
+        path.join(dir, '.onset-render.json'),
+        JSON.stringify({
+          schema: 1,
+          output: 'scene-001.mp4',
+          output_size: size,
+          parts: { 'file:scene.json': sceneDigest },
+        }),
+      );
 
     // 没有渲染记录：只能按修改时间。
     expect(discoverScenes(root)[0].stale).toBe(true);
@@ -138,5 +157,25 @@ describe('discoverScenes', () => {
     record(digest);
     fs.writeFileSync(sceneFile, JSON.stringify({ id: 'scene-001', duration_seconds: 4, output: 'scene-001.mp4' }));
     expect(discoverScenes(root)[0].stale).toBe(true);
+  });
+
+  it('orders concatTimelineSpans by scene directory basename rather than scene id', () => {
+    const root = project();
+    fs.mkdirSync(path.join(root, 'scenes', 'a'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'scenes', 'b'), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, 'scenes', 'a', 'scene.json'),
+      JSON.stringify({ id: 'scene-002', duration_seconds: 2.5, output: 'scene-002.mp4' }),
+    );
+    fs.writeFileSync(
+      path.join(root, 'scenes', 'b', 'scene.json'),
+      JSON.stringify({ id: 'scene-001', duration_seconds: 3.0, output: 'scene-001.mp4' }),
+    );
+    // discoverScenes sorts by id (scene-001 before scene-002), while concat plays dir 'a' before dir 'b'.
+    expect(discoverScenes(root).map((s) => s.id)).toEqual(['scene-001', 'scene-002']);
+    expect(concatTimelineSpans(root)).toEqual([
+      { id: 'scene-002', start_seconds: 0, end_seconds: 2.5 },
+      { id: 'scene-001', start_seconds: 2.5, end_seconds: 5.5 },
+    ]);
   });
 });

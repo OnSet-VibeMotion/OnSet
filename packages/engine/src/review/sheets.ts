@@ -36,6 +36,36 @@ function planTiles(opts: Resolved, counted: number): [Tile[], number] {
 
 const pad2 = (n: number): string => String(n).padStart(2, '0');
 
+function renderReviewSheet(
+  p: Prober,
+  video: string,
+  tiles: readonly Tile[],
+  columns: number,
+  thumbWidth: number,
+  image: string,
+): void {
+  if (p.labeledContactSheet) {
+    p.labeledContactSheet(
+      video,
+      tiles.map((tile) => ({
+        atSeconds: tile.at_seconds,
+        frame: tile.frame,
+        label: tile.scene_id || tile.position,
+      })),
+      image,
+      { columns, tileWidth: thumbWidth },
+    );
+    return;
+  }
+  p.contactSheet(
+    video,
+    tiles.map((tile) => tile.at_seconds),
+    columns,
+    thumbWidth,
+    image,
+  );
+}
+
 /** writeSheets 分页生成联系表。 */
 export function writeSheets(p: Prober, report: Report, opts: Resolved): void {
   const [planned, columns] = planTiles(opts, report.counted_frames);
@@ -44,13 +74,7 @@ export function writeSheets(p: Prober, report: Report, opts: Resolved): void {
   for (let start = 0, page = 1; start < tiles.length; start += perSheet, page++) {
     const chunk = tiles.slice(start, Math.min(start + perSheet, tiles.length));
     const image = path.join(opts.outDir, `sheet-${pad2(page)}.png`);
-    p.contactSheet(
-      opts.video,
-      chunk.map((tile) => tile.at_seconds),
-      columns,
-      opts.thumbWidth,
-      image,
-    );
+    renderReviewSheet(p, opts.video, chunk, columns, opts.thumbWidth, image);
     report.sheets.push({ image, columns, tiles: chunk });
   }
 }
@@ -73,13 +97,7 @@ export function writeSeams(p: Prober, report: Report, opts: Resolved): void {
       });
     }
     const image = path.join(opts.outDir, `seam-${pad2(i + 1)}.png`);
-    p.contactSheet(
-      opts.video,
-      tiles.map((tile) => tile.at_seconds),
-      SeamFrames,
-      opts.thumbWidth,
-      image,
-    );
+    renderReviewSheet(p, opts.video, tiles, SeamFrames, opts.thumbWidth, image);
     report.seams.push({ image, columns: SeamFrames, tiles });
   });
 }

@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pixelcore Lit Diorama Scene</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #141726; }
+  #root { position: relative; width: __W__px; height: __H__px; overflow: hidden; }
+  #c { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "pixelcore/": "./pixelcore/"
+  }
+}
+</script>
+</head>
+<body>
+<!-- 仅使用像素光照 Canvas 时保留 data-no-timeline；若叠加 SceneKit.captions 或 GSAP 时间轴，请移除它并注册 window.__timelines -->
+<div id="root" data-composition-id="main" data-start="0" data-duration="__DUR__" data-width="__W__" data-height="__H__" data-no-timeline>
+  <canvas id="c" width="__W__" height="__H__"></canvas>
+</div>
+<script src="./onset-scene.js"></script>
+<script src="./scene-kit.js"></script>
+<script type="module">
+import {
+  OCC_CAST,
+  bakeOcclusion,
+  bakeReflection,
+  bakeScene,
+  buildPalette,
+  createField,
+  createLife,
+  createWarp,
+  createWind,
+  formFlat,
+  formPlane,
+  formRelief,
+  formRound,
+  hexToLinear,
+  keyLight,
+  layerStack,
+  makeRng,
+  materialId,
+  mixRamps,
+  paintSurface,
+  patternOf,
+  rampFrom,
+  shapeBlob,
+  shapePoly,
+  shapeRect,
+} from 'pixelcore/pixelcore-engine.js';
+import { createPixelStage, mergeEnv, playPixelScene } from 'pixelcore/onset-pixelcore.js';
+
+playPixelScene(() => {
+  const stack = layerStack({
+    planes: 3,
+    near: 1,
+    haze: { color: 0x262e49, from: 0.22, to: 0.66 },
+  });
+
+  const stage = createPixelStage({
+    canvas: document.getElementById('c'),
+    depth: stack.depth,
+    targetShort: 270,
+  });
+  const W = stage.width;
+  const H = stage.height;
+  const T = Math.max(2, Math.round(stage.duration || 6));
+
+  // 1. 构建 Oklab 材质色带与光源混合色板（严格控制在 <= 256 色，避免色阶断裂或杂色环）
+  const stoneRamp = rampFrom([0x171a29, 0x353d56, 0x6b748f, 0xa8b0c4], 6);
+  const woodRamp = rampFrom([0x211512, 0x523124, 0x8f593c, 0xc98b5b], 5);
+  const mossRamp = rampFrom([0x142420, 0x2a4d3f, 0x4f7d62, 0x8db58f], 5);
+  const lanternRamp = rampFrom([0x5c2c12, 0xc76d22, 0xffb84d, 0xfff0b8], 5);
+  const waterRamp = rampFrom([0x111829, 0x21314d, 0x3a5578, 0x6a8cb0], 5);
+  const lampLin = hexToLinear(0xffb44c);
+  const fillLin = hexToLinear(0x3a486e);
+  const colors = buildPalette({
+    ramps: [
+      stoneRamp,
+      woodRamp,
+      mossRamp,
+      lanternRamp,
+      waterRamp,
+      ...mixRamps([stoneRamp, woodRamp, mossRamp], [lampLin], { fill: fillLin, steps: 5 }),
+    ],
+    grey: 8,
+  });
+  stage.setPalette('diorama', colors);
+
+  const matWater = materialId({ receive: 0.35, gloss: 0.72, reflect: 0.85 });
+  const matMetal = materialId({ receive: 0.85, gloss: 0.55 });
+  const matStone = materialId({ receive: 1, gloss: 0.08 });
+
+  // 2. 分层烘焙程序化表面（每块大面由 shape + form + material 共同定义，绝不把光影画死在反照率里）
+  const worldW = Math.round(W * 1.25);
+  const seed = 42;
+  const baked = bakeScene({
+    seed,
+    view: [W, H],
+    size: [worldW, H],
+    layers: stack.layers,
+    stages: [
+      {
+        name: 'far-ridge',
+        paint(ctx) {
+          const far = ctx.layers.bg3;
+          const ridge = shapePoly([
+            [0, far.h],
+            [0, Math.round(far.h * 0.56)],
+            [Math.round(far.w * 0.28), Math.round(far.h * 0.34)],
+            [Math.round(far.w * 0.62), Math.round(far.h * 0.48)],
+            [far.w, Math.round(far.h * 0.3)],
+            [far.w, far.h],
+          ]);
+          paintSurface(far, ridge, formRelief({ shape: ridge, depth: 3 }), {
+            ramp: stoneRamp,
+            pattern: patternOf('courses', { seed: 11 }),
+          });
+        },
+      },
+      {
+        name: 'mid-arches',
+        paint(ctx) {
+          const mid = ctx.layers.bg1;
+          const wall = shapeRect(0, Math.round(mid.h * 0.42), mid.w, Math.round(mid.h * 0.58));
+          paintSurface(mid, wall, formPlane({ pitch: 8, yaw: 10 }), {
+            ramp: stoneRamp,
+            pattern: patternOf('courses', { seed: 23 }),
+            light: matStone,
+          });
+        },
+      },
+      {
+        name: 'play-diorama',
+        paint(ctx) {
+          const play = ctx.layers.surface;
+          const rng = makeRng(seed + 7);
+          const waterY = Math.round(H * 0.76);
+
+          // 石砌桥墩与拱廊
+          const deck = shapeRect(Math.round(worldW * 0.08), Math.round(H * 0.58), Math.round(worldW * 0.84), Math.round(H * 0.18));
+          paintSurface(play, deck, formPlane({ pitch: 24, yaw: 0 }), {
+            ramp: stoneRamp,
+            pattern: patternOf('courses', { seed: 31 }),
+            occ: OCC_CAST,
+            light: matStone,
+          });
+
+          // 圆柱石塔与暖光灯柱
+          const towerX = Math.round(worldW * 0.24);
+          const towerY = Math.round(H * 0.22);
+          const towerW = Math.round(W * 0.16);
+          const towerH = Math.round(H * 0.37);
+          const tower = shapeRect(towerX, towerY, towerW, towerH);
+          paintSurface(play, tower, formRound({ of: 'cylinder', box: [towerX, towerY, towerW, towerH], bands: 5 }), {
+            ramp: stoneRamp,
+            pattern: patternOf('courses', { seed: 37 }),
+            occ: OCC_CAST,
+            light: matStone,
+          });
+
+          // 木质屋檐
+          const roof = shapePoly([
+            [Math.round(worldW * 0.21), Math.round(H * 0.24)],
+            [Math.round(towerX + towerW * 0.5), Math.round(H * 0.12)],
+            [Math.round(towerX + towerW + W * 0.03), Math.round(H * 0.24)],
+          ]);
+          paintSurface(play, roof, formPlane({ pitch: 38, yaw: -12 }), {
+            ramp: woodRamp,
+            pattern: patternOf('boards', { seed: 41 }),
+            occ: OCC_CAST,
+            light: matMetal,
+          });
+
+          // 苔藓与灌木簇（确定性随机，严禁 Math.random）
+          for (let i = 0; i < 4; i++) {
+            const cx = Math.round(worldW * (0.18 + i * 0.2) + rng.range(-8, 8));
+            const cy = Math.round(H * 0.57);
+            const rx = Math.round(W * 0.045);
+            const ry = Math.round(H * 0.055);
+            const bush = shapeBlob(cx, cy, rx, ry, { seed: 50 + i });
+            paintSurface(play, bush, formRound({ of: 'sphere', box: [cx - rx, cy - ry, rx * 2, ry * 2], bands: 4 }), {
+              ramp: mossRamp,
+              pattern: patternOf('clumps', { seed: 60 + i }),
+              occ: OCC_CAST,
+            });
+          }
+
+          // 发光灯笼体（局部自发光 112 + 真实点光源，不画假光晕）
+          const lampX = Math.round(worldW * 0.52);
+          const lampY = Math.round(H * 0.46);
+          const lampBody = shapeRect(lampX - 4, lampY - 6, 8, 10);
+          paintSurface(play, lampBody, formFlat(), {
+            ramp: lanternRamp,
+            emis: 112,
+            occ: 0,
+          });
+
+          // 底部水面反射层
+          const water = shapeRect(0, waterY, worldW, H - waterY);
+          paintSurface(play, water, formPlane({ pitch: 68, yaw: 0 }), {
+            ramp: waterRamp,
+            pattern: patternOf('none'),
+            light: matWater,
+            occ: 0,
+          });
+
+          bakeOcclusion(play);
+          bakeReflection(play, play, { axis: 'y', line: waterY, h: H - waterY, seed: 83 });
+        },
+      },
+    ],
+  });
+
+  const baseEnv = stack.apply(
+    mergeEnv(
+      {
+        sky: { top: hexToLinear(0x111526), bottom: hexToLinear(0x28324f), gain: 0.9 },
+        ambient: { color: fillLin, intensity: 0.34 },
+        palette: 'diorama',
+        loop: T,
+        bloom: { threshold: 0.95, intensity: 0.35, halo: 0 },
+        lights: { dither: 0.02 },
+      },
+      keyLight({ azimuth: 132, elevation: 32, color: hexToLinear(0x7ca2d6), intensity: 0.85 }),
+    ),
+  );
+  stage.setEnvironment(baseEnv);
+  stage.setLayers(baked);
+
+  // 3. 确定性微风与灯火呼吸（整像素驱动、固定 1/60s 步进，支持乱序 seek）
+  const wind = createWind({ x: 8, gust: 10, seed, loop: T });
+  const life = createLife({ wind, view: [W, H], seed, loop: T, layers: stack });
+  const air = life.add(createField('wind', { amp: 2 }));
+  life.add(
+    createWarp({
+      layer: baked.buffers.surface,
+      name: 'surface',
+      x: Math.round(worldW * 0.14),
+      y: Math.round(H * 0.5),
+      w: Math.round(W * 0.14),
+      h: Math.round(H * 0.12),
+      field: air,
+      pin: 'bottom',
+      amp: 2,
+    }),
+  );
+
+  const lampWorldX = Math.round(worldW * 0.52);
+  const lampWorldY = Math.round(H * 0.46);
+  const maxPan = Math.max(0, worldW - W);
+
+  stage.mount({
+    reset() {
+      life.reset();
+    },
+    step(dt) {
+      life.update(dt, { x: 0, y: 0 });
+    },
+    camera(t) {
+      const u = Math.min(1, t / Math.max(0.1, stage.duration || T));
+      return { x: Math.round(maxPan * 0.5 * (1 - Math.cos(u * Math.PI))), y: 0 };
+    },
+    render(r, t) {
+      life.draw(r.batch, 0, r.camera);
+      life.draw(r.batch, 1);
+      life.drawFx(r.fx);
+      life.lights(r);
+      const pulse = 1 + 0.12 * Math.sin((t * Math.PI * 2) / Math.max(2, T / 2));
+      r.addLight({
+        name: 'hero-lantern',
+        x: lampWorldX,
+        y: lampWorldY,
+        color: lampLin,
+        intensity: 1.55 * pulse,
+        radius: Math.round(Math.min(W, H) * 0.55),
+        kind: 'point',
+        important: true,
+      });
+      r.addLight({
+        name: 'tower-window',
+        x: Math.round(worldW * 0.31),
+        y: Math.round(H * 0.34),
+        color: hexToLinear(0xffd27a),
+        intensity: 0.42,
+        radius: Math.round(Math.min(W, H) * 0.35),
+        kind: 'point',
+        soft: true,
+      });
+    },
+  });
+
+  return stage;
+});
+</script>
+</body>
+</html>
