@@ -110,31 +110,36 @@ describe('managed speech synthesis', () => {
     );
     fs.writeFileSync(path.join(library, '老周', 'reference.wav'), 'reference');
     const rawText = '最高只有49.1 分，失败率14.6%，DeepSeek V4.1 保持原样。';
+    let capturedSpokenText = '';
+    const defaultImpl = calls.getMockImplementation()!;
+    calls.mockImplementation(async (command, args, env, signal) => {
+      if (args.includes('--text_file')) {
+        capturedSpokenText = fs.readFileSync(args[args.indexOf('--text_file') + 1], 'utf8');
+      } else if (args.includes('--text')) {
+        capturedSpokenText = args[args.indexOf('--text') + 1];
+      }
+      return defaultImpl(command, args, env, signal);
+    });
     const result = await synthesize({
       ...options('breeze'),
       voice: '',
       text: rawText,
       env: { ONSET_VOICES_DIR: library },
     });
-    const breezeArgs = calls.mock.calls[0][1];
-    const spokenArg =
-      process.platform === 'win32'
-        ? fs.readFileSync(breezeArgs[breezeArgs.indexOf('--text_file') + 1], 'utf8')
-        : breezeArgs[breezeArgs.indexOf('--text') + 1];
-    expect(spokenArg).toBe('最高只有四十九点一分，失败率百分之十四点六，DeepSeek V4.1 保持原样。');
+    expect(capturedSpokenText).toBe('最高只有四十九点一分，失败率百分之十四点六，DeepSeek V4.1 保持原样。');
     const report = JSON.parse(fs.readFileSync(result.report, 'utf8'));
     expect(report.segments[0].text).toBe(rawText);
     expect(fs.readFileSync(path.join(result.sources, '001', 'text.txt'), 'utf8')).toBe(rawText);
 
     // 其他服务保持原样，不经 Breeze 中文规范化。
     calls.mockClear();
+    capturedSpokenText = '';
     await synthesize({
       ...options('mlx'),
       output: path.join(root, 'mlx.wav'),
       text: rawText,
     });
-    const mlxArgs = calls.mock.calls[0][1];
-    expect(mlxArgs[mlxArgs.indexOf('--text') + 1]).toBe(rawText);
+    expect(capturedSpokenText).toBe(rawText);
   });
 
   it('scales Breeze max_tokens dynamically with text length and applies tail fade on transcode', async () => {

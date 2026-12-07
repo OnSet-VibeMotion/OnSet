@@ -44,6 +44,7 @@ describe('normalizeBreezeText', () => {
     expect(normalizeBreezeText('现有1,034 道任务里，93.2% 是英文，99.8% 是纯文本，94.1% 来自美国。')).toBe(
       '现有一千零三十四道任务里，百分之九十三点二是英文，百分之九十九点八是纯文本，百分之九十四点一来自美国。',
     );
+    expect(normalizeBreezeText('现有1,034道任务，得分3.5分。')).toBe('现有一千零三十四道任务，得分三点五分。');
     expect(normalizeBreezeText('先画出一张3×3的能力图谱，各占 20% 权重。')).toBe(
       '先画出一张三乘三的能力图谱，各占百分之二十权重。',
     );
@@ -72,6 +73,9 @@ describe('normalizeBreezeText', () => {
     expect(normalizeBreezeText('mlx-audio 0.6.5，论文 2611.21218，地址 192.168.1.1，显存 3.5B，2025 年发布。')).toBe(
       'mlx-audio 0.6.5，论文 2611.21218，地址 192.168.1.1，显存 3.5B，2025 年发布。',
     );
+
+    expect(normalizeBreezeText('模型3.5_instruct已发布。')).toBe('模型3.5_instruct已发布。');
+    expect(normalizeBreezeText('取值分别为100,200,300。')).toBe('取值分别为100,200,300。');
 
     expect(normalizeBreezeText('Accuracy reached 49.1% and cost 4.12 USD on 1,034 tasks (3×3 grid).')).toBe(
       'Accuracy reached 49.1% and cost 4.12 USD on 1,034 tasks (3×3 grid).',

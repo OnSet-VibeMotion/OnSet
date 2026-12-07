@@ -86,6 +86,21 @@ const SINGLE_CHAR_UNITS = new Set([
   '帧',
   '页',
   '字',
+  '行',
+  '组',
+  '种',
+  '款',
+  '台',
+  '家',
+  '人',
+  '篇',
+  '份',
+  '张',
+  '段',
+  '句',
+  '步',
+  '轮',
+  '遍',
 ]);
 
 const SINGLE_UNIT_FOLLOWERS = new Set(['以', '左', '右', '多', '余', '内', '外', '之', '的', '到', '至', '和', '与']);
@@ -213,6 +228,14 @@ function nextNonSpaceIndex(text: string, idx: number): number {
   return i;
 }
 
+function hasAnyChineseUnit(text: string, idx: number): boolean {
+  for (const unit of MULTI_CHAR_UNITS) {
+    if (text.startsWith(unit, idx)) return true;
+  }
+  const ch = text[idx];
+  return Boolean(ch && SINGLE_CHAR_UNITS.has(ch));
+}
+
 function startsWithChineseUnit(text: string, idx: number): boolean {
   for (const unit of MULTI_CHAR_UNITS) {
     if (text.startsWith(unit, idx)) return true;
@@ -238,7 +261,7 @@ function isTokenBoundaryLeft(text: string, startIdx: number): boolean {
 function isTokenBoundaryRight(text: string, endIdx: number): boolean {
   if (endIdx >= text.length) return true;
   const next = text[endIdx];
-  return !isAsciiLetter(next) && !isAsciiDigit(next) && next !== '.';
+  return !isAsciiLetter(next) && !isAsciiDigit(next) && next !== '.' && next !== '_';
 }
 
 interface MatchReplacement {
@@ -315,6 +338,10 @@ function normalizeNumbers(text: string): string {
       // 跳过 `Claude Opus 5.5`、`Qwen 2.5`、`GPT 5.6 Luna` 这类紧跟英文词后的版本号，
       // 但放行 `GPT-6 Astra 45.1 分` 这类明确带中文计量单位的数值。
       if (precededByLatin && !followedByUnit) continue;
+
+      // 纯千分位整数（无小数点与百分号）要求后接中文计量单位/量词，避免把 `取值分别为100,200,300。`
+      // 这类逗号枚举误合并成单个大整数，同时放行 `现有1,034道任务`、`12,500 名患者` 等真实数量表达。
+      if (hasComma && !hasDecimal && (nextIdx >= text.length || !hasAnyChineseUnit(text, nextIdx))) continue;
 
       const precededByHan = isHanChar(prevChar);
       const followedByHan = isHanChar(nextChar);
