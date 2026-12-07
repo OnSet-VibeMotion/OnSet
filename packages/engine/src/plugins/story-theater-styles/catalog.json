@@ -1,0 +1,184 @@
+{
+  "source": "story-theater",
+  "license": "MIT",
+  "version": "story-theater@1.0.0",
+  "three_version": "0.187.0",
+  "styles": [
+    {
+      "slug": "voxel-theater-3d",
+      "order": "01",
+      "mode": "voxel-3d",
+      "template": "template-voxel-3d.html",
+      "cn": "方块体素剧场 3D",
+      "en": "Voxel Theater 3D",
+      "category_cn": "故事剧场",
+      "category_en": "Story Theater",
+      "uses": ["故事剧场", "连载动画", "冒险叙事", "寓言演绎", "多角色对话"],
+      "summary": "离线 Three.js 方块体素叙事剧场：100% 程序化 16×16 像素材质图集（NearestFilter 锐利防闪烁）、6 关节方块角色与确定性 10 动作库、面剔除与角落顶点体素 AO、昼夜雨雾四时段光影，原生兼容 Shared Stage 与 ClearShot 电影机位。",
+      "tags": ["story", "theater", "voxel", "three.js", "3d", "mit"],
+      "engine_contract": {
+        "required": ["threejs"],
+        "severity": "error",
+        "note": "必须使用离线 three@0.187.0、onset-fx、klipp 与 story-theater/onset-voxel-kit.js 渲染真实体素 3D 舞台；严禁使用 CSS 3D 伪装、外网 CDN 或任何受版权保护的外部游戏纹理。"
+      },
+      "motion_effects": ["motion-prompt:027", "motion-prompt:029", "motion-prompt:030"],
+      "palette": {
+        "bg": "#24224F",
+        "surface": "#B88952",
+        "primary": "#63A845",
+        "secondary": "#2C6AA0",
+        "accent": "#FFAE33",
+        "ink": "#1C1938"
+      },
+      "typography": "仅将对白与旁白字幕稳置于底部安全区（SceneKit.captions），画面内杜绝大块 PPT 标题卡片或遮挡角色表演的浮窗文字。",
+      "composition": "电影多机位叙事构图（建置全景、双人过肩正反打、角色中近景与慢推特写），借助 ClearShot 避障相机自动规避树木与墙体遮挡；9:16 竖屏自动拉远并上提视点避让底字幕。",
+      "texture": "100% 程序化 16×16 像素方块贴图（THREE.NearestFilter 锐利像素边缘）配合邻接面剔除与 4 级角落顶点体素 AO，消除塑料平板感；火把与灯笼带暖橙点光微闪。",
+      "motion_grammar": "角色通过 6 关节确定性动作库（idle/walk/run/talk/wave/nod/shakeHead/shock/sit/holdItem）按时间 t 闭式求值表演，配合 Klipp CutsceneDirector 平滑切镜与昼夜雨雪环境微动。",
+      "recipes": {
+        "transition": "由建置全景经 ClearShot 缓推切入正反打过肩机位，或以灯笼/篝火暖光前景扫镜衔接下一幕。",
+        "impact": "角色触发 shock 后仰或举起发光道具，火把点光瞬时增亮并切近景特写强化戏剧冲突。",
+        "camera": "使用 klipp/cutscene-director.js 的 VirtualCamera 与 ClearShot 编排建置、正反打与慢推，避免机械匀速摇摆。",
+        "grain": "轻微 0.012 确定性胶片颗粒与 0.18 柔和电影暗角收口，保留像素边缘锐度。",
+        "secondary": "水面像素波纹、漂浮体素云、夜空星芒闪烁、火把微闪与阴雨丝粒子均随 t 闭式流动。"
+      },
+      "taboos": [
+        "严禁拷贝或引入任何 Mojang / Minecraft 官方受版权保护的纹理、字体、音效或模型",
+        "严禁用 CSS preserve-3d / perspective 伪装 3D 体素舞台或引入任何外网 CDN",
+        "严禁堆砌遮挡角色表演的 PPT 大字卡片，文字必须服从电影底字幕构图",
+        "严禁在镜头内输出音轨或使用 Math.random() / Date.now() / requestAnimationFrame"
+      ]
+    },
+    {
+      "slug": "clay-stopmotion-3d",
+      "order": "02",
+      "mode": "clay-3d",
+      "template": "template-clay-3d.html",
+      "cn": "粘土定格微缩 3D",
+      "en": "Clay Stop-Motion Miniature 3D",
+      "category_cn": "故事剧场",
+      "category_en": "Story Theater",
+      "uses": ["童话故事", "治愈寓言", "生活短剧", "儿童绘本叙事"],
+      "summary": "离线 Three.js 手工粘土定格微缩剧场：高粗糙度指纹凹凸软粘土材质、低频有机顶点微扰、暖色台灯三点布光，核心特色为角色动作 12fps 确定性定格步进配电影级连续顺滑运镜。",
+      "tags": ["story", "theater", "clay", "stop-motion", "three.js", "3d", "mit"],
+      "engine_contract": {
+        "required": ["threejs"],
+        "severity": "error",
+        "note": "必须使用离线 three@0.187.0、onset-fx 与 story-theater/onset-clay-kit.js 渲染真实粘土微缩 3D 场景并启用 quantizeStopMotion 12fps 角色定格步进。"
+      },
+      "motion_effects": ["motion-prompt:040", "motion-prompt:011", "motion-prompt:033"],
+      "palette": {
+        "bg": "#31283C",
+        "surface": "#F3E5CF",
+        "primary": "#D96B52",
+        "secondary": "#7EA866",
+        "accent": "#F4C553",
+        "ink": "#2C2434"
+      },
+      "typography": "温润圆体底字幕置于安全区，画面内保留干净微缩实拍感，不贴破坏手作氛围的现代 UI 框。",
+      "composition": "中长焦微缩实拍视角（FOV 30°–35°）配轻移轴虚化，圆盘微缩山丘与小屋居中构图，主体小人清晰占据视觉中心。",
+      "texture": "高粗糙度（0.88）程序化指纹凹凸粘土材质 + 低频有机顶点微扰 + 暖黄手工台灯主光与琥珀轮廓逆光，呈现真实捏塑触感。",
+      "motion_grammar": "角色与手作道具经 quantizeStopMotion(t, 12) 按 12fps 离散步进并带轻微挤压拉伸（squash & stretch），而相机保持连续 30fps 平滑弧线推镜形成迷人反差。",
+      "recipes": {
+        "transition": "镜头随平滑摇臂推入小屋暖窗或沿鹅卵石小路移向下一组微缩布景。",
+        "impact": "角色以 12fps 弹跳或惊喜张臂配合 1.12 纵向拉伸，瞬间定格 2–3 拍增强定格喜感。",
+        "camera": "连续时间 t 驱动 PerspectiveCamera 缓慢弧线环绕与微妙呼吸推进，杜绝 12fps 抖动传给相机。",
+        "grain": "0.016 确定性微粒叠加 0.16 移轴景深虚化与 0.26 暖暗角，强化桌面微缩棚拍质感。",
+        "secondary": "小屋暖光窗微闪与角色围巾/头身轻微弹性呼吸随 12fps 步进呼应。"
+      },
+      "taboos": [
+        "严禁将 12fps 量化误用到相机运动导致画面卡顿眩晕，定格步进仅用于角色与手作道具",
+        "严禁使用金属镜面高光材质破坏哑光软粘土手感",
+        "严禁引入外网 CDN 或使用 CSS 3D 伪装微缩场景",
+        "严禁在镜头内输出音轨或使用 Math.random() / Date.now() / requestAnimationFrame"
+      ]
+    },
+    {
+      "slug": "noir-comic-2d",
+      "order": "03",
+      "mode": "noir-2d",
+      "template": "template-noir-2d.html",
+      "cn": "黑白悬疑漫剧 2D",
+      "en": "Noir Comic Thriller 2D",
+      "category_cn": "故事剧场",
+      "category_en": "Story Theater",
+      "uses": ["悬疑侦探", "规则怪谈", "历史惊悚", "硬汉漫剧"],
+      "summary": "纯离线 Canvas2D 黑白高反差悬疑漫剧引擎：多格斜切分镜与破格特写、墨黑冷白配单一叙事强调色（血红/琥珀）、程序化半调网点、百叶窗斜影、确定性雨丝胶片颗粒与拟声字爆发。",
+      "tags": ["story", "theater", "noir", "comic", "canvas2d", "2d", "mit"],
+      "engine_contract": {
+        "required": ["canvas2d"],
+        "severity": "warn",
+        "note": "推荐使用离线 Canvas2D 与 story-theater/onset-noir-comic.js 渲染多格分镜、半调网点、百叶窗光影与雨丝颗粒；纯 2D 零 Three.js 开销。"
+      },
+      "motion_effects": ["motion-prompt:017", "motion-prompt:024", "motion-prompt:036"],
+      "palette": {
+        "bg": "#0B0D11",
+        "surface": "#F2EFE9",
+        "primary": "#181C24",
+        "secondary": "#3A414E",
+        "accent": "#D92638",
+        "ink": "#0B0D11"
+      },
+      "typography": "锐利粗黑体拟声字与硬边白底黑框案件旁白条，克制精炼、避开底部字幕安全区。",
+      "composition": "动态斜切多格漫画页（three-strip / splash-inset / noir-grid / diagonal-breakout / dialogue-duel），通过格间黑缝与破格重影引导视线推进。",
+      "texture": "纯粹高反差黑白剪影（加细白逆光轮廓保辨识度）+ 全片唯一主题强调色 + 倾斜 30° 程序化半调网点 + 百叶窗斜光条纹 + 24fps 确定性胶片颗粒。",
+      "motion_grammar": "分镜格按叙事节拍依次脆落弹入，关键线索或反转瞬间触发破格特写与拟声字高频衰减震动，雨丝与百叶窗影持续流动。",
+      "recipes": {
+        "transition": "沿斜切分镜边框硬切翻页或由上一格破格特写放大铺满下一幕。",
+        "impact": "反转时刻弹出带锯齿星芒的血红/琥珀拟声字（drawComicSfx）并叠加衰减震动。",
+        "camera": "通过分镜格依次揭示、斜角构图与格内局部推拉模拟黑色电影剪辑张力。",
+        "grain": "确定性 24fps 胶片噪点与极淡竖向划痕（drawFilmGrain）营造复古侦探片氛围。",
+        "secondary": "斜向雨丝（drawNoirRain）与缓慢飘移的百叶窗光影条纹维持压迫感。"
+      },
+      "taboos": [
+        "严禁同时堆砌超过 1 种彩色强调色破坏黑白黑色电影高反差气质",
+        "严禁使用柔和彩色渐变或圆角卡通气泡削弱悬疑冷峻感",
+        "严禁把底部字幕区塞满漫画格导致对白重叠遮挡",
+        "严禁在镜头内输出音轨、引入外网资源或使用 Math.random() / Date.now()"
+      ]
+    },
+    {
+      "slug": "watercolor-storybook-2d",
+      "order": "04",
+      "mode": "watercolor-2d",
+      "template": "template-watercolor-2d.html",
+      "cn": "水彩手绘绘本 2D",
+      "en": "Watercolor Storybook 2D",
+      "category_cn": "故事剧场",
+      "category_en": "Story Theater",
+      "uses": ["睡前故事", "温暖童话", "散文纪实", "人物传记"],
+      "summary": "纯离线 Canvas2D 水彩手绘童话绘本引擎（借鉴 MIT mattatz/THREE.Watercolor 湿边晕染思路）：程序化冷压水彩纸纹、湿画法边缘颜料积聚、2.5D 多图层视差慢推与漂浮萤火虫光斑。",
+      "tags": ["story", "theater", "watercolor", "storybook", "canvas2d", "2d", "mit"],
+      "engine_contract": {
+        "required": ["canvas2d"],
+        "severity": "warn",
+        "note": "推荐使用离线 Canvas2D 与 story-theater/onset-watercolor-kit.js 渲染冷压纸纹、湿画法多层晕染与 2.5D 视差推进；纯 2D 零 Three.js 开销。"
+      },
+      "motion_effects": ["motion-prompt:016", "motion-prompt:005", "motion-prompt:027"],
+      "palette": {
+        "bg": "#F6EFE2",
+        "surface": "#F7ECD6",
+        "primary": "#79A8C9",
+        "secondary": "#7DA17E",
+        "accent": "#FFDF9E",
+        "ink": "#5A4236"
+      },
+      "typography": "温雅衬线或手写楷体底字幕（如霞鹜文楷）稳居底部温暖暗角区，画面保持绘本跨页般呼吸留白。",
+      "composition": "四层 2.5D 绘本纵深构图（晕染天空 → 淡蓝远山 → 中景小屋与人物 → 前景柔暗叶影），主体居黄金分割位，上部留出云霞呼吸感。",
+      "texture": "多层半透明水彩晕染配深色湿边水痕（edgePooling）、手绘细暖褐墨线，顶层叠加正片叠底冷压水彩纸纤维纹与柔和暖褐暗角。",
+      "motion_grammar": "evaluateParallaxCamera 按深度系数驱动极舒缓 2.5D 视差横移与轻柔推近，人物步伐轻盈起伏、萤火虫与暖色光斑缓慢飘散。",
+      "recipes": {
+        "transition": "由前景暖金光晕或水彩湿边晕染柔和漫开过渡到下一页绘本场景。",
+        "impact": "温暖转折点放大提灯/暖窗水彩光晕半径并同步点亮周边漂浮萤火虫。",
+        "camera": "evaluateParallaxCamera 驱动平滑 S 曲线 2.5D 视差慢推（zoom 1.00→1.085），杜绝急停急转。",
+        "grain": "无缝平铺冷压水彩纸纹（createPaperPattern + multiply 混合）贯穿全镜统一介质感。",
+        "secondary": "闭式漂浮萤火虫（drawFireflies）与轻呼吸云霞层赋予静谧童话生命力。"
+      },
+      "taboos": [
+        "严禁使用高饱和荧光纯色、生硬纯黑粗边框或机械几何块破坏手绘水彩质感",
+        "严禁忘记叠加冷压水彩纸纹导致画面退化为光滑矢量扁平画",
+        "严禁镜头晃动或过快剪辑打破绘本舒缓沉浸节奏",
+        "严禁在镜头内输出音轨、引入外网资源或使用 Math.random() / Date.now()"
+      ]
+    }
+  ]
+}

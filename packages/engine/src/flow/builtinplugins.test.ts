@@ -55,6 +55,7 @@ describe('builtin plugins', () => {
       'skins',
       'song',
       'stage',
+      'story-theater-styles',
       'text-to-lottie',
     ];
     expect(loadStations().stations.map((s) => s.manifest.id)).toEqual(all);

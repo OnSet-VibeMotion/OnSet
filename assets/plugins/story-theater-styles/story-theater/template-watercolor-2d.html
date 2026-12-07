@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Watercolor Storybook 2D</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #f6efe2; }
+  #root { position: relative; width: __W__px; height: __H__px; overflow: hidden; }
+  #c { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<!-- 若本镜头只用 Canvas2D（无 GSAP 时间轴），保留 data-no-timeline；若叠加 SceneKit.captions 或 GSAP 时间轴，请移除它并注册 window.__timelines -->
+<div id="root" data-composition-id="main" data-start="0" data-duration="__DUR__" data-width="__W__" data-height="__H__" data-no-timeline>
+  <canvas id="c" width="__W__" height="__H__"></canvas>
+</div>
+<script src="./onset-scene.js"></script>
+<script src="./scene-kit.js"></script>
+<script type="module">
+import {
+  bindWatercolorStage,
+  drawFireflies,
+  drawPaperOverlay,
+  drawWatercolorBlob,
+  drawWatercolorHill,
+  drawWatercolorSky,
+  drawWatercolorTree,
+} from './story-theater/onset-watercolor-kit.js';
+
+function applyLayer(ctx, width, height, tf, fn) {
+  ctx.save();
+  ctx.translate(width * 0.5 + tf.tx, height * 0.5 + tf.ty);
+  ctx.scale(tf.scale, tf.scale);
+  ctx.translate(-width * 0.5, -height * 0.5);
+  fn();
+  ctx.restore();
+}
+
+bindWatercolorStage(document.getElementById('c'), (ctx, t, { width, height, cam, paper }) => {
+  // 1. 远景水彩晕染天空 + 暖金落日晕光（深度 0.15）
+  applyLayer(ctx, width, height, cam.layerTransform(0.15), () => {
+    drawWatercolorSky(ctx, width, height, { top: '#79a8c9', mid: '#d8e3da', bottom: '#fae1be', seed: 31 });
+    drawWatercolorBlob(ctx, {
+      cx: width * 0.66,
+      cy: height * 0.34,
+      rx: Math.min(width, height) * 0.16,
+      ry: Math.min(width, height) * 0.16,
+      color: '#ffdf9e',
+      layers: 4,
+      alpha: 0.32,
+      edgePooling: 0.12,
+      seed: 44,
+    });
+  });
+
+  // 2. 远山冷蓝水彩层（深度 0.32）
+  applyLayer(ctx, width, height, cam.layerTransform(0.32), () => {
+    drawWatercolorHill(ctx, width, height, {
+      baseY: height * 0.57,
+      amp: height * 0.08,
+      freq: 0.0024,
+      phase: 0.9,
+      color: '#7f9db5',
+      alpha: 0.72,
+      seed: 71,
+    });
+  });
+
+  // 3. 中景草丘、童话小屋与水彩树（深度 0.62）
+  applyLayer(ctx, width, height, cam.layerTransform(0.62), () => {
+    drawWatercolorHill(ctx, width, height, {
+      baseY: height * 0.67,
+      amp: height * 0.06,
+      freq: 0.0031,
+      phase: 2.3,
+      color: '#7da17e',
+      alpha: 0.84,
+      seed: 82,
+    });
+
+    // 手绘童话小屋（稳坐于中景草坡之上）
+    const hx = width * 0.31;
+    const hy = height * 0.69;
+    const hs = Math.min(width, height) * 0.0011;
+    ctx.save();
+    ctx.translate(hx, hy);
+    ctx.scale(hs, hs);
+    drawWatercolorBlob(ctx, { cx: 0, cy: -52, rx: 95, ry: 72, color: '#f5e7cf', layers: 3, alpha: 0.62, edgePooling: 0.32, seed: 91 });
+    // 陶红屋顶水彩层
+    ctx.fillStyle = 'rgba(196, 98, 78, 0.86)';
+    ctx.strokeStyle = 'rgba(110, 48, 38, 0.78)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(-125, -96);
+    ctx.lineTo(0, -196);
+    ctx.lineTo(125, -96);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // 墙体与暖灯圆窗
+    ctx.fillStyle = 'rgba(247, 236, 214, 0.92)';
+    ctx.strokeStyle = 'rgba(96, 74, 58, 0.75)';
+    ctx.fillRect(-84, -96, 168, 108);
+    ctx.strokeRect(-84, -96, 168, 108);
+    drawWatercolorBlob(ctx, { cx: 32, cy: -48, rx: 32, ry: 32, color: '#ffd97d', layers: 3, alpha: 0.44, edgePooling: 0.14, seed: 95 });
+    ctx.fillStyle = '#ffe99e';
+    ctx.fillRect(14, -66, 36, 36);
+    ctx.strokeRect(14, -66, 36, 36);
+    ctx.fillStyle = '#8b5e3c';
+    ctx.beginPath();
+    ctx.arc(-34, -22, 22, Math.PI, 0);
+    ctx.lineTo(-12, 12);
+    ctx.lineTo(-56, 12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    drawWatercolorTree(ctx, { x: width * 0.17, y: height * 0.68, scale: hs * 1.15, canopyColor: '#58896c', accentColor: '#96b984', seed: 201 });
+    drawWatercolorTree(ctx, { x: width * 0.78, y: height * 0.69, scale: hs * 1.25, canopyColor: '#4e7d63', accentColor: '#88af7b', seed: 205 });
+
+    // 小径上提灯缓步的绘本旅人剪影
+    const px = width * 0.56 + Math.sin(t * 0.45) * 18;
+    const py = height * 0.69;
+    const bob = Math.abs(Math.sin(t * 3.8)) * 4;
+    ctx.save();
+    ctx.translate(px, py - bob);
+    ctx.scale(hs * 1.05, hs * 1.05);
+    // 提灯暖光晕
+    drawWatercolorBlob(ctx, { cx: 42, cy: -54, rx: 44, ry: 44, color: '#ffe082', layers: 3, alpha: 0.34, edgePooling: 0.08, seed: 301 });
+    // 披风与尖顶帽
+    ctx.fillStyle = 'rgba(72, 92, 118, 0.9)';
+    ctx.strokeStyle = 'rgba(42, 52, 68, 0.8)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-26, 0);
+    ctx.quadraticCurveTo(-20, -64, 0, -82);
+    ctx.quadraticCurveTo(22, -62, 24, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#f3d7ba';
+    ctx.beginPath();
+    ctx.arc(0, -96, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#c86852';
+    ctx.beginPath();
+    ctx.moveTo(-22, -104);
+    ctx.lineTo(4, -138);
+    ctx.lineTo(22, -104);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  });
+
+  // 4. 前景柔暗叶影与草坡（深度 1.08，营造 2.5D 景深，避开底部字幕阅读区）
+  applyLayer(ctx, width, height, cam.layerTransform(1.08), () => {
+    drawWatercolorHill(ctx, width, height, {
+      baseY: height * 0.84,
+      amp: height * 0.04,
+      freq: 0.0042,
+      phase: 4.1,
+      color: '#4e6f58',
+      alpha: 0.88,
+      seed: 88,
+    });
+    drawWatercolorBlob(ctx, { cx: width * 0.05, cy: height * 0.14, rx: width * 0.13, ry: height * 0.14, color: '#3f6350', alpha: 0.28, edgePooling: 0.32, seed: 111 });
+    drawWatercolorBlob(ctx, { cx: width * 0.95, cy: height * 0.16, rx: width * 0.14, ry: height * 0.14, color: '#3f6350', alpha: 0.26, edgePooling: 0.3, seed: 112 });
+  });
+
+  // 5. 漂浮萤火虫/暖金光斑 + 冷压水彩纸纹与温暖暗角收口
+  drawFireflies(ctx, { width, height, count: 38, t, seed: 409 });
+  drawPaperOverlay(ctx, width, height, paper.pattern, { strength: 0.28, vignette: 0.2 });
+});
+</script>
+</body>
+</html>
