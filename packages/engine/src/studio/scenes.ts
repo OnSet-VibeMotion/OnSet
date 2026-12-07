@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { compareBytes } from '../gojson';
 import * as scene from '../scene';
-import { newUsage, usageAdd, usageJSON, type Usage } from '../tools';
+import { sceneDirs } from '../schedule';
+import { newUsage, type Usage, usageAdd, usageJSON } from '../tools';
 import { walkDir } from './turns';
 
 export interface SceneSummary {
@@ -28,6 +29,48 @@ export interface SceneSummary {
   rendering?: boolean;
   /** 正在渲染时，这次渲染从什么时候开始（进行中标记的 started_at）；桌宠的摄影面板显示已拍多久。 */
   rendering_since?: string;
+}
+
+export interface SceneTimelineSpan {
+  id: string;
+  start_seconds: number;
+  end_seconds: number;
+}
+
+/**
+ * 按实际拼接顺序（`schedule.sceneDirs`，即 `scenes/` 下子目录名字典序）返回每个镜头在成片中的时间段。
+ * 注意：`discoverScenes` 按 `id` 排序，目录名与 `id` 顺序不一致时不能拿镜头列表顺序推成片时间轴。
+ */
+export function concatTimelineSpans(root: string): SceneTimelineSpan[] {
+  const scenesRoot = path.join(root, 'scenes');
+  let dirs: string[];
+  try {
+    dirs = sceneDirs(scenesRoot);
+  } catch {
+    return [];
+  }
+  const spans: SceneTimelineSpan[] = [];
+  let cursor = 0;
+  for (const dir of dirs) {
+    let raw: { id?: unknown; duration_seconds?: unknown };
+    try {
+      raw = JSON.parse(fs.readFileSync(path.join(dir, 'scene.json'), 'utf8')) as {
+        id?: unknown;
+        duration_seconds?: unknown;
+      };
+    } catch {
+      continue;
+    }
+    const id = typeof raw.id === 'string' && raw.id !== '' ? raw.id : path.basename(dir);
+    const dur =
+      typeof raw.duration_seconds === 'number' && Number.isFinite(raw.duration_seconds) ? raw.duration_seconds : 0;
+    if (dur <= 0) continue;
+    const start = Math.round(cursor * 1000) / 1000;
+    cursor += dur;
+    const end = Math.round(cursor * 1000) / 1000;
+    spans.push({ id, start_seconds: start, end_seconds: end });
+  }
+  return spans;
 }
 
 /** SceneSummary 的 JSON（Go struct 的字段顺序与 omitempty）。 */
@@ -68,7 +111,8 @@ function renderedFrom(dir: string, output: string, outputSize: number, files: st
   try {
     const record = JSON.parse(fs.readFileSync(path.join(dir, scene.RecordFile), 'utf8')) as Record<string, unknown>;
     const parts = record.parts as Record<string, string> | undefined;
-    if (record.output !== output || record.output_size !== outputSize || !parts || typeof record.schema !== 'number') return false;
+    if (record.output !== output || record.output_size !== outputSize || !parts || typeof record.schema !== 'number')
+      return false;
     // 逐字节相同的（cues 原样重写了一遍）不用读镜头；剩下的才按渲染记录的比法核对内容。
     const differ = files.filter((rel) => parts['file:' + rel] !== digestFile(path.join(dir, rel)));
     if (differ.length === 0) return true;
@@ -112,13 +156,14 @@ export function discoverScenes(root: string, platform: NodeJS.Platform = process
   const studioState = path.join(root, 'production', 'studio');
   const qc = path.join(root, 'production', 'visual-qc');
   const qcKey = sceneDirectoryKey(qc, platform);
-  const plannedQC = [...plannedDirs(root)].some(dir => {
+  const plannedQC = [...plannedDirs(root)].some((dir) => {
     const key = sceneDirectoryKey(dir, platform);
     return key === qcKey || key.startsWith(qcKey + path.sep);
   });
   walkDir(root, (file, entry) => {
     if (!entry) return;
-    if (entry.isDirectory()) return file === exams || file === studioState || (file === qc && !plannedQC) ? 'skip' : undefined;
+    if (entry.isDirectory())
+      return file === exams || file === studioState || (file === qc && !plannedQC) ? 'skip' : undefined;
     if (entry.name !== 'scene.json') return;
     let v: Record<string, unknown>;
     try {
@@ -190,7 +235,7 @@ function currentScenes(root: string, scenes: SceneSummary[], platform: NodeJS.Pl
   const comparable = (directory: string) => sceneDirectoryKey(directory, platform);
   const plannedKeys = new Set([...planned].map(comparable));
   // 修订与复查会生成不同 id 的镜头副本；明确计划存在时，它们不能增加镜头数或触发返工。
-  if (plannedKeys.size > 0) scenes = scenes.filter(sc => plannedKeys.has(comparable(sc.directory)));
+  if (plannedKeys.size > 0) scenes = scenes.filter((sc) => plannedKeys.has(comparable(sc.directory)));
   const top = path.join(root, 'scenes') + path.sep;
   const rank = (sc: SceneSummary): number[] => [
     plannedKeys.has(comparable(sc.directory)) ? 0 : 1,
@@ -215,7 +260,9 @@ function currentScenes(root: string, scenes: SceneSummary[], platform: NodeJS.Pl
 function plannedDirs(root: string): Set<string> {
   const out = new Set<string>();
   try {
-    const plan = JSON.parse(fs.readFileSync(path.join(root, 'production', 'scene-plan.json'), 'utf8')) as { scenes?: unknown };
+    const plan = JSON.parse(fs.readFileSync(path.join(root, 'production', 'scene-plan.json'), 'utf8')) as {
+      scenes?: unknown;
+    };
     if (!Array.isArray(plan.scenes)) return out;
     for (const entry of plan.scenes) {
       const dir = (entry as { dir?: unknown } | null)?.dir;
@@ -230,6 +277,10 @@ function plannedDirs(root: string): Set<string> {
 /** 已存在的目录按真实路径比对，兼容 macOS 的路径别名与不区分大小写的卷。 */
 function sceneDirectoryKey(directory: string, platform: NodeJS.Platform): string {
   let resolved = path.resolve(directory);
-  try { resolved = fs.realpathSync(resolved); } catch { /* 计划可以先于镜头目录存在。 */ }
+  try {
+    resolved = fs.realpathSync(resolved);
+  } catch {
+    /* 计划可以先于镜头目录存在。 */
+  }
   return platform === 'win32' ? resolved.toLowerCase() : resolved;
 }

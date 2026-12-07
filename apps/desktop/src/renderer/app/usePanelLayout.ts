@@ -98,7 +98,11 @@ export function usePanelLayout() {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
-      if (document.querySelector('.selection-bar, .scene-editor, [role="menu"], [role="dialog"], .modal-backdrop'))
+      if (
+        document.querySelector(
+          '.selection-bar, .scene-editor, .frame-annot-layer, .frame-annot-popover, [role="menu"], [role="dialog"], .modal-backdrop',
+        )
+      )
         return;
       setPanelOpen(false);
     };

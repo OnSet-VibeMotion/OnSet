@@ -1,0 +1,382 @@
+/* 放映室视频画面标注审片叠加层与待发批注队列（仅使用 :root 皮肤变量，不写死 #hex）。 */
+
+.stage-frame .stage-top-actions {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stage-frame .stage-top-actions .stage-edit-btn {
+  position: static;
+}
+
+.stage-frame .stage-annot-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
+  color: var(--text);
+  backdrop-filter: blur(10px);
+}
+
+.stage-frame .stage-annot-btn:hover {
+  border-color: var(--accent);
+}
+
+.stage-frame .stage-annot-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.stage-frame .stage-annot-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  font: 600 10px var(--mono);
+  background: color-mix(in srgb, var(--accent) 22%, var(--raised));
+  color: var(--accent);
+}
+
+.stage-frame .stage-annot-btn.active .stage-annot-badge {
+  background: color-mix(in srgb, var(--accent-ink) 18%, transparent);
+  color: var(--accent-ink);
+}
+
+.frame-annot-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.frame-annot-layer .frame-annot-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.frame-annot-layer .frame-annot-shape {
+  fill: color-mix(in srgb, var(--accent) 14%, transparent);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.frame-annot-layer .frame-annot-shape.draft,
+.frame-annot-layer .frame-annot-shape.pending {
+  stroke-dasharray: 5 3;
+  fill: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+.frame-annot-layer .frame-annot-shape.selected {
+  stroke-width: 2.6;
+  fill: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+.frame-annot-layer .frame-annot-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1.5px solid var(--bg);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font: 600 11px var(--mono);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--bg) 60%, transparent);
+}
+
+.frame-annot-layer .frame-annot-pin.selected {
+  transform: translate(-50%, -50%) scale(1.12);
+  border-color: var(--text);
+}
+
+.frame-annot-layer .frame-annot-popover {
+  position: absolute;
+  z-index: 7;
+  width: 296px;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--bg) 70%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  cursor: default;
+}
+
+.frame-annot-layer .frame-annot-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.frame-annot-layer .frame-annot-popover-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.frame-annot-layer .frame-annot-popover-tag {
+  font: 11px var(--mono);
+  color: var(--muted);
+}
+
+.frame-annot-layer .frame-annot-popover-actions button {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.frame-annot-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--text) 3%, var(--surface));
+}
+
+.frame-annot-panel .frame-annot-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.frame-annot-panel .frame-annot-shapes {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+
+.frame-annot-panel .frame-annot-shape-btn {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.frame-annot-panel .frame-annot-shape-btn.on {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.frame-annot-panel .frame-annot-readout {
+  font: 12px var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.frame-annot-panel .frame-annot-hint {
+  font-size: 12px;
+  color: var(--muted);
+  margin-right: auto;
+}
+
+.frame-annot-panel .frame-annot-exit {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.frame-annot-panel .frame-annot-queue {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.frame-annot-panel .frame-annot-queue-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.frame-annot-panel .frame-annot-queue-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.frame-annot-panel .frame-annot-queue-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.frame-annot-panel .frame-annot-queue-actions button {
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.frame-annot-panel .frame-annot-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+.frame-annot-panel .frame-annot-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.frame-annot-panel .frame-annot-item.selected {
+  border-color: var(--accent);
+}
+
+.frame-annot-panel .frame-annot-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  height: auto;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 11.5px;
+  align-self: flex-start;
+}
+
+.frame-annot-panel .frame-annot-jump:hover {
+  color: var(--accent);
+}
+
+.frame-annot-panel .frame-annot-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font: 600 10.5px var(--mono);
+}
+
+.frame-annot-panel .frame-annot-scene,
+.frame-annot-panel .frame-annot-frame,
+.frame-annot-panel .frame-annot-kind {
+  font: 11px var(--mono);
+}
+
+.frame-annot-panel .frame-annot-kind {
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.frame-annot-panel .frame-annot-note-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.frame-annot-panel .frame-annot-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.frame-annot-panel .frame-annot-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.frame-annot-panel .frame-annot-item-actions button.icon {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--muted);
+}
+
+.frame-annot-panel .frame-annot-item-actions button.icon:hover {
+  color: var(--text);
+}
+
+.frame-annot-panel .frame-annot-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.frame-annot-panel .frame-annot-edit-input {
+  flex: 1;
+  min-width: 120px;
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12.5px;
+}
+
+.frame-annot-panel .frame-annot-edit-row button {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.frame-annot-panel .frame-annot-feedback {
+  margin: 0;
+  font-size: 12px;
+}

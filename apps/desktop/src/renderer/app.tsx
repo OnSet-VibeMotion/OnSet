@@ -42,6 +42,7 @@ export function App() {
   // 从制作路线跳到对话里的某一轮：nonce 让同一轮能再跳一次。
   const [jump, setJump] = useState<{ turn: string; nonce: number } | null>(null);
   const [outbox, setOutbox] = useState<Outbox | null>(null);
+  const outboxNonceRef = useRef(0);
   const [dialog, setDialog] = useState(false);
   const [toast, setToast] = useState('');
 
@@ -104,11 +105,31 @@ export function App() {
 
   const now = currentSummary(route);
 
-  const quick = (text: string, quickAttachments: Attachment[], draftOnly?: boolean, appendDraft?: boolean) => {
-    setOutbox({ text, attachments: quickAttachments, nonce: Date.now(), draftOnly, appendDraft });
-    // 确认关卡的按钮先记下确认再发话：路线上的那一站马上变成「你确认了」。
-    if (!draftOnly) void loadRoute();
-    if (!draftOnly) notify('已发给 AI，进度看对话。');
+  const quick = (
+    text: string,
+    quickAttachments: Attachment[],
+    draftOnly?: boolean,
+    appendDraft?: boolean,
+  ): Promise<boolean> => {
+    const nonce = ++outboxNonceRef.current;
+    if (draftOnly) {
+      setOutbox({ text, attachments: quickAttachments, nonce, draftOnly, appendDraft });
+      return Promise.resolve(true);
+    }
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (ok) {
+          // 确认关卡的按钮先记下确认再发话：路线上的那一站马上变成「你确认了」。
+          void loadRoute();
+          notify('已发给 AI，进度看对话。');
+        }
+        resolve(ok);
+      };
+      setOutbox({ text, attachments: quickAttachments, nonce, draftOnly, appendDraft, onResult: finish });
+    });
   };
 
   const { jumpToTurn, markdownLinks, openView } = useAppNavigation({
@@ -241,6 +262,7 @@ export function App() {
           busy={data.busy}
           attachments={data.attachments}
           scenes={scenes}
+          timelineSpans={data.timelineSpans}
           outbox={outbox}
           tab={tab}
           sceneId={data.sceneId}

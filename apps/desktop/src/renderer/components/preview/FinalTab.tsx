@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { rawURL } from '../../api';
-import { playerProps } from '../../media';
 import { canReveal, revealInFinder, revealLabel } from '../../reveal';
-import type { TreeFile } from '../../types';
+import type { Attachment, ProjectState, Scene, SceneTimelineSpan, TreeFile } from '../../types';
+import { FilmAnnotatePlayer, type QuickSendResult } from '../frame-annotation';
 import { SplitModal } from '../split/SplitModal';
 import { fetchSplitAnalyze, formatMmSs } from '../split/splitTypes';
 import {
@@ -25,11 +25,19 @@ export function FinalTab({
   version,
   run,
   onTab,
+  scenes = [],
+  timelineSpans,
+  state = null,
+  onQuick,
 }: FilmReviewProps & {
   tree: TreeFile[];
   version: number;
   run: RunAction;
   onTab?: (tab: BuiltinTab) => void;
+  scenes?: Scene[];
+  timelineSpans?: SceneTimelineSpan[];
+  state?: ProjectState | null;
+  onQuick?: (text: string, attachments: Attachment[], draftOnly?: boolean, appendDraft?: boolean) => QuickSendResult;
 }) {
   // 只跟随影片自身的文件版本。项目里其他文件更新时，播放器保持当前位置。
   const currentFile = tree.find((file) => file.path === current);
@@ -99,9 +107,15 @@ export function FinalTab({
       <div className="scene-layout">
         <div className="scene-stage">
           {current ? (
-            <div className="stage-frame">
-              <video {...playerProps} preload="metadata" src={rawURL(current, currentMtime ?? version)} />
-            </div>
+            <FilmAnnotatePlayer
+              src={rawURL(current, currentMtime ?? version)}
+              target={current}
+              scenes={scenes}
+              timelineSpans={timelineSpans}
+              state={state}
+              onVideo={onVideo}
+              onQuick={onQuick}
+            />
           ) : (
             <Empty>还没有成片。镜头都出片后，可以先拼接无声母版。</Empty>
           )}
