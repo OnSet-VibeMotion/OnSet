@@ -29,7 +29,48 @@ export {
   locateEnergyPeakInStem,
   matchAudioTemplate,
 } from './av_backtest_signal';
-export { contactSheetImages, cropImage } from './contact';
+export { contactSheetImages, contactSheetPadding, cropImage } from './contact';
+export type {
+  ContactSheetOptions,
+  ContactSheetResult,
+  ContactSheetTileInput,
+  ContactSheetTileMeta,
+  VideoContactSample,
+} from './contact_sheet';
+export {
+  composeContactSheet,
+  defaultContactSheetColumns,
+  formatTileBadge,
+  labeledContactSheetFromVideo,
+  writeLabeledContactSheet,
+} from './contact_sheet';
+export type {
+  AccumulatorConfig,
+  AttentionHoldRange,
+  CutBoundaryInput,
+  CutMotionContinuity,
+  FilmMetricsOptions,
+  FilmMetricsReport,
+  FilmMetricsSummary,
+  HeldSegment,
+} from './film_metrics';
+export {
+  analyzeFilmFrames,
+  computeCutContinuity,
+  DefaultBlackoutLumaThreshold,
+  DefaultCenterBoxFraction,
+  DefaultEdgeGradThreshold,
+  DefaultFilmMetricsWidth,
+  DefaultFlashLumaThreshold,
+  DefaultHeldMadThreshold,
+  DefaultVignetteCornerFraction,
+  FilmMetricsAccumulator,
+  FilmMetricsSchemaVersion,
+  measureSeamMotionContinuity,
+  readFilmMetricsForVideo,
+  runFilmMetrics,
+  writeFilmMetricsReportJSON,
+} from './film_metrics';
 export type {
   FrameQCAudioSummary,
   FrameQCEdge,
@@ -67,8 +108,15 @@ export {
 } from './frame_qc';
 export type { CropRect } from './image';
 export { cropImages, pngSize, shrinkPNG } from './image';
-export type { AudioLevels, ProgramLoudness } from './loudness';
-export { measureAudioLevels, rmsToDB, SilenceFloorDB } from './loudness';
+export type { AudioLevels, EbuR128Loudness, ProgramLoudness } from './loudness';
+export {
+  measureAudioLevels,
+  measureEbur128Loudness,
+  measureEbur128WavBuffer,
+  parseEbur128Summary,
+  rmsToDB,
+  SilenceFloorDB,
+} from './loudness';
 export type {
   Audio,
   AudioStream,

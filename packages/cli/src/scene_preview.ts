@@ -3,7 +3,7 @@ import path from 'node:path';
 import * as determinism from '@onset/engine/determinism';
 import { formatFixed, goRound } from '@onset/engine/gofmt';
 import * as hyperframes from '@onset/engine/hyperframes';
-import { contactSheetImages, cropImage, newToolchain, type Region } from '@onset/engine/mediaprobe';
+import { cropImage, newToolchain, type Region, writeLabeledContactSheet } from '@onset/engine/mediaprobe';
 import { rejectSymlinkPath } from '@onset/engine/project';
 import * as scene from '@onset/engine/scene';
 import { currentEnvironment } from './cli';
@@ -290,19 +290,22 @@ async function runPreview(
           inputs.push(still);
         }
       }
-      const thumbWidth = crop !== null ? Math.max(2, Math.min(crop.w, 720)) : 720;
+      const thumbWidth = crop !== null ? Math.max(16, Math.min(crop.w, 720)) : 720;
       const suffix = crop !== null ? `-${crop.x}-${crop.y}-${crop.w}-${crop.h}` : '';
       sheet = path.join(outputDir(), `detail-sheet-f${zoomFrames.join('-')}${suffix}.png`);
-      await contactSheetImages(tc, inputs, sheet, signal, Math.min(zoomFrames.length, 2), thumbWidth);
+      writeLabeledContactSheet(
+        sheet,
+        inputs.map((file, idx) => ({ file, frame: zoomFrames[idx]!, atSeconds: zoomFrames[idx]! / fps })),
+        { columns: Math.min(zoomFrames.length, 2), tileWidth: thumbWidth },
+      );
       if (key) details[multiKey] = rememberArtifact(artifacts, sheet);
     }
   } else if (!sheet) {
     sheet = path.join(outputDir(), 'contact-sheet.png');
-    await contactSheetImages(
-      newToolchain(env),
-      frames.map((frame) => stills.get(frame)!),
+    writeLabeledContactSheet(
       sheet,
-      signal,
+      frames.map((frame) => ({ file: stills.get(frame)!, frame, atSeconds: frame / fps })),
+      { tileWidth: 480 },
     );
   }
   signal.throwIfAborted();

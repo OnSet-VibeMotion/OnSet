@@ -12,8 +12,15 @@ import { BaseSfxSampleRate, BaseSfxTargetTruePeakDB, type SfxAudioMetrics } from
 import { frameOf } from '../frames';
 import { formatFixed, goRound } from '../gofmt';
 import { compareBytes } from '../gojson';
+import type { Toolchain } from '../mediaprobe';
 import { renderAmbienceBed } from './ambience';
 import { finalizeBusToWav, mixIntoBus, type SampleSpan } from './bus';
+import {
+  DefaultFoleyLoudnessToleranceLU,
+  DefaultFoleyTargetLUFS,
+  type FoleyLoudnessMeasurer,
+  processFoleyLoudness,
+} from './loudness';
 import { renderPaperPreset } from './presets_paper';
 import { renderUiPreset, type StereoBuffer } from './presets_ui';
 import {
@@ -24,6 +31,7 @@ import {
   type SfxEvent,
   ZzfxPresetId,
 } from './schema';
+import { type SfxTelemetryTrack, stitchSceneTelemetry } from './telemetry';
 import { hashSeed, synthesizeZzfx } from './zzfx';
 
 export interface SceneFoleyInput {
@@ -32,6 +40,7 @@ export interface SceneFoleyInput {
   end_frame_exclusive: number;
   events: readonly SfxEvent[];
   ambience?: SfxAmbienceConfig;
+  telemetry?: SfxTelemetryTrack;
 }
 
 export interface RenderFoleyBedOptions {
@@ -39,10 +48,21 @@ export interface RenderFoleyBedOptions {
   total_frames: number;
   scenes: readonly SceneFoleyInput[];
   ambience?: SfxAmbienceConfig;
+  telemetry?: SfxTelemetryTrack;
   separate_ambience?: boolean;
   sample_rate?: number;
   true_peak_ceiling_db?: number;
   seed?: number;
+  /** 可选：提供 mediaprobe Toolchain 以经 FFmpeg `ebur128` 实测响度。 */
+  toolchain?: Toolchain;
+  /** 可选：自定义 EBU R128 测量函数（测试或外部注入用，优先于 toolchain）。 */
+  measure_loudness?: FoleyLoudnessMeasurer;
+  /** 是否开启自动增益归一化至 target_lufs（默认 false，保住 ≤ -1.5 dBTP 真峰值护栏）。 */
+  normalize_loudness?: boolean;
+  /** 目标 EBU R128 积分响度（LUFS，默认 -14）。 */
+  target_lufs?: number;
+  /** 积分响度验收容差（LU，默认 1.5）。 */
+  loudness_tolerance_lu?: number;
 }
 
 export interface FoleyEventTrace {
@@ -85,6 +105,14 @@ export interface FoleyRenderReport {
   foley_sha256: string;
   foley_bytes: number;
   foley_metrics: SfxAudioMetrics;
+  /** EBU R128 积分响度（LUFS，经 FFmpeg ebur128 测量时写出）。 */
+  integrated_lufs?: number;
+  /** EBU R128 响度范围（LRA，LU，经 FFmpeg ebur128 测量时写出）。 */
+  lra_lu?: number;
+  /** 是否通过目标响度与真峰值（≤ -1.5 dBTP）门禁。 */
+  loudness_passed?: boolean;
+  target_lufs?: number;
+  loudness_gain_applied_db?: number;
   ambience_sha256?: string;
   ambience_bytes?: number;
   ambience_metrics?: SfxAudioMetrics;
@@ -126,6 +154,8 @@ function addAmbienceWindow(
   length: number,
   sampleRate: number,
   seed: number,
+  telemetry?: SfxTelemetryTrack,
+  fps?: number,
 ): void {
   if (length <= 0) return;
   const amb = renderAmbienceBed({
@@ -136,6 +166,8 @@ function addAmbienceWindow(
     gainDb: cfg.gain_db,
     fadeInSeconds: cfg.fade_in_s,
     fadeOutSeconds: cfg.fade_out_s,
+    telemetry,
+    fps,
   });
   let hasSignal = false;
   for (let i = 0; i < length; i++) {
@@ -252,7 +284,18 @@ export function renderFoleyBed(opts: RenderFoleyBedOptions): RenderFoleyBedResul
     hasAmbience = true;
     ambienceScope = 'project';
     const seed = opts.ambience.seed ?? hashSeed(`${opts.seed ?? 0}:project:${opts.ambience.preset}`);
-    addAmbienceWindow(targetAmbienceBus, targetAmbienceSpans, opts.ambience, 0, totalSamples, sampleRate, seed);
+    const projTelemetry = opts.telemetry ?? stitchSceneTelemetry(sortedScenes, totalFrames);
+    addAmbienceWindow(
+      targetAmbienceBus,
+      targetAmbienceSpans,
+      opts.ambience,
+      0,
+      totalSamples,
+      sampleRate,
+      seed,
+      projTelemetry,
+      fps,
+    );
   } else {
     for (const scene of sortedScenes) {
       if (!scene.ambience) continue;
@@ -271,11 +314,35 @@ export function renderFoleyBed(opts: RenderFoleyBedOptions): RenderFoleyBedResul
         sEnd - sStart,
         sampleRate,
         seed,
+        scene.telemetry,
+        fps,
       );
     }
   }
 
-  const foleyOut = finalizeBusToWav(foleyBus, foleySpans, sampleRate, ceilingDb, true);
+  let foleyOut = finalizeBusToWav(foleyBus, foleySpans, sampleRate, ceilingDb, true);
+  const measurer: FoleyLoudnessMeasurer | undefined =
+    opts.measure_loudness ?? (opts.toolchain ? (wav) => opts.toolchain!.measureEbur128WavBuffer(wav) : undefined);
+  if (opts.normalize_loudness && !measurer) {
+    throw new Error('开启 normalize_loudness 时必须提供 toolchain 或 measure_loudness');
+  }
+  const loudnessEval = measurer
+    ? processFoleyLoudness({
+        bus: foleyBus,
+        spans: foleySpans,
+        sampleRate,
+        ceilingDb,
+        targetLufs: opts.target_lufs ?? DefaultFoleyTargetLUFS,
+        toleranceLu: opts.loudness_tolerance_lu ?? DefaultFoleyLoudnessToleranceLU,
+        normalize: Boolean(opts.normalize_loudness),
+        measure: measurer,
+        initialWav: foleyOut.wav,
+        initialMetrics: foleyOut.metrics,
+      })
+    : undefined;
+  if (loudnessEval) {
+    foleyOut = { wav: loudnessEval.wav, metrics: loudnessEval.metrics };
+  }
   const ambienceOut =
     ambienceBus && hasAmbience ? finalizeBusToWav(ambienceBus, ambienceSpans, sampleRate, ceilingDb, false) : undefined;
 
@@ -295,6 +362,17 @@ export function renderFoleyBed(opts: RenderFoleyBedOptions): RenderFoleyBedResul
     foley_sha256: foleySha,
     foley_bytes: foleyOut.wav.length,
     foley_metrics: foleyOut.metrics,
+    ...(loudnessEval
+      ? {
+          integrated_lufs: loudnessEval.loudness.integrated_lufs,
+          lra_lu: loudnessEval.loudness.lra_lu,
+          loudness_passed: loudnessEval.loudness.loudness_passed,
+          target_lufs: loudnessEval.loudness.target_lufs,
+          ...(loudnessEval.loudness.loudness_gain_applied_db !== undefined
+            ? { loudness_gain_applied_db: loudnessEval.loudness.loudness_gain_applied_db }
+            : {}),
+        }
+      : {}),
     ...(ambienceOut
       ? {
           ambience_sha256: sha256Hex(ambienceOut.wav),

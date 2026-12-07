@@ -5,7 +5,7 @@ import * as determinism from '../determinism';
 import { atomicWrite } from '../fsutil';
 import { goRound } from '../gofmt';
 import { marshalIndent } from '../gojson';
-import { meanAbsoluteDifference } from '../mediaprobe';
+import { type ContactSheetTileInput, meanAbsoluteDifference, writeLabeledContactSheet } from '../mediaprobe';
 import { launchCDPBrowser, resolveServedFile, type StaticSceneServer, startSceneStaticServer } from './cdp_client';
 import {
   buildQAProbeReport,
@@ -284,6 +284,7 @@ export async function probeScene(options: QAProbeOptions): Promise<QAProbeReport
 
       const allIssues: QAProbeIssue[] = [];
       const allStats: QAFrameStats[] = [];
+      const capturedTiles: ContactSheetTileInput[] = [];
       let prevPng: DecodedPngFrame | null = null;
       const adjacentDiffs: number[] = [];
       const diffFrames: number[] = [];
@@ -331,7 +332,11 @@ export async function probeScene(options: QAProbeOptions): Promise<QAProbeReport
             sessionId,
           );
           if (typeof shot.data === 'string' && shot.data.length > 0) {
-            const decoded = decodePngFrame(Buffer.from(shot.data, 'base64'), atSeconds);
+            const pngBuf = Buffer.from(shot.data, 'base64');
+            if (options.contactSheetPath) {
+              capturedTiles.push({ png: pngBuf, frame, atSeconds });
+            }
+            const decoded = decodePngFrame(pngBuf, atSeconds);
             screenshotStats = decoded.stats;
             if (prevPng && prevPng.width === decoded.width && prevPng.height === decoded.height) {
               adjacentDiffs.push(meanAbsoluteDifference(prevPng.rgb, decoded.rgb));
@@ -359,7 +364,22 @@ export async function probeScene(options: QAProbeOptions): Promise<QAProbeReport
         const tailFrame = frames[frames.length - 1] ?? 0;
         allIssues.push(...evaluateRuntimeErrors(tailFrame, cdpErrors.splice(0)));
       }
-      return buildQAProbeReport(sceneDir, entry, frames, Date.now() - startedAt, allIssues, allStats);
+      const report = buildQAProbeReport(sceneDir, entry, frames, Date.now() - startedAt, allIssues, allStats);
+      if (options.contactSheetPath && capturedTiles.length > 0) {
+        const s = writeLabeledContactSheet(options.contactSheetPath, capturedTiles, {
+          columns: options.contactSheetColumns,
+          tileWidth: options.contactSheetThumbWidth ?? 480,
+        });
+        report.contact_sheet = {
+          path: options.contactSheetPath,
+          width: s.width,
+          height: s.height,
+          columns: s.columns,
+          rows: s.rows,
+          tiles: s.tiles.map(({ index, frame, at_seconds, badge }) => ({ index, frame, at_seconds, badge })),
+        };
+      }
+      return report;
     } finally {
       off();
     }
