@@ -1,0 +1,97 @@
+{
+  "source": "pixelcore",
+  "license": "MIT",
+  "upstream": "xikhar/pixelcore",
+  "version": "pixelcore@0.2.0",
+  "commit": "d6ed15e496217985402e6ef0f6c37bb6d35d7b42",
+  "styles": [
+    {
+      "slug": "lit-diorama",
+      "order": "01",
+      "template": "template-diorama.html",
+      "cn": "像素光影微缩",
+      "en": "Pixelcore Lit Diorama",
+      "category_cn": "动态像素光影",
+      "category_en": "Lit Pixel Art",
+      "uses": ["世界观叙事", "奇幻与科幻场景", "微缩故事片", "氛围感解说"],
+      "summary": "离线 WebGL2 延迟二维光照像素微缩场景：分层视差景深、法线凹凸表面、暖色动态点光/投射阴影/接触暗影/水面反射/辉光与 Oklab 有序色板量化，无精灵图贴片、零 CDN 开箱即用。",
+      "tags": ["webgl2", "pixel-art", "deferred-lighting", "palette-snap", "mit"],
+      "engine_contract": {
+        "required": ["webgl2"],
+        "severity": "error",
+        "note": "必须通过离线 pixelcore-engine.js + onset-pixelcore.js 的 WebGL2 延迟二维光照管线渲染分层法线表面、动态点光与色板量化；严禁用静态 DOM 卡片、外部精灵图或 CSS blur/backdrop-filter 伪装光影。"
+      },
+      "motion_effects": ["motion-prompt:010", "motion-prompt:030", "motion-prompt:016"],
+      "palette": {
+        "bg": "#141726",
+        "surface": "#353D56",
+        "primary": "#8F593C",
+        "secondary": "#3A5578",
+        "accent": "#FFB84D",
+        "ink": "#111526"
+      },
+      "typography": "场景内标牌优先用内置像素点阵字（font.draw）印入图层；解说字幕用 SceneKit.captions 叠于安全区，保持清晰整数缩放，不混入模糊抗锯齿大字。",
+      "composition": "3–5 个明确景深平面（远山/中景建筑/主体舞台/可选近景剪影框），约 70% 留白平静区配 30% 细节聚焦区；按 16:9 / 9:16 自动匹配整数像素缩放（短边 240–360px 艺术像素），保证 1 艺术像素 = 整数屏幕像素。",
+      "texture": "所有表面均由 Shape（剪影轮廓）× Form（法线朝向与起伏）× Material（4–6 阶 Oklab 色带、结构纹理、光泽/反射/自发光属性）程序化合成；反照率保持未打光中间调，光影全部由延迟光照算子实时计算。",
+      "motion_grammar": "所有位移与形变按整数像素与固定 1/60s 步长推进（createWind / createLife / createWarp / createPart），循环周期整除镜头时长；点光源呼吸与微风摇曳共享同一风场与时间轴，乱序 seek 逐像素确定。",
+      "recipes": {
+        "transition": "远景雾阶或机位整像素平滑横移切入下一空间，或以核心灯火明暗切换衔接上下镜头。",
+        "impact": "关键主体落位或触发事件时同步提升主灯池强度 + 局部自发光高亮，水面反射与周边阴影实时联动。",
+        "camera": "整数像素视差横移（camera(t) 返回整像素坐标），严禁亚像素相机抖动与远景光照重绘。",
+        "grain": "由 Oklab 3D LUT + 有序 Bayer 抖动（lights.dither ≤ 0.02）完成色板收口，禁止叠加高频闪烁噪点。",
+        "secondary": "共享风场驱动的布幔/树叶形变（createWarp）、灯火轻微呼吸、水面镜面反射与柔和 Bloom 辉光。"
+      },
+      "taboos": [
+        "严禁粘贴预绘制精灵图（sprite sheets）或把明暗阴影画死在反照率里",
+        "严禁使用 CSS blur / backdrop-filter 伪造像素辉光，或引入外部 CDN / 远程字体",
+        "严禁在场景脚本中使用 Math.random()、Date.now()、performance.now() 或 requestAnimationFrame",
+        "严禁超过 256 色色板上限，或让远景层光照随相机移动而发生非刚性重算（background lighting boil）",
+        "严禁输出任何音轨或调用 WebAudio（镜头必须静音）"
+      ]
+    },
+    {
+      "slug": "pixel-stage",
+      "order": "02",
+      "template": "template-stage.html",
+      "cn": "像素叙事舞台",
+      "en": "Pixelcore Narrative Stage",
+      "category_cn": "动态像素光影",
+      "category_en": "Lit Pixel Art",
+      "uses": ["知识科普", "系统与架构拆解", "历史与地理叙事", "复古科技短片"],
+      "summary": "日光/黄金时刻多平面视差像素叙事舞台：清晰方向主光、实时投射长影、层级大气透视雾阶与结构化法线块面，兼顾高可读性与高辨识度像素美术质感。",
+      "tags": ["webgl2", "pixel-art", "parallax", "daylight", "mit"],
+      "engine_contract": {
+        "required": ["webgl2"],
+        "severity": "error",
+        "note": "必须使用离线 pixelcore-engine.js + onset-pixelcore.js 的 WebGL2 延迟光照与分层视差引擎（带 Canvas2D 降级兜底），用程序化表面与像素位图排版构图；严禁拼贴外部精灵图或 CSS 滤镜假光照。"
+      },
+      "motion_effects": ["motion-prompt:002", "motion-prompt:010", "motion-prompt:140"],
+      "palette": {
+        "bg": "#4B7499",
+        "surface": "#B88B67",
+        "primary": "#C95E44",
+        "secondary": "#629668",
+        "accent": "#F5C851",
+        "ink": "#26394D"
+      },
+      "typography": "信息节点与舞台标牌采用清晰高对比像素块或 SceneKit.captions 顶层字幕，9:16 竖屏自动将核心建筑与叙事地标安排在中上黄金视区。",
+      "composition": "远山天空雾阶 + 中景台地 + 主舞台叙事建筑与地标三层以上明确分离（每层深度间隔 ≥ 0.05），主光斜照形成清晰亮面/暗面/投射长影三大价值层次。",
+      "texture": "以 2px 以上结构色块（砖石 coursing、木板 boards、瓦片 tiles、植被 clumps）构筑材质辨识度，孤立单像素噪点严格控制在 2.5% 以下；每块大于画幅 2.5% 的体块必具法线起伏与受光分界。",
+      "motion_grammar": "平缓整像素视差推拉与固定步长次级微动（云影、旗帜、植被微风），严格保持远景光照刚性不变形；适合长段口播解说中的稳定视觉锚点与分步展开。",
+      "recipes": {
+        "transition": "沿视差轨道整像素横移过场，或由近景剪影柱遮挡完成干脆硬切。",
+        "impact": "重点地标或步骤切换时通过方向主光/局部高光点亮对应结构块面并配合接触阴影落定。",
+        "camera": "匀速整像素视差平推（background layers 遵循 floor(cam * parallax) 严格位移）。",
+        "grain": "整片绑定统一 Oklab 材质 + 光照混合色板（mixRamps），维持干净色块边界与低抖动纹理。",
+        "secondary": "远近景分层大气雾阶对比（layerStack preset: 'day'）、柔和日光体积感与缓慢风动元素。"
+      },
+      "taboos": [
+        "严禁粘贴外部位图/精灵图或使用非整数像素缩放导致像素块大小不一",
+        "严禁让主体体块退化为无立体法线的纯平色块（flat cut-out）",
+        "严禁使用 Math.random()、真实时钟或 requestAnimationFrame",
+        "严禁出现大面积孤立散点噪点（isolated px > 2.5%）或超过 256 色的色板污染",
+        "严禁输出任何音轨或调用 WebAudio（镜头必须静音）"
+      ]
+    }
+  ]
+}

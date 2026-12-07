@@ -10,7 +10,7 @@ import { envMap } from '@onset/engine/envutil';
 import * as voice from '@onset/engine/voice';
 import { defineGroup } from './ops/cli';
 import { bool, num, projectRoot, str, strs } from './ops/common';
-import { defineOp, ParamError } from './ops/op';
+import { defineOp, isParamProvided, ParamError } from './ops/op';
 
 function libraryDir(): string {
   const dir = voice.defaultDir(envMap());
@@ -87,7 +87,7 @@ ElevenLabs 返回 alignment 路径，可交给 align_build；其他服务需继�
     if ((str(p.text) === '') === (str(p.text_file) === '')) throw new ParamError('text 与 text_file 要给且只给一个');
     const text = str(p.text_file) ? fs.readFileSync(projectFile(root, str(p.text_file)), 'utf8') : str(p.text);
     const paragraphPauseMs = num(p.paragraph_pause_ms);
-    const chapterPauseMs = p.chapter_pause_ms !== undefined ? num(p.chapter_pause_ms) : undefined;
+    const chapterPauseMs = isParamProvided(p, 'chapter_pause_ms') ? num(p.chapter_pause_ms) : undefined;
     const result = await voice.synthesize({
       provider: cfg.ttsProvider,
       text,
