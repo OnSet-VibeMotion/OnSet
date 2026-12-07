@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assetsBase } from '../../assets';
+import { SHADER_LIB_MODULES } from '../../determinism';
 import { GuideFile, type Source, type Style, StyleFile } from '../../filmstyle';
 import { renderAttributionMD, renderSkillMD, renderStyleJSON, renderStyleMD } from './render';
 import {
@@ -62,6 +63,8 @@ export const shader3dSource: Source = {
       'onset-fx/post.js',
       'onset-fx/vfx.js',
       'onset-fx/stage-host.js',
+      'shader-lib/LICENSE',
+      ...SHADER_LIB_MODULES.map((mod) => `shader-lib/${mod}.glsl`),
     ]) {
       const file = path.join(runtimeRoot, rel);
       if (!fs.existsSync(file)) throw new Error(`Shader 3D 依赖的公共离线运行时缺失：${file}`);

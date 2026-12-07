@@ -110,6 +110,7 @@ export function renderSkillMD(entry: Shader3DStyleEntry): string {
     '## `onset-fx` 常用 API 速查',
     ...recipeLines,
     '- `createStageHost({ canvas, background, cameraType, fov, orthoSize, cameraPosition, cameraTarget, post })` + `playStage(() => stage)`：强制 `preserveDrawingBuffer: true` + `gl.flush()` 防无头黑帧，自动适配 16:9 / 9:16 / 3:4。',
+    '- **离线 GLSL 片段库（按需引用）**：引擎内置 `assets/runtime/shader-lib/`（MIT，源自 `gokayfem/shader-skills`，含 SDF / Simplex & fBm 噪声 / 域扭曲 / 体积雾与天空 / 水面波纹 / 赛璐璐色带 / Bayer 4×4 抖动 9 个模块），并在 `scene_lint` 与渲染验收阶段自动执行静态 GLSL 检查。',
     '',
   ].join('\n');
 }
@@ -150,6 +151,7 @@ export function renderAttributionMD(entry: Shader3DStyleEntry): string {
     `- License: ${LicenseName} License (see \`LICENSE\`)`,
     `- Offline 3D runtime: \`three@${ThreeVersion}\` + curated ESM addons (MIT License) mounted from OnSet's shared runtime pool (\`assets/runtime/three/\`) into \`vendor/three/\`.`,
     '- Shader / Post / VFX runtime: OnSet `onset-fx` (`materials.js`, `post.js`, `vfx.js`, `stage-host.js`, MIT License) mounted into `vendor/onset-fx/`.',
+    '- Offline GLSL snippet library: `assets/runtime/shader-lib/` (MIT License, curated & adapted from `gokayfem/shader-skills`).',
     '',
   ].join('\n');
 }

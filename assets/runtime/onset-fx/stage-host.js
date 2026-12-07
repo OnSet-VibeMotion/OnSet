@@ -159,6 +159,15 @@ export function createStageHost({
   }
 
   let currentTime = 0;
+  let activeDirector = null;
+
+  const attachDirector = (director) => {
+    if (!director || typeof director.seek !== 'function') {
+      throw new Error('stageHost.attachDirector: director must expose seek(seconds)');
+    }
+    activeDirector = director;
+    return director;
+  };
 
   const renderFrame = (timeSeconds = currentTime) => {
     scene.updateMatrixWorld(true);
@@ -175,8 +184,19 @@ export function createStageHost({
   const seek = (seconds = 0) => {
     currentTime = Math.max(0, Number(seconds) || 0);
     const frameIndex = Math.round(currentTime * frame.fps);
-    const ctx = { scene, camera, target, renderer, post: pipeline, frame, time: currentTime, frameIndex };
+    const ctx = {
+      scene,
+      camera,
+      target,
+      renderer,
+      post: pipeline,
+      frame,
+      time: currentTime,
+      frameIndex,
+      director: activeDirector,
+    };
     for (const fn of seekHooks) fn(currentTime, frameIndex, ctx);
+    if (activeDirector) activeDirector.seek(currentTime);
     renderFrame(currentTime);
     return currentTime;
   };
@@ -198,6 +218,10 @@ export function createStageHost({
     heroes,
     registerHero,
     setHeroes,
+    attachDirector,
+    get director() {
+      return activeDirector;
+    },
     onSeek: (fn) => {
       if (typeof fn === 'function') seekHooks.push(fn);
     },

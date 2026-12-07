@@ -299,9 +299,10 @@ defineOp({
     const dir = str(p.scene);
     const report = determinism.scan(dir);
     const contract = determinism.checkEngineContract(dir, { files: report.files });
-    const ok = report.ok && contract.ok;
+    const glsl = determinism.checkSceneGlsl(dir, { files: report.files });
+    const ok = report.ok && contract.ok && glsl.ok;
     if (str(p.report_json) !== '') {
-      if (contract.contract) {
+      if (contract.contract || glsl.shaders_checked > 0 || !glsl.ok) {
         const target = str(p.report_json);
         fs.mkdirSync(path.dirname(target), { recursive: true });
         const body = marshalIndent({
@@ -315,7 +316,8 @@ defineOp({
           ...(report.allowed?.length ? { allowed: report.allowed } : {}),
           ...(report.skipped?.length ? { skipped: report.skipped } : {}),
           ...(report.hints?.length ? { hints: report.hints } : {}),
-          engine_contract: contract,
+          ...(contract.contract ? { engine_contract: contract } : {}),
+          ...(glsl.shaders_checked > 0 || !glsl.ok ? { glsl } : {}),
         });
         atomicWrite(target, body + '\n', 0o644);
       } else {
@@ -326,11 +328,19 @@ defineOp({
     for (const skipped of report.skipped ?? []) out.write(`按第三方库跳过：${skipped}\n`);
     for (const allowed of report.allowed ?? []) out.write(`已豁免：${determinism.findingString(allowed)}\n`);
     for (const warn of contract.warnings) out.write(`警告：${determinism.formatEngineContractIssue(warn)}\n`);
+    for (const warn of glsl.warnings) out.write(`警告：${determinism.formatGlslIssue(warn)}\n`);
     const detProblems = determinism.problems(report);
     const contractProblems = contract.errors.map(determinism.formatEngineContractIssue);
+    const glslProblems = glsl.errors.map(determinism.formatGlslIssue);
     if (!ok) {
-      const heading = !report.ok ? '合成源码存在确定性问题' : '合成源码未通过引擎契约校验';
-      throw new Error(`${heading}：${dir}\n  - ${[...detProblems, ...contractProblems].join('\n  - ')}`);
+      const heading = !report.ok
+        ? '合成源码存在确定性问题'
+        : !contract.ok
+          ? '合成源码未通过引擎契约校验'
+          : '合成源码存在 GLSL 着色器错误';
+      throw new Error(
+        `${heading}：${dir}\n  - ${[...detProblems, ...contractProblems, ...glslProblems].join('\n  - ')}`,
+      );
     }
     out.write(`合成源码扫描通过：${report.files?.length ?? 0} 个文件\n`);
     return {
@@ -349,6 +359,9 @@ defineOp({
                 deviations: contract.deviations,
               },
             }
+          : {}),
+        ...(glsl.shaders_checked > 0
+          ? { glsl: { ok: glsl.ok, shaders_checked: glsl.shaders_checked, warnings: glsl.warnings.length } }
           : {}),
       },
     };

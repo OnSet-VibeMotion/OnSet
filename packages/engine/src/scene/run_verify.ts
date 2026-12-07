@@ -177,6 +177,11 @@ export function verifyOutput(
     problems.push(determinism.formatEngineContractIssue(issue));
     checks.push(CheckOutputOther);
   }
+  const glslReport = determinism.checkSceneGlsl(s.directory, { files: scan.files });
+  for (const issue of glslReport.errors) {
+    problems.push(determinism.formatGlslIssue(issue));
+    checks.push(CheckOutputOther);
+  }
   // 第 0 帧空白帧兜底：仅在存在真实视频流与 ffmpeg 可用时执行（flatStdDev < 2.0，绝不误杀暗底封面）。
   const shouldCheckBlank = options.checkFrameZeroBlank ?? (scan.entries.length > 0 && !s.seam);
   if (shouldCheckBlank && media.video !== null && stat.size >= 128) {

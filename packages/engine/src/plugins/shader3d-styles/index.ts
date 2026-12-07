@@ -7,6 +7,14 @@ import type { BuiltinPlugin } from '../../plugin/types';
 import { shader3dSource } from './source';
 
 export { renderAttributionMD, renderSkillMD, renderStyleJSON, renderStyleMD } from './render';
+export {
+  bundleShaderCode,
+  listShaderLibCatalog,
+  SHADER_LIB_MODULES,
+  type ShaderLibCatalogEntry,
+  type ShaderLibModule,
+  searchShaderLib,
+} from './shader_lib';
 export * from './shader3d';
 export { shader3dSource } from './source';
 

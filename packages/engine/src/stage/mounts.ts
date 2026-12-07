@@ -134,10 +134,14 @@ export function stageResourceMounts(
       });
     }
     if (contract.shared_runtimes) runtimeRefs.push(...contract.shared_runtimes);
+    if (contract.engine === 'threejs') runtimeRefs.push('klipp');
   }
 
   const planEntry = loadStagePlan(root).find((e) => e.id === stageRef.stage_id);
   if (planEntry?.shared_runtimes) runtimeRefs.push(...planEntry.shared_runtimes);
+  if (runtimeRefs.some((r) => filmstyle.normalizeSharedRuntimeRef(r)?.id === 'three')) {
+    runtimeRefs.push('klipp');
+  }
 
   const seen = new Set(alreadyMountedRuntimeTargets);
   for (const ref of runtimeRefs) {
