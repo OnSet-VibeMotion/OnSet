@@ -11,9 +11,16 @@ import { formatV } from '../../validate/yamlany';
 import { publishAPI } from './api';
 import { publish, readPublish } from './publish';
 
-export { coverSpecs, minCoverShortSide, parseRatio, platformName, validateCoverImages, type CoverSpec } from './cover_images';
-export { titleLimits, validateCopyTitles } from './copy_titles';
 export { publishAPI } from './api';
+export { titleLimits, validateCopyTitles } from './copy_titles';
+export {
+  type CoverSpec,
+  coverSpecs,
+  minCoverShortSide,
+  parseRatio,
+  platformName,
+  validateCoverImages,
+} from './cover_images';
 export { publish, readPublish } from './publish';
 
 /** publish.md 的发布状态；没有这个文件为空串，读不出状态算草稿。 */
@@ -48,15 +55,47 @@ export const publishing: BuiltinPlugin = {
     ctx.station({
       id: 'publish',
       name: '发布',
-      nodes: [{ id: 'publish', label: '封面与发布信息', step: 'publish', page: 'publish', produces: [{ path: 'publish.md' }, { prefix: 'covers/' }] }],
-      flows: ['speech', 'beat'],
+      nodes: [
+        {
+          id: 'publish',
+          label: '封面与发布信息',
+          step: 'publish',
+          page: 'publish',
+          produces: [{ path: 'publish.md' }, { prefix: 'covers/' }],
+        },
+      ],
+      flows: ['speech', 'beat', 'story'],
       after: 'review',
       sections: [
         // 口播与卡点各接在自己那一版的段落后面（卡点那一版由卡点插件登记在 beat-common 站下）；卡点的「刷新发布配置」另有一版（合同值从网格与分镜计划推导）。
-        { id: 'config-lifecycle', file: 'sections/config-lifecycle.md', after: 'style/film-style-mix', flows: ['speech'] },
-        { id: 'config-lifecycle-beat', file: 'sections/config-lifecycle-beat.md', after: 'beat-common/film-style-mix', flows: ['beat'] },
-        { id: 'stage', file: 'sections/stage.md', after: 'review/stage', stage: 'publish', title: '刷新发布配置', flows: ['speech'] },
-        { id: 'stage-beat', file: 'sections/stage-beat.md', after: 'beat-common/review', stage: 'publish', title: '刷新发布配置', flows: ['beat'] },
+        {
+          id: 'config-lifecycle',
+          file: 'sections/config-lifecycle.md',
+          after: 'style/film-style-mix',
+          flows: ['speech', 'story'],
+        },
+        {
+          id: 'config-lifecycle-beat',
+          file: 'sections/config-lifecycle-beat.md',
+          after: 'beat-common/film-style-mix',
+          flows: ['beat'],
+        },
+        {
+          id: 'stage',
+          file: 'sections/stage.md',
+          after: 'review/stage',
+          stage: 'publish',
+          title: '刷新发布配置',
+          flows: ['speech', 'story'],
+        },
+        {
+          id: 'stage-beat',
+          file: 'sections/stage-beat.md',
+          after: 'beat-common/review',
+          stage: 'publish',
+          title: '刷新发布配置',
+          flows: ['beat'],
+        },
         { id: 'deliverables', file: 'sections/deliverables.md', after: 'host/deliverables' },
       ],
       judges: {
@@ -65,12 +104,22 @@ export const publishing: BuiltinPlugin = {
           output: (c: JudgeContext) => (publishStatus(c.root) === 'ready' ? mtime(path.join(c.root, 'publish.md')) : 0),
           detail: (c: JudgeContext) => {
             const status = publishStatus(c.root);
-            const label: Record<string, string> = { draft: '草稿', pending_manual_checks: '还剩人工检查', blocked: '有问题挡着', ready: '可以发布' };
-            return status ? label[status] ?? status : undefined;
+            const label: Record<string, string> = {
+              draft: '草稿',
+              pending_manual_checks: '还剩人工检查',
+              blocked: '有问题挡着',
+              ready: '可以发布',
+            };
+            return status ? (label[status] ?? status) : undefined;
           },
           // 发布信息只差人工检查（上传前的几项手动核对）时，是在等你。
           waiting: (c: JudgeContext) => (publishStatus(c.root) === 'pending_manual_checks' ? 'user' : undefined),
-          guide: { ai: 'AI 在按各平台的规格做封面、写标题和简介。', user: '最后一步：封面、标题和简介。', page: 'publish', pageLabel: '看发布页' },
+          guide: {
+            ai: 'AI 在按各平台的规格做封面、写标题和简介。',
+            user: '最后一步：封面、标题和简介。',
+            page: 'publish',
+            pageLabel: '看发布页',
+          },
         },
       },
     });

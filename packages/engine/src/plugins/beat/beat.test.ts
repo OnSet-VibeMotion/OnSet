@@ -67,7 +67,7 @@ describe('the beat plugin', () => {
         .map((p) => p.id)
         .slice(0, 3),
     ).toEqual(['speech', 'beat', 'song']);
-    expect(flow.allFlows().map((f) => f.id)).toEqual(['speech', 'beat', 'song']);
+    expect(flow.allFlows().map((f) => f.id)).toEqual(['speech', 'beat', 'song', 'story']);
     expect(flow.builtinFirstPages()).toEqual(['script', 'beat']);
     expect(scene.sceneBlocks().map((b) => b.key)).toContain('beat');
     // 卡点的网格确认要用户本人听过：插件页面不能申请调它。

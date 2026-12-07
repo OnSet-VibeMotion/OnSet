@@ -7,6 +7,7 @@ import * as preset from '../preset';
 import { substituteCanvas } from '../preset/gen/gen';
 import * as series from '../series';
 import { StagePlanFile } from '../stage';
+import * as story from '../story';
 
 export interface RunPromptResult {
   prompt: Buffer;
@@ -80,8 +81,13 @@ export function runPrompt(root: string, override: string, focus?: string): RunPr
     return { prompt, path: file, label: file, warnings: [] };
   }
   const { text, name, warnings } = composeProjectPrompt(root, focus);
-  const seriesBrief = series.seriesPromptBrief(series.defaultDir(envMap()), root);
+  const seriesRoot = series.defaultDir(envMap());
+  const seriesBrief = series.seriesPromptBrief(seriesRoot, root);
   let full = seriesBrief.text !== '' ? `${text}\n\n---\n\n${seriesBrief.text}` : text;
+  const storyBrief = story.storyPromptBrief(seriesRoot, root);
+  if (storyBrief.text !== '') {
+    full = `${full}\n\n---\n\n${storyBrief.text}`;
+  }
   if (fs.existsSync(path.join(root, StagePlanFile))) {
     const guideFile = path.join(assetsBase(), 'assets', 'plugins', 'stage', 'sections', 'stage-guide.md');
     if (fs.existsSync(guideFile)) {

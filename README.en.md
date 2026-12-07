@@ -87,6 +87,7 @@ The narration mode is also chosen at creation:
 - Single narrator (the default).
 - Multi-role dialogue: also writes a cast roster and a character-pack directory. See "Multi-role narration" below.
 - Two optional formats: solo song explainers and beat-synced reels without narration.
+- Story track (`--delivery story`, single episode or serialized via `series`): adds a structured Story Bible (world, characters, recurring locations, props), cross-episode Story Ledger (recaps, character state transitions, open/resolved foreshadowing, cliffhangers), anti-PPT cinematic storyboarding prompts, and `onset story ...` CLI/MCP operations while remaining open to any registered film-style plugin.
 
 The orchestrator, renderer (and the model each one uses), voice and alignment tools, concurrency and memory are chosen in the client's Settings (the gear at the top right, or ⌘,). Global settings apply to every project; a project that needs something different sets it in the "This project" column, which writes the project's `onset.conf`, and "Follow global" undoes that. Values resolve in this order: environment variables > project `.env` > project `onset.conf` > global settings > built-in defaults.
 

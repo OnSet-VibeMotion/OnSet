@@ -6,6 +6,7 @@ import path from 'node:path';
 import * as preset from '@onset/engine/preset';
 import * as projectinit from '@onset/engine/projectinit';
 import * as series from '@onset/engine/series';
+import * as story from '@onset/engine/story';
 import { currentEnvironment } from './cli';
 import { bool, num, projectRoot, str } from './ops/common';
 import { defineOp, isParamProvided, ParamError } from './ops/op';
@@ -70,7 +71,7 @@ defineOp({
     },
     delivery: {
       type: 'string',
-      description: '可选：默认讲解形式（speech / beat / song）',
+      description: '可选：默认讲解形式（speech / beat / song / story）',
       enum: projectinit.deliveryFlows().map((f) => f.id),
     },
     narration: {
@@ -142,12 +143,14 @@ defineOp({
     const cfg = series.getSeries(root, id);
     if (bool(p.apply_defaults) && cfg) series.applySeriesDefaultsToProject(proj, cfg);
     const synced = bool(p.sync_assets) ? series.materializeSeriesIntoProject(root, proj) : [];
+    const storySync = story.syncSeriesStoryOnBind(root, proj, binding);
     out.write(
       `已将项目 ${proj} 归入专栏「${binding.series_name}」（${binding.series_id}${binding.episode ? ` · 第 ${binding.episode} 期` : ''}）` +
         (synced.length > 0 ? `，并同步 ${synced.length} 项跨期资产` : '') +
+        (storySync.synced_bible ? '，已继承专栏 Story Bible' : '') +
         '\n',
     );
-    return { data: { binding, series: cfg, synced_assets: synced } };
+    return { data: { binding, series: cfg, synced_assets: synced, story_sync: storySync } };
   },
 });
 

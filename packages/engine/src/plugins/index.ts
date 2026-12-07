@@ -21,6 +21,7 @@ import { shader3dStyles } from './shader3d-styles';
 import { skinsPlugin } from './skins';
 import { songPlugin } from './song';
 import { stagePlugin } from './stage';
+import { storyPlugin } from './story';
 import { storyTheaterStyles } from './story-theater-styles';
 import { textToLottie } from './text-to-lottie';
 
@@ -41,3 +42,4 @@ deferBuiltin(shader3dStyles);
 deferBuiltin(storyTheaterStyles);
 deferBuiltin(skinsPlugin);
 deferBuiltin(stagePlugin);
+deferBuiltin(storyPlugin);

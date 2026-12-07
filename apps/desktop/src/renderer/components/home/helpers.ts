@@ -66,7 +66,7 @@ export function templatesOf(modes: readonly ModeOption[]): Template[] {
   ];
 }
 
-export const rotatingWords = ['科普视频', '竖屏快讲', '卡点短片', '歌曲 MV', '对白短剧'];
+export const rotatingWords = ['科普视频', '故事短剧', '竖屏快讲', '卡点短片', '歌曲 MV', '对白短剧'];
 export const placeholders = [
   '粘贴一篇文章，做成 3 分钟的口播科普',
   '拖进一份讲稿，做一条 60 秒的竖屏视频',

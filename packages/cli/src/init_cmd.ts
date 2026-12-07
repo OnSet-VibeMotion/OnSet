@@ -9,6 +9,7 @@ import * as hyperframes from '@onset/engine/hyperframes';
 import * as preset from '@onset/engine/preset';
 import * as projectinit from '@onset/engine/projectinit';
 import * as series from '@onset/engine/series';
+import * as story from '@onset/engine/story';
 import { canvasOptions, resolveCanvas } from './canvas';
 import { currentEnvironment, maxArgs, skillsProgressPrinter } from './cli';
 import { Command, type Out, type Ref, ref } from './cobra';
@@ -177,8 +178,9 @@ onset setup 把它下载进缓存；缓存里没有时 onset init 写完项目�
         binding = series.bindProject(seriesRoot, seriesCfg.id, target, { episode: ep });
         series.applySeriesDefaultsToProject(target, seriesCfg);
         syncedAssets = series.materializeSeriesIntoProject(seriesRoot, target).length;
+        const storySync = story.syncSeriesStoryOnBind(seriesRoot, target, binding);
         uiOut.write(
-          `已归入专栏「${seriesCfg.name}」（${seriesCfg.id}${binding.episode ? ` · 第 ${binding.episode} 期` : ''}，同步跨期资产 ${syncedAssets} 项）\n`,
+          `已归入专栏「${seriesCfg.name}」（${seriesCfg.id}${binding.episode ? ` · 第 ${binding.episode} 期` : ''}，同步跨期资产 ${syncedAssets} 项${storySync.synced_bible ? '，已继承 Story Bible' : ''}）\n`,
         );
       }
       let hfInstalled = 0;

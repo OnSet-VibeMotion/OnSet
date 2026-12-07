@@ -21,13 +21,12 @@ import { castOps } from './ops';
 import { writeCastScaffold } from './scaffold';
 import { characterRigSkill } from './skill';
 
-export { castBlock } from './block';
 export type { Actor, Beat, Cast } from './block';
-export { BeatOverlapToleranceSeconds, castSection, castToJSON, castType, validateCast } from './block';
+export { BeatOverlapToleranceSeconds, castBlock, castSection, castToJSON, castType, validateCast } from './block';
+export { copyTree } from './ops';
 export { CastDefaultGapMs, CastDefaultGroundY, castYAML, writeCastScaffold } from './scaffold';
 export { CastRequiredHeading, CharacterRigSkillName, castDriverFile, characterRigPrompt } from './skill';
 export { beatsRecomputeHint, castProblems, setDialogueRelPath } from './validate';
-export { copyTree } from './ops';
 
 /** 叙事模式 id（onset init --narration cast）。 */
 export const NarrationCast = 'cast';
@@ -58,7 +57,7 @@ export const castPlugin: BuiltinPlugin = {
       after: '',
       sections: [
         { id: 'pointer', file: 'sections/pointer.md', after: 'script/stage', focusIncludes: ['cast-rules/addendum'] },
-        { id: 'addendum', file: 'sections/addendum.md', after: 'wrapup/stage' },
+        { id: 'addendum', file: 'sections/addendum.md', after: 'wrapup/stage', flows: ['speech', 'story'] },
       ],
     });
     ctx.presentIn((root) => (fs.existsSync(path.join(root, cast.RosterFile)) ? cast.RosterFile : ''));
