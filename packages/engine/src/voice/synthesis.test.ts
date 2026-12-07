@@ -100,6 +100,43 @@ describe('managed speech synthesis', () => {
     expect(args).not.toContain('mlx-community/Breeze-TTS-2-mlx-8bit');
   });
 
+  it('normalizes Chinese decimals and percentages only for Breeze CLI input while keeping report text untouched', async () => {
+    const library = path.join(root, 'voices');
+    fs.mkdirSync(path.join(library, '老周'), { recursive: true });
+    fs.writeFileSync(path.join(library, 'library.json'), '{"default":"老周"}');
+    fs.writeFileSync(
+      path.join(library, '老周', 'voice.json'),
+      JSON.stringify({ name: '老周', text: '原样的参考稿。', source: 'recorded' }),
+    );
+    fs.writeFileSync(path.join(library, '老周', 'reference.wav'), 'reference');
+    const rawText = '最高只有49.1 分，失败率14.6%，DeepSeek V4.1 保持原样。';
+    const result = await synthesize({
+      ...options('breeze'),
+      voice: '',
+      text: rawText,
+      env: { ONSET_VOICES_DIR: library },
+    });
+    const breezeArgs = calls.mock.calls[0][1];
+    const spokenArg =
+      process.platform === 'win32'
+        ? fs.readFileSync(breezeArgs[breezeArgs.indexOf('--text_file') + 1], 'utf8')
+        : breezeArgs[breezeArgs.indexOf('--text') + 1];
+    expect(spokenArg).toBe('最高只有四十九点一分，失败率百分之十四点六，DeepSeek V4.1 保持原样。');
+    const report = JSON.parse(fs.readFileSync(result.report, 'utf8'));
+    expect(report.segments[0].text).toBe(rawText);
+    expect(fs.readFileSync(path.join(result.sources, '001', 'text.txt'), 'utf8')).toBe(rawText);
+
+    // 其他服务保持原样，不经 Breeze 中文规范化。
+    calls.mockClear();
+    await synthesize({
+      ...options('mlx'),
+      output: path.join(root, 'mlx.wav'),
+      text: rawText,
+    });
+    const mlxArgs = calls.mock.calls[0][1];
+    expect(mlxArgs[mlxArgs.indexOf('--text') + 1]).toBe(rawText);
+  });
+
   it('scales Breeze max_tokens dynamically with text length and applies tail fade on transcode', async () => {
     expect(breezeMaxTokens('短句')).toBe(1500);
     expect(breezeMaxTokens('字'.repeat(300))).toBe(2100);
