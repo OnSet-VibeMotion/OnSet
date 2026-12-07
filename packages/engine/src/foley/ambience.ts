@@ -14,6 +14,7 @@ import { applyFadeEnvelope, BaseSfxSampleRate } from '../baseassets/sfx';
 import { goRound } from '../gofmt';
 import type { StereoBuffer } from './presets_ui';
 import type { AmbiencePresetId } from './schema';
+import { computeTelemetryModulation, type SfxTelemetryTrack } from './telemetry';
 import { createPrng, hashSeed } from './zzfx';
 
 export interface AmbienceRenderOptions {
@@ -24,6 +25,10 @@ export interface AmbienceRenderOptions {
   gainDb?: number;
   fadeInSeconds?: number;
   fadeOutSeconds?: number;
+  /** 可选连续遥测调制轨（按 fps 映射到每采样点的增益与滤波器截止频率）。 */
+  telemetry?: SfxTelemetryTrack;
+  /** 与 telemetry 配套的帧率（默认 30）。 */
+  fps?: number;
 }
 
 const TwoPi = Math.PI * 2;
@@ -118,6 +123,9 @@ export function renderAmbienceBed(opts: AmbienceRenderOptions): StereoBuffer {
   const fltR = makeBiquad();
   const auxL = makeBiquad();
   const auxR = makeBiquad();
+  const telLpL = opts.telemetry ? makeBiquad() : null;
+  const telLpR = opts.telemetry ? makeBiquad() : null;
+  const telemetryFps = opts.fps && opts.fps > 0 ? opts.fps : 30;
 
   const gainLinear = 10 ** (clamp(opts.gainDb ?? -28, -60, 0) / 20);
   const durationSec = n / sr;
@@ -127,6 +135,8 @@ export function renderAmbienceBed(opts: AmbienceRenderOptions): StereoBuffer {
 
   for (let i = 0; i < n; i++) {
     const sec = i / sr;
+    const mod = opts.telemetry ? computeTelemetryModulation(opts.telemetry, sec * telemetryFps) : null;
+    const cutoffMul = mod ? mod.cutoffMultiplier : 1;
     const wL = randL() * 2 - 1;
     const wR = randR() * 2 - 1;
     const pL = stepPink(pinkL, wL);
@@ -138,33 +148,33 @@ export function renderAmbienceBed(opts: AmbienceRenderOptions): StereoBuffer {
     switch (opts.preset) {
       case 'room-tone-warm': {
         const breath = 0.86 + 0.14 * lfo;
-        sL = runLowpass(fltL, pL, 340 + 60 * lfo, 0.72, sr) * breath * 1.1;
-        sR = runLowpass(fltR, pR, 355 + 55 * (1 - lfo), 0.72, sr) * breath * 1.1;
+        sL = runLowpass(fltL, pL, (340 + 60 * lfo) * cutoffMul, 0.72, sr) * breath * 1.1;
+        sR = runLowpass(fltR, pR, (355 + 55 * (1 - lfo)) * cutoffMul, 0.72, sr) * breath * 1.1;
         break;
       }
       case 'paper-breeze': {
         const gust = 0.65 + 0.35 * Math.sin(TwoPi * slowRate * sec) ** 2;
-        const fL = 310 + 460 * lfo;
-        const fR = 340 + 430 * (1 - lfo);
+        const fL = (310 + 460 * lfo) * cutoffMul;
+        const fR = (340 + 430 * (1 - lfo)) * cutoffMul;
         const airL = runBandpass(fltL, pL, fL, 1.05, sr);
         const airR = runBandpass(fltR, pR, fR, 1.05, sr);
         // 极轻的纸张纤维微拂层
         const rustleMod = Math.max(0, Math.sin(TwoPi * (slowRate * 1.5) * sec + 0.6)) ** 3;
-        const fiberL = runBandpass(auxL, wL, 2150, 2.1, sr) * rustleMod * 0.12;
-        const fiberR = runBandpass(auxR, wR, 2320, 2.1, sr) * rustleMod * 0.12;
+        const fiberL = runBandpass(auxL, wL, 2150 * cutoffMul, 2.1, sr) * rustleMod * 0.12;
+        const fiberR = runBandpass(auxR, wR, 2320 * cutoffMul, 2.1, sr) * rustleMod * 0.12;
         sL = (airL * 1.15 * gust + fiberL) * 0.95;
         sR = (airR * 1.15 * gust + fiberR) * 0.95;
         break;
       }
       case 'soft-rain': {
         const swell = 0.82 + 0.18 * lfo;
-        const bedL = runBandpass(fltL, pL * 0.7 + wL * 0.3, 1850, 0.62, sr);
-        const bedR = runBandpass(fltR, pR * 0.7 + wR * 0.3, 1980, 0.62, sr);
+        const bedL = runBandpass(fltL, pL * 0.7 + wL * 0.3, 1850 * cutoffMul, 0.62, sr);
+        const bedR = runBandpass(fltR, pR * 0.7 + wR * 0.3, 1980 * cutoffMul, 0.62, sr);
         // 稀疏柔和雨滴微颗粒
         const dropL = randL() > 0.9994 ? (randL() * 2 - 1) * 0.55 : 0;
         const dropR = randR() > 0.9994 ? (randR() * 2 - 1) * 0.55 : 0;
-        const dL = runBandpass(auxL, dropL, 3800, 3.0, sr);
-        const dR = runBandpass(auxR, dropR, 4100, 3.0, sr);
+        const dL = runBandpass(auxL, dropL, 3800 * cutoffMul, 3.0, sr);
+        const dR = runBandpass(auxR, dropR, 4100 * cutoffMul, 3.0, sr);
         sL = (bedL * swell + dL * 0.45) * 0.95;
         sR = (bedR * swell + dR * 0.45) * 0.95;
         break;
@@ -174,15 +184,15 @@ export function renderAmbienceBed(opts: AmbienceRenderOptions): StereoBuffer {
           Math.sin(TwoPi * 60 * sec) * 0.16 +
           Math.sin(TwoPi * 120 * sec + 0.4) * 0.08 +
           Math.sin(TwoPi * 180 * sec + 1.1) * 0.03;
-        const airL = runLowpass(fltL, pL, 620, 0.7, sr) * 0.52;
-        const airR = runLowpass(fltR, pR, 640, 0.7, sr) * 0.52;
+        const airL = runLowpass(fltL, pL, 620 * cutoffMul, 0.7, sr) * 0.52;
+        const airR = runLowpass(fltR, pR, 640 * cutoffMul, 0.7, sr) * 0.52;
         sL = (hum + airL) * (0.94 + 0.06 * lfo);
         sR = (hum + airR) * (0.94 + 0.06 * (1 - lfo));
         break;
       }
       case 'night-crickets': {
-        const airL = runLowpass(fltL, pL, 420, 0.7, sr) * 0.55;
-        const airR = runLowpass(fltR, pR, 450, 0.7, sr) * 0.55;
+        const airL = runLowpass(fltL, pL, 420 * cutoffMul, 0.7, sr) * 0.55;
+        const airR = runLowpass(fltR, pR, 450 * cutoffMul, 0.7, sr) * 0.55;
         // 两组错落节奏的轻柔夜虫脉群
         const phraseA = Math.max(0, Math.sin(TwoPi * 0.62 * sec)) ** 4;
         const pulseA = Math.max(0, Math.sin(TwoPi * 26 * sec)) ** 2;
@@ -196,6 +206,13 @@ export function renderAmbienceBed(opts: AmbienceRenderOptions): StereoBuffer {
         sR = airR + chirpA * 0.35 + chirpB * 0.8;
         break;
       }
+    }
+
+    if (mod && telLpL && telLpR) {
+      // 空间封闭度 / 能量对整层氛围施加平滑后置低通与增益调制，确保含谐波预设同样响应遥测。
+      const postCutoff = clamp(5200 * cutoffMul * (1 - 0.55 * mod.enclosure), 260, sr * 0.44);
+      sL = runLowpass(telLpL, sL, postCutoff, 0.707, sr) * mod.gainMultiplier;
+      sR = runLowpass(telLpR, sR, postCutoff, 0.707, sr) * mod.gainMultiplier;
     }
 
     left[i] = sL * gainLinear;

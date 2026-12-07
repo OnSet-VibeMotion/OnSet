@@ -1,7 +1,7 @@
 // scene_seams：镜头都渲染好以后修没接顺的交界，见 @onset/engine/scene 的 seam.ts。
 import fs from 'node:fs';
-import path from 'node:path';
 import os from 'node:os';
+import path from 'node:path';
 import * as config from '@onset/engine/config';
 import * as envutil from '@onset/engine/envutil';
 import { formatFixed } from '@onset/engine/gofmt';
@@ -21,6 +21,7 @@ interface SeamResult {
   status: 'fixed' | 'failed' | 'joined';
   before: number;
   after?: number;
+  motion_continuity?: mediaprobe.CutMotionContinuity;
   problems?: string[];
 }
 
@@ -38,7 +39,11 @@ defineOp({
 不会因此被标成要重渲染。
 
 各道交界互不影响（只改开头、末帧不变），按 SCENE_JOBS 并发。all 为 true 时连已经接上的交界也重做开头。`,
-  examples: ['scene_seams({"scenes": "scenes/"})', '# 只改开头 10 帧', 'scene_seams({"scenes": "scenes/", "frames": 10})'],
+  examples: [
+    'scene_seams({"scenes": "scenes/"})',
+    '# 只改开头 10 帧',
+    'scene_seams({"scenes": "scenes/", "frames": 10})',
+  ],
   params: {
     scenes: { type: 'string', description: '镜头根目录', required: true, positional: 0 },
     frames: { type: 'integer', description: '只改开头这么多帧；缺省约半秒', default: 0 },
@@ -64,18 +69,34 @@ defineOp({
       const previous = scenes[i - 1];
       const prevOut = scene.outputPath(previous);
       const nextOut = scene.outputPath(next);
-      if (!fs.existsSync(prevOut) || !fs.existsSync(nextOut)) throw new Error(`${previous.id} 或 ${next.id} 还没有产物：先渲染全部镜头，再修交界`);
+      if (!fs.existsSync(prevOut) || !fs.existsSync(nextOut))
+        throw new Error(`${previous.id} 或 ${next.id} 还没有产物：先渲染全部镜头，再修交界`);
       const fps = scene.sceneCanvas(next).fps;
-      const before = toolchain.frameDifferenceBetween(prevOut, (toolchain.countFrames(prevOut) - 1) / fps, nextOut, 0);
+      const prevFrames = toolchain.countFrames(prevOut);
+      const before = toolchain.frameDifferenceBetween(prevOut, (prevFrames - 1) / fps, nextOut, 0);
+      const continuity =
+        mediaprobe.measureSeamMotionContinuity(toolchain, prevOut, prevFrames, nextOut, fps) ?? undefined;
       if (!bool(p.all) && before < review.HandoffLooseDifference) {
-        results.push({ from: previous.id, to: next.id, status: 'joined', before });
+        results.push({
+          from: previous.id,
+          to: next.id,
+          status: 'joined',
+          before,
+          ...(continuity ? { motion_continuity: continuity } : {}),
+        });
         continue;
       }
       todo.push({ previous, next, before });
     }
     for (const r of results) out.write(`${r.from} → ${r.to}：已经接上（差异 ${formatFixed(r.before, 1)}），不动\n`);
 
-    const budget = schedule.renderBudget(os.availableParallelism(), schedule.systemMemory(), os.freemem(), jobs, todo.length);
+    const budget = schedule.renderBudget(
+      os.availableParallelism(),
+      schedule.systemMemory(),
+      os.freemem(),
+      jobs,
+      todo.length,
+    );
     jobs = budget.jobs;
     const workers = budget.workers;
     if (todo.length) out.write(`接缝渲染预算：最多 ${jobs} 个镜头，每镜头 ${workers} 个浏览器 worker\n`);
@@ -99,8 +120,29 @@ defineOp({
         if (problems.length > 0) s = scene.withRetryNote(s, problems.join('\n'));
         try {
           await scene.run(s, cfg, envutil.isUnsafe(unsafe), env, out, tolerance, signal);
-          const after = toolchain.frameDifferenceBetween(scene.outputPath(previous), (toolchain.countFrames(scene.outputPath(previous)) - 1) / fps, scene.outputPath(next), 0);
-          return { from: previous.id, to: next.id, status: 'fixed', before, after };
+          const prevFramesAfter = toolchain.countFrames(scene.outputPath(previous));
+          const after = toolchain.frameDifferenceBetween(
+            scene.outputPath(previous),
+            (prevFramesAfter - 1) / fps,
+            scene.outputPath(next),
+            0,
+          );
+          const continuity =
+            mediaprobe.measureSeamMotionContinuity(
+              toolchain,
+              scene.outputPath(previous),
+              prevFramesAfter,
+              scene.outputPath(next),
+              fps,
+            ) ?? undefined;
+          return {
+            from: previous.id,
+            to: next.id,
+            status: 'fixed',
+            before,
+            after,
+            ...(continuity ? { motion_continuity: continuity } : {}),
+          };
         } catch (err) {
           if (signal?.aborted) {
             restore(next, record, recordBackup);
@@ -121,11 +163,29 @@ defineOp({
       }),
     );
     for (const r of fixed) {
-      if (r.status === 'fixed') out.write(`${r.from} → ${r.to}：修好了（差异 ${formatFixed(r.before, 1)} → ${formatFixed(r.after ?? 0, 1)}）\n`);
-      else out.write(`${r.from} → ${r.to}：没修成，已恢复原产物，拼接时会自动抹平\n  - ${(r.problems ?? []).join('\n  - ')}\n`);
+      if (r.status === 'fixed')
+        out.write(
+          `${r.from} → ${r.to}：修好了（差异 ${formatFixed(r.before, 1)} → ${formatFixed(r.after ?? 0, 1)}）\n`,
+        );
+      else
+        out.write(
+          `${r.from} → ${r.to}：没修成，已恢复原产物，拼接时会自动抹平\n  - ${(r.problems ?? []).join('\n  - ')}\n`,
+        );
     }
     const all = [...results, ...fixed];
-    return { data: { seams: all.map((r) => ({ from: r.from, to: r.to, status: r.status, before: r.before, after: r.after, problems: r.problems })) } };
+    return {
+      data: {
+        seams: all.map((r) => ({
+          from: r.from,
+          to: r.to,
+          status: r.status,
+          before: r.before,
+          after: r.after,
+          ...(r.motion_continuity ? { motion_continuity: r.motion_continuity } : {}),
+          problems: r.problems,
+        })),
+      },
+    };
   },
 });
 

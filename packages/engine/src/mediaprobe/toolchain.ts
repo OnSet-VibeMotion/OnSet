@@ -4,11 +4,20 @@ import path from 'node:path';
 import { find } from '../toolpath';
 import { clickTrack, decodeAnalysisWAV } from './beat';
 import { contactSheetRegion } from './contact';
+import {
+  type ContactSheetOptions,
+  type ContactSheetResult,
+  labeledContactSheetFromVideo,
+  type VideoContactSample,
+} from './contact_sheet';
 import { extractFrameRegion, extractFramesRegion, frameDifference, frameDifferenceBetween, frameStats } from './frames';
 import {
   type AudioLevels,
+  type EbuR128Loudness,
   loudness,
   measureAudioLevels,
+  measureEbur128Loudness,
+  measureEbur128WavBuffer,
   measureProgramLoudness,
   type ProgramLoudness,
 } from './loudness';
@@ -210,6 +219,16 @@ export class Toolchain {
     contactSheetRegion(this, file, atSeconds, region, columns, thumbWidth, dest);
   }
 
+  /** 见 contact_sheet.ts 的 labeledContactSheetFromVideo。 */
+  labeledContactSheet(
+    file: string,
+    samples: readonly VideoContactSample[],
+    dest: string,
+    options?: ContactSheetOptions & { region?: Region | null },
+  ): ContactSheetResult {
+    return labeledContactSheetFromVideo(this, file, samples, dest, options);
+  }
+
   /** 见 loudness.ts。 */
   loudness(file: string, windowSeconds: number): number[] {
     return loudness(this, file, windowSeconds);
@@ -221,6 +240,14 @@ export class Toolchain {
 
   measureAudioLevels(file: string): AudioLevels {
     return measureAudioLevels(this, file);
+  }
+
+  measureEbur128Loudness(file: string): EbuR128Loudness {
+    return measureEbur128Loudness(this, file);
+  }
+
+  measureEbur128WavBuffer(wav: Buffer): EbuR128Loudness {
+    return measureEbur128WavBuffer(this, wav);
   }
 
   /** 见 beat.ts。 */

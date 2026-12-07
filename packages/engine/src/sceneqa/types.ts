@@ -36,6 +36,21 @@ export interface QAFrameStats {
   dark: boolean;
 }
 
+/** 探针顺带生成的带标签多帧联系表元数据（供 VLM 审片一次检查全部采样帧）。 */
+export interface QAContactSheetSummary {
+  path: string;
+  width: number;
+  height: number;
+  columns: number;
+  rows: number;
+  tiles: Array<{
+    index: number;
+    frame?: number;
+    at_seconds?: number;
+    badge: string;
+  }>;
+}
+
 /** 一次 QA 探针运行的完整机器可读报告。 */
 export interface QAProbeReport {
   schema: number;
@@ -50,6 +65,8 @@ export interface QAProbeReport {
   errors: QAProbeIssue[];
   warnings: QAProbeIssue[];
   frame_stats: QAFrameStats[];
+  /** 可选：单张带帧号与时间戳徽章的多帧联系表 PNG 信息。 */
+  contact_sheet?: QAContactSheetSummary;
 }
 
 /** 浏览器内采集的可见文本叶子元素边界框。 */
@@ -160,6 +177,12 @@ export interface QAProbeOptions {
   allowStatic?: boolean;
   /** 显式开启严格广电安全区模式（顶部页眉越过安全边距亦按 error 阻断）。 */
   strictBroadcast?: boolean;
+  /** 可选：将探针截取的多帧 PNG 拼为单张带徽章联系表并写到此路径。 */
+  contactSheetPath?: string;
+  /** 可选：联系表每格缩略图宽度（默认 480）。 */
+  contactSheetThumbWidth?: number;
+  /** 可选：联系表网格列数（省略时 1–4 帧用 2 列、5+ 帧用 3 列）。 */
+  contactSheetColumns?: number;
   /** 覆盖自动解析的浏览器可执行路径（测试用）。 */
   browserPath?: string;
   /** 注入自定义 CDP 通道（测试假 CDP 管道用）。 */
