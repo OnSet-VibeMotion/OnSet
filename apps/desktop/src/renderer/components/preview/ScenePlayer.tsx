@@ -1,6 +1,15 @@
 import type { MutableRefObject, PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import { useRef } from 'react';
 import type { Box, Scene } from '../../types';
+import {
+  type AnnotationShape,
+  computeFrameIndex,
+  type FrameAnnotationItem,
+  FrameAnnotationOverlay,
+  FrameAnnotationPanel,
+  type NormalizedBBox,
+  type VideoResolution,
+} from '../frame-annotation';
 import { Icon } from '../Icon';
 import { SelectionBar } from './SelectionBar';
 import { clock, FPS } from './shared';
@@ -12,10 +21,32 @@ export interface DragRect {
   y1: number;
 }
 
+export interface ScenePlayerAnnotationProps {
+  active: boolean;
+  shape: AnnotationShape;
+  items: readonly FrameAnnotationItem[];
+  visibleItems: ReadonlyArray<{ item: FrameAnnotationItem; number: number }>;
+  selectedId: string | null;
+  resolution: VideoResolution;
+  fps: number;
+  feedback?: string;
+  onToggleMode: () => void;
+  onExitMode: () => void;
+  onShape: (shape: AnnotationShape) => void;
+  onSelect: (id: string | null) => void;
+  onCommit: (draft: { shape: AnnotationShape; bbox: NormalizedBBox; note: string }) => void;
+  onJump: (item: FrameAnnotationItem) => void;
+  onUpdateNote: (id: string, note: string) => void;
+  onRemove: (id: string) => void;
+  onClearAll: () => void;
+  onSendToAgent: () => void;
+}
+
 export interface ScenePlayerProps {
   scene: Scene;
   version: number;
   hasHtml: boolean;
+  fps?: number;
   videoRef: RefObject<HTMLVideoElement | null>;
   resumeTimeRef: MutableRefObject<number | null>;
   time: number;
@@ -23,6 +54,7 @@ export interface ScenePlayerProps {
   playing: boolean;
   drag: DragRect | null;
   dragging: boolean;
+  annotation?: ScenePlayerAnnotationProps;
   onTime: (t: number) => void;
   onDuration: (d: number) => void;
   onPlaying: (playing: boolean) => void;
@@ -41,6 +73,7 @@ export function ScenePlayer(props: ScenePlayerProps) {
     scene,
     version,
     hasHtml,
+    fps = FPS,
     videoRef,
     resumeTimeRef,
     time,
@@ -48,6 +81,7 @@ export function ScenePlayer(props: ScenePlayerProps) {
     playing,
     drag,
     dragging,
+    annotation,
     onTime,
     onDuration,
     onPlaying,
@@ -67,6 +101,10 @@ export function ScenePlayer(props: ScenePlayerProps) {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   };
+
+  const annotActive = Boolean(annotation?.active);
+  const currentFrame = computeFrameIndex(time, fps);
+  const totalFrames = computeFrameIndex(duration, fps);
 
   return (
     <div className="scene-stage">
@@ -88,76 +126,112 @@ export function ScenePlayer(props: ScenePlayerProps) {
           onPlay={() => onPlaying(true)}
           onPause={() => onPlaying(false)}
         />
-        {hasHtml && (
-          <button
-            type="button"
-            className="stage-edit-btn"
-            id="enter-html-edit"
-            title="切换到实时 HTML 画面，直接拖拽调整元素或与 AI 局部修改"
-            onClick={onEnterEdit}
-          >
-            <Icon name="edit" size={12} /> 编辑画面
-          </button>
+        {(hasHtml || annotation) && (
+          <div className="stage-top-actions">
+            {annotation && (
+              <button
+                type="button"
+                className={`stage-annot-btn${annotation.active ? ' active' : ''}`}
+                id="toggle-frame-annotate"
+                aria-pressed={annotation.active}
+                title="暂停当前帧并框选标注修改意见，收集后一键发给导演局部返修"
+                onClick={annotation.onToggleMode}
+              >
+                <Icon name="region" size={12} /> 标注审片
+                {annotation.items.length > 0 && <span className="stage-annot-badge">{annotation.items.length}</span>}
+              </button>
+            )}
+            {hasHtml && (
+              <button
+                type="button"
+                className="stage-edit-btn"
+                id="enter-html-edit"
+                title="切换到实时 HTML 画面，直接拖拽调整元素或与 AI 局部修改"
+                onClick={onEnterEdit}
+              >
+                <Icon name="edit" size={12} /> 编辑画面
+              </button>
+            )}
+          </div>
         )}
-        {/* 画面上直接拖就是圈选（会先暂停），点一下是播放 / 暂停。 */}
-        <div
-          className="select-layer"
-          title={drag ? '' : '点一下播放 / 暂停，拖动圈出一块'}
-          onPointerDown={(e) => {
-            if (e.button !== 0) return;
-            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-            const p = point(e);
-            press.current = { x: p.x, y: p.y, moved: false };
-          }}
-          onPointerMove={(e) => {
-            const start = press.current;
-            if (!start || !(e.buttons & 1)) return;
-            const p = point(e);
-            if (!start.moved && Math.hypot(p.x - start.x, p.y - start.y) < 5) return;
-            if (!start.moved) {
-              start.moved = true;
-              videoRef.current?.pause();
-              onDragging(true);
-            }
-            onDrag({ x0: start.x, y0: start.y, x1: p.x, y1: p.y });
-          }}
-          onPointerUp={() => {
-            const start = press.current;
-            press.current = null;
-            onDragging(false);
-            if (!start) return;
-            if (start.moved) {
-              if (!toVideoBox()) onDrag(null);
-              return;
-            }
-            if (drag) onDrag(null);
-            else onToggle();
-          }}
-          onPointerCancel={() => {
-            press.current = null;
-            onDragging(false);
-          }}
-        >
-          {drag && (
-            <i
-              className="select-box"
-              style={{
-                left: Math.min(drag.x0, drag.x1),
-                top: Math.min(drag.y0, drag.y1),
-                width: Math.abs(drag.x1 - drag.x0),
-                height: Math.abs(drag.y1 - drag.y0),
-              }}
-            />
-          )}
-        </div>
-        {drag && !dragging && (
-          <SelectionBar
-            drag={drag}
-            frame={frame.current}
-            onFix={onFix}
-            onAttach={onAttach}
-            onClear={() => onDrag(null)}
+        {annotActive && annotation ? (
+          <FrameAnnotationOverlay
+            active={annotation.active}
+            shape={annotation.shape}
+            frameKey={`${scene.id}:${currentFrame}`}
+            videoRef={videoRef}
+            frameRef={frame}
+            resolution={annotation.resolution}
+            visibleItems={annotation.visibleItems}
+            selectedId={annotation.selectedId}
+            onSelect={annotation.onSelect}
+            onCommit={annotation.onCommit}
+            onPauseVideo={() => videoRef.current?.pause()}
+            onExitMode={annotation.onExitMode}
           />
+        ) : (
+          <>
+            {/* 画面上直接拖就是圈选（会先暂停），点一下是播放 / 暂停。 */}
+            <div
+              className="select-layer"
+              title={drag ? '' : '点一下播放 / 暂停，拖动圈出一块'}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                const p = point(e);
+                press.current = { x: p.x, y: p.y, moved: false };
+              }}
+              onPointerMove={(e) => {
+                const start = press.current;
+                if (!start || !(e.buttons & 1)) return;
+                const p = point(e);
+                if (!start.moved && Math.hypot(p.x - start.x, p.y - start.y) < 5) return;
+                if (!start.moved) {
+                  start.moved = true;
+                  videoRef.current?.pause();
+                  onDragging(true);
+                }
+                onDrag({ x0: start.x, y0: start.y, x1: p.x, y1: p.y });
+              }}
+              onPointerUp={() => {
+                const start = press.current;
+                press.current = null;
+                onDragging(false);
+                if (!start) return;
+                if (start.moved) {
+                  if (!toVideoBox()) onDrag(null);
+                  return;
+                }
+                if (drag) onDrag(null);
+                else onToggle();
+              }}
+              onPointerCancel={() => {
+                press.current = null;
+                onDragging(false);
+              }}
+            >
+              {drag && (
+                <i
+                  className="select-box"
+                  style={{
+                    left: Math.min(drag.x0, drag.x1),
+                    top: Math.min(drag.y0, drag.y1),
+                    width: Math.abs(drag.x1 - drag.x0),
+                    height: Math.abs(drag.y1 - drag.y0),
+                  }}
+                />
+              )}
+            </div>
+            {drag && !dragging && (
+              <SelectionBar
+                drag={drag}
+                frame={frame.current}
+                onFix={onFix}
+                onAttach={onAttach}
+                onClear={() => onDrag(null)}
+              />
+            )}
+          </>
         )}
       </div>
       <div className="transport">
@@ -177,7 +251,7 @@ export function ScenePlayer(props: ScenePlayerProps) {
           type="range"
           min={0}
           max={duration || 0}
-          step={1 / FPS}
+          step={1 / fps}
           value={time}
           aria-label="播放位置"
           onChange={(e) => {
@@ -186,9 +260,27 @@ export function ScenePlayer(props: ScenePlayerProps) {
           }}
         />
         <span className="mono small muted">
-          帧 {Math.round(time * FPS)} / {Math.round(duration * FPS)}
+          帧 {currentFrame} / {totalFrames}
         </span>
       </div>
+      {annotation && (
+        <FrameAnnotationPanel
+          active={annotation.active}
+          shape={annotation.shape}
+          items={annotation.items}
+          selectedId={annotation.selectedId}
+          currentFrame={currentFrame}
+          timeSec={time}
+          feedback={annotation.feedback}
+          onShape={annotation.onShape}
+          onExit={annotation.onExitMode}
+          onJump={annotation.onJump}
+          onUpdateNote={annotation.onUpdateNote}
+          onRemove={annotation.onRemove}
+          onClearAll={annotation.onClearAll}
+          onSendToAgent={annotation.onSendToAgent}
+        />
+      )}
     </div>
   );
 }

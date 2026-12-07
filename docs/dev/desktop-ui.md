@@ -24,3 +24,5 @@
 镜头页支持原地切入 HTML 可视化画面编辑（`SceneEditor.tsx`、`scene-editor.css`）：在有 `index.html` 的镜头上点「编辑画面」，舞台从 MP4 无缝切到按画幅等比缩放的同源合成 iframe 并同步到当前帧，底部走带与键盘快捷键照常控制时间轴。点击画面元素弹出带 8 点缩放、拖拽位移与底部旋转把手的控制框，以及贴旁悬浮卡片：**「AI 编辑」**把选中的元素选择器（支持「↑ 选父级」）、`index.html` 出处与当前帧发往主对话交给 AI 改动画；**「属性调整」**直接调文案、文字色、背景色、字号、偏移、缩放、旋转、透明度与隐藏删除，点「应用修改」写结构化覆盖并零 token 重新出片。界面不暴露直接编辑 HTML 源码的入口。
 
 项目顶栏的「动效」页（`MotionEffects.tsx`、`studio/motion.ts`）按来源、类别和关键词检索。Motion Prompt 的本地目录与四套 Canvas 预览随应用放在 `assets/motion-prompt/`，用 `catalog.json` 记录上游 commit 与原始条目编号。预览只执行随应用分发的代码，运行在无同源权限的 iframe 中。第三方插件通过 `motion_effects` 提供可搜索条目。选好动效和镜头后，经 `onQuick` 填进对话草稿，草稿带完整引用与来源版本，由编排工具更新镜头描述。
+
+镜头页与成片页的视频舞台支持放映室画面标注审片闭环（`components/frame-annotation/`：`FrameAnnotationOverlay`、`FrameAnnotationPanel`、`FilmAnnotatePlayer`、`frameAnnotationMath.ts`、`frameAnnotationState.ts`）：点击舞台右上角「标注审片」自动暂停当前帧，支持在按 `object-fit: contain` 精确换算的视频有效画面内拖拽绘制矩形（`box`）或圆框（`circle`），松手弹出内联批注框（Enter 添加、Esc 取消），在多帧/多镜头待发队列中编号回显、跳转、编辑与删除；点「发送批注给导演」把全部批注打包为人类可读摘要 + `onset.frame_annotations.v1` JSON（含 `sceneId`、整数 `frame`、`timeSec`、`shape`、4 位小数归一化 `bbox` 与项目分辨率像素坐标）经 `onQuick` 发往当前对话，引导编排工具走 `scene/repair` 局部返修而不扰动区间外画面。

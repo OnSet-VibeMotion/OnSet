@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, errorText, post } from '../../api';
 import type { Attachment, Box, ProjectState, Scene, TreeFile } from '../../types';
+import { parseCanvasResolution, parseProjectFps, useFrameAnnotations } from '../frame-annotation';
 import { SceneActivityPanel } from '../RenderActivity';
 import { SceneEditor } from '../SceneEditor';
 import { SceneBrief } from '../Storyboard';
@@ -26,6 +27,7 @@ export interface SceneTabProps {
   version: number;
   busy: string;
   onTab?: (tab: BuiltinTab) => void;
+  onScene?: (id: string) => void;
   onAttach: (attachment: Attachment) => void;
   onQuick: (text: string, attachments: Attachment[], draftOnly?: boolean, appendDraft?: boolean) => void;
   onRegisterExitGuard?: (guard: ((proceed: () => void) => boolean) | null) => void;
@@ -46,12 +48,42 @@ export function SceneTab(props: SceneTabProps) {
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [feedback, setFeedback] = useState('');
+  const pendingJumpRef = useRef<{ sceneId: string; timeSec: number } | null>(null);
+  const projectFps = parseProjectFps(props.state?.metadata.fps, FPS);
+  const resolution = parseCanvasResolution(
+    props.state?.metadata.canvas,
+    video.current && video.current.videoWidth > 0
+      ? { width: video.current.videoWidth, height: video.current.videoHeight }
+      : undefined,
+  );
+  const annotation = useFrameAnnotations({
+    projectPath: props.state?.project.path,
+    sceneId: scene?.id,
+    timeSec: time,
+    fps: projectFps,
+    resolution,
+    videoRef: video,
+    onPause: () => setPlaying(false),
+    onBeforeToggle: () => setDrag(null),
+    onSwitchScene: props.onScene
+      ? (targetSceneId, timeSec) => {
+          pendingJumpRef.current = { sceneId: targetSceneId, timeSec };
+          props.onScene?.(targetSceneId);
+        }
+      : undefined,
+    onQuick: props.onQuick,
+  });
 
   useEffect(() => {
     setDrag(null);
     setDragging(false);
     setEditing(false);
-    resumeTimeRef.current = null;
+    if (pendingJumpRef.current && pendingJumpRef.current.sceneId === scene?.id) {
+      resumeTimeRef.current = pendingJumpRef.current.timeSec;
+      pendingJumpRef.current = null;
+    } else {
+      resumeTimeRef.current = null;
+    }
     setError('');
     setNote('');
     setFeedback('');
@@ -73,7 +105,7 @@ export function SceneTab(props: SceneTabProps) {
         e.preventDefault();
         const frames = (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 10 : 1);
         v.pause();
-        v.currentTime = Math.max(0, Math.min(v.duration || 0, v.currentTime + frames / FPS));
+        v.currentTime = Math.max(0, Math.min(v.duration || 0, v.currentTime + frames / projectFps));
       } else if (e.key === ' ' && !target?.closest('button, summary, a')) {
         e.preventDefault();
         if (v.paused) void v.play();
@@ -82,7 +114,7 @@ export function SceneTab(props: SceneTabProps) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [editing]);
+  }, [editing, projectFps]);
 
   if (!scene) return <Empty>{noSceneText(props.scenes)}</Empty>;
   const status = sceneStatus(scene);
@@ -91,7 +123,7 @@ export function SceneTab(props: SceneTabProps) {
     const v = video.current;
     if (!v) return;
     v.pause();
-    v.currentTime = Math.max(0, Math.min(v.duration || 0, v.currentTime + frames / FPS));
+    v.currentTime = Math.max(0, Math.min(v.duration || 0, v.currentTime + frames / projectFps));
   };
 
   // 视频按 object-fit: contain 显示，算出画面实际占的矩形，才能把鼠标坐标换成视频像素。
@@ -180,6 +212,7 @@ export function SceneTab(props: SceneTabProps) {
     video.current?.pause();
     setPlaying(false);
     setDrag(null);
+    annotation.setMode(false);
     setEditing(true);
   };
   const exitEdit = () => {
@@ -212,6 +245,7 @@ export function SceneTab(props: SceneTabProps) {
             scene={scene}
             version={props.version}
             hasHtml={hasHtml}
+            fps={projectFps}
             videoRef={video}
             resumeTimeRef={resumeTimeRef}
             time={time}
@@ -219,6 +253,7 @@ export function SceneTab(props: SceneTabProps) {
             playing={playing}
             drag={drag}
             dragging={dragging}
+            annotation={annotation}
             onTime={setTime}
             onDuration={setDuration}
             onPlaying={setPlaying}

@@ -207,7 +207,16 @@ export function Preview(props: Props) {
         {props.tab === 'scene' && <SceneTab {...guardedProps} scene={scene} onRegisterExitGuard={registerExitGuard} />}
         {props.tab === 'compose' && <ComposeTab {...guardedProps} scene={scene} />}
         {props.tab === 'final' && (
-          <FinalTab {...film} tree={props.tree} version={props.version} run={props.run} onTab={guardedOnTab} />
+          <FinalTab
+            {...film}
+            tree={props.tree}
+            version={props.version}
+            run={props.run}
+            onTab={guardedOnTab}
+            scenes={props.scenes}
+            state={props.state}
+            onQuick={props.onQuick}
+          />
         )}
         {props.tab === 'style' && (
           <StyleTab
