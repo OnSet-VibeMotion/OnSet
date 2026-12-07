@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pixelcore Narrative Stage Scene</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #26394d; }
+  #root { position: relative; width: __W__px; height: __H__px; overflow: hidden; }
+  #c { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "pixelcore/": "./pixelcore/"
+  }
+}
+</script>
+</head>
+<body>
+<!-- 仅使用像素光照 Canvas 时保留 data-no-timeline；若叠加 SceneKit.captions 或 GSAP 时间轴，请移除它并注册 window.__timelines -->
+<div id="root" data-composition-id="main" data-start="0" data-duration="__DUR__" data-width="__W__" data-height="__H__" data-no-timeline>
+  <canvas id="c" width="__W__" height="__H__"></canvas>
+</div>
+<script src="./onset-scene.js"></script>
+<script src="./scene-kit.js"></script>
+<script type="module">
+import {
+  OCC_CAST,
+  bakeOcclusion,
+  bakeScene,
+  buildPalette,
+  createLife,
+  createWind,
+  formPlane,
+  formRelief,
+  formRound,
+  hexToLinear,
+  keyLight,
+  layerStack,
+  materialId,
+  mixRamps,
+  paintSurface,
+  patternOf,
+  rampFrom,
+  shapeBlob,
+  shapePoly,
+  shapeRect,
+} from 'pixelcore/pixelcore-engine.js';
+import { createPixelStage, mergeEnv, playPixelScene } from 'pixelcore/onset-pixelcore.js';
+
+playPixelScene(() => {
+  const stack = layerStack({
+    planes: 3,
+    haze: { preset: 'day', color: 0xa9c3d4 },
+    light: false,
+  });
+
+  const stage = createPixelStage({
+    canvas: document.getElementById('c'),
+    depth: stack.depth,
+    targetShort: 270,
+  });
+  const W = stage.width;
+  const H = stage.height;
+  const T = Math.max(2, Math.round(stage.duration || 6));
+
+  // 1. 日光叙事色板（晴空远山 + 温暖陶土/砂岩主体 + 青绿植被 + 琥珀强调点）
+  const skyMistRamp = rampFrom([0x3b5875, 0x6f94b0, 0xa9c3d4, 0xdcebf2], 5);
+  const sandstoneRamp = rampFrom([0x402d24, 0x7d5841, 0xb88b67, 0xe8c79c], 6);
+  const terracottaRamp = rampFrom([0x471e1a, 0x8f3a2e, 0xc95e44, 0xf09d78], 5);
+  const foliageRamp = rampFrom([0x1d382d, 0x37664b, 0x629668, 0xa3c98d], 5);
+  const goldAccentRamp = rampFrom([0x7a4b14, 0xc98828, 0xf5c851, 0xfff2b2], 4);
+  const sunLin = hexToLinear(0xffe6b8);
+  const fillLin = hexToLinear(0x88a8c4);
+  const colors = buildPalette({
+    ramps: [
+      skyMistRamp,
+      sandstoneRamp,
+      terracottaRamp,
+      foliageRamp,
+      goldAccentRamp,
+      ...mixRamps([sandstoneRamp, foliageRamp], [sunLin], { fill: fillLin, steps: 5 }),
+    ],
+    grey: 8,
+  });
+  stage.setPalette('stage-day', colors);
+
+  const matMatte = materialId({ receive: 1, gloss: 0.06 });
+  const matGlaze = materialId({ receive: 0.9, gloss: 0.42 });
+
+  // 2. 多景深视差叙事舞台（远景保持刚性静态光照，主体带真实投射阴影与接触暗影）
+  const worldW = Math.round(W * 1.3);
+  const seed = 108;
+  const baked = bakeScene({
+    seed,
+    view: [W, H],
+    size: [worldW, H],
+    layers: stack.layers,
+    stages: [
+      {
+        name: 'distant-peaks',
+        paint(ctx) {
+          const far = ctx.layers.bg3;
+          const peaks = shapePoly([
+            [0, far.h],
+            [0, Math.round(far.h * 0.54)],
+            [Math.round(far.w * 0.22), Math.round(far.h * 0.28)],
+            [Math.round(far.w * 0.48), Math.round(far.h * 0.44)],
+            [Math.round(far.w * 0.76), Math.round(far.h * 0.24)],
+            [far.w, Math.round(far.h * 0.42)],
+            [far.w, far.h],
+          ]);
+          paintSurface(far, peaks, formRelief({ shape: peaks, depth: 4 }), {
+            ramp: skyMistRamp,
+            pattern: patternOf('none'),
+          });
+        },
+      },
+      {
+        name: 'mid-terrace',
+        paint(ctx) {
+          const mid = ctx.layers.bg2;
+          const terrace = shapeRect(0, Math.round(mid.h * 0.56), mid.w, Math.round(mid.h * 0.44));
+          paintSurface(mid, terrace, formPlane({ pitch: 18, yaw: 8 }), {
+            ramp: sandstoneRamp,
+            pattern: patternOf('courses', { seed: 29 }),
+            light: matMatte,
+          });
+        },
+      },
+      {
+        name: 'play-courtyard',
+        paint(ctx) {
+          const play = ctx.layers.surface;
+          const groundY = Math.round(H * 0.72);
+
+          // 铺装地台
+          const floor = shapeRect(0, groundY, worldW, H - groundY);
+          paintSurface(play, floor, formPlane({ pitch: 65, yaw: 0 }), {
+            ramp: sandstoneRamp,
+            pattern: patternOf('tiles', { seed: 43 }),
+            light: matMatte,
+            occ: 0,
+          });
+
+          // 核心叙事建筑体块（OCC_CAST 投射日光长影）
+          const pavX = Math.round(worldW * 0.34);
+          const pavY = Math.round(H * 0.34);
+          const pavW = Math.round(W * 0.28);
+          const pavH = groundY - pavY;
+          const pavilion = shapeRect(pavX, pavY, pavW, pavH);
+          paintSurface(play, pavilion, formPlane({ pitch: 6, yaw: -16 }), {
+            ramp: sandstoneRamp,
+            pattern: patternOf('courses', { seed: 53 }),
+            occ: OCC_CAST,
+            light: matMatte,
+          });
+
+          const domeCx = Math.round(pavX + pavW * 0.5);
+          const domeCy = Math.round(H * 0.32);
+          const domeRx = Math.round(W * 0.12);
+          const domeRy = Math.round(H * 0.11);
+          const dome = shapeBlob(domeCx, domeCy, domeRx, domeRy, { seed: 61 });
+          paintSurface(
+            play,
+            dome,
+            formRound({ of: 'dome', box: [domeCx - domeRx, domeCy - domeRy, domeRx * 2, domeRy * 2], bands: 5 }),
+            {
+              ramp: terracottaRamp,
+              pattern: patternOf('none'),
+              occ: OCC_CAST,
+              light: matGlaze,
+            },
+          );
+
+          // 庭院树冠
+          const treeCx = Math.round(worldW * 0.72);
+          const treeCy = Math.round(H * 0.48);
+          const treeRx = Math.round(W * 0.09);
+          const treeRy = Math.round(H * 0.13);
+          const canopy = shapeBlob(treeCx, treeCy, treeRx, treeRy, { seed: 79 });
+          paintSurface(
+            play,
+            canopy,
+            formRound({ of: 'sphere', box: [treeCx - treeRx, treeCy - treeRy, treeRx * 2, treeRy * 2], bands: 5 }),
+            {
+              ramp: foliageRamp,
+              pattern: patternOf('clumps', { seed: 89 }),
+              occ: OCC_CAST,
+              light: matMatte,
+            },
+          );
+
+          bakeOcclusion(play);
+        },
+      },
+    ],
+  });
+
+  const env = stack.apply(
+    mergeEnv(
+      {
+        sky: { top: hexToLinear(0x4b7499), bottom: hexToLinear(0xd8e8f0), gain: 1.0 },
+        ambient: { color: fillLin, intensity: 0.42 },
+        palette: 'stage-day',
+        loop: T,
+        bloom: { threshold: 1.05, intensity: 0.22, halo: 0 },
+        lights: { dither: 0.02 },
+      },
+      keyLight({ azimuth: 48, elevation: 38, color: sunLin, intensity: 1.25 }),
+    ),
+  );
+  stage.setEnvironment(env);
+  stage.setLayers(baked);
+
+  const wind = createWind({ x: 6, gust: 8, seed, loop: T });
+  const life = createLife({ wind, view: [W, H], seed, loop: T, layers: stack });
+  const maxPan = Math.max(0, worldW - W);
+
+  stage.mount({
+    reset() {
+      life.reset();
+    },
+    step(dt) {
+      life.update(dt, { x: 0, y: 0 });
+    },
+    camera(t) {
+      const u = Math.min(1, t / Math.max(0.1, stage.duration || T));
+      return { x: Math.round(maxPan * u), y: 0 };
+    },
+    render(r) {
+      life.draw(r.batch, 0, r.camera);
+      life.draw(r.batch, 1);
+      life.drawFx(r.fx);
+      life.lights(r);
+    },
+  });
+
+  return stage;
+});
+</script>
+</body>
+</html>
