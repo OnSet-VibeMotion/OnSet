@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { assetsBase } from '../../assets';
 import { GuideFile, type Source, type Style, StyleFile } from '../../filmstyle';
+import { MissingError } from '../../prereq';
 import { renderAttributionMD, renderSkillMD, renderStyleJSON, renderStyleMD } from './render';
 import {
   catalog,
@@ -46,7 +47,7 @@ export const storyTheaterSource: Source = {
     }
     for (const rel of required) {
       const file = path.join(base, rel);
-      if (!fs.existsSync(file)) throw new Error(`故事剧场内置风格资产缺失：${file}`);
+      if (!fs.existsSync(file)) throw new MissingError('故事剧场内置风格资产', `故事剧场内置风格资产缺失：${file}`);
     }
     const runtimeRoot = path.join(assetsBase(), 'assets', 'runtime');
     for (const rel of [
@@ -58,7 +59,9 @@ export const storyTheaterSource: Source = {
       'klipp/klipp-three.module.js',
     ]) {
       const file = path.join(runtimeRoot, rel);
-      if (!fs.existsSync(file)) throw new Error(`故事剧场 3D 风格依赖的公共离线运行时缺失：${file}`);
+      if (!fs.existsSync(file)) {
+        throw new MissingError('故事剧场 3D 共享离线运行时', `故事剧场 3D 风格依赖的公共离线运行时缺失：${file}`);
+      }
     }
   },
   prepare: async () => {
@@ -77,7 +80,8 @@ export const storyTheaterSource: Source = {
     const base = pluginAssetsDir();
     for (const rel of runtimeFilesFor(entry)) {
       const from = path.join(base, rel);
-      if (!fs.existsSync(from)) throw new Error(`故事剧场风格库缺少运行资源：${rel}`);
+      if (!fs.existsSync(from))
+        throw new MissingError('故事剧场内置风格运行资源', `故事剧场风格库缺少运行资源：${rel}`);
       copyRegularFile(from, path.join(dir, rel));
     }
     copyRegularFile(path.join(base, 'LICENSE'), path.join(dir, 'LICENSE'));

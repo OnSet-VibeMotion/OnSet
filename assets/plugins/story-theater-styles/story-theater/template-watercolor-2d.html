@@ -39,7 +39,15 @@ function applyLayer(ctx, width, height, tf, fn) {
 }
 
 bindWatercolorStage(document.getElementById('c'), (ctx, t, { width, height, cam, paper }) => {
-  // 1. 远景水彩晕染天空 + 暖金落日晕光（深度 0.15）
+  // 0. 铺满未变换画幅底色天空，防止视差层平移时边缘露白
+  const baseSky = ctx.createLinearGradient(0, 0, 0, height);
+  baseSky.addColorStop(0, '#79a8c9');
+  baseSky.addColorStop(0.55, '#d8e3da');
+  baseSky.addColorStop(1, '#fae1be');
+  ctx.fillStyle = baseSky;
+  ctx.fillRect(0, 0, width, height);
+
+  // 1. 远景水彩晕染云团 + 暖金落日晕光（深度 0.15）
   applyLayer(ctx, width, height, cam.layerTransform(0.15), () => {
     drawWatercolorSky(ctx, width, height, { top: '#79a8c9', mid: '#d8e3da', bottom: '#fae1be', seed: 31 });
     drawWatercolorBlob(ctx, {

@@ -67,14 +67,15 @@ bindNoirStage(document.getElementById('c'), (ctx, t, { width, height }) => {
       ctx.fillRect(b.x + b.w * rx, b.y + b.h * ry, b.w * rw, b.h * rh);
     }
 
-    // 唯一血红强调色：雨夜霓虹招牌与倒影
+    // 唯一血红强调色：雨夜霓虹招牌与倒影（叠乘保留分镜揭示透明度）
     const glowPulse = 0.85 + Math.sin(t * 7.5) * 0.15;
+    ctx.save();
     ctx.fillStyle = ACCENT;
-    ctx.globalAlpha = glowPulse;
+    ctx.globalAlpha *= glowPulse;
     ctx.fillRect(b.x + b.w * 0.69, b.y + b.h * 0.28, b.w * 0.11, b.h * 0.14);
-    ctx.globalAlpha = 0.35 * glowPulse;
+    ctx.globalAlpha *= 0.35;
     ctx.fillRect(b.x + b.w * 0.67, b.y + b.h * 0.76, b.w * 0.15, b.h * 0.16);
-    ctx.globalAlpha = 1;
+    ctx.restore();
 
     // 侦探礼帽风衣剪影（居中偏左）
     const dx = b.x + b.w * 0.46 + Math.sin(t * 0.9) * 8;

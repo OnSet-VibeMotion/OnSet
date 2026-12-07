@@ -107,7 +107,6 @@ function coordKey(x, y, z) {
 /** 创建声明式体素世界构建器。 */
 export function createVoxelWorld({ seed = 42 } = {}) {
   const blocks = new Map();
-  const lightPoints = [];
 
   const set = (x, y, z, blockId) => {
     const ix = Math.round(x);
@@ -118,10 +117,20 @@ export function createVoxelWorld({ seed = 42 } = {}) {
       return world;
     }
     blocks.set(coordKey(ix, iy, iz), blockId);
-    if (BLOCK_DEFS[blockId].emissive && blockId !== 'star_sky') {
-      lightPoints.push({ x: ix + 0.5, y: iy + 0.7, z: iz + 0.5, kind: blockId });
-    }
     return world;
+  };
+
+  /** 从当前最终方块表确定性导出全部发光点位（自动排除已被覆盖或删除的旧方块）。 */
+  const getLightPoints = () => {
+    const pts = [];
+    const entries = [...blocks.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    for (const [key, blockId] of entries) {
+      const def = BLOCK_DEFS[blockId];
+      if (!def || !def.emissive || blockId === 'star_sky') continue;
+      const [ix, iy, iz] = key.split(',').map(Number);
+      pts.push({ x: ix + 0.5, y: iy + 0.7, z: iz + 0.5, kind: blockId });
+    }
+    return pts;
   };
 
   const get = (x, y, z) => blocks.get(coordKey(x, y, z)) || null;
@@ -246,7 +255,10 @@ export function createVoxelWorld({ seed = 42 } = {}) {
   const world = {
     seed,
     blocks,
-    lightPoints,
+    get lightPoints() {
+      return getLightPoints();
+    },
+    getLightPoints,
     set,
     get,
     remove,
@@ -291,6 +303,7 @@ export function buildVoxelGeometryData(world, atlas) {
       const [nx, ny, nz] = faceDef.normal;
       const neighborId = world.get(x + nx, y + ny, z + nz);
       const neighborDef = neighborId ? BLOCK_DEFS[neighborId] : null;
+      let waterStepStrip = false;
 
       // 邻接面剔除（Face Culling）
       if (def.opaque) {
@@ -298,9 +311,25 @@ export function buildVoxelGeometryData(world, atlas) {
           culledFaces += 1;
           continue;
         }
-      } else if (neighborId === blockId || (neighborDef && neighborDef.opaque)) {
+      } else if (neighborDef && neighborDef.opaque) {
         culledFaces += 1;
         continue;
+      } else if (neighborId === blockId) {
+        // 高低水柱相邻时：若当前水格上方仍有水（满高 1.0）而相邻水格上方无水（水面下沉至 0.86），
+        // 仅保留 0.86..1.0 露出的水平窄面，避免缺口同时继续剔除等高水格间的内部面。
+        if (isWater && ny === 0) {
+          const curHasWaterAbove = world.get(x, y + 1, z) === 'water';
+          const nbrHasWaterAbove = world.get(x + nx, y + 1, z + nz) === 'water';
+          if (curHasWaterAbove && !nbrHasWaterAbove) {
+            waterStepStrip = true;
+          } else {
+            culledFaces += 1;
+            continue;
+          }
+        } else {
+          culledFaces += 1;
+          continue;
+        }
       }
 
       const uvRect = isWater
@@ -313,11 +342,18 @@ export function buildVoxelGeometryData(world, atlas) {
       const [vx, vy, vz] = faceDef.vAxis;
 
       for (const [cx, cy, cz, lu, lv] of faceDef.corners) {
-        // 水面顶面微微下沉 0.14 格，贴近真实体素溪流质感
-        const yOff = isWater && cy === 1 && world.get(x, y + 1, z) !== 'water' ? 0.86 : cy;
+        // 水面顶面微微下沉 0.14 格；高低水柱露出的侧面仅绘制 y=0.86..1.0 区间避免内部重绘
+        const yOff = waterStepStrip
+          ? cy === 0
+            ? 0.86
+            : 1.0
+          : isWater && cy === 1 && world.get(x, y + 1, z) !== 'water'
+            ? 0.86
+            : cy;
+        const vCoord = waterStepStrip && lv === 0 ? uvRect.v0 + (uvRect.v1 - uvRect.v0) * 0.86 : lv === 0 ? uvRect.v0 : uvRect.v1;
         bucket.positions.push(x + cx, y + yOff, z + cz);
         bucket.normals.push(nx, ny, nz);
-        bucket.uvs.push(lu === 0 ? uvRect.u0 : uvRect.u1, lv === 0 ? uvRect.v0 : uvRect.v1);
+        bucket.uvs.push(lu === 0 ? uvRect.u0 : uvRect.u1, vCoord);
 
         let ao = 1.0;
         if (def.opaque && !isEmissive) {

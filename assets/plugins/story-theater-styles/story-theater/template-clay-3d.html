@@ -36,6 +36,7 @@ import {
   buildClayMiniatureStage,
   createClayCharacter,
   poseClayCharacter,
+  quantizeStopMotion,
 } from './story-theater/onset-clay-kit.js';
 
 playStage(() => {
@@ -109,10 +110,10 @@ playStage(() => {
   cast.add(heroB.root);
 
   miniature.stageGroup.add(cast);
-  stage.registerHero('clay-miniature', miniature.stageGroup);
+  stage.registerHero('clay-cast', cast);
 
-  // 4. 镜头连续顺滑推进 + 角色 12fps 确定性定格步进
-  const dur = Math.max(2, frame.duration);
+  // 4. 镜头连续顺滑推进 + 角色 12fps 确定性定格步进（动作切换亦基于量化时间避免同格跳变）
+  const dur = frame.duration;
   const pull = frame.portrait ? 1.42 : 1.0;
   stage.onSeek((t) => {
     const u = Math.min(1, t / dur);
@@ -121,8 +122,9 @@ playStage(() => {
     camera.position.set(Math.sin(angle) * radius, (4.15 + Math.sin(t * 0.7) * 0.16) * pull, Math.cos(angle) * radius);
     camera.lookAt(target);
 
+    const { snappedT: snappedB } = quantizeStopMotion(t, DEFAULT_STOPMOTION_FPS, 0.25);
     poseClayCharacter(heroA, 'talk', t, { fps: DEFAULT_STOPMOTION_FPS, phase: 0 });
-    poseClayCharacter(heroB, u > 0.5 ? 'bounce' : 'nod', t, { fps: DEFAULT_STOPMOTION_FPS, phase: 0.25 });
+    poseClayCharacter(heroB, snappedB > dur * 0.5 ? 'bounce' : 'nod', t, { fps: DEFAULT_STOPMOTION_FPS, phase: 0.25 });
   });
 
   return stage;

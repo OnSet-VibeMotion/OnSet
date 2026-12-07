@@ -167,7 +167,11 @@ function paintPlankTile(buf, baseHex, seamHex, lightHex, seed) {
 /** 合成单张 16×16 像素贴图（RGBA Uint8Array，1024 字节）。 */
 export function generateBlockTilePixels(tileName, seed = 1337, time = 0) {
   const buf = new Uint8Array(TILE_SIZE * TILE_SIZE * 4);
-  const s = seed + tileName.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 7);
+  let s = (Number(seed) | 0) ^ 0x9e3779b9;
+  for (let i = 0; i < tileName.length; i++) {
+    s = (Math.imul(s, 31) + tileName.charCodeAt(i)) | 0;
+  }
+  s = (s ^ (Number(seed) | 0)) | 0;
 
   if (tileName === 'grass_top') {
     paintNoiseTile(buf, '#63a845', '#468232', '#89c95b', s, '#9fe06a', 0.08);

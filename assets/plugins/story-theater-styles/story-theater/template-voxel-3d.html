@@ -126,16 +126,16 @@ playStage(() => {
     heroB: [1.5, 2.3, 2.1],
     portrait: frame.portrait,
   });
-  const dur = Math.max(2, frame.duration);
+  const dur = frame.duration;
   const director = createCutsceneDirector({
     camera,
     fps: frame.fps,
-    cameras: rig.cameras,
+    clearShots: rig.clearShots,
     obstacles: [worldMesh.group],
-    defaultBlend: { curve: 'easeInOut', time: 0.9 },
+    defaultBlend: { curve: 'easeInOut', time: Math.min(0.9, dur * 0.25) },
     cues: [
-      { at: 0, camera: 'establishing', priority: 10, active: true },
-      { at: dur * 0.45, camera: 'closeup-hero', priority: 20, active: true },
+      { at: 0, clearShot: 'shot-establishing', priority: 10, active: true },
+      { at: dur * 0.45, clearShot: 'shot-closeup', priority: 20, active: true },
     ],
   });
   stage.attachDirector(director);

@@ -253,6 +253,13 @@ describe('voxel-theater-3d procedural atlas, 6-joint character rig, AO culling &
     expect(atlasA.texture.generateMipmaps).toBe(false);
     expect(Buffer.compare(Buffer.from(atlasA.pixels), Buffer.from(atlasB.pixels))).toBe(0);
 
+    // 验证长名称贴图（如 bookshelf_side）在不同 seed 下产生不同像素，同 seed 逐字节一致
+    const bs1a = voxelTex.generateBlockTilePixels('bookshelf_side', 1);
+    const bs1b = voxelTex.generateBlockTilePixels('bookshelf_side', 1);
+    const bs2 = voxelTex.generateBlockTilePixels('bookshelf_side', 2);
+    expect(Buffer.compare(Buffer.from(bs1a), Buffer.from(bs1b))).toBe(0);
+    expect(Buffer.compare(Buffer.from(bs1a), Buffer.from(bs2))).not.toBe(0);
+
     // 水面贴图随 t 确定性波动，乱序回跳 t=0 逐字节还原
     const w0 = Uint8Array.from(atlasA.updateWater(0));
     const w1 = Uint8Array.from(atlasA.updateWater(1.25));
@@ -345,6 +352,49 @@ describe('voxel-theater-3d procedural atlas, 6-joint character rig, AO culling &
     expect(geomData.stats.culledFaces).toBeGreaterThanOrEqual(26);
     expect(geomData.stats.opaqueFaces).toBeLessThan(60);
     expect(geomData.stats.aoDarkenedVertices).toBeGreaterThan(0);
+
+    // 验证被覆盖/删除的火把不残留旧灯位
+    const lw = voxelWorld.createVoxelWorld({ seed: 11 });
+    for (let i = 0; i < 6; i++) lw.set(0, 1, 0, 'torch_glow');
+    lw.set(0, 1, 0, 'stone');
+    lw.set(3, 1, 0, 'torch_glow');
+    expect(lw.lightPoints).toEqual([{ x: 3.5, y: 1.7, z: 0.5, kind: 'torch_glow' }]);
+    lw.remove(3, 1, 0);
+    expect(lw.lightPoints).toEqual([]);
+
+    // 验证高低水柱保留 y=0.86..1.0 露出侧面，而等高水格仍剔除共享内部面
+    const wwFlat = voxelWorld.createVoxelWorld({ seed: 12 });
+    wwFlat.set(0, 0, 0, 'water').set(1, 0, 0, 'water');
+    const flatWater = voxelWorld.buildVoxelGeometryData(wwFlat, atlas);
+    expect(flatWater.water.faceCount).toBe(10); // 2*6 - 2 个共享内部面
+
+    const wwStep = voxelWorld.createVoxelWorld({ seed: 12 });
+    wwStep.set(0, 0, 0, 'water').set(0, 1, 0, 'water').set(1, 0, 0, 'water');
+    const stepWater = voxelWorld.buildVoxelGeometryData(wwStep, atlas);
+    // (0,0,0) 与 (0,1,0) 共享顶底 2 面被剔除，(1,0,0) 的 -X 被全高水遮挡被剔除，
+    // 但 (0,0,0) 的 +X 保留 0.86..1.0 露出窄面 → 3*6 - 3 = 15 面
+    expect(stepWater.water.faceCount).toBe(15);
+
+    // 验证 9:16 竖屏特写机位让两位角色脸部中心均落在水平安全范围内，且提供 ClearShot 组
+    const voxelKit = await import(pathToFileURL(path.join(storyTheaterRuntimeDir(), 'onset-voxel-kit.js')).href);
+    const portraitRig = voxelKit.buildTheaterCameraRig({
+      center: [0, 1.8, -0.5],
+      heroA: [-1.3, 2.4, 2.3],
+      heroB: [1.5, 2.3, 2.1],
+      portrait: true,
+    });
+    expect(portraitRig.clearShots.map((g: { id: string }) => g.id)).toEqual(['shot-establishing', 'shot-closeup']);
+    const closeupSpec = portraitRig.cameras.find((c: { id: string }) => c.id === 'closeup-hero');
+    const testCam = new THREE.PerspectiveCamera(closeupSpec.fov, 9 / 16, 0.1, 100);
+    testCam.position.set(...closeupSpec.position);
+    testCam.lookAt(...closeupSpec.target);
+    testCam.updateMatrixWorld(true);
+    testCam.updateProjectionMatrix();
+    for (const facePt of [new THREE.Vector3(-1.3, 2.4, 2.3), new THREE.Vector3(1.5, 2.3, 2.1)]) {
+      const ndc = facePt.clone().project(testCam);
+      expect(Math.abs(ndc.x)).toBeLessThan(0.85);
+      expect(Math.abs(ndc.y)).toBeLessThan(0.85);
+    }
 
     // 验证 7 套舞台预设均可无报错构建
     for (const preset of voxelWorld.STAGE_PRESETS) {

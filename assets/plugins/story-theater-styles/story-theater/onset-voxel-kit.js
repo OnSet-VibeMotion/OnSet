@@ -55,38 +55,67 @@ export function buildTheaterCameraRig({
   const midX = (ax + bx) * 0.5;
   const midY = (ay + by) * 0.5;
   const midZ = (az + bz) * 0.5;
+  const heroSpan = Math.hypot(bx - ax, bz - az);
+
+  // 9:16 竖屏双人特写需按角色间距拉足景深与横向居中，确保两张脸中心均稳居水平安全画幅内。
+  const closeupFov = portrait ? 40 : 28;
+  const closeupDist = portrait ? Math.max(9.6, heroSpan * 3.45) : 4.4;
+  const closeupOffsetX = portrait ? 0.45 : 1.4;
+
+  const establishingCam = {
+    id: 'establishing',
+    priority: 10,
+    position: [cx + 10.6 * pull, cy + 6.4 * pull, cz + 13.8 * pull],
+    target: [cx, cy + (portrait ? 0.2 : 0.75), cz - 0.6],
+    fov: portrait ? 42 : 34,
+  };
+  const establishingAltCam = {
+    id: 'establishing-alt',
+    priority: 6,
+    position: [cx - 9.8 * pull, cy + 6.2 * pull, cz + 13.2 * pull],
+    target: [cx, cy + (portrait ? 0.2 : 0.75), cz - 0.6],
+    fov: portrait ? 42 : 34,
+  };
+  const closeupCam = {
+    id: 'closeup-hero',
+    priority: 10,
+    position: [midX + closeupOffsetX, midY + (portrait ? 0.6 : 0.45), midZ + closeupDist],
+    target: [midX, midY + (portrait ? -0.05 : 0.1), midZ],
+    fov: closeupFov,
+  };
+  const otsACam = {
+    id: 'ots-a',
+    priority: 7,
+    position: [ax - 1.9 * pull, ay + 0.55, az + 2.4 * pull],
+    target: [bx, by + 0.15, bz],
+    fov: portrait ? 38 : 30,
+  };
+  const otsBCam = {
+    id: 'ots-b',
+    priority: 6,
+    position: [bx + 1.9 * pull, by + 0.55, bz + 2.4 * pull],
+    target: [ax, ay + 0.15, az],
+    fov: portrait ? 38 : 30,
+  };
 
   return {
-    cameras: [
+    cameras: [establishingCam, establishingAltCam, closeupCam, otsACam, otsBCam],
+    clearShots: [
       {
-        id: 'establishing',
+        id: 'shot-establishing',
         priority: 10,
-        position: [cx + 10.6 * pull, cy + 6.4 * pull, cz + 13.8 * pull],
-        target: [cx, cy + (portrait ? 0.2 : 0.75), cz - 0.6],
-        fov: portrait ? 42 : 34,
+        active: true,
+        target: [midX, midY, midZ],
+        cameras: [establishingCam, establishingAltCam],
       },
       {
-        id: 'ots-a',
+        id: 'shot-closeup',
         priority: 5,
-        position: [ax - 1.9 * pull, ay + 0.55, az + 2.4 * pull],
-        target: [bx, by + 0.15, bz],
-        fov: portrait ? 38 : 30,
-      },
-      {
-        id: 'ots-b',
-        priority: 5,
-        position: [bx + 1.9 * pull, by + 0.55, bz + 2.4 * pull],
-        target: [ax, ay + 0.15, az],
-        fov: portrait ? 38 : 30,
-      },
-      {
-        id: 'closeup-hero',
-        priority: 5,
-        position: [midX + 1.4 * pull, midY + 0.45, midZ + 4.4 * pull],
-        target: [midX, midY + 0.1, midZ],
-        fov: portrait ? 36 : 28,
+        active: false,
+        target: [midX, midY, midZ],
+        cameras: [closeupCam, otsACam, otsBCam],
       },
     ],
-    clearShotCandidates: ['establishing', 'closeup-hero', 'ots-a', 'ots-b'],
+    clearShotCandidates: ['establishing', 'establishing-alt', 'closeup-hero', 'ots-a', 'ots-b'],
   };
 }
