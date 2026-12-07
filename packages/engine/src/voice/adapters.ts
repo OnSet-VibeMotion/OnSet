@@ -5,6 +5,7 @@ import path from 'node:path';
 import type { TTSProvider } from '../config/providers';
 import { MissingError } from '../prereq';
 import { modelDir } from '../toolinstall';
+import { normalizeBreezeText } from './breeze_text';
 import type { VoiceEntry } from './library';
 import { runVoice } from './runner';
 import type { SynthesisOptions } from './synthesis';
@@ -147,12 +148,17 @@ export async function generateTake(
       );
       break;
     case 'mlx':
-    case 'breeze':
+    case 'breeze': {
+      const spokenText = provider.id === 'breeze' ? normalizeBreezeText(text) : text;
       if (provider.model) args.push('--model', modelDir(provider.model, env));
       else if (provider.id === 'mlx') throw new MissingError('MLX 配音模型');
-      if (provider.id === 'breeze' && process.platform === 'win32')
-        args.push('--text_file', path.join(dir, 'text.txt'));
-      else args.push('--text', text);
+      if (provider.id === 'breeze' && process.platform === 'win32') {
+        const textFile = spokenText === text ? path.join(dir, 'text.txt') : path.join(dir, 'spoken.txt');
+        if (spokenText !== text) fs.writeFileSync(textFile, spokenText);
+        args.push('--text_file', textFile);
+      } else {
+        args.push('--text', spokenText);
+      }
       args.push(
         '--voice',
         reference ? 'S0' : voice,
@@ -169,11 +175,12 @@ export async function generateTake(
       if (provider.id === 'breeze') {
         // 显式透传 Breeze generation_config.json 的官方采样参数，防止 mlx_audio CLI 默认的
         // repetition_penalty=1.1 / temperature=0.7 / top_p=0.9 覆盖并抬高提前 EOS 概率。
-        args.push('--temperature', '0.9', '--max_tokens', String(breezeMaxTokens(text)));
+        args.push('--temperature', '0.9', '--max_tokens', String(breezeMaxTokens(spokenText)));
         if (process.platform !== 'win32') args.push('--top_p', '1.0', '--repetition_penalty', '1.0');
       }
       if (opts.instruction) args.push('--instruct', opts.instruction, ...(reference ? ['--cfg_scale', '4'] : []));
       break;
+    }
   }
   const response = await runVoice(provider.command, args, env, opts.signal);
   fs.writeFileSync(path.join(dir, 'response.txt'), response);
