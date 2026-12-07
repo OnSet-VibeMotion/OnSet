@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, errorText, post } from '../../api';
 import type { Attachment, Box, ProjectState, Scene, TreeFile } from '../../types';
-import { parseCanvasResolution, parseProjectFps, useFrameAnnotations } from '../frame-annotation';
+import { parseCanvasResolution, parseProjectFps, type QuickSendResult, useFrameAnnotations } from '../frame-annotation';
 import { SceneActivityPanel } from '../RenderActivity';
 import { SceneEditor } from '../SceneEditor';
 import { SceneBrief } from '../Storyboard';
@@ -29,7 +29,7 @@ export interface SceneTabProps {
   onTab?: (tab: BuiltinTab) => void;
   onScene?: (id: string) => void;
   onAttach: (attachment: Attachment) => void;
-  onQuick: (text: string, attachments: Attachment[], draftOnly?: boolean, appendDraft?: boolean) => void;
+  onQuick: (text: string, attachments: Attachment[], draftOnly?: boolean, appendDraft?: boolean) => QuickSendResult;
   onRegisterExitGuard?: (guard: ((proceed: () => void) => boolean) | null) => void;
   run: RunAction;
 }
@@ -57,6 +57,7 @@ export function SceneTab(props: SceneTabProps) {
       : undefined,
   );
   const annotation = useFrameAnnotations({
+    scope: 'scene',
     projectPath: props.state?.project.path,
     sceneId: scene?.id,
     timeSec: time,
@@ -99,6 +100,7 @@ export function SceneTab(props: SceneTabProps) {
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
+      if (document.querySelector('.frame-annot-popover')) return;
       const v = video.current;
       if (!v) return;
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -170,7 +172,11 @@ export function SceneTab(props: SceneTabProps) {
     const region = !!drag;
     const attachment = await capture();
     if (attachment)
-      props.onQuick(region ? `镜头 ${scene.id} 圈出的这块：` : `镜头 ${scene.id} 这一帧的问题：`, [attachment], true);
+      void props.onQuick(
+        region ? `镜头 ${scene.id} 圈出的这块：` : `镜头 ${scene.id} 这一帧的问题：`,
+        [attachment],
+        true,
+      );
   };
 
   // 👍 / 👎 写成一段记忆经历：当前帧时间、圈选区域（归一化）与说明。

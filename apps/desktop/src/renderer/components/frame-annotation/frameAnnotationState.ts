@@ -117,10 +117,18 @@ export function annotationsForFrame(
 
 export interface AgentAnnotationEntry {
   index: number;
+  coordinateSystem: 'scene' | 'film';
   sceneId?: string;
   target?: string;
+  /** Primary frame index on the annotated video (scene-local for scene clips; full-film for final videos). */
   frame: number;
   timeSec: number;
+  /** Scene-local frame index for `scene_repair` (`[start_frame, end_frame_exclusive)`). */
+  sceneFrame?: number;
+  sceneTimeSec?: number;
+  /** Full-film frame index & seconds when annotated on a concatenated film target. */
+  filmFrame?: number;
+  filmTimeSec?: number;
   fps: number;
   shape: AnnotationShape;
   bbox: NormalizedBBox;
@@ -170,12 +178,20 @@ export function buildAnnotationPayload(
     ];
     const sceneId = item.sceneId ?? context.defaultSceneId;
     const target = item.target ?? context.target;
+    const isFilm = Boolean(target);
+    const timeSec = round3(item.timeSec);
+    const sceneFrame = isFilm ? item.sceneFrame : item.frame;
+    const sceneTimeSec = isFilm ? (item.sceneTimeSec !== undefined ? round3(item.sceneTimeSec) : undefined) : timeSec;
     return {
       index: idx + 1,
+      coordinateSystem: isFilm ? 'film' : 'scene',
       ...(sceneId ? { sceneId } : {}),
       ...(target ? { target } : {}),
       frame: item.frame,
-      timeSec: round3(item.timeSec),
+      timeSec,
+      ...(sceneFrame !== undefined ? { sceneFrame } : {}),
+      ...(sceneTimeSec !== undefined ? { sceneTimeSec } : {}),
+      ...(isFilm ? { filmFrame: item.frame, filmTimeSec: timeSec } : {}),
       fps,
       shape: item.shape,
       bbox,
@@ -211,10 +227,22 @@ export function formatAnnotationsForAgent(
 
   for (const entry of payload.annotations) {
     const locationParts: string[] = [];
-    if (entry.target && entry.sceneId) locationParts.push(`${entry.target} → 镜头 ${entry.sceneId}`);
-    else if (entry.sceneId) locationParts.push(`镜头 ${entry.sceneId}`);
-    else if (entry.target) locationParts.push(entry.target);
-    locationParts.push(`帧 ${entry.frame} @ ${entry.timeSec.toFixed(2)}s`);
+    if (entry.coordinateSystem === 'film') {
+      const filmLoc = `${entry.target ?? 'final.mp4'} 全片帧 ${entry.filmFrame ?? entry.frame} @ ${(entry.filmTimeSec ?? entry.timeSec).toFixed(2)}s`;
+      if (entry.sceneId && entry.sceneFrame !== undefined) {
+        const localSec = entry.sceneTimeSec !== undefined ? ` @ ${entry.sceneTimeSec.toFixed(2)}s` : '';
+        locationParts.push(`${filmLoc} → 镜头 ${entry.sceneId} 镜头内帧 ${entry.sceneFrame}${localSec}`);
+      } else if (entry.sceneId) {
+        locationParts.push(`${filmLoc} → 镜头 ${entry.sceneId}`);
+      } else {
+        locationParts.push(`${filmLoc}（未映射到镜头）`);
+      }
+    } else {
+      if (entry.sceneId) locationParts.push(`镜头 ${entry.sceneId}`);
+      locationParts.push(
+        `镜头内帧 ${entry.sceneFrame ?? entry.frame} @ ${(entry.sceneTimeSec ?? entry.timeSec).toFixed(2)}s`,
+      );
+    }
     locationParts.push(shapeLabel(entry.shape));
 
     const { x, y, w, h } = entry.pixelRect;
@@ -226,7 +254,7 @@ export function formatAnnotationsForAgent(
 
   lines.push('');
   lines.push(
-    '请先检查对应帧号和标出区域，再通过局部返修（scene/repair / scene_repair）仅修复受影响区间并保护区间外画面。',
+    '请先检查对应帧号和标出区域，再通过局部返修（scene/repair / scene_repair）仅修复受影响区间并保护区间外画面。注意：scene_repair 的局部帧区间 [start_frame, end_frame_exclusive) 一律采用镜头内帧号（sceneFrame）；全片批注请按换算后的 sceneFrame（而非全片 filmFrame）填写返修区间。',
   );
   lines.push('');
   lines.push('```json');

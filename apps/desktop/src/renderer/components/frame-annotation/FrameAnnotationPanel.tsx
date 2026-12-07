@@ -11,6 +11,8 @@ export interface FrameAnnotationPanelProps {
   currentFrame: number;
   timeSec: number;
   mappedSceneId?: string;
+  sending?: boolean;
+  error?: string;
   feedback?: string;
   onShape: (shape: AnnotationShape) => void;
   onExit: () => void;
@@ -30,6 +32,8 @@ export function FrameAnnotationPanel(props: FrameAnnotationPanelProps) {
     currentFrame,
     timeSec,
     mappedSceneId,
+    sending,
+    error,
     feedback,
     onShape,
     onExit,
@@ -43,7 +47,7 @@ export function FrameAnnotationPanel(props: FrameAnnotationPanelProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
 
-  if (!active && items.length === 0 && !feedback) return null;
+  if (!active && items.length === 0 && !feedback && !error) return null;
 
   const startEdit = (item: FrameAnnotationItem) => {
     setEditingId(item.id);
@@ -110,10 +114,11 @@ export function FrameAnnotationPanel(props: FrameAnnotationPanelProps) {
                 type="button"
                 id="send-frame-annotations"
                 className="primary"
+                disabled={sending}
                 onClick={onSendToAgent}
                 title="把全部画面批注按精确帧号与区域坐标发给导演，触发局部返修"
               >
-                <Icon name="send" size={11} /> 发送批注给导演
+                <Icon name="send" size={11} /> {sending ? '发送中…' : '发送批注给导演'}
               </button>
             </div>
           </div>
@@ -135,7 +140,11 @@ export function FrameAnnotationPanel(props: FrameAnnotationPanelProps) {
                     <span className="frame-annot-num">{idx + 1}</span>
                     {item.sceneId && <span className="frame-annot-scene">{item.sceneId}</span>}
                     <span className="frame-annot-frame">
-                      帧 {item.frame} · {item.timeSec.toFixed(2)}s
+                      {item.target
+                        ? item.sceneFrame !== undefined
+                          ? `全片帧 ${item.frame} → 镜头内帧 ${item.sceneFrame}`
+                          : `全片帧 ${item.frame} · ${item.timeSec.toFixed(2)}s`
+                        : `帧 ${item.frame} · ${item.timeSec.toFixed(2)}s`}
                     </span>
                     <span className="frame-annot-kind">{item.shape === 'circle' ? '圆框' : '矩形'}</span>
                   </button>
@@ -199,6 +208,7 @@ export function FrameAnnotationPanel(props: FrameAnnotationPanelProps) {
         </div>
       )}
 
+      {error && <p className="error-line frame-annot-feedback">{error}</p>}
       {feedback && <p className="ok-line frame-annot-feedback">{feedback}</p>}
     </section>
   );

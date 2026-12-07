@@ -26,6 +26,7 @@ export interface FrameAnnotationOverlayProps {
   onCommit: (draft: { shape: AnnotationShape; bbox: NormalizedBBox; note: string }) => void;
   onPauseVideo: () => void;
   onExitMode: () => void;
+  onDraftChange?: (hasDraft: boolean) => void;
 }
 
 interface PendingDraft {
@@ -59,6 +60,7 @@ export function FrameAnnotationOverlay(props: FrameAnnotationOverlayProps) {
     onCommit,
     onPauseVideo,
     onExitMode,
+    onDraftChange,
   } = props;
 
   const [contentRect, setContentRect] = useState<ContentRect | null>(null);
@@ -109,7 +111,10 @@ export function FrameAnnotationOverlay(props: FrameAnnotationOverlayProps) {
 
   useEffect(() => {
     if (pending) inputRef.current?.focus();
-  }, [pending]);
+    onDraftChange?.(Boolean(pending));
+  }, [pending, onDraftChange]);
+
+  useEffect(() => () => onDraftChange?.(false), [onDraftChange]);
 
   useEffect(() => {
     if (!active) return;

@@ -34,8 +34,14 @@ export interface FrameAnnotationItem {
   sceneId?: string;
   /** Relative video path when annotating a full-film target (e.g. "final.mp4"). */
   target?: string;
+  /** Playback frame index on the currently viewed video (scene-local for scene clips, full-film for final videos). */
   frame: number;
+  /** Playback timestamp in seconds on the currently viewed video. */
   timeSec: number;
+  /** Scene-local frame index for `scene_repair` when annotating a full-film video mapped to a scene. */
+  sceneFrame?: number;
+  /** Scene-local timestamp in seconds when annotating a full-film video mapped to a scene. */
+  sceneTimeSec?: number;
   fps: number;
   shape: AnnotationShape;
   bbox: NormalizedBBox;
@@ -47,6 +53,12 @@ export interface SceneSpan {
   id: string;
   startSec: number;
   endSec: number;
+}
+
+export interface BackendTimelineSpan {
+  id: string;
+  start_seconds: number;
+  end_seconds: number;
 }
 
 export const DEFAULT_RESOLUTION: VideoResolution = { width: 1920, height: 1080 };
@@ -196,17 +208,74 @@ export function computeFrameIndex(timeSec: number, fps: number): number {
   return Math.max(0, Math.round(Math.max(0, timeSec) * fps));
 }
 
-/** Build cumulative scene spans for mapping full-film timestamps to scene IDs. */
-export function buildSceneTimelineSpans(scenes: readonly { id: string; duration_seconds?: number }[]): SceneSpan[] {
+function directoryBasename(directory: string): string {
+  const normalized = directory.replace(/\\/g, '/').replace(/\/+$/, '');
+  const idx = normalized.lastIndexOf('/');
+  return idx >= 0 ? normalized.slice(idx + 1) : normalized;
+}
+
+function compareUtf8Bytes(a: string, b: string): number {
+  const enc = new TextEncoder();
+  const ab = enc.encode(a);
+  const bb = enc.encode(b);
+  const len = Math.min(ab.length, bb.length);
+  for (let i = 0; i < len; i++) {
+    if (ab[i] !== bb[i]) return ab[i] - bb[i];
+  }
+  return ab.length - bb.length;
+}
+
+/**
+ * Build cumulative scene spans for mapping full-film timestamps to scene IDs.
+ * When `directory` is present, sorts by directory basename in UTF-8 byte order to match `schedule.sceneDirs` concat order.
+ */
+export function buildSceneTimelineSpans(
+  scenes: readonly { id: string; directory?: string; duration_seconds?: number }[],
+): SceneSpan[] {
+  const ordered = scenes.some((s) => typeof s.directory === 'string' && s.directory !== '')
+    ? [...scenes].sort((a, b) =>
+        compareUtf8Bytes(
+          a.directory ? directoryBasename(a.directory) : a.id,
+          b.directory ? directoryBasename(b.directory) : b.id,
+        ),
+      )
+    : scenes;
   const spans: SceneSpan[] = [];
   let cursor = 0;
-  for (const scene of scenes) {
+  for (const scene of ordered) {
     const dur = scene.duration_seconds;
     if (typeof dur !== 'number' || !Number.isFinite(dur) || dur <= 0) continue;
     spans.push({ id: scene.id, startSec: round3(cursor), endSec: round3(cursor + dur) });
     cursor += dur;
   }
   return spans;
+}
+
+/**
+ * Convert backend-provided concat-order `timeline_spans` into `SceneSpan[]`,
+ * falling back to directory-basename-ordered `scenes` only when backend spans are unavailable.
+ */
+export function toSceneSpans(
+  backendSpans?: readonly BackendTimelineSpan[],
+  fallbackScenes?: readonly { id: string; directory?: string; duration_seconds?: number }[],
+): SceneSpan[] {
+  if (backendSpans && backendSpans.length > 0) {
+    return backendSpans
+      .filter(
+        (s) =>
+          typeof s.id === 'string' &&
+          s.id !== '' &&
+          Number.isFinite(s.start_seconds) &&
+          Number.isFinite(s.end_seconds) &&
+          s.end_seconds > s.start_seconds,
+      )
+      .map((s) => ({
+        id: s.id,
+        startSec: round3(s.start_seconds),
+        endSec: round3(s.end_seconds),
+      }));
+  }
+  return fallbackScenes ? buildSceneTimelineSpans(fallbackScenes) : [];
 }
 
 /** Resolve which scene covers a given full-film timestamp, along with scene-local seconds. */

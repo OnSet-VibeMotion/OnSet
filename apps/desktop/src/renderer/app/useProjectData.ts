@@ -13,6 +13,7 @@ import type {
   ProjectState,
   ProjectUsage,
   Scene,
+  SceneTimelineSpan,
   SessionMeta,
   StationsResponse,
   TreeFile,
@@ -30,6 +31,7 @@ export function useProjectData(opts: { notify: (message: string) => void }) {
   const [loaded, setLoaded] = useState(false);
   const [state, setState] = useState<ProjectState | null>(null);
   const [scenes, setScenes] = useState<Scene[]>([]);
+  const [timelineSpans, setTimelineSpans] = useState<SceneTimelineSpan[]>([]);
   const [usage, setUsage] = useState<ProjectUsage | null>(null);
   const [tree, setTree] = useState<TreeFile[]>([]);
   // 制作路线：每一站做没做、现在在哪；对话顶上的一行与每轮结尾的标签也用它。
@@ -94,7 +96,7 @@ export function useProjectData(opts: { notify: (message: string) => void }) {
     try {
       const [st, sc, tr, sts] = await Promise.all([
         api<ProjectState>('/api/state'),
-        api<{ scenes: Scene[]; usage?: ProjectUsage }>('/api/scenes'),
+        api<{ scenes: Scene[]; usage?: ProjectUsage; timeline_spans?: SceneTimelineSpan[] }>('/api/scenes'),
         api<{ files: TreeFile[] }>('/api/tree'),
         // 第三方插件的页面：读不到不影响别的（插件坏了时设置页会说明）。
         api<StationsResponse>('/api/stations').catch(() => ({ stations: [], problems: [] }) as StationsResponse),
@@ -112,6 +114,7 @@ export function useProjectData(opts: { notify: (message: string) => void }) {
       );
       setState(st);
       setScenes(sc.scenes ?? []);
+      setTimelineSpans(sc.timeline_spans ?? []);
       setUsage(sc.usage ?? null);
       setTree(tr.files ?? []);
       setVersion((v) => v + 1);
@@ -244,6 +247,7 @@ export function useProjectData(opts: { notify: (message: string) => void }) {
     loaded,
     state,
     scenes,
+    timelineSpans,
     usage,
     tree,
     route,

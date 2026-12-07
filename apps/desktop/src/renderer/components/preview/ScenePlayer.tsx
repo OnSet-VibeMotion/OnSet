@@ -1,5 +1,5 @@
 import type { MutableRefObject, PointerEvent as ReactPointerEvent, RefObject } from 'react';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import type { Box, Scene } from '../../types';
 import {
   type AnnotationShape,
@@ -29,6 +29,8 @@ export interface ScenePlayerAnnotationProps {
   selectedId: string | null;
   resolution: VideoResolution;
   fps: number;
+  sending?: boolean;
+  error?: string;
   feedback?: string;
   onToggleMode: () => void;
   onExitMode: () => void;
@@ -96,6 +98,7 @@ export function ScenePlayer(props: ScenePlayerProps) {
   } = props;
   const press = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const frame = useRef<HTMLDivElement>(null);
+  const [hasDraft, setHasDraft] = useState(false);
 
   const point = (e: ReactPointerEvent) => {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -168,6 +171,7 @@ export function ScenePlayer(props: ScenePlayerProps) {
             onCommit={annotation.onCommit}
             onPauseVideo={() => videoRef.current?.pause()}
             onExitMode={annotation.onExitMode}
+            onDraftChange={setHasDraft}
           />
         ) : (
           <>
@@ -235,13 +239,31 @@ export function ScenePlayer(props: ScenePlayerProps) {
         )}
       </div>
       <div className="transport">
-        <button className="step" onClick={() => onStep(-1)} aria-label="后退一帧" title="后退一帧（←，Shift+← 10 帧）">
+        <button
+          className="step"
+          disabled={hasDraft}
+          onClick={() => onStep(-1)}
+          aria-label="后退一帧"
+          title={hasDraft ? '请先添加或取消当前画面批注草稿' : '后退一帧（←，Shift+← 10 帧）'}
+        >
           <Icon name="prev" size={14} />
         </button>
-        <button className="play" onClick={onToggle} aria-label={playing ? '暂停' : '播放'} title="播放 / 暂停（空格）">
+        <button
+          className="play"
+          disabled={hasDraft}
+          onClick={onToggle}
+          aria-label={playing ? '暂停' : '播放'}
+          title={hasDraft ? '请先添加或取消当前画面批注草稿' : '播放 / 暂停（空格）'}
+        >
           <Icon name={playing ? 'pause' : 'play'} size={14} />
         </button>
-        <button className="step" onClick={() => onStep(1)} aria-label="前进一帧" title="前进一帧（→，Shift+→ 10 帧）">
+        <button
+          className="step"
+          disabled={hasDraft}
+          onClick={() => onStep(1)}
+          aria-label="前进一帧"
+          title={hasDraft ? '请先添加或取消当前画面批注草稿' : '前进一帧（→，Shift+→ 10 帧）'}
+        >
           <Icon name="next" size={14} />
         </button>
         <span className="timecode">{clock(time)}</span>
@@ -249,12 +271,15 @@ export function ScenePlayer(props: ScenePlayerProps) {
         <input
           className="scrub"
           type="range"
+          disabled={hasDraft}
           min={0}
           max={duration || 0}
           step={1 / fps}
           value={time}
           aria-label="播放位置"
+          title={hasDraft ? '请先添加或取消当前画面批注草稿' : undefined}
           onChange={(e) => {
+            if (hasDraft) return;
             const v = videoRef.current;
             if (v) v.currentTime = Number(e.currentTarget.value);
           }}
@@ -271,6 +296,8 @@ export function ScenePlayer(props: ScenePlayerProps) {
           selectedId={annotation.selectedId}
           currentFrame={currentFrame}
           timeSec={time}
+          sending={annotation.sending}
+          error={annotation.error}
           feedback={annotation.feedback}
           onShape={annotation.onShape}
           onExit={annotation.onExitMode}

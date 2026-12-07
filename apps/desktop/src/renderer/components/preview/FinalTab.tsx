@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { rawURL } from '../../api';
 import { canReveal, revealInFinder, revealLabel } from '../../reveal';
-import type { Attachment, ProjectState, Scene, TreeFile } from '../../types';
-import { FilmAnnotatePlayer } from '../frame-annotation';
+import type { Attachment, ProjectState, Scene, SceneTimelineSpan, TreeFile } from '../../types';
+import { FilmAnnotatePlayer, type QuickSendResult } from '../frame-annotation';
 import { SplitModal } from '../split/SplitModal';
 import { fetchSplitAnalyze, formatMmSs } from '../split/splitTypes';
 import {
@@ -26,6 +26,7 @@ export function FinalTab({
   run,
   onTab,
   scenes = [],
+  timelineSpans,
   state = null,
   onQuick,
 }: FilmReviewProps & {
@@ -34,8 +35,9 @@ export function FinalTab({
   run: RunAction;
   onTab?: (tab: BuiltinTab) => void;
   scenes?: Scene[];
+  timelineSpans?: SceneTimelineSpan[];
   state?: ProjectState | null;
-  onQuick?: (text: string, attachments: Attachment[], draftOnly?: boolean, appendDraft?: boolean) => void;
+  onQuick?: (text: string, attachments: Attachment[], draftOnly?: boolean, appendDraft?: boolean) => QuickSendResult;
 }) {
   // 只跟随影片自身的文件版本。项目里其他文件更新时，播放器保持当前位置。
   const currentFile = tree.find((file) => file.path === current);
@@ -109,6 +111,7 @@ export function FinalTab({
               src={rawURL(current, currentMtime ?? version)}
               target={current}
               scenes={scenes}
+              timelineSpans={timelineSpans}
               state={state}
               onVideo={onVideo}
               onQuick={onQuick}

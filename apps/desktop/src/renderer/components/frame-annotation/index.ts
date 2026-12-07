@@ -5,6 +5,7 @@ export { FrameAnnotationOverlay, type FrameAnnotationOverlayProps } from './Fram
 export { FrameAnnotationPanel, type FrameAnnotationPanelProps } from './FrameAnnotationPanel';
 export {
   type AnnotationShape,
+  type BackendTimelineSpan,
   buildSceneTimelineSpans,
   type ContentRect,
   computeFrameIndex,
@@ -25,6 +26,7 @@ export {
   round3,
   round4,
   type SceneSpan,
+  toSceneSpans,
   type VideoResolution,
 } from './frameAnnotationMath';
 export {
@@ -40,6 +42,11 @@ export {
   initialAnnotationState,
 } from './frameAnnotationState';
 export {
+  type AnnotationStoreScope,
+  resetAnnotationStore,
+} from './frameAnnotationStore';
+export {
   type FrameAnnotationController,
+  type QuickSendResult,
   useFrameAnnotations,
 } from './useFrameAnnotations';

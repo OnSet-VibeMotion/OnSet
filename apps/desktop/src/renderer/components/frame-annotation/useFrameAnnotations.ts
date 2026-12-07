@@ -1,19 +1,25 @@
 import type { RefObject } from 'react';
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { Attachment } from '../../types';
 import {
   type AnnotationShape,
   computeFrameIndex,
   type FrameAnnotationItem,
   type NormalizedBBox,
+  round3,
   type VideoResolution,
 } from './frameAnnotationMath';
+import { annotationsForFrame, formatAnnotationsForAgent } from './frameAnnotationState';
 import {
-  annotationsForFrame,
-  formatAnnotationsForAgent,
-  frameAnnotationReducer,
-  initialAnnotationState,
-} from './frameAnnotationState';
+  type AnnotationStoreScope,
+  allocateAnnotationId,
+  dispatchAnnotationAction,
+  ensureAnnotationStoreProject,
+  getAnnotationSnapshot,
+  subscribeAnnotationStore,
+} from './frameAnnotationStore';
+
+export type QuickSendResult = Promise<boolean> | boolean | void;
 
 export interface FrameAnnotationController {
   active: boolean;
@@ -23,6 +29,8 @@ export interface FrameAnnotationController {
   selectedId: string | null;
   resolution: VideoResolution;
   fps: number;
+  sending: boolean;
+  error: string;
   feedback: string;
   setMode: (active: boolean) => void;
   onToggleMode: () => void;
@@ -38,11 +46,12 @@ export interface FrameAnnotationController {
 }
 
 export function useFrameAnnotations(opts: {
+  scope: AnnotationStoreScope;
   projectPath?: string;
   sceneId?: string;
   target?: string;
-  /** Optional resolver for mapping full-film timestamps to a sceneId at commit time. */
-  resolveSceneId?: (timeSec: number) => string | undefined;
+  /** Optional resolver for mapping full-film timestamps to sceneId + scene-local seconds at commit time. */
+  resolveSceneAt?: (timeSec: number) => { sceneId: string; localTimeSec: number } | null;
   timeSec: number;
   fps: number;
   resolution: VideoResolution;
@@ -51,28 +60,43 @@ export function useFrameAnnotations(opts: {
   onBeforeToggle?: () => void;
   onSwitchScene?: (sceneId: string, timeSec: number) => void;
   onSwitchTarget?: (target: string, timeSec: number) => void;
-  onQuick?: (text: string, attachments: Attachment[]) => void;
+  onQuick?: (text: string, attachments: Attachment[]) => QuickSendResult;
 }): FrameAnnotationController {
-  const [state, dispatch] = useReducer(frameAnnotationReducer, undefined, initialAnnotationState);
+  const { scope, projectPath } = opts;
+  const state = useSyncExternalStore(
+    subscribeAnnotationStore,
+    () => getAnnotationSnapshot(scope, projectPath),
+    () => getAnnotationSnapshot(scope, projectPath),
+  );
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
-  const nextIdRef = useRef(1);
 
   useEffect(() => {
-    dispatch({ type: 'reset' });
+    ensureAnnotationStoreProject(projectPath);
+    setError('');
     setFeedback('');
-  }, [opts.projectPath]);
+  }, [projectPath]);
+
+  const dispatch = useCallback(
+    (action: Parameters<typeof dispatchAnnotationAction>[1]) => {
+      dispatchAnnotationAction(scope, action, projectPath);
+    },
+    [scope, projectPath],
+  );
 
   const currentFrame = computeFrameIndex(opts.timeSec, opts.fps);
-  const scope = useMemo(
+  const filterScope = useMemo(
     () => (opts.target ? { target: opts.target } : { sceneId: opts.sceneId }),
     [opts.sceneId, opts.target],
   );
   const visibleItems = useMemo(
-    () => annotationsForFrame(state.items, currentFrame, scope),
-    [state.items, currentFrame, scope],
+    () => annotationsForFrame(state.items, currentFrame, filterScope),
+    [state.items, currentFrame, filterScope],
   );
 
   const onToggleMode = () => {
+    setError('');
     setFeedback('');
     opts.onBeforeToggle?.();
     if (!state.active) {
@@ -99,16 +123,22 @@ export function useFrameAnnotations(opts: {
   };
 
   const onCommit = (draft: { shape: AnnotationShape; bbox: NormalizedBBox; note: string }) => {
+    setError('');
     setFeedback('');
-    const mappedSceneId = opts.sceneId ?? opts.resolveSceneId?.(opts.timeSec);
+    const resolved = opts.target ? (opts.resolveSceneAt?.(opts.timeSec) ?? null) : null;
+    const mappedSceneId = opts.sceneId ?? resolved?.sceneId;
+    const sceneFrame = resolved ? computeFrameIndex(resolved.localTimeSec, opts.fps) : undefined;
+    const sceneTimeSec = resolved ? round3(resolved.localTimeSec) : undefined;
     dispatch({
       type: 'add_item',
       item: {
-        id: `annot-${nextIdRef.current++}`,
+        id: allocateAnnotationId(projectPath),
         ...(mappedSceneId ? { sceneId: mappedSceneId } : {}),
         ...(opts.target ? { target: opts.target } : {}),
         frame: currentFrame,
         timeSec: opts.timeSec,
+        ...(sceneFrame !== undefined ? { sceneFrame } : {}),
+        ...(sceneTimeSec !== undefined ? { sceneTimeSec } : {}),
         fps: opts.fps,
         shape: draft.shape,
         bbox: draft.bbox,
@@ -119,18 +149,37 @@ export function useFrameAnnotations(opts: {
   };
 
   const onSendToAgent = () => {
+    if (sending || !opts.onQuick) return;
     const prompt = formatAnnotationsForAgent(state.items, {
       defaultSceneId: opts.sceneId,
       target: opts.target,
       resolution: opts.resolution,
       fps: opts.fps,
     });
-    if (!prompt || !opts.onQuick) return;
+    if (!prompt) return;
     const count = state.items.length;
-    opts.onQuick(prompt, []);
-    dispatch({ type: 'clear_all' });
-    dispatch({ type: 'set_mode', active: false });
-    setFeedback(`已发送 ${count} 条画面批注给导演，将按标注帧做局部返修。`);
+    setSending(true);
+    setError('');
+    setFeedback('');
+    void Promise.resolve()
+      .then(() => opts.onQuick?.(prompt, []))
+      .then(
+        (accepted) => {
+          if (accepted === false) {
+            setError('当前无法发送批注（对话正忙或发送失败），已保留全部批注，请稍后重试。');
+            return;
+          }
+          dispatch({ type: 'clear_all' });
+          dispatch({ type: 'set_mode', active: false });
+          setFeedback(`已发送 ${count} 条画面批注给导演，将按标注帧做局部返修。`);
+        },
+        () => {
+          setError('发送批注失败，已保留全部批注，请稍后重试。');
+        },
+      )
+      .finally(() => {
+        setSending(false);
+      });
   };
 
   return {
@@ -141,6 +190,8 @@ export function useFrameAnnotations(opts: {
     selectedId: state.selectedId,
     resolution: opts.resolution,
     fps: opts.fps,
+    sending,
+    error,
     feedback,
     setMode: (active) => dispatch({ type: 'set_mode', active }),
     onToggleMode,

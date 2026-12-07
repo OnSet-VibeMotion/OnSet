@@ -3,9 +3,10 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mockApi } from '../../testing';
-import type { ProjectState, Scene } from '../../types';
+import type { ProjectState, Scene, SceneTimelineSpan } from '../../types';
 import { Preview } from '../Preview';
 import { idleActivity, sceneRow } from '../previewTesting';
+import { resetAnnotationStore } from './index';
 
 function mockVideoMetrics(
   video: HTMLVideoElement,
@@ -56,9 +57,9 @@ function dragOn(layer: Element, from: [number, number], to: [number, number]) {
   fireEvent.pointerUp(layer, { button: 0, buttons: 0, pointerId: 1, clientX: to[0], clientY: to[1] });
 }
 
-function projectState(canvas = '1920×1080', fps = '30'): ProjectState {
+function projectState(canvas = '1920×1080', fps = '30', projectPath = '/tmp/demo-project'): ProjectState {
   return {
-    project: { id: 'p1', path: '/tmp/demo-project', name: 'Demo' },
+    project: { id: 'p1', path: projectPath, name: 'Demo' },
     metadata: { canvas, fps },
     scenes: { total: 2, completed: 2, stale: 0 },
   };
@@ -66,10 +67,12 @@ function projectState(canvas = '1920×1080', fps = '30'): ProjectState {
 
 beforeEach(() => {
   Element.prototype.setPointerCapture ??= function () {};
+  resetAnnotationStore();
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
+  resetAnnotationStore();
 });
 
 describe('Screening Room visual frame-annotation flow', () => {
@@ -162,7 +165,7 @@ describe('Screening Room visual frame-annotation flow', () => {
 
     // Send all notes to Agent
     await userEvent.click(screen.getByRole('button', { name: '发送批注给导演' }));
-    expect(onQuick).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(onQuick).toHaveBeenCalledTimes(1));
     const [prompt, attachments] = onQuick.mock.calls[0] as [string, unknown[]];
     expect(attachments).toEqual([]);
     expect(prompt).toContain('scene/repair');
@@ -175,38 +178,48 @@ describe('Screening Room visual frame-annotation flow', () => {
     expect(payload.schema).toBe('onset.frame_annotations.v1');
     expect(payload.count).toBe(2);
     expect(payload.annotations[0]).toMatchObject({
+      coordinateSystem: 'scene',
       sceneId: 'scene-001',
       frame: 0,
+      sceneFrame: 0,
       shape: 'box',
       bbox: [0.25, 0.2, 0.5, 0.6],
       pixelRect: { x: 480, y: 216, w: 960, h: 648 },
       note: '主标题右移居中',
     });
     expect(payload.annotations[1]).toMatchObject({
+      coordinateSystem: 'scene',
       sceneId: 'scene-001',
       frame: 10,
+      sceneFrame: 10,
       shape: 'circle',
       bbox: [0.5, 0.4, 0.4, 0.4],
       note: '右下角图标裁切',
     });
 
     // Queue clears and standard select-layer is restored after send
-    expect(screen.queryByText(/待发画面批注/)).toBeNull();
+    await vi.waitFor(() => expect(screen.queryByText(/待发画面批注/)).toBeNull());
     expect(container.querySelector('.select-layer')).toBeTruthy();
   });
 
-  it('maps full-film timestamps on FinalTab to sceneId and sends portrait 9:16 coordinates accurately', async () => {
+  it('uses backend concat timeline_spans (dir order != id order) and emits scene-local sceneFrame on FinalTab', async () => {
+    // Directory order ('a' -> scene-002 first, 'b' -> scene-001 second) differs from id-sorted scenes list.
     const scenes: Scene[] = [
-      sceneRow('scene-001', { exists: true, duration_seconds: 2 }),
-      sceneRow('scene-002', { exists: true, duration_seconds: 3 }),
+      sceneRow('scene-001', { directory: 'scenes/b', exists: true, duration_seconds: 3 }),
+      sceneRow('scene-002', { directory: 'scenes/a', exists: true, duration_seconds: 2 }),
+    ];
+    const timelineSpans: SceneTimelineSpan[] = [
+      { id: 'scene-002', start_seconds: 0, end_seconds: 2 },
+      { id: 'scene-001', start_seconds: 2, end_seconds: 5 },
     ];
     mockApi({ '/api/review': { available: false, issues: [] } });
-    const onQuick = vi.fn();
+    const onQuick = vi.fn().mockResolvedValue(true);
     const { container } = render(
       <Preview
         tab="final"
         state={projectState('1080×1920', '30')}
         scenes={scenes}
+        timelineSpans={timelineSpans}
         usage={null}
         sceneId="scene-001"
         filePath=""
@@ -239,9 +252,9 @@ describe('Screening Room visual frame-annotation flow', () => {
     await userEvent.click(screen.getByRole('button', { name: /标注审片/ }));
     expect(video.hasAttribute('controls')).toBe(false);
 
-    // Seek to 2.5s (inside scene-002, frame 75)
+    // Seek to 2.5s (inside scene-001 [2..5] -> full-film frame 75, scene-local frame 15 @ 0.50s)
     fireEvent.change(screen.getByRole('slider', { name: '播放位置' }), { target: { value: '2.5' } });
-    expect(screen.getByText(/帧 75 · 00:02\.50 · scene-002/)).toBeTruthy();
+    expect(screen.getByText(/帧 75 · 00:02\.50 · scene-001/)).toBeTruthy();
 
     await userEvent.click(screen.getByRole('button', { name: '圆框' }));
     const layer = container.querySelector('.frame-annot-layer')!;
@@ -249,16 +262,22 @@ describe('Screening Room visual frame-annotation flow', () => {
     await userEvent.type(screen.getByRole('textbox', { name: '批注内容' }), '底部字幕遮挡重点{Enter}');
 
     await userEvent.click(screen.getByRole('button', { name: '发送批注给导演' }));
-    expect(onQuick).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(onQuick).toHaveBeenCalledTimes(1));
     const [prompt] = onQuick.mock.calls[0] as [string];
+    expect(prompt).toContain('final.mp4 全片帧 75 @ 2.50s → 镜头 scene-001 镜头内帧 15 @ 0.50s');
     const parsed = JSON.parse(prompt.match(/```json\n([\s\S]+?)\n```/)![1]);
     expect(parsed.resolution).toBe('1080x1920');
     expect(parsed.annotations[0]).toEqual({
       index: 1,
-      sceneId: 'scene-002',
+      coordinateSystem: 'film',
+      sceneId: 'scene-001',
       target: 'final.mp4',
       frame: 75,
       timeSec: 2.5,
+      filmFrame: 75,
+      filmTimeSec: 2.5,
+      sceneFrame: 15,
+      sceneTimeSec: 0.5,
       fps: 30,
       shape: 'circle',
       bbox: [0.2, 0.25, 0.6, 0.5],
@@ -266,5 +285,86 @@ describe('Screening Room visual frame-annotation flow', () => {
       resolution: '1080x1920',
       note: '底部字幕遮挡重点',
     });
+  });
+
+  it('persists queued annotations across panel collapse/reopen, locks transport while drafting, and preserves queue on blocked send', async () => {
+    const scenes: Scene[] = [sceneRow('scene-001', { exists: true, duration_seconds: 2 })];
+    mockApi({
+      '/api/storyboard': { gate: null, plan_path: '', installed_styles: [], scenes: [] },
+      '/api/film-style': { installed: false },
+      '/api/scenes/scene-001/activity': idleActivity('scene-001'),
+    });
+    const onQuick = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const makeProps = (state = projectState('1920×1080', '30', '/tmp/proj-a')) => ({
+      tab: 'scene' as const,
+      state,
+      scenes,
+      usage: null,
+      sceneId: 'scene-001',
+      filePath: '',
+      tree: [],
+      recent: new Set<string>(),
+      version: 1,
+      pages: [],
+      progress: null,
+      busy: '',
+      onTab: vi.fn(),
+      onAttach: vi.fn(),
+      onQuick,
+      onFile: vi.fn(),
+      onScene: vi.fn(),
+      onTurn: vi.fn(),
+      run: vi.fn(),
+    });
+
+    const view = render(<Preview {...makeProps()} />);
+    const video = view.container.querySelector('video:not(.thumb)') as HTMLVideoElement;
+    mockVideoMetrics(video, { duration: 2, videoWidth: 1920, videoHeight: 1080, clientWidth: 400, clientHeight: 225 });
+
+    await userEvent.click(screen.getByRole('button', { name: /标注审片/ }));
+    const layer = view.container.querySelector('.frame-annot-layer')!;
+    dragOn(layer, [40, 20], [200, 120]);
+
+    // While draft popover is open, transport controls are disabled and keyboard ArrowRight does not discard the draft.
+    const noteInput = screen.getByRole('textbox', { name: '批注内容' }) as HTMLInputElement;
+    await userEvent.type(noteInput, '未提交草稿');
+    expect((screen.getByRole('button', { name: '前进一帧' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('slider', { name: '播放位置' }) as HTMLInputElement).disabled).toBe(true);
+    noteInput.blur();
+    await userEvent.keyboard('{ArrowRight}');
+    expect(screen.getByRole('dialog', { name: '添加画面批注' })).toBeTruthy();
+    expect(noteInput.value).toBe('未提交草稿');
+
+    // Submit the draft into the pending queue
+    await userEvent.click(screen.getByRole('button', { name: '添加' }));
+    expect(screen.getByText('待发画面批注（1）')).toBeTruthy();
+
+    // Simulate collapsing the Preview panel (unmount) and reopening it (remount) for the same project
+    view.unmount();
+    const reopened = render(<Preview {...makeProps()} />);
+    expect(screen.getByText('待发画面批注（1）')).toBeTruthy();
+    expect(screen.getByText('未提交草稿')).toBeTruthy();
+
+    // First send is blocked (returns false): annotations stay intact and error is displayed instead of success
+    await userEvent.click(screen.getByRole('button', { name: '发送批注给导演' }));
+    await vi.waitFor(() => expect(screen.getByText(/已保留全部批注/)).toBeTruthy());
+    expect(screen.getByText('待发画面批注（1）')).toBeTruthy();
+    expect(screen.queryByText(/已发送 1 条/)).toBeNull();
+
+    // Retry succeeds (returns true): queue clears and success message appears
+    await userEvent.click(screen.getByRole('button', { name: '发送批注给导演' }));
+    await vi.waitFor(() => expect(screen.getByText(/已发送 1 条/)).toBeTruthy());
+    expect(screen.queryByText(/待发画面批注/)).toBeNull();
+
+    // Switching to another project resets any queued annotations
+    const video2 = reopened.container.querySelector('video:not(.thumb)') as HTMLVideoElement;
+    mockVideoMetrics(video2, { duration: 2, videoWidth: 1920, videoHeight: 1080, clientWidth: 400, clientHeight: 225 });
+    await userEvent.click(screen.getByRole('button', { name: /标注审片/ }));
+    dragOn(reopened.container.querySelector('.frame-annot-layer')!, [40, 20], [200, 120]);
+    await userEvent.type(screen.getByRole('textbox', { name: '批注内容' }), '项目 A 的批注{Enter}');
+    expect(screen.getByText('待发画面批注（1）')).toBeTruthy();
+
+    reopened.rerender(<Preview {...makeProps(projectState('1920×1080', '30', '/tmp/proj-b'))} />);
+    await vi.waitFor(() => expect(screen.queryByText(/待发画面批注/)).toBeNull());
   });
 });

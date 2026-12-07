@@ -1,38 +1,48 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { playerProps } from '../../media';
-import type { Attachment, ProjectState, Scene } from '../../types';
+import type { Attachment, ProjectState, Scene, SceneTimelineSpan } from '../../types';
 import { Icon } from '../Icon';
 import { clock, FPS } from '../preview/shared';
 import { FrameAnnotationOverlay } from './FrameAnnotationOverlay';
 import { FrameAnnotationPanel } from './FrameAnnotationPanel';
 import {
-  buildSceneTimelineSpans,
   computeFrameIndex,
   parseCanvasResolution,
   parseProjectFps,
   resolveSceneAtTime,
+  toSceneSpans,
 } from './frameAnnotationMath';
-import { useFrameAnnotations } from './useFrameAnnotations';
+import { type QuickSendResult, useFrameAnnotations } from './useFrameAnnotations';
 
 export interface FilmAnnotatePlayerProps {
   src: string;
   target: string;
   scenes: readonly Scene[];
+  timelineSpans?: readonly SceneTimelineSpan[];
   state: ProjectState | null;
   onVideo?: (path: string) => void;
-  onQuick?: (text: string, attachments: Attachment[], draftOnly?: boolean, appendDraft?: boolean) => void;
+  onQuick?: (text: string, attachments: Attachment[], draftOnly?: boolean, appendDraft?: boolean) => QuickSendResult;
 }
 
-export function FilmAnnotatePlayer({ src, target, scenes, state, onVideo, onQuick }: FilmAnnotatePlayerProps) {
+export function FilmAnnotatePlayer({
+  src,
+  target,
+  scenes,
+  timelineSpans,
+  state,
+  onVideo,
+  onQuick,
+}: FilmAnnotatePlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const pendingSeekRef = useRef<{ target: string; timeSec: number } | null>(null);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [hasDraft, setHasDraft] = useState(false);
 
   const projectFps = parseProjectFps(state?.metadata.fps, FPS);
-  const sceneSpans = useMemo(() => buildSceneTimelineSpans(scenes), [scenes]);
+  const sceneSpans = useMemo(() => toSceneSpans(timelineSpans, scenes), [timelineSpans, scenes]);
   const mappedScene = useMemo(() => resolveSceneAtTime(time, sceneSpans), [time, sceneSpans]);
   const resolution = parseCanvasResolution(
     state?.metadata.canvas,
@@ -41,9 +51,10 @@ export function FilmAnnotatePlayer({ src, target, scenes, state, onVideo, onQuic
       : undefined,
   );
   const annotation = useFrameAnnotations({
+    scope: 'final',
     projectPath: state?.project.path,
     target,
-    resolveSceneId: (t) => resolveSceneAtTime(t, sceneSpans)?.sceneId,
+    resolveSceneAt: (t) => resolveSceneAtTime(t, sceneSpans),
     timeSec: time,
     fps: projectFps,
     resolution,
@@ -68,11 +79,12 @@ export function FilmAnnotatePlayer({ src, target, scenes, state, onVideo, onQuic
   }, [target]);
 
   useEffect(() => {
-    if (!annotation.active) return;
+    if (!annotation.active || hasDraft) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
       const el = e.target as HTMLElement | null;
       if (el?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
+      if (document.querySelector('.frame-annot-popover')) return;
       const v = videoRef.current;
       if (!v) return;
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
@@ -88,9 +100,10 @@ export function FilmAnnotatePlayer({ src, target, scenes, state, onVideo, onQuic
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [annotation.active, projectFps]);
+  }, [annotation.active, hasDraft, projectFps]);
 
   const step = (frames: number) => {
+    if (hasDraft) return;
     const v = videoRef.current;
     if (!v) return;
     v.pause();
@@ -98,6 +111,7 @@ export function FilmAnnotatePlayer({ src, target, scenes, state, onVideo, onQuic
   };
 
   const togglePlay = () => {
+    if (hasDraft) return;
     const v = videoRef.current;
     if (!v) return;
     if (v.paused) void v.play();
@@ -161,22 +175,36 @@ export function FilmAnnotatePlayer({ src, target, scenes, state, onVideo, onQuic
           onCommit={annotation.onCommit}
           onPauseVideo={() => videoRef.current?.pause()}
           onExitMode={annotation.onExitMode}
+          onDraftChange={setHasDraft}
         />
       </div>
       {annotation.active && (
         <div className="transport">
-          <button className="step" onClick={() => step(-1)} aria-label="后退一帧" title="后退一帧（←，Shift+← 10 帧）">
+          <button
+            className="step"
+            disabled={hasDraft}
+            onClick={() => step(-1)}
+            aria-label="后退一帧"
+            title={hasDraft ? '请先添加或取消当前画面批注草稿' : '后退一帧（←，Shift+← 10 帧）'}
+          >
             <Icon name="prev" size={14} />
           </button>
           <button
             className="play"
+            disabled={hasDraft}
             onClick={togglePlay}
             aria-label={playing ? '暂停' : '播放'}
-            title="播放 / 暂停（空格）"
+            title={hasDraft ? '请先添加或取消当前画面批注草稿' : '播放 / 暂停（空格）'}
           >
             <Icon name={playing ? 'pause' : 'play'} size={14} />
           </button>
-          <button className="step" onClick={() => step(1)} aria-label="前进一帧" title="前进一帧（→，Shift+→ 10 帧）">
+          <button
+            className="step"
+            disabled={hasDraft}
+            onClick={() => step(1)}
+            aria-label="前进一帧"
+            title={hasDraft ? '请先添加或取消当前画面批注草稿' : '前进一帧（→，Shift+→ 10 帧）'}
+          >
             <Icon name="next" size={14} />
           </button>
           <span className="timecode">{clock(time)}</span>
@@ -184,12 +212,15 @@ export function FilmAnnotatePlayer({ src, target, scenes, state, onVideo, onQuic
           <input
             className="scrub"
             type="range"
+            disabled={hasDraft}
             min={0}
             max={duration || 0}
             step={1 / projectFps}
             value={time}
             aria-label="播放位置"
+            title={hasDraft ? '请先添加或取消当前画面批注草稿' : undefined}
             onChange={(e) => {
+              if (hasDraft) return;
               const v = videoRef.current;
               if (v) v.currentTime = Number(e.currentTarget.value);
             }}
@@ -208,6 +239,8 @@ export function FilmAnnotatePlayer({ src, target, scenes, state, onVideo, onQuic
           currentFrame={currentFrame}
           timeSec={time}
           mappedSceneId={mappedScene?.sceneId}
+          sending={annotation.sending}
+          error={annotation.error}
           feedback={annotation.feedback}
           onShape={annotation.onShape}
           onExit={annotation.onExitMode}
