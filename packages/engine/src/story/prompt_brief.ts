@@ -5,10 +5,12 @@
  * 确保口播 / 卡点 / 歌曲等既有流程的提示词与金样逐字节不变。
  */
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import * as flow from '../flow';
 import { computeContinuity, resolveStoryLedger } from './ledger';
 import { readStoryOutline } from './outline';
-import { readStoryConfig, resolveStoryBible, resolveStorySeriesId, storyEnabled } from './store';
-import type { StoryBible, StoryContinuity } from './types';
+import { projectBiblePath, readStoryConfig, resolveStoryBible, resolveStorySeriesId, storyEnabled } from './store';
+import { type StoryBible, type StoryContinuity, StoryFlow } from './types';
 
 export interface StoryPromptBrief {
   active: boolean;
@@ -124,15 +126,21 @@ function formatContinuityLines(continuity: StoryContinuity, currentEpisode?: num
  * 当项目未启用故事赛道且无 Story Bible 时返回空串，保证非故事流程提示词 0 字节变化。
  */
 export function storyPromptBrief(seriesRoot: string, projectRoot: string): StoryPromptBrief {
+  const flowRec = flow.flowRecord(projectRoot);
+  if (flowRec && flowRec.id !== StoryFlow) {
+    return { active: false, text: '', digest: '' };
+  }
   const hasConfig = storyEnabled(projectRoot);
+  const hasLocalBible = fs.existsSync(projectBiblePath(projectRoot));
+  if (!hasConfig && !hasLocalBible && flowRec?.id !== StoryFlow) {
+    return { active: false, text: '', digest: '' };
+  }
+
   let resolvedBible;
   try {
     resolvedBible = resolveStoryBible(projectRoot, seriesRoot);
   } catch {
     resolvedBible = { bible: null, source: 'none' as const, path: '', warnings: [] };
-  }
-  if (!hasConfig && !resolvedBible.bible) {
-    return { active: false, text: '', digest: '' };
   }
 
   let cfg = null;

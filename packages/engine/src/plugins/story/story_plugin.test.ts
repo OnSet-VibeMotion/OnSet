@@ -53,8 +53,8 @@ describe('story builtin plugin', () => {
       projectinit.create({ target: ep1, canvas: 'landscape-16x9', delivery: 'story', narration: 'solo' });
       projectinit.create({ target: ep2, canvas: 'landscape-16x9', delivery: 'story', narration: 'cast' });
 
-      // 刚建好时 gate-bible 已注册在路线与 gateFilesFor 中，且 bible 站尚未完成。
-      expect(gateFilesFor(ep1)['gate-bible']).toEqual([story.StoryBibleFile]);
+      // 刚建好时 gate-bible 已注册在路线与 gateFilesFor 中（同时绑定 Bible 与 Outline），且 bible 站尚未完成。
+      expect(gateFilesFor(ep1)['gate-bible']).toEqual([story.StoryBibleFile, story.StoryOutlineFile]);
       const before = computeStations(ep1, discoverScenes(ep1));
       expect(before.stations.find((s) => s.id === 'bible')?.status).toBe('todo');
 
@@ -80,12 +80,48 @@ describe('story builtin plugin', () => {
         { seriesRoot, scope: 'auto' },
       );
 
-      // 写完 Story Bible 后 bible 站完成、当前停在 gate-bible 等待用户确认。
+      // 仅有 Story Bible、尚无 outline.json 时，bible 站未齐备且 gate-bible 拒绝确认。
+      expect(computeStations(ep1, discoverScenes(ep1)).stations.find((s) => s.id === 'bible')?.status).toBe('todo');
+      expect(() => recordGate(ep1, 'gate-bible', new Date(), '设定集确认通过')).toThrow(/尚未齐备/);
+
+      // 补写 outline.json 后 bible 站完成、gate-bible 可确认。
+      story.saveStoryOutline(
+        ep1,
+        {
+          schema: 1,
+          title: '雨巷证人',
+          episode: 1,
+          input_mode: 'idea',
+          logline: '雨夜旧巷的银火柴盒引出废弃钟表厂之谜',
+          beats: [{ id: 'beat-01', act: 'hook', title: '雨巷拾盒', summary: '陈墨在雨巷捡到刻有乌鸦徽记的银火柴盒' }],
+        },
+        savedBible.bible,
+      );
       const afterBible = computeStations(ep1, discoverScenes(ep1));
       expect(afterBible.stations.find((s) => s.id === 'bible')?.status).toBe('done');
       expect(afterBible.stations.find((s) => s.id === 'bible')?.detail).toContain('午夜剧场');
-      recordGate(ep1, 'gate-bible', new Date(), '设定集确认通过');
+      recordGate(ep1, 'gate-bible', new Date(), '设定集和大纲确认通过');
       expect(computeStations(ep1, discoverScenes(ep1)).stations.find((s) => s.id === 'gate-bible')?.status).toBe(
+        'confirmed',
+      );
+      // 未修改文件时继续保持 confirmed。
+      expect(computeStations(ep1, discoverScenes(ep1)).stations.find((s) => s.id === 'gate-bible')?.status).toBe(
+        'confirmed',
+      );
+      // 确认后仅修改 outline.json，gate-bible 必须失效并重新等待确认。
+      story.saveStoryOutline(
+        ep1,
+        {
+          schema: 1,
+          title: '雨巷证人（改结局）',
+          episode: 1,
+          input_mode: 'idea',
+          logline: '火柴盒里的半张车票直指海港渡口',
+          beats: [{ id: 'beat-01', act: 'turn', title: '渡口反转', summary: '幕后黑手竟是旧搭档' }],
+        },
+        savedBible.bible,
+      );
+      expect(computeStations(ep1, discoverScenes(ep1)).stations.find((s) => s.id === 'gate-bible')?.status).not.toBe(
         'confirmed',
       );
 

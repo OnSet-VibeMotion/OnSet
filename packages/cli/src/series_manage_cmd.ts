@@ -172,7 +172,12 @@ defineOp({
       return { data: { unbound: false, previous: null } };
     }
     series.unbindProject(proj);
-    out.write(`已解除项目 ${proj} 与专栏「${previous.series_name}」（${previous.series_id}）的绑定。\n`);
-    return { data: { unbound: true, previous } };
+    const storyCleared = story.clearSeriesStoryOnUnbind(proj);
+    out.write(
+      `已解除项目 ${proj} 与专栏「${previous.series_name}」（${previous.series_id}）的绑定` +
+        (storyCleared.updated_config ? '，并清除 story.yaml 的专栏归属（已保留本地 Story Bible）' : '') +
+        '。\n',
+    );
+    return { data: { unbound: true, previous, story_cleared: storyCleared.updated_config } };
   },
 });

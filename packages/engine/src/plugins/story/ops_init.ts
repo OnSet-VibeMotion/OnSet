@@ -6,7 +6,7 @@ import path from 'node:path';
 import { envMap } from '../../envutil';
 import * as filmstyle from '../../filmstyle';
 import * as flow from '../../flow';
-import { bool, num, ParamError, projectRoot, str } from '../../opkit';
+import { bool, isParamProvided, num, ParamError, projectRoot, str } from '../../opkit';
 import type { PluginContext } from '../../plugin/types';
 import * as series from '../../series';
 import * as story from '../../story';
@@ -61,6 +61,20 @@ export function registerStoryInitOps(ctx: PluginContext): void {
       if (!fs.existsSync(path.join(root, 'onset.conf'))) {
         throw new Error(`${root} 不是已初始化的片场项目（缺少 onset.conf）`);
       }
+      const rec = flow.flowRecord(root);
+      const allFlows = flow.allFlows();
+      const storyFlowDef = allFlows.find((f) => f.id === story.StoryFlow);
+      const excludedFlows = storyFlowDef?.excludes?.flows ?? [];
+      const hasExcludedFlow =
+        (rec !== null && excludedFlows.includes(rec.id)) ||
+        excludedFlows.some((id) => {
+          const m = allFlows.find((f) => f.id === id)?.marker;
+          return Boolean(m && fs.existsSync(path.join(root, m.file)));
+        });
+      if (hasExcludedFlow) {
+        throw new Error(storyFlowDef?.excludes?.message ?? '讲故事模式不能与卡点或歌曲讲解同时启用');
+      }
+
       const sRoot = currentSeriesRoot();
       const existingCfg = story.readStoryConfig(root);
       const existingBinding = series.readBinding(root);
@@ -76,17 +90,24 @@ export function registerStoryInitOps(ctx: PluginContext): void {
       const inputMode: story.StoryInputMode =
         rawInput === 'idea' || rawInput === 'source' ? rawInput : (existingCfg?.input_mode ?? 'source');
 
-      let episode = existingBinding?.episode ?? existingCfg?.episode;
-      if (num(p.episode) > 0) {
+      let explicitEpisode: number | undefined;
+      if (isParamProvided(p, 'episode')) {
         const ep = num(p.episode);
         if (!Number.isInteger(ep) || ep < 1) throw new ParamError('episode 必须是正整数');
-        episode = ep;
+        explicitEpisode = ep;
       }
 
-      let targetSeriesId = explicitSeriesId || existingBinding?.series_id || existingCfg?.series_id || '';
+      const currentSeriesId = existingBinding?.series_id || existingCfg?.series_id || '';
+      let targetSeriesId = explicitSeriesId || currentSeriesId;
+      const changingSeries = explicitSeriesId !== '' && explicitSeriesId !== currentSeriesId;
+      let episode: number | undefined =
+        explicitEpisode !== undefined
+          ? explicitEpisode
+          : changingSeries
+            ? undefined
+            : (existingBinding?.episode ?? existingCfg?.episode);
       let binding: series.ProjectSeriesBinding | null = existingBinding;
       let createdSeries: series.SeriesConfig | null = null;
-      const rec = flow.flowRecord(root);
 
       if (mode === 'series' && targetSeriesId !== '') {
         let cfg = series.getSeries(sRoot, targetSeriesId);
@@ -123,18 +144,16 @@ export function registerStoryInitOps(ctx: PluginContext): void {
         series.materializeSeriesIntoProject(sRoot, root);
       }
 
-      const recapOpening =
-        p.recap_opening === true
-          ? true
-          : existingCfg?.recap_opening !== undefined
-            ? existingCfg.recap_opening
-            : mode === 'series' && (episode ?? 1) > 1;
-      const cliffhangerEnding =
-        p.cliffhanger_ending === true
-          ? true
-          : existingCfg?.cliffhanger_ending !== undefined
-            ? existingCfg.cliffhanger_ending
-            : mode === 'series';
+      const recapOpening = isParamProvided(p, 'recap_opening')
+        ? bool(p.recap_opening)
+        : existingCfg?.recap_opening !== undefined
+          ? existingCfg.recap_opening
+          : mode === 'series' && (episode ?? 1) > 1;
+      const cliffhangerEnding = isParamProvided(p, 'cliffhanger_ending')
+        ? bool(p.cliffhanger_ending)
+        : existingCfg?.cliffhanger_ending !== undefined
+          ? existingCfg.cliffhanger_ending
+          : mode === 'series';
 
       const savedCfg = story.writeStoryConfig(root, {
         schema: 1,

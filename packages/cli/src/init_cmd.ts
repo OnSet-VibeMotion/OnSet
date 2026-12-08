@@ -146,11 +146,35 @@ onset setup 把它下载进缓存；缓存里没有时 onset init 写完项目�
       const filmStyle = resolvedFilmStyle !== '' ? filmstyle.lookup(resolvedFilmStyle) : undefined;
       const uiOut = jsonMode.value ? stderr : stdout;
       const chosen = await resolveCanvas(resolvedCanvas, process.stdin, uiOut);
+      let plannedEpisode: number | undefined;
+      if (seriesCfg) {
+        const existingBinding = series.readBinding(target);
+        const reuseEpisode =
+          !explicitEpisode && existingBinding?.series_id === seriesCfg.id && existingBinding.episode !== undefined;
+        plannedEpisode = explicitEpisode
+          ? episodeNum.value
+          : reuseEpisode
+            ? existingBinding.episode
+            : seriesCfg.next_episode;
+      }
+      const extra: Record<string, string> = {};
+      if (resolvedDelivery === story.StoryFlow && seriesCfg) {
+        extra[story.StoryConfigFile] = story.formatStoryConfig({
+          schema: 1,
+          mode: 'series',
+          input_mode: 'source',
+          series_id: seriesCfg.id,
+          ...(plannedEpisode !== undefined ? { episode: plannedEpisode } : {}),
+          recap_opening: (plannedEpisode ?? 1) > 1,
+          cliffhanger_ending: true,
+        });
+      }
       const result = projectinit.create({
         target,
         canvas: chosen.id,
         delivery: resolvedDelivery,
         narration: resolvedNarration,
+        ...(Object.keys(extra).length > 0 ? { extra } : {}),
       });
       uiOut.write(
         `项目已初始化：${target}（画幅 ${chosen.label}，新增 ${result.created}，未变 ${result.unchanged}）\n`,
@@ -171,11 +195,7 @@ onset setup 把它下载进缓存；缓存里没有时 onset init 写完项目�
       let binding: series.ProjectSeriesBinding | null = null;
       let syncedAssets = 0;
       if (seriesCfg) {
-        const existingBinding = series.readBinding(target);
-        const reuseEpisode =
-          !explicitEpisode && existingBinding?.series_id === seriesCfg.id && existingBinding.episode !== undefined;
-        const ep = explicitEpisode ? episodeNum.value : reuseEpisode ? existingBinding.episode : seriesCfg.next_episode;
-        binding = series.bindProject(seriesRoot, seriesCfg.id, target, { episode: ep });
+        binding = series.bindProject(seriesRoot, seriesCfg.id, target, { episode: plannedEpisode });
         series.applySeriesDefaultsToProject(target, seriesCfg);
         syncedAssets = series.materializeSeriesIntoProject(seriesRoot, target).length;
         const storySync = story.syncSeriesStoryOnBind(seriesRoot, target, binding);

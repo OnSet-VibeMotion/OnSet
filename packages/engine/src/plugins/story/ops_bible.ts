@@ -117,13 +117,16 @@ export function registerStoryBibleOps(ctx: PluginContext): void {
       const sRoot = currentSeriesRoot();
       const seriesId = str(p.series_id).trim();
       const incoming = parseJsonObjectParam(str(p.bible_json), 'bible_json');
+      const scope = (str(p.scope).trim() || 'auto') as 'auto' | 'project' | 'series';
       let payload: Record<string, unknown> = incoming;
       if (bool(p.merge)) {
-        const existing = story.resolveStoryBible(root, sRoot, seriesId).bible;
+        const existing =
+          scope === 'project'
+            ? (story.readProjectStoryBible(root)?.bible ?? story.resolveStoryBible(root, sRoot, seriesId).bible)
+            : story.resolveStoryBible(root, sRoot, seriesId).bible;
         if (!existing) throw new ParamError('merge 为 true，但当前尚未存在可合并的 Story Bible');
         payload = story.mergeStoryBible(existing, incoming);
       }
-      const scope = (str(p.scope).trim() || 'auto') as 'auto' | 'project' | 'series';
       const saved = story.saveStoryBible(root, payload, {
         seriesRoot: sRoot,
         scope,

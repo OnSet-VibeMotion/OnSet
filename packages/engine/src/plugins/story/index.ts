@@ -90,7 +90,7 @@ export const storyPlugin: BuiltinPlugin = {
           step: 'script',
           gate: true,
           file: story.StoryBibleFile,
-          gateFiles: [story.StoryBibleFile],
+          gateFiles: [story.StoryBibleFile, story.StoryOutlineFile],
         },
       ],
       flows: [],
@@ -100,7 +100,11 @@ export const storyPlugin: BuiltinPlugin = {
       ],
       judges: {
         bible: {
-          output: (c) => f(c, story.StoryBibleFile),
+          output: (c) => {
+            const bibleAt = f(c, story.StoryBibleFile);
+            const outlineAt = f(c, story.StoryOutlineFile);
+            return bibleAt > 0 && outlineAt > 0 ? Math.max(bibleAt, outlineAt) : 0;
+          },
           detail: (c) => {
             try {
               const raw = JSON.parse(fs.readFileSync(path.join(c.root, story.StoryBibleFile), 'utf8')) as {

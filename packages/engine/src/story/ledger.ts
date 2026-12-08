@@ -4,6 +4,7 @@
  * 连载模式下以专栏根目录 `<seriesDir>/<seriesId>/story-ledger.json` 为主，
  * 同时可按需写入当前项目 `production/story/story-ledger.json` 快照，支持离线审计与单集独立运行。
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from '../fsutil';
@@ -55,6 +56,7 @@ export function resolveStoryLedger(
   const rel = explicitSeriesId
     ? { seriesId: series.validateSeriesId(explicitSeriesId) }
     : resolveStorySeriesId(projectRoot);
+  const localFile = projectRoot ? projectLedgerPath(projectRoot) : '';
   if (rel.seriesId && seriesRoot) {
     const sFile = seriesLedgerPath(seriesRoot, rel.seriesId);
     const raw = readJSON(sFile);
@@ -65,6 +67,28 @@ export function resolveStoryLedger(
       }
       return { ledger, source: 'series', path: sFile, series_id: rel.seriesId, warnings: result.warnings };
     }
+    if (localFile) {
+      const localRaw = readJSON(localFile);
+      if (localRaw !== null) {
+        const { ledger, result } = validateStoryLedger(localRaw, bible);
+        if (!result.ok || !ledger) {
+          throw new Error(`Story Ledger 校验失败（${localFile}）：${result.errors.join('；')}`);
+        }
+        const boundSeries = resolveStorySeriesId(projectRoot).seriesId;
+        const matchesSeries =
+          ledger.series_id === rel.seriesId ||
+          (!ledger.series_id && (!explicitSeriesId || boundSeries === rel.seriesId));
+        if (matchesSeries) {
+          return {
+            ledger: { ...ledger, series_id: rel.seriesId },
+            source: 'project',
+            path: localFile,
+            series_id: rel.seriesId,
+            warnings: result.warnings,
+          };
+        }
+      }
+    }
     return {
       ledger: { schema: 1, series_id: rel.seriesId, episodes: [] },
       source: 'empty',
@@ -74,8 +98,7 @@ export function resolveStoryLedger(
     };
   }
 
-  const localFile = projectLedgerPath(projectRoot);
-  const raw = readJSON(localFile);
+  const raw = localFile ? readJSON(localFile) : null;
   if (raw !== null) {
     const { ledger, result } = validateStoryLedger(raw, bible);
     if (!result.ok || !ledger) {
@@ -170,6 +193,59 @@ export interface RecordEpisodeResult {
   validation: StoryValidationResult;
 }
 
+const LedgerLockTimeoutMs = 5000;
+const LedgerLockStaleMs = 30_000;
+
+function sleepSync(ms: number): void {
+  if (ms <= 0) return;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** 用跨进程排他锁文件保护账本的完整「读取 → 查重 → 原子写入」，防止并发 CLI 进程互相覆盖集数。 */
+function withLedgerLock<T>(lockFile: string, fn: () => T): T {
+  fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+  const token = `${process.pid}:${Date.now()}:${crypto.randomBytes(6).toString('hex')}\n`;
+  const deadline = Date.now() + LedgerLockTimeoutMs;
+  let attempt = 0;
+  for (;;) {
+    try {
+      const fd = fs.openSync(lockFile, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o600);
+      try {
+        fs.writeFileSync(fd, token, 'utf8');
+      } finally {
+        fs.closeSync(fd);
+      }
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      try {
+        const stat = fs.statSync(lockFile);
+        if (Date.now() - stat.mtimeMs > LedgerLockStaleMs) {
+          fs.rmSync(lockFile, { force: true });
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        throw new Error(`获取 Story Ledger 写入锁超时（${lockFile}），请确认无并发写入后重试`);
+      }
+      attempt++;
+      sleepSync(Math.min(remaining, Math.min(25, 5 * attempt)));
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    try {
+      if (fs.readFileSync(lockFile, 'utf8') === token) fs.rmSync(lockFile, { force: true });
+    } catch {
+      // 忽略已被清理的锁文件。
+    }
+  }
+}
+
 /** 校验并原子记录单集剧情摘要、角色状态变化、伏笔埋设/回收与片尾悬念。 */
 export function recordEpisodeRecap(
   projectRoot: string,
@@ -186,58 +262,69 @@ export function recordEpisodeRecap(
     throw new Error(`找不到专栏：${opts.seriesId}`);
   }
 
-  const resolved = resolveStoryLedger(projectRoot, opts.seriesRoot, rel.seriesId ?? '', opts.bible);
-  const existingIdx = resolved.ledger.episodes.findIndex((e) => e.episode === entry.episode);
-  if (existingIdx >= 0 && !opts.replace) {
-    throw new Error(`第 ${entry.episode} 集的剧情记录已存在，如需更新覆盖请传 replace: true`);
-  }
+  const lockFile =
+    hasSeries && rel.seriesId
+      ? path.join(series.seriesDir(opts.seriesRoot, rel.seriesId), '.story-ledger.lock')
+      : projectRoot
+        ? path.join(path.dirname(projectLedgerPath(projectRoot)), '.story-ledger.lock')
+        : '';
 
-  // 核对本集回收的伏笔是否在之前或本集埋设过（未找到时记为警告，不阻塞手工补录）。
-  const knownForeshadow = new Set<string>();
-  for (const ep of resolved.ledger.episodes) {
-    if (ep.episode === entry.episode) continue;
-    for (const f of ep.foreshadowing_planted ?? []) knownForeshadow.add(f.id);
-  }
-  for (const f of entry.foreshadowing_planted ?? []) knownForeshadow.add(f.id);
-  const warnings = [...result.warnings];
-  for (const r of entry.foreshadowing_resolved ?? []) {
-    if (!knownForeshadow.has(r.id)) {
-      warnings.push(`foreshadowing_resolved 中的「${r.id}」未在历史埋设伏笔中找到`);
+  const runRmw = (): RecordEpisodeResult => {
+    const resolved = resolveStoryLedger(projectRoot, opts.seriesRoot, rel.seriesId ?? '', opts.bible);
+    const existingIdx = resolved.ledger.episodes.findIndex((e) => e.episode === entry.episode);
+    if (existingIdx >= 0 && !opts.replace) {
+      throw new Error(`第 ${entry.episode} 集的剧情记录已存在，如需更新覆盖请传 replace: true`);
     }
-  }
 
-  const episodes = resolved.ledger.episodes.filter((e) => e.episode !== entry.episode);
-  episodes.push(entry);
-  episodes.sort((a, b) => a.episode - b.episode);
+    // 核对本集回收的伏笔是否在之前或本集埋设过（未找到时记为警告，不阻塞手工补录）。
+    const knownForeshadow = new Set<string>();
+    for (const ep of resolved.ledger.episodes) {
+      if (ep.episode === entry.episode) continue;
+      for (const f of ep.foreshadowing_planted ?? []) knownForeshadow.add(f.id);
+    }
+    for (const f of entry.foreshadowing_planted ?? []) knownForeshadow.add(f.id);
+    const warnings = [...result.warnings];
+    for (const r of entry.foreshadowing_resolved ?? []) {
+      if (!knownForeshadow.has(r.id)) {
+        warnings.push(`foreshadowing_resolved 中的「${r.id}」未在历史埋设伏笔中找到`);
+      }
+    }
 
-  const nextLedger: StoryLedger = {
-    schema: 1,
-    ...(rel.seriesId ? { series_id: rel.seriesId } : {}),
-    episodes,
-    updated_at: new Date().toISOString(),
+    const episodes = resolved.ledger.episodes.filter((e) => e.episode !== entry.episode);
+    episodes.push(entry);
+    episodes.sort((a, b) => a.episode - b.episode);
+
+    const nextLedger: StoryLedger = {
+      schema: 1,
+      ...(rel.seriesId ? { series_id: rel.seriesId } : {}),
+      episodes,
+      updated_at: new Date().toISOString(),
+    };
+    const payload = marshalIndent(nextLedger) + '\n';
+    const written: string[] = [];
+
+    if (hasSeries && rel.seriesId) {
+      const sFile = seriesLedgerPath(opts.seriesRoot, rel.seriesId);
+      fs.mkdirSync(path.dirname(sFile), { recursive: true });
+      atomicWrite(sFile, payload, 0o644);
+      written.push(sFile);
+    }
+    if (projectRoot) {
+      const localFile = projectLedgerPath(projectRoot);
+      fs.mkdirSync(path.dirname(localFile), { recursive: true });
+      atomicWrite(localFile, payload, 0o644);
+      written.push(localFile);
+    }
+
+    return {
+      entry,
+      ledger: nextLedger,
+      continuity: computeContinuity(nextLedger),
+      written_paths: written,
+      replaced: existingIdx >= 0,
+      validation: { ok: true, errors: [], warnings },
+    };
   };
-  const payload = marshalIndent(nextLedger) + '\n';
-  const written: string[] = [];
 
-  if (hasSeries && rel.seriesId) {
-    const sFile = seriesLedgerPath(opts.seriesRoot, rel.seriesId);
-    fs.mkdirSync(path.dirname(sFile), { recursive: true });
-    atomicWrite(sFile, payload, 0o644);
-    written.push(sFile);
-  }
-  if (projectRoot) {
-    const localFile = projectLedgerPath(projectRoot);
-    fs.mkdirSync(path.dirname(localFile), { recursive: true });
-    atomicWrite(localFile, payload, 0o644);
-    written.push(localFile);
-  }
-
-  return {
-    entry,
-    ledger: nextLedger,
-    continuity: computeContinuity(nextLedger),
-    written_paths: written,
-    replaced: existingIdx >= 0,
-    validation: { ok: true, errors: [], warnings },
-  };
+  return lockFile ? withLedgerLock(lockFile, runRmw) : runRmw();
 }

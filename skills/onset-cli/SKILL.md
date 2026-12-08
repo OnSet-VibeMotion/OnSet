@@ -142,6 +142,7 @@ onset series unbind --project-root ./existing-proj --json
 # Story track (single episode or serialized with Story Bible + Story Ledger)
 # Optional offline theater styles: story-theater/voxel-theater-3d | clay-stopmotion-3d | noir-comic-2d | watercolor-storybook-2d (or any registered film-style)
 onset init ep01 --delivery story --canvas landscape-16x9 --film-style story-theater/voxel-theater-3d --skip-hyperframes --json
+cd ep01
 onset story init --mode series --series-id midnight-tales --create-series --series-name "午夜怪谈" --episode 1 --title "雾夜灯塔" --visual-style story-theater/voxel-theater-3d --json
 onset story bible set --bible-json @story-bible.json --json
 onset story bible validate --json

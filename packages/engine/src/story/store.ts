@@ -57,21 +57,26 @@ export function readStoryConfig(projectRoot: string): StoryConfig | null {
   return parseStoryConfig(parsed);
 }
 
+/** 将 StoryConfig 序列化为标准 YAML（用 yaml 包保留如 "true"/"false"/"null" 等字符串 slug 类型）。 */
+export function formatStoryConfig(config: StoryConfig): string {
+  const validated = parseStoryConfig(config);
+  const doc: Record<string, unknown> = {
+    schema: validated.schema,
+    mode: validated.mode,
+    input_mode: validated.input_mode,
+    ...(validated.series_id ? { series_id: validated.series_id } : {}),
+    ...(validated.episode !== undefined ? { episode: validated.episode } : {}),
+    recap_opening: validated.recap_opening,
+    cliffhanger_ending: validated.cliffhanger_ending,
+  };
+  return YAML.stringify(doc);
+}
+
 /** 原子写入 story.yaml。 */
 export function writeStoryConfig(projectRoot: string, config: StoryConfig): StoryConfig {
   const validated = parseStoryConfig(config);
   const file = path.join(projectRoot, StoryConfigFile);
-  const lines = [
-    `schema: ${validated.schema}`,
-    `mode: ${validated.mode}`,
-    `input_mode: ${validated.input_mode}`,
-    ...(validated.series_id ? [`series_id: ${validated.series_id}`] : []),
-    ...(validated.episode !== undefined ? [`episode: ${validated.episode}`] : []),
-    `recap_opening: ${validated.recap_opening}`,
-    `cliffhanger_ending: ${validated.cliffhanger_ending}`,
-    '',
-  ];
-  atomicWrite(file, lines.join('\n'), 0o644);
+  atomicWrite(file, formatStoryConfig(validated), 0o644);
   return validated;
 }
 
@@ -131,9 +136,14 @@ function readValidatedBibleFile(file: string): { bible: StoryBible; warnings: st
   return { bible, warnings: result.warnings };
 }
 
+/** 仅读取项目本地 production/story/story-bible.json（不回退专栏版本）；不存在返回 null。 */
+export function readProjectStoryBible(projectRoot: string): { bible: StoryBible; warnings: string[] } | null {
+  return readValidatedBibleFile(projectBiblePath(projectRoot));
+}
+
 /**
  * 解析当前项目的 Story Bible：
- * - 若绑定了专栏且专栏存在 story-bible.json，优先以专栏版本为准（同时比较本地副本是否同步）；
+ * - 若绑定了专栏且专栏存在 story-bible.json，优先以专栏版本为准（不因损坏的本地副本阻断共享读取与同步恢复）；
  * - 否则读取项目级 production/story/story-bible.json。
  */
 export function resolveStoryBible(projectRoot: string, seriesRoot: string, explicitSeriesId = ''): ResolvedStoryBible {
@@ -141,13 +151,17 @@ export function resolveStoryBible(projectRoot: string, seriesRoot: string, expli
     ? { seriesId: series.validateSeriesId(explicitSeriesId) }
     : resolveStorySeriesId(projectRoot);
   const localFile = projectBiblePath(projectRoot);
-  const local = readValidatedBibleFile(localFile);
 
   if (rel.seriesId && seriesRoot) {
     const sFile = seriesBiblePath(seriesRoot, rel.seriesId);
     const shared = readValidatedBibleFile(sFile);
     if (shared) {
-      const localBytes = fs.existsSync(localFile) ? fs.readFileSync(localFile, 'utf8') : '';
+      let localBytes = '';
+      try {
+        localBytes = fs.readFileSync(localFile, 'utf8');
+      } catch {
+        localBytes = '';
+      }
       const sharedBytes = fs.readFileSync(sFile, 'utf8');
       return {
         bible: shared.bible,
@@ -160,6 +174,7 @@ export function resolveStoryBible(projectRoot: string, seriesRoot: string, expli
     }
   }
 
+  const local = readValidatedBibleFile(localFile);
   if (local) {
     return {
       bible: local.bible,
@@ -328,4 +343,23 @@ export function syncSeriesStoryOnBind(
 
   const synced = syncSeriesBibleToProject(seriesRoot, projectRoot, binding.series_id, false).synced;
   return { updated_config: updatedConfig, synced_bible: synced };
+}
+
+/**
+ * 项目从专栏解绑时的故事联动：
+ * 清除 story.yaml 中的 series_id / episode 并将 mode 切回 single，同时保留本地 Story Bible 与大纲/账本文件。
+ */
+export function clearSeriesStoryOnUnbind(projectRoot: string): { updated_config: boolean } {
+  if (!storyEnabled(projectRoot)) return { updated_config: false };
+  const current = readStoryConfig(projectRoot);
+  if (!current || (!current.series_id && current.mode !== 'series')) return { updated_config: false };
+  const next: StoryConfig = {
+    schema: 1,
+    mode: 'single',
+    input_mode: current.input_mode,
+    recap_opening: current.recap_opening,
+    cliffhanger_ending: current.cliffhanger_ending,
+  };
+  writeStoryConfig(projectRoot, next);
+  return { updated_config: true };
 }

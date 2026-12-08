@@ -59,7 +59,16 @@ export function validateEpisodeEntry(
         if (lid && locSet.size > 0 && !locSet.has(lid)) {
           warnings.push(`${p}.location_id「${lid}」未在 Story Bible 场景表中登记`);
         }
-        const held = cleanStrList(item.props_held, `${p}.props_held`, errors);
+        let held: string[] | undefined;
+        if (item.props_held !== undefined && item.props_held !== null) {
+          if (!Array.isArray(item.props_held)) {
+            errors.push(`${p}.props_held 必须是字符串数组`);
+          } else {
+            const errBefore = errors.length;
+            const parsed = cleanStrList(item.props_held, `${p}.props_held`, errors);
+            if (errors.length === errBefore) held = parsed ?? [];
+          }
+        }
         if (held && propSet.size > 0) {
           for (const pid of held) {
             if (!propSet.has(pid)) warnings.push(`${p}.props_held 包含未登记道具：${pid}`);
@@ -70,7 +79,7 @@ export function validateEpisodeEntry(
           ...(lid ? { location_id: lid } : {}),
           ...(cleanStr(item.status) ? { status: cleanStr(item.status) } : {}),
           ...(cleanStr(item.relationships) ? { relationships: cleanStr(item.relationships) } : {}),
-          ...(held ? { props_held: held } : {}),
+          ...(held !== undefined ? { props_held: held } : {}),
         });
       }
     }

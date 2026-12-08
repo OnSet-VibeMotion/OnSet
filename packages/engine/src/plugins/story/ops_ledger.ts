@@ -3,7 +3,7 @@
  */
 import path from 'node:path';
 import { envMap } from '../../envutil';
-import { bool, num, ParamError, projectRoot, str } from '../../opkit';
+import { bool, isParamProvided, num, ParamError, projectRoot, str } from '../../opkit';
 import type { PluginContext } from '../../plugin/types';
 import * as series from '../../series';
 import * as story from '../../story';
@@ -114,11 +114,14 @@ export function registerStoryLedgerOps(ctx: PluginContext): void {
       const seriesId = str(p.series_id).trim();
       const bible = story.resolveStoryBible(root, sRoot, seriesId).bible;
       const resolved = story.resolveStoryLedger(root, sRoot, seriesId, bible);
-      const rawBefore = num(p.before_episode);
-      if (rawBefore !== 0 && (!Number.isInteger(rawBefore) || rawBefore < 1)) {
-        throw new ParamError('before_episode 必须是正整数');
+      let before: number | undefined;
+      if (isParamProvided(p, 'before_episode')) {
+        const rawBefore = num(p.before_episode);
+        if (!Number.isInteger(rawBefore) || rawBefore < 1) {
+          throw new ParamError('before_episode 必须是正整数');
+        }
+        before = rawBefore;
       }
-      const before = rawBefore >= 1 ? rawBefore : undefined;
       const continuity = story.computeContinuity(resolved.ledger, before);
       out.write(
         `连载剧情账本（来源 ${resolved.source}）：已记录 ${resolved.ledger.episodes.length} 集，` +
@@ -201,8 +204,13 @@ export function registerStoryLedgerOps(ctx: PluginContext): void {
         rawEntry = { ...(parsed as Record<string, unknown>) };
       }
 
-      if (num(p.episode) > 0) rawEntry.episode = num(p.episode);
-      else if (rawEntry.episode === undefined && rel.episode !== undefined) rawEntry.episode = rel.episode;
+      if (isParamProvided(p, 'episode')) {
+        const ep = num(p.episode);
+        if (!Number.isInteger(ep) || ep < 1) throw new ParamError('episode 必须是正整数');
+        rawEntry.episode = ep;
+      } else if (rawEntry.episode === undefined && rel.episode !== undefined) {
+        rawEntry.episode = rel.episode;
+      }
       if (str(p.title).trim() !== '') rawEntry.title = str(p.title).trim();
       if (str(p.recap).trim() !== '') rawEntry.recap = str(p.recap).trim();
       if (str(p.cliffhanger).trim() !== '') rawEntry.cliffhanger = str(p.cliffhanger).trim();
