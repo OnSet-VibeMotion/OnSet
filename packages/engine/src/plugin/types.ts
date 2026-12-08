@@ -21,12 +21,12 @@
  * | 界面皮肤 | studio/skins.ts（设置页的外观、主窗口与桌宠的配色） |
  */
 import type { Source as FilmStyleSource } from '../filmstyle/filmstyle';
-import type { Skin } from '../skin/skin';
 import type { FlowExcludes, FlowMarker, RouteNode } from '../flow/types';
 import type { Item as PrereqItem } from '../prereqs';
 import type { SceneBlock } from '../scene/block';
 import type { Scene } from '../scene/scene';
 import type { SkillDescriptor } from '../scene/skills';
+import type { Skin } from '../skin/skin';
 
 /** 判断函数拿到的项目状态。字段是 studio/progress.ts 的 Ctx 的子集，那边的 Ctx 可以直接传进来。 */
 export interface JudgeContext {
@@ -136,6 +136,8 @@ export interface PluginParamSpec {
   description: string;
   default?: string | number | boolean | string[];
   required?: boolean;
+  enum?: readonly string[];
+  fileRef?: boolean;
   positional?: number | 'rest';
   flag?: string;
   shorthand?: string;
@@ -162,7 +164,10 @@ export interface PluginOp {
   verb?: string;
   /** 插件页面不能申请调它（flow.pageCallableOp）：要用户本人确认的动作，例如节拍网格的确认。 */
   noPageCall?: boolean;
-  run(params: Record<string, unknown>, ctx: PluginOpContext): void | { data?: unknown } | Promise<void | { data?: unknown }>;
+  run(
+    params: Record<string, unknown>,
+    ctx: PluginOpContext,
+  ): void | { data?: unknown } | Promise<void | { data?: unknown }>;
 }
 
 /**
@@ -236,7 +241,7 @@ export interface PluginRenderCheck {
   beforeConcat?(root: string, scenes: readonly Scene[]): void;
 }
 
-/** 开发用命令行的命令组（`onset song` 这一层）的说明。 */
+/** CLI 命令行的命令组（`onset song` 这一层）的说明。 */
 export interface PluginOpGroup {
   path: string[];
   summary: string;
@@ -280,7 +285,10 @@ export interface PluginCommand {
   id: string;
   label: string;
   op: string;
-  params(body: Record<string, unknown>, root: string): { params: Record<string, unknown>; label?: string } | { error: { code: string; message: string } };
+  params(
+    body: Record<string, unknown>,
+    root: string,
+  ): { params: Record<string, unknown>; label?: string } | { error: { code: string; message: string } };
 }
 
 export interface PluginContext {

@@ -1,6 +1,6 @@
 /**
- * onset 命令行入口。由应用自带的 Electron 以 ELECTRON_RUN_AS_NODE=1 运行（见客户端安装的 shim），
- * 开发时也可以直接 node packages/cli/dist/onset.cjs。Ctrl-C 取消正在进行的命令，退出码 130。
+ * onset 命令行入口（独立包 `@onset-vibemotion/cli` 经 bin/onset.mjs 直接由 Node.js 22+ 运行，
+ * 桌面客户端内则由应用自带的 Electron 以 ELECTRON_RUN_AS_NODE=1 运行）。Ctrl-C 取消正在进行的命令，退出码 130。
  */
 import { WorkerArg } from '@onset/engine/opworker';
 import { execute } from './cli';
@@ -49,7 +49,10 @@ if (rest[0] === WorkerArg) {
   }, 1000).unref();
 }
 
-const running = rest[0] === WorkerArg ? runOpWorker(rest[1] ?? '', rest[2] ?? '', process.stdout, controller.signal, unsafe) : execute(argv, process.stdout, process.stderr, controller.signal);
+const running =
+  rest[0] === WorkerArg
+    ? runOpWorker(rest[1] ?? '', rest[2] ?? '', process.stdout, controller.signal, unsafe)
+    : execute(argv, process.stdout, process.stderr, controller.signal);
 
 running.then(
   (code) => {

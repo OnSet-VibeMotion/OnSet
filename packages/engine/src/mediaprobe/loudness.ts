@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { formatG, goQuote, goRound } from './gofmt';
 import { commandError, run } from './run';
 import type { Toolchain } from './toolchain';
@@ -206,4 +209,65 @@ export function parseLoudnorm(log: string): ProgramLoudness {
     return Math.max(SilenceFloorDB, value);
   });
   return { integrated_lufs: values[0], true_peak_dbtp: values[1], range_lu: values[2] };
+}
+
+/** EbuR128Loudness 是 FFmpeg `ebur128=peak=true` 测得的 EBU R128 响度指标。 */
+export interface EbuR128Loudness {
+  integrated_lufs: number;
+  lra_lu: number;
+  true_peak_dbtp: number;
+}
+
+const reEbur128Integrated = /Integrated loudness:[\t\n\f\r ]+I:[\t ]+([+-]?(?:\d+(?:\.\d+)?|\.\d+)|-inf)[\t ]+LUFS/i;
+const reEbur128Lra = /Loudness range:[\t\n\f\r ]+LRA:[\t ]+([+-]?(?:\d+(?:\.\d+)?|\.\d+))[\t ]+LU/i;
+const reEbur128TruePeak = /True peak:[\t\n\f\r ]+Peak:[\t ]+([+-]?(?:\d+(?:\.\d+)?|\.\d+)|-inf)[\t ]+dBFS/i;
+
+function parseEbur128Scalar(raw: string): number {
+  if (/^-inf$/i.test(raw.trim())) return SilenceFloorDB;
+  const val = Number(raw);
+  if (!Number.isFinite(val)) throw new Error(`ebur128 测量值 ${goQuote(raw)} 不是数字`);
+  return Math.max(SilenceFloorDB, val);
+}
+
+/**
+ * 解析 FFmpeg `ebur128=peak=true` 的 stderr 汇总块（参考 MIT StarKnightt/golden-line 响度验收思路）。
+ */
+export function parseEbur128Summary(stderr: string): EbuR128Loudness {
+  const idx = stderr.lastIndexOf('Summary:');
+  const tail = idx >= 0 ? stderr.slice(idx) : stderr;
+  const iMatch = reEbur128Integrated.exec(tail);
+  const tpMatch = reEbur128TruePeak.exec(tail);
+  if (!iMatch || !tpMatch) {
+    throw new Error('ebur128 没有输出有效的 Summary 响度结果');
+  }
+  const lraMatch = reEbur128Lra.exec(tail);
+  return {
+    integrated_lufs: parseEbur128Scalar(iMatch[1]),
+    lra_lu: lraMatch ? Math.max(0, Number(lraMatch[1])) : 0,
+    true_peak_dbtp: parseEbur128Scalar(tpMatch[1]),
+  };
+}
+
+/** 使用 FFmpeg `ebur128=peak=true` 测量音频文件的积分响度（LUFS）、响度范围（LRA）与真峰值（dBTP）。 */
+export function measureEbur128Loudness(t: Toolchain, file: string): EbuR128Loudness {
+  const ffmpeg = t.ffmpegPath();
+  const ran = run(
+    ffmpeg,
+    ['-hide_banner', '-nostats', '-nostdin', '-i', file, '-vn', '-af', 'ebur128=peak=true', '-f', 'null', '-'],
+    t.env,
+  );
+  if (ran.error) throw new Error(`无法用 ebur128 测量响度：${file}（${commandError(ran)}）`);
+  return parseEbur128Summary(ran.stderr.toString('utf8'));
+}
+
+/** 将内存中的 WAV 缓冲落临时文件并经 FFmpeg `ebur128=peak=true` 测量 EBU R128 响度，结束后清理临时目录。 */
+export function measureEbur128WavBuffer(t: Toolchain, wav: Buffer): EbuR128Loudness {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-ebur128-'));
+  const file = path.join(dir, 'probe.wav');
+  try {
+    fs.writeFileSync(file, wav);
+    return measureEbur128Loudness(t, file);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }

@@ -1,0 +1,6 @@
+{
+  "id": "pixelcore-styles",
+  "version": "1",
+  "name": "Pixelcore 动态像素光影（MIT）",
+  "description": "源自 MIT 许可项目 xikhar/pixelcore（v0.2.0）的零依赖离线 WebGL2 延迟二维光照像素引擎风格库：提供像素光影微缩（lit-diorama）与像素叙事舞台（pixel-stage）两套风格，支持分层视差、程序化法线/材质表面、动态点光/投射阴影/大气雾/反射/辉光与 Oklab 有序色板量化，零 CDN、开箱即用、静音无音轨。"
+}

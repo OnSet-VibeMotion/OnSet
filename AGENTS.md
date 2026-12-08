@@ -1,11 +1,11 @@
 # 仓库规则
 
-本仓库是片场的工具本体，交付物是 macOS 桌面客户端（`apps/desktop`，Electron）。`onset`（`packages/cli`，打成一个 JS 文件，由客户端自带的 Electron 当 Node 运行）只随客户端留在 .app 里给客户端自己用——后台任务直接调它，编排工具与渲染器经它的工具服务（MCP，见「onset 的工具服务」）调用——**命令行不对外提供**：没有安装到终端的入口，README 不教终端用法，提示词不教 `onset <命令>`。开发与 CI 照常在终端里用它。客户端与 onset 共用一份 TypeScript 引擎 `packages/engine`。它**不是**视频项目：这里不制作视频，也不存放任何单片内容。给视频项目用的规则是 `assets/shared/templates/project-rules.md`，那份文件随项目骨架下发到用户项目的 `templates/project-rules.md`，不约束本仓库的开发。
+本仓库是片场的工具本体，交付物是桌面客户端（`apps/desktop`，Electron，macOS / Windows）与独立发布的 Agent-First CLI `@onset-vibemotion/cli`（`packages/cli`，打成单文件 `onset.cjs`，同步发布至 npm 与 GitHub Releases `.tgz`）：客户端后台任务直接调它，客户端托管会话内的编排工具与渲染器经工具服务（MCP，见「onset 的工具服务」）调用并保持 `ONSET_STUDIO_INBOX` / `AgentAmStub` 沙箱隔离，项目内置提示词与 `orchestrator`/`renderer` 操作说明仍按 MCP 工具写法维护（`toolsmcp.test.ts` 守卫）；外部 AI Agent 与脚本既可挂载 `onset studio tools-mcp`，也可经 npm 包 `@onset-vibemotion/cli`、`packages/cli/bin/onset.mjs` 或 `onset install-cli` 直接使用 CLI（使用说明见 `README.md`、`packages/cli/README.md` 与 `skills/onset-cli/SKILL.md`）。客户端与 onset 共用一份 TypeScript 引擎 `packages/engine`。它**不是**视频项目：这里不制作视频，也不存放任何单片内容。给视频项目用的规则是 `assets/shared/templates/project-rules.md`，那份文件随项目骨架下发到用户项目的 `templates/project-rules.md`，不约束本仓库的开发。
 
 | 目录 | 内容 |
 |---|---|
 | `packages/engine/src/<包>/` | 引擎。包的公开 API 从各自的 `index.ts` 导出，外部用 `@onset/engine/<包>` 引用。编码约定见 `packages/engine/CONVENTIONS.md`——为了与用户已有的项目文件、记忆库和渲染指纹逐字节兼容，JSON、数字格式、正则都有固定写法 |
-| `packages/cli/src/` | onset：制作步骤是操作表里的操作（`ops/op.ts` 的 `defineOp`，各模块加载时登记，例如 `scene_cmd.ts`；内置插件的操作经 `plugin_ops.ts` 订阅登记表），工具服务、客户端后端与开发用的命令行都从这张表来；`cli.ts` 只另挂 setup、init 与两个 MCP 服务。esbuild 打成 `packages/cli/dist/onset.cjs` |
+| `packages/cli/src/` | onset（`@onset-vibemotion/cli`）：制作步骤是操作表里的操作（`ops/op.ts` 的 `defineOp`，各模块加载时登记，例如 `scene_cmd.ts`；内置插件的操作经 `plugin_ops.ts` 订阅登记表），工具服务、客户端后端与独立 CLI 都从这张表来；`cli.ts` 只另挂 setup、init、install-cli 与两个 MCP 服务。esbuild 打成 `packages/cli/dist/onset.cjs` |
 | `apps/desktop/` | Electron 客户端：主进程 `src/main/`，React 19 界面 `src/renderer/`，端到端测试 `e2e/` |
 | `assets/` | 随客户端下发的内置资产，运行时从磁盘读，见「内置资产」 |
 
@@ -21,14 +21,14 @@ npm run typecheck -w onset-desktop
 npx vitest run --root packages/engine
 npx vitest run --root packages/cli
 npx vitest run --root apps/desktop     # 客户端界面里的纯函数
-npm run build -w @onset/cli          # → packages/cli/dist/onset.cjs
+npm run build -w @onset-vibemotion/cli # → packages/cli/dist/onset.cjs
 npm run build -w onset-desktop       # → apps/desktop/out/
 npm run test:e2e -w onset-desktop    # Playwright 的 Electron 模式，会先构建命令行与客户端
 npm run dist -w onset-desktop        # 本机出一份应用目录（apps/desktop/release/）
 npm run generate -w @onset/engine    # 由画幅表与模板重新生成 assets/presets/<画幅>/frame.md
 ```
 
-CI（`.github/workflows/ci.yml`）跑类型检查、引擎、命令行与客户端的 Vitest、构建、生成器幂等与 e2e；发布（`.github/workflows/release.yml`）在推 `v*` tag 或发布 GitHub Release 时构建 macOS arm64 / x64 DMG 与 Windows x64 NSIS 安装程序；两平台成功后统一上传及生成 SHA-256 校验文件。打包脚本回归测试在两平台 CI 中必须通过，Windows 运行功能仍处于移植阶段。
+CI（`.github/workflows/ci.yml`）跑类型检查、引擎、命令行与客户端的 Vitest、构建、生成器幂等与 e2e；发布（`.github/workflows/release.yml`）在推 `v*` tag 或发布 GitHub Release 时同步客户端与 `@onset-vibemotion/cli` 版本号，构建 macOS arm64 / x64 DMG、Windows x64 NSIS 安装程序与独立 CLI `.tgz`，两平台成功后统一上传 GitHub Release、生成 SHA-256 校验文件并经 npm OIDC Trusted Publishing 自动同号发布 `@onset-vibemotion/cli`。打包脚本回归测试在两平台 CI 中必须通过，Windows 运行功能仍处于移植阶段。
 
 ## 开发约定在哪
 

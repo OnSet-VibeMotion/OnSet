@@ -11,10 +11,10 @@
     "vendor": "node scripts/vendor.mjs",
     "start": "npm run build && electron .",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.main.json",
-    "dist": "npm run vendor && npm run build && npm run build -w @onset/cli && electron-builder --dir",
+    "dist": "npm run vendor && npm run build && npm run build -w @onset-vibemotion/cli && electron-builder --dir",
     "test:packaging": "node --test scripts/packaging.test.mjs scripts/local-runtime.test.mjs",
     "test": "vitest run",
-    "test:e2e": "npm run build -w @onset/cli && npm run build && playwright test"
+    "test:e2e": "npm run build -w @onset-vibemotion/cli && npm run build && playwright test"
   },
   "devDependencies": {
     "@playwright/test": "^1.64.1",

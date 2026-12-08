@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from '@onset/engine/fsutil';
-import { formatFixed } from '@onset/engine/gofmt';
+import { formatFixed, goRound } from '@onset/engine/gofmt';
 import { marshalIndent } from '@onset/engine/gojson';
 import * as mediaprobe from '@onset/engine/mediaprobe';
 import * as scene from '@onset/engine/scene';
@@ -138,13 +138,15 @@ at 抽出的 PNG 缺省缩到宽 ${defaultFrameWidth}（看构图、有没有画
     let sheet = '';
     if (bool(p.sheet)) {
       sheet = path.join(destination, 'contact-sheet.png');
-      toolchain.contactSheetRegion(
+      toolchain.labeledContactSheet(
         scene.outputPath(s),
-        points,
-        region,
-        Math.min(points.length, sheetColumns),
-        sheetThumbWidth,
+        points.map((atSeconds) => ({ atSeconds, frame: goRound(atSeconds * canvas.fps) })),
         sheet,
+        {
+          region,
+          columns: Math.min(points.length, sheetColumns),
+          tileWidth: sheetThumbWidth,
+        },
       );
       out.write(`联系表：${sheet}（${points.length} 个时间点，从左到右、从上到下；先看这一张，有疑问再开单帧）\n`);
     }
@@ -233,7 +235,7 @@ defineOp({
         missing?: boolean;
         problems: string[];
         hints: string[];
-        files: string[];
+        files: Array<{ image: string; atSeconds: number; frame: number }>;
       }> = [];
       const blankFindings = new Map<string, Finding[]>();
       const blankProblems: string[] = [];
@@ -272,7 +274,11 @@ defineOp({
           ok: checkBlank ? report.ok : true,
           problems: checkBlank ? problems : [],
           hints,
-          files: (report.frames ?? []).map((f) => f.image),
+          files: (report.frames ?? []).map((f) => ({
+            image: f.image,
+            atSeconds: f.at_seconds,
+            frame: goRound(f.at_seconds * canvas.fps),
+          })),
         });
       }
       const rendered = perScene.filter((row) => row.files.length > 0);
@@ -283,8 +289,15 @@ defineOp({
           signal.throwIfAborted();
           const group = rendered.slice(i, i + perSheet);
           const image = path.join(outDir, `overview-${String(sheets.length + 1).padStart(2, '0')}.png`);
-          const files = group.flatMap((row) => row.files);
-          await mediaprobe.contactSheetImages(toolchain, files, image, signal, cols, thumbWidth);
+          const tiles = group.flatMap((row) =>
+            row.files.map((item) => ({
+              file: item.image,
+              label: row.scene_id,
+              frame: item.frame,
+              atSeconds: item.atSeconds,
+            })),
+          );
+          mediaprobe.writeLabeledContactSheet(image, tiles, { columns: cols, tileWidth: thumbWidth });
           sheets.push({ image, scenes: group.map((row) => row.scene_id), columns: cols });
         }
       }

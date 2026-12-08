@@ -60,7 +60,7 @@ export function suggestionsFor(commands: HelpCommand[], typed: string): string {
   return suggestions.length ? '\n\nDid you mean this?\n' + suggestions.map((s) => `\t${s}\n`).join('') : '';
 }
 
-function levenshtein(s: string, t: string): number {
+export function levenshtein(s: string, t: string): number {
   const d = Array.from({ length: s.length + 1 }, (_, i) => [i, ...Array(t.length).fill(0)]);
   for (let j = 0; j <= t.length; j++) d[0][j] = j;
   for (let j = 1; j <= t.length; j++) {

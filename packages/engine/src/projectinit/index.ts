@@ -148,7 +148,7 @@ export function create(opts: Options): project.InitResult {
   const extra = new Map<string, Uint8Array>();
   for (const [file, body] of Object.entries(opts.extra ?? {})) extra.set(file, bytes(body));
   const chosen = deliveryFlows().find((f) => f.id === opts.delivery)!;
-  if (chosen.marker) extra.set(chosen.marker.file, Buffer.from(chosen.marker.body));
+  if (chosen.marker && !extra.has(chosen.marker.file)) extra.set(chosen.marker.file, Buffer.from(chosen.marker.body));
   const result = project.initializeWithFiles(opts.target, extra, shared, canvasFiles);
   recordProjectFlow(opts.target, chosen.id, opts.canvas);
   const mode = plugin.pluginNarrations().find((n) => n.value.id === opts.narration);

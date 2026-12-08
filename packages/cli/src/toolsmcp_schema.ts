@@ -9,6 +9,7 @@ import {
   normalizeToolParams,
   type Op,
   opScopes,
+  ParamError,
   type ParamSpec,
   type ParamValues,
 } from './ops/op';
@@ -77,6 +78,12 @@ function paramSchema(op: Op, key: string, spec: ParamSpec, profile: Profile): JS
       description: 'HyperFrames 子命令',
     };
   }
+  const hasEnum = Boolean(spec.enum && spec.enum.length > 0);
+  const scalarEnum = hasEnum
+    ? !spec.required && !spec.enum!.includes('')
+      ? [...spec.enum!, '']
+      : [...spec.enum!]
+    : undefined;
   switch (spec.type) {
     case 'boolean':
       return { type: 'boolean', description };
@@ -85,10 +92,14 @@ function paramSchema(op: Op, key: string, spec: ParamSpec, profile: Profile): JS
     case 'number':
       return { type: 'number', description };
     case 'strings':
-      return { type: 'array', items: { type: 'string' }, description };
+      return {
+        type: 'array',
+        items: { type: 'string', ...(hasEnum ? { enum: spec.enum } : {}) },
+        description,
+      };
     default:
       // duration 也按字符串传（例如 "90s"）。
-      return { type: 'string', description };
+      return { type: 'string', ...(scalarEnum ? { enum: scalarEnum } : {}), description };
   }
 }
 
@@ -339,6 +350,9 @@ export function describeTools(profile: Profile, root = '', options: DescribeTool
 export function prepareCall(tool: ToolDef, input: ParamValues): ParamValues {
   const op = tool.op!;
   const { wait_seconds: _wait, ...rest } = input;
+  if (op.name === 'scene_run_all' && Object.hasOwn(rest, 'skip_pilot_gate') && rest.skip_pilot_gate !== undefined) {
+    throw new ParamError('scene_run_all 不支持参数 skip_pilot_gate');
+  }
   const params = normalizeToolParams(op, rest);
   if (op.name === 'hyperframes') {
     normalizeHyperFramesParams(tool.profile, params);

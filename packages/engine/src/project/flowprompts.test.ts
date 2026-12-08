@@ -77,6 +77,7 @@ describe('new projects compose the prompt of their own flow', () => {
     ['speech', 'vertical-3x4'],
     ['beat', 'vertical-9x16'],
     ['song', 'landscape-16x9'],
+    ['story', 'landscape-16x9'],
   ];
   const collect = () => {
     const out: Record<string, { sha256: string; bytes: number; stages: string[] }> = {};
@@ -709,6 +710,48 @@ describe('prompt content', () => {
     );
     lacks(speech, ['PROMPT-CAST-ADDENDUM.md', 'PROMPT-PRODUCTION.md'], '口播');
     lacks(beat, ['多角色叙事作业规程'], '卡点');
+  });
+
+  it('carries anti-PPT theater craft, Story Bible, and layered audio rules (story)', () => {
+    const storyPromptText = composeFor('story', 'landscape-16x9');
+    has(
+      storyPromptText,
+      [
+        '剧场视觉与去 PPT 化原则',
+        '严格去 PPT 化',
+        'production/story/story-bible.json',
+        'story_bible_set(',
+        'story_bible_validate()',
+        'story_outline_set(',
+        'story_episode_list()',
+        'story_episode_record_recap()',
+        'gate-bible',
+        '建置全景（Establishing Shot）',
+        '正反打（Shot / Reverse-Shot）',
+        '无声留白呼吸拍',
+        '剧场分层音轨编排规范',
+        '场景环境底噪层（Ambience）',
+        'EBU R128',
+        '## 附：多角色叙事作业规程（cast 模式）',
+      ],
+      '讲故事·剧场叙事规则',
+    );
+    expect(stageTitles(storyPromptText).map((t) => t.slice(t.indexOf('：') + 1))).toEqual([
+      '盘点输入和制作规格',
+      '建立故事设定集与剧情大纲',
+      '撰写剧场剧本与台词稿',
+      'TTS 和断句校对',
+      '依据实际语音重建 SRT',
+      '按语义拆分镜头',
+      '建立镜头目录、并发调度渲染工具',
+      '首帧封面和视觉验收',
+      '规范化和拼接静音母版',
+      '选择 BGM 和 SFX',
+      '配音优先的声音混合',
+      '最终验收、试听与交付',
+      '刷新发布配置',
+      '项目收尾与归档',
+    ]);
   });
 
   it('carries the whole song production once (song)', () => {

@@ -250,7 +250,7 @@ export function stagePromptSection(s: Scene): string {
     }
   }
   const transLine = cfg.camera_transition
-    ? `- 机位切换（camera_transition）：从 \`${cfg.camera_transition.from || (cfg.enter_state_from ? 'enter_state' : cfg.camera)}\` 过渡至 \`${cfg.camera_transition.to || cfg.camera}\`（时长 ${formatFixed(cfg.camera_transition.duration_seconds, 3)}s${cfg.camera_transition.ease ? `，缓动 ${cfg.camera_transition.ease}` : ''}），必须使用 \`motion-kit/camera-rig.js\` 的 \`VirtualCamera\` + \`blendCameras\` 四元数 slerp 平滑切镜。\n`
+    ? `- 机位切换（camera_transition）：从 \`${cfg.camera_transition.from || (cfg.enter_state_from ? 'enter_state' : cfg.camera)}\` 过渡至 \`${cfg.camera_transition.to || cfg.camera}\`（时长 ${formatFixed(cfg.camera_transition.duration_seconds, 3)}s${cfg.camera_transition.ease ? `，缓动 ${cfg.camera_transition.ease}` : ''}），2D/轻量场景用 \`motion-kit/camera-rig.js\` 的 \`VirtualCamera\` + \`blendCameras\` 四元数 slerp 平滑切镜；Three.js 3D 多机位/避障场景用 \`vendor/klipp/cutscene-director.js\` 的 \`createCutsceneDirector\`（支持优先级混合、FollowBody、GroupFraming、Confiner 与 ClearShot 避障）。\n`
     : '';
   const enterLine = cfg.enter_state_from
     ? `- 末帧状态承接（强制）：上游镜头 \`${cfg.enter_state_from}\` 的确定性末帧状态已挂载在 \`${StageMountDir}/${StageEnterStateFile}\`，第 0 帧前必须加载并传给 \`createStage({ enterState })\` / \`stage.applyState(enterState)\` 锁定所有道具、灯光与起始相机位姿。\n`

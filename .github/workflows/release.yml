@@ -81,7 +81,8 @@ jobs:
           [[ "$RELEASE_TAG" == v* ]] || { echo 'Release tag must start with v' >&2; exit 1; }
           version="${RELEASE_TAG#v}"
           npm version "$version" --no-git-tag-version --allow-same-version -w onset-desktop
-          ONSET_VERSION="$version" npm run build -w @onset/cli
+          npm version "$version" --no-git-tag-version --allow-same-version -w @onset-vibemotion/cli
+          ONSET_VERSION="$version" npm run build -w @onset-vibemotion/cli
           npm run vendor -w onset-desktop
           npm run build -w onset-desktop
       - name: Package signed macOS desktop
@@ -123,6 +124,20 @@ jobs:
             xcrun stapler validate "$dir/片场.app"
             rm -rf "$dir"
           done
+      # 打包独立 CLI tarball（workflow_dispatch 演练也会验证打包与离线运行，但不发布到 npm）。
+      - name: Pack standalone CLI tarball
+        if: matrix.platform == 'macos'
+        run: |
+          version="${RELEASE_TAG#v}"
+          mkdir -p apps/desktop/release
+          ONSET_VERSION="$version" npm pack -w @onset-vibemotion/cli --pack-destination apps/desktop/release
+          tgz="apps/desktop/release/onset-vibemotion-cli-${version}.tgz"
+          test -s "$tgz" || { echo "Missing CLI tarball: $tgz" >&2; exit 1; }
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          tar -xzf "$tgz" -C "$tmp"
+          actual="$(cd "$tmp" && env -u ONSET_ASSETS_DIR node "$tmp/package/bin/onset.mjs" --version)"
+          [[ "$actual" == "onset version ${version}" ]] || { echo "Expected onset version ${version}, got: $actual" >&2; exit 1; }
       # Windows signing uses a separate certificate and is not configured yet.
       - name: Package Windows desktop
         if: matrix.platform == 'windows'
@@ -131,13 +146,14 @@ jobs:
       - uses: actions/upload-artifact@v5
         with:
           name: release-${{ matrix.platform }}
-          # 安装包、自动更新用的 zip、差分下载的 blockmap 与更新元数据（latest-mac.yml / latest.yml）。
+          # 安装包、自动更新用的 zip、差分下载的 blockmap、更新元数据（latest-mac.yml / latest.yml）与独立 CLI tarball。
           path: |
             apps/desktop/release/*.dmg
             apps/desktop/release/*.zip
             apps/desktop/release/*.exe
             apps/desktop/release/*.blockmap
             apps/desktop/release/latest*.yml
+            apps/desktop/release/onset-vibemotion-cli-*.tgz
           if-no-files-found: error
           retention-days: 7
 
@@ -165,15 +181,16 @@ jobs:
           installers=("OnSet-${version}-arm64.dmg" "OnSet-${version}-x64.dmg" "OnSet-${version}-windows-x64-setup.exe")
           # 客户端自动更新读 latest-mac.yml / latest.yml，再按里面的文件名下载 zip / exe，blockmap 用来差分下载。
           updates=("OnSet-${version}-arm64.zip" "OnSet-${version}-x64.zip" latest-mac.yml latest.yml)
-          for file in "${installers[@]}" "${updates[@]}"; do
+          cli_tarball="onset-vibemotion-cli-${version}.tgz"
+          for file in "${installers[@]}" "${updates[@]}" "$cli_tarball"; do
             test -s "$file" || { echo "Missing release file: $file" >&2; exit 1; }
           done
           grep -q "^version: ${version}$" latest-mac.yml || { echo "latest-mac.yml is not for ${version}" >&2; exit 1; }
           grep -q "^version: ${version}$" latest.yml || { echo "latest.yml is not for ${version}" >&2; exit 1; }
           shopt -s nullglob
           blockmaps=(*.blockmap)
-          files=("${installers[@]}" "${updates[@]}" "${blockmaps[@]}")
-          sha256sum "${installers[@]}" "OnSet-${version}-arm64.zip" "OnSet-${version}-x64.zip" > checksums.txt
+          files=("${installers[@]}" "${updates[@]}" "${blockmaps[@]}" "$cli_tarball")
+          sha256sum "${installers[@]}" "OnSet-${version}-arm64.zip" "OnSet-${version}-x64.zip" "$cli_tarball" > checksums.txt
           if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "${files[@]}" checksums.txt --clobber
           else
@@ -181,3 +198,51 @@ jobs:
             if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
             gh release create "$RELEASE_TAG" "${files[@]}" checksums.txt --verify-tag --generate-notes --title "片场 OnSet $RELEASE_TAG" "${flags[@]}"
           fi
+
+  publish-npm:
+    name: Publish @onset-vibemotion/cli to npm
+    if: github.event_name != 'workflow_dispatch'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          registry-url: 'https://registry.npmjs.org'
+          cache: npm
+      # npm Trusted Publishing (OIDC) requires npm >= 11.5.1.
+      - name: Upgrade npm for OIDC Trusted Publishing
+        run: |
+          npm install -g 'npm@^11.5.1'
+          npm --version
+      - run: npm ci --no-audit --no-fund
+      - name: Sync release version and publish to npm
+        shell: bash
+        run: |
+          [[ "$RELEASE_TAG" == v* ]] || { echo 'Release tag must start with v' >&2; exit 1; }
+          version="${RELEASE_TAG#v}"
+          npm version "$version" --no-git-tag-version --allow-same-version -w onset-desktop
+          npm version "$version" --no-git-tag-version --allow-same-version -w @onset-vibemotion/cli
+          if published="$(npm view "@onset-vibemotion/cli@${version}" version --registry=https://registry.npmjs.org 2>&1)"; then
+            if [[ "$published" == "$version" ]]; then
+              echo "@onset-vibemotion/cli@${version} is already published on npm; skipping."
+              exit 0
+            fi
+          elif ! grep -q "E404" <<< "$published"; then
+            echo "Failed to query npm registry for @onset-vibemotion/cli@${version}:" >&2
+            echo "$published" >&2
+            exit 1
+          fi
+          dist_tag="latest"
+          if [[ "$version" == *-* ]]; then
+            dist_tag="next"
+          fi
+          ONSET_VERSION="$version" npm publish -w @onset-vibemotion/cli --provenance --access public --tag "$dist_tag"

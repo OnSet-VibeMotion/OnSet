@@ -10,7 +10,9 @@ import {
   type AmbiencePresetId,
   AmbiencePresetIds,
   DefaultFoleyBedRelPath,
+  DefaultFoleyLoudnessToleranceLU,
   DefaultFoleyReportRelPath,
+  DefaultFoleyTargetLUFS,
   isAmbiencePreset,
   readSfxEventsFile,
   renderFoleyBed,
@@ -21,10 +23,11 @@ import {
 import { atomicWrite } from '@onset/engine/fsutil';
 import { formatFixed } from '@onset/engine/gofmt';
 import { compareBytes, marshalIndent } from '@onset/engine/gojson';
-import { MixOutputs } from '@onset/engine/mediaprobe';
+import { MixOutputs, newToolchain, type Toolchain } from '@onset/engine/mediaprobe';
 import { rejectSymlinkPath } from '@onset/engine/project';
 import { canvasOf, contained } from '@onset/engine/scene';
 import { asObject, expectFrame } from './audio_mix_cues';
+import { currentEnvironment } from './cli';
 import { bool, num, projectRoot, str } from './ops/common';
 import { defineOp, isParamProvided, ParamError } from './ops/op';
 
@@ -101,9 +104,7 @@ function upsertBedCue(
 ): void {
   let sheet: Record<string, unknown> = { schema: 1, cues: [] };
   if (fs.existsSync(sheetPath)) {
-    if (!fs.statSync(sheetPath).isFile()) {
-      throw new Error(`cue sheet 目标必须是普通文件：${sheetPath}`);
-    }
+    if (!fs.statSync(sheetPath).isFile()) throw new Error(`cue sheet 目标必须是普通文件：${sheetPath}`);
     const loaded = asObject(JSON.parse(fs.readFileSync(sheetPath, 'utf8')), 'cue-sheet.json');
     if (loaded.schema !== 1 || !Array.isArray(loaded.cues)) {
       throw new Error('现有 cue-sheet.json 需要 schema: 1 和 cues 数组');
@@ -124,14 +125,11 @@ function upsertBedCue(
       duration_frames: entry.durationFrames,
       gain_db: entry.gainDb,
     };
-    const existingIdx = cues.findIndex(
+    const idx = cues.findIndex(
       (item) => item && typeof item === 'object' && (item.asset === entry.asset || item.id === entry.id),
     );
-    if (existingIdx >= 0) {
-      cues[existingIdx] = nextCue;
-    } else {
-      cues.push(nextCue);
-    }
+    if (idx >= 0) cues[idx] = nextCue;
+    else cues.push(nextCue);
   }
   sheet.cues = cues;
   fs.mkdirSync(path.dirname(sheetPath), { recursive: true });
@@ -179,6 +177,21 @@ defineOp({
       type: 'number',
       description: '写入 cue-sheet.json 时 foley-bed cue 的增益（dB，默认 0）',
       default: 0,
+    },
+    normalize_loudness: {
+      type: 'boolean',
+      description: '是否按 EBU R128 自动增益归一化至 target_lufs（默认 false，保持 ≤ -1.5 dBTP 真峰值护栏）',
+      default: false,
+    },
+    target_lufs: {
+      type: 'number',
+      description: 'EBU R128 目标积分响度（LUFS，默认 -14）',
+      default: DefaultFoleyTargetLUFS,
+    },
+    loudness_tolerance_lu: {
+      type: 'number',
+      description: 'EBU R128 积分响度验收容差（LU，默认 1.5）',
+      default: DefaultFoleyLoudnessToleranceLU,
     },
   },
   run: (p, { out }) => {
@@ -258,6 +271,7 @@ defineOp({
             end_frame_exclusive: info.endFrameExclusive,
             events: doc.events,
             ...(doc.ambience ? { ambience: doc.ambience } : {}),
+            ...(doc.telemetry ? { telemetry: doc.telemetry } : {}),
           });
         } else if (hasEvents) {
           throw new Error(`镜头目录 ${entry.name} 存在 ${SfxEventsFile}，但缺少 scene.json`);
@@ -285,6 +299,25 @@ defineOp({
       throw new ParamError('seed 必须是安全整数');
     }
 
+    const normalizeLoudness = bool(p.normalize_loudness);
+    const targetLufs = isParamProvided(p, 'target_lufs') ? num(p.target_lufs) : DefaultFoleyTargetLUFS;
+    if (!Number.isFinite(targetLufs) || targetLufs < -36 || targetLufs > -6) {
+      throw new ParamError('target_lufs 必须在 -36 到 -6 之间');
+    }
+    const loudnessTol = isParamProvided(p, 'loudness_tolerance_lu')
+      ? num(p.loudness_tolerance_lu)
+      : DefaultFoleyLoudnessToleranceLU;
+    if (!Number.isFinite(loudnessTol) || loudnessTol <= 0 || loudnessTol > 12) {
+      throw new ParamError('loudness_tolerance_lu 必须在 (0, 12] 之间');
+    }
+    let toolchain: Toolchain | undefined;
+    try {
+      const tc = newToolchain(currentEnvironment());
+      tc.ffmpegPath();
+      toolchain = tc;
+    } catch (err) {
+      if (normalizeLoudness) throw err;
+    }
     const rendered = renderFoleyBed({
       fps,
       total_frames: totalFrames,
@@ -292,6 +325,10 @@ defineOp({
       ambience: projectAmbience,
       separate_ambience: Boolean(ambOutRef),
       seed,
+      toolchain,
+      normalize_loudness: normalizeLoudness,
+      target_lufs: targetLufs,
+      loudness_tolerance_lu: loudnessTol,
     });
 
     fs.mkdirSync(path.dirname(outputRef.abs), { recursive: true });
@@ -317,29 +354,35 @@ defineOp({
     }
 
     const m = rendered.report.foley_metrics;
+    const r = rendered.report;
+    const lufsNote =
+      r.integrated_lufs !== undefined
+        ? `，响度 ${formatFixed(r.integrated_lufs, 1)} LUFS / LRA ${formatFixed(r.lra_lu ?? 0, 1)} LU（${r.loudness_passed ? '达标' : '未达标'}）`
+        : '';
     out.write(
-      `已合成程序化拟音音床：${outputRef.rel}（${rendered.report.rendered_event_count} 条事件，` +
-        `${rendered.report.total_frames} 帧 / ${formatFixed(m.duration_seconds, 2)}s，` +
-        `48kHz 立体声，真峰 ${formatFixed(m.true_peak_dbtp, 2)} dBTP，DC ${formatFixed(m.dc_offset, 4)}）\n`,
+      `已合成程序化拟音音床：${outputRef.rel}（${r.rendered_event_count} 条事件，${r.total_frames} 帧 / ${formatFixed(m.duration_seconds, 2)}s，48kHz 立体声，真峰 ${formatFixed(m.true_peak_dbtp, 2)} dBTP，DC ${formatFixed(m.dc_offset, 4)}${lufsNote}）\n`,
     );
-    if (ambOutRef && rendered.ambienceWav && rendered.report.ambience_metrics) {
-      const am = rendered.report.ambience_metrics;
-      out.write(`已单独输出氛围音床：${ambOutRef.rel}（真峰 ${formatFixed(am.true_peak_dbtp, 2)} dBTP）\n`);
+    if (ambOutRef && rendered.ambienceWav && r.ambience_metrics) {
+      out.write(
+        `已单独输出氛围音床：${ambOutRef.rel}（真峰 ${formatFixed(r.ambience_metrics.true_peak_dbtp, 2)} dBTP）\n`,
+      );
     }
     out.write(`报告：${reportRef.rel}${cueSheetUpdated ? `；已更新 ${cueSheetRef.rel}` : ''}\n`);
-
     return {
       data: {
         foley_bed: outputRef.rel,
         ...(ambOutRef && rendered.ambienceWav ? { ambience_bed: ambOutRef.rel } : {}),
         report: reportRef.rel,
         ...(cueSheetUpdated ? { cue_sheet: cueSheetRef.rel } : {}),
-        sha256: rendered.report.foley_sha256,
-        total_frames: rendered.report.total_frames,
-        total_samples: rendered.report.total_samples,
-        rendered_event_count: rendered.report.rendered_event_count,
-        skipped_event_count: rendered.report.skipped_event_count,
-        metrics: rendered.report.foley_metrics,
+        sha256: r.foley_sha256,
+        total_frames: r.total_frames,
+        total_samples: r.total_samples,
+        rendered_event_count: r.rendered_event_count,
+        skipped_event_count: r.skipped_event_count,
+        ...(r.integrated_lufs !== undefined
+          ? { integrated_lufs: r.integrated_lufs, lra_lu: r.lra_lu, loudness_passed: r.loudness_passed }
+          : {}),
+        metrics: m,
       },
     };
   },

@@ -14,6 +14,7 @@ import type {
   ProjectState,
   ProjectUsage,
   Scene,
+  SceneTimelineSpan,
   SessionMeta,
   TreeFile,
   ViewRequest,
@@ -33,6 +34,7 @@ export interface WorkspaceViewProps {
   busy: string;
   attachments: Attachment[];
   scenes: Scene[];
+  timelineSpans?: SceneTimelineSpan[];
   outbox: Outbox | null;
   tab: Tab;
   sceneId: string;
@@ -54,7 +56,12 @@ export interface WorkspaceViewProps {
   onTurnEnd: () => void;
   onAddAttachments: (list: Attachment[]) => void;
   onAttach: (attachment: Attachment) => void;
-  onQuick: (text: string, quickAttachments: Attachment[], draftOnly?: boolean, appendDraft?: boolean) => void;
+  onQuick: (
+    text: string,
+    quickAttachments: Attachment[],
+    draftOnly?: boolean,
+    appendDraft?: boolean,
+  ) => Promise<boolean> | boolean | void;
   onShowTab: (next: Tab) => void;
   onSetTab: (next: Tab) => void;
   onSetTabGuarded: (next: Tab) => void;
@@ -181,6 +188,7 @@ export function WorkspaceView(props: WorkspaceViewProps) {
                 onRegisterExitGuard={props.onRegisterExitGuard}
                 state={props.state}
                 scenes={scenes}
+                timelineSpans={props.timelineSpans}
                 usage={props.usage}
                 sceneId={sceneId}
                 filePath={filePath}

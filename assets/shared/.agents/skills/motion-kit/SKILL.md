@@ -58,6 +58,8 @@ description: "HyperFrames 镜头的确定性物理手感、虚拟相机与程序
 | `applyToCanvas2D(ctx, cam, opts?)` | 确定性重置并应用 Canvas2D 相机变换 |
 | `applyToThree(threeCam, cam, opts?)` | 用四元数直接写入 Three.js 相机（无万向节死锁）并更新投影矩阵 |
 
+> Three.js 共享舞台需要多机位优先级混合、阻尼跟随（`FollowBody`）、多目标自动取景（`GroupFraming`）、边界约束（`Confiner`）或障碍物视线避让（`ClearShot`）时，直接从引擎自动挂载的 `./vendor/klipp/cutscene-director.js` 导入 `createCutsceneDirector`（基于 MIT `@pmndrs/klipp`，固定步长 `hf-seek` 确定性求值）。
+
 ### 3. `proc-layout.js`（程序化布局与群体）
 
 | 接口 | 说明 |

@@ -2,7 +2,7 @@
  * 试渲染：在临时目录里用 HyperFrames 渲染一个 1 秒的小镜头，看这台电脑能不能出片。
  *
  * 给 Windows 用的：那里渲染借用客户端自带的浏览器走的是引导脚本接管的路（hyperframes/browserhook.ts），
- * 隐藏窗口截图等行为只有真机才验证得了。命令行不对外，用户只能在安装页点这个按钮；走的是与真正渲染同一个入口
+ * 隐藏窗口截图等行为只有真机才验证得了。面向桌面端安装页提供试渲染按钮；走的是与真正渲染同一个入口
  * （hyperframes.cliCommandFor），所以这里能出片，镜头渲染就能出片。成功时回传中间一帧给用户看，失败时回传原因与输出的最后几行。
  *
  * 同一时间只跑一次；不占项目写锁（只写临时目录）。
@@ -69,10 +69,19 @@ function tail(text: string, lines = 15): string[] {
 }
 
 /** 跑一次 HyperFrames render，最多等 timeoutMs。 */
-function render(spec: hyperframes.CLICommandSpec, cwd: string, timeoutMs: number): Promise<{ code: number | null; output: string }> {
+function render(
+  spec: hyperframes.CLICommandSpec,
+  cwd: string,
+  timeoutMs: number,
+): Promise<{ code: number | null; output: string }> {
   return new Promise((resolve) => {
     let output = '';
-    const child = spawn(spec.file, spec.args, { cwd, env: spec.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawn(spec.file, spec.args, {
+      cwd,
+      env: spec.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
     const keep = (chunk: Buffer) => {
       output += chunk.toString('utf8');
       if (output.length > 64_000) output = output.slice(-32_000);
@@ -95,7 +104,10 @@ function render(spec: hyperframes.CLICommandSpec, cwd: string, timeoutMs: number
 }
 
 /** 试渲染一次。env 缺省取本进程的环境（客户端主进程设好的借用浏览器的变量都在里面）。 */
-export async function runRenderCheck(env: Record<string, string> = envMap(), timeoutMs = 180_000): Promise<RenderCheckResult> {
+export async function runRenderCheck(
+  env: Record<string, string> = envMap(),
+  timeoutMs = 180_000,
+): Promise<RenderCheckResult> {
   const kind = browserKind(env);
   const started = Date.now();
   const seconds = () => Math.round((Date.now() - started) / 100) / 10;
@@ -109,7 +121,16 @@ export async function runRenderCheck(env: Record<string, string> = envMap(), tim
   try {
     const out = path.join(dir, 'check.mp4');
     fs.writeFileSync(path.join(dir, 'index.html'), composition);
-    const spec = hyperframes.cliCommandFor(cli, env, ['render', '--output', out, '--workers', '1', '--quality', 'draft', dir]);
+    const spec = hyperframes.cliCommandFor(cli, env, [
+      'render',
+      '--output',
+      out,
+      '--workers',
+      '1',
+      '--quality',
+      'draft',
+      dir,
+    ]);
     const { output } = await render(spec, dir, timeoutMs);
     if (!fs.existsSync(out)) {
       return { ok: false, seconds: seconds(), ...kind, error: '没有渲染出视频', log_tail: tail(output) };

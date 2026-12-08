@@ -10,6 +10,7 @@ import { goClean, goTrimSpace } from '../gofmt';
 import * as preset from '../preset';
 import * as projectinit from '../projectinit';
 import * as series from '../series';
+import * as story from '../story';
 import { directoryBrowseRoot, directoryDrives } from './directories';
 import { startFilmStyleTask } from './filmstyle';
 import { DecodeError, decodeJSONStrict, fieldString, goMap, methodNotAllowed, writeError, writeJSON } from './http';
@@ -219,9 +220,10 @@ export async function createProjectAPI(host: ProjectAPIHost, request: Request): 
     try {
       const ep = req.episode ?? seriesCfg.next_episode;
       // 先不推进 next_episode，待全部资产拷贝与默认配置应用成功后再推进；失败时清理刚建目录以便安全重试。
-      series.bindProject(seriesRoot, seriesCfg.id, target, { episode: ep, advanceEpisode: false });
+      const binding = series.bindProject(seriesRoot, seriesCfg.id, target, { episode: ep, advanceEpisode: false });
       series.applySeriesDefaultsToProject(target, seriesCfg);
       series.materializeSeriesIntoProject(seriesRoot, target);
+      story.syncSeriesStoryOnBind(seriesRoot, target, binding);
       if (seriesCfg.defaults.brand_kit_id) {
         try {
           brandkit.applyBrandKitToProject(

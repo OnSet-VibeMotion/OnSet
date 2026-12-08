@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Noir Comic Thriller 2D</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #0b0d11; }
+  #root { position: relative; width: __W__px; height: __H__px; overflow: hidden; }
+  #c { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<!-- 若本镜头只用 Canvas2D（无 GSAP 时间轴），保留 data-no-timeline；若叠加 SceneKit.captions 或 GSAP 时间轴，请移除它并注册 window.__timelines -->
+<div id="root" data-composition-id="main" data-start="0" data-duration="__DUR__" data-width="__W__" data-height="__H__" data-no-timeline>
+  <canvas id="c" width="__W__" height="__H__"></canvas>
+</div>
+<script src="./onset-scene.js"></script>
+<script src="./scene-kit.js"></script>
+<script type="module">
+import {
+  NOIR_ACCENTS,
+  bindNoirStage,
+  drawComicBubble,
+  drawComicSfx,
+  drawFilmGrain,
+  drawHalftoneRegion,
+  drawNoirRain,
+  drawVenetianBlinds,
+  layoutPanels,
+  withComicPanel,
+} from './story-theater/onset-noir-comic.js';
+
+const ACCENT = NOIR_ACCENTS.crimson;
+const INK = '#0b0d11';
+const PAPER = '#f2efe9';
+
+bindNoirStage(document.getElementById('c'), (ctx, t, { width, height }) => {
+  // 1. 深墨漫画页底板与极细网点纹理
+  ctx.fillStyle = INK;
+  ctx.fillRect(0, 0, width, height);
+
+  const panels = layoutPanels(width, height, 'diagonal-breakout');
+
+  // 2. 第一格：雨夜街巷广角 + 侦探剪影 + 单一血红霓虹窗 + 百叶窗斜影
+  withComicPanel(ctx, panels[0], t, (b) => {
+    const sky = ctx.createLinearGradient(b.x, b.y, b.x, b.y + b.h);
+    sky.addColorStop(0, '#181c24');
+    sky.addColorStop(0.55, '#d5d2cb');
+    sky.addColorStop(1, '#20242c');
+    ctx.fillStyle = sky;
+    ctx.fillRect(b.x, b.y, b.w, b.h);
+
+    drawHalftoneRegion(ctx, { x: b.x, y: b.y, w: b.w, h: b.h * 0.65, spacing: 14, minR: 0.8, maxR: 4.4, color: 'rgba(11,13,17,0.45)' });
+
+    // 高反差城市天际线剪影
+    ctx.fillStyle = INK;
+    const buildings = [
+      [0.0, 0.32, 0.2, 0.68],
+      [0.18, 0.22, 0.22, 0.78],
+      [0.42, 0.42, 0.18, 0.58],
+      [0.64, 0.18, 0.24, 0.82],
+      [0.84, 0.34, 0.2, 0.66],
+    ];
+    for (const [rx, ry, rw, rh] of buildings) {
+      ctx.fillRect(b.x + b.w * rx, b.y + b.h * ry, b.w * rw, b.h * rh);
+    }
+
+    // 唯一血红强调色：雨夜霓虹招牌与倒影（叠乘保留分镜揭示透明度）
+    const glowPulse = 0.85 + Math.sin(t * 7.5) * 0.15;
+    ctx.save();
+    ctx.fillStyle = ACCENT;
+    ctx.globalAlpha *= glowPulse;
+    ctx.fillRect(b.x + b.w * 0.69, b.y + b.h * 0.28, b.w * 0.11, b.h * 0.14);
+    ctx.globalAlpha *= 0.35;
+    ctx.fillRect(b.x + b.w * 0.67, b.y + b.h * 0.76, b.w * 0.15, b.h * 0.16);
+    ctx.restore();
+
+    // 侦探礼帽风衣剪影（居中偏左）
+    const dx = b.x + b.w * 0.46 + Math.sin(t * 0.9) * 8;
+    const dy = b.y + b.h * 0.74;
+    const s = Math.min(b.w, b.h) * 0.0022;
+    ctx.save();
+    ctx.translate(dx, dy);
+    ctx.scale(s, s);
+    ctx.fillStyle = INK;
+    ctx.strokeStyle = PAPER;
+    ctx.lineWidth = 4;
+    // 风衣（加细白逆光轮廓令剪影在暗夜街景中锐利跳出）
+    ctx.beginPath();
+    ctx.moveTo(-78, 180);
+    ctx.lineTo(-54, -40);
+    ctx.lineTo(54, -40);
+    ctx.lineTo(86, 180);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // 翻领白高光
+    ctx.fillStyle = PAPER;
+    ctx.beginPath();
+    ctx.moveTo(-24, -42);
+    ctx.lineTo(0, 12);
+    ctx.lineTo(24, -42);
+    ctx.closePath();
+    ctx.fill();
+    // 头部与礼帽
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.arc(0, -76, 34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillRect(-66, -104, 132, 14);
+    ctx.strokeRect(-66, -104, 132, 14);
+    ctx.fillRect(-38, -144, 76, 44);
+    ctx.strokeRect(-38, -144, 76, 44);
+    ctx.fillStyle = ACCENT;
+    ctx.fillRect(-38, -109, 76, 6);
+    ctx.restore();
+
+    drawVenetianBlinds(ctx, { x: b.x, y: b.y, w: b.w, h: b.h, slats: 6, angle: -0.32, ratio: 0.34, color: 'rgba(8,10,14,0.44)', drift: t * 10 });
+    drawNoirRain(ctx, { x: b.x, y: b.y, w: b.w, h: b.h, count: 95, t, seed: 88 });
+  });
+
+  // 3. 第二格：右上线索特写（血红火漆密信 + 放大镜硬边高光）
+  withComicPanel(ctx, panels[1], t, (b) => {
+    ctx.fillStyle = PAPER;
+    ctx.fillRect(b.x, b.y, b.w, b.h);
+    drawHalftoneRegion(ctx, { x: b.x, y: b.y, w: b.w, h: b.h, spacing: 11, direction: 'radial', minR: 0.7, maxR: 4.0, color: 'rgba(11,13,17,0.34)' });
+
+    const cx = b.x + b.w * 0.5;
+    const cy = b.y + b.h * 0.54;
+    const ew = Math.min(b.w * 0.58, 290);
+    const eh = ew * 0.62;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-0.08 + Math.sin(t * 1.4) * 0.02);
+    ctx.fillStyle = INK;
+    ctx.fillRect(-ew * 0.5 + 10, -eh * 0.5 + 10, ew, eh);
+    ctx.fillStyle = '#faf7f0';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 5;
+    ctx.fillRect(-ew * 0.5, -eh * 0.5, ew, eh);
+    ctx.strokeRect(-ew * 0.5, -eh * 0.5, ew, eh);
+    ctx.beginPath();
+    ctx.moveTo(-ew * 0.5, -eh * 0.5);
+    ctx.lineTo(0, 12);
+    ctx.lineTo(ew * 0.5, -eh * 0.5);
+    ctx.stroke();
+    // 血红火漆印
+    ctx.fillStyle = ACCENT;
+    ctx.beginPath();
+    ctx.arc(0, 12, eh * 0.19, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+    drawVenetianBlinds(ctx, { x: b.x, y: b.y, w: b.w, h: b.h, slats: 5, angle: -0.24, ratio: 0.36, color: 'rgba(8,10,14,0.38)' });
+  });
+
+  // 4. 第三格：右下破格特写（冷峻眼神 + 单点血红反光 + 拟声字冲击）
+  withComicPanel(ctx, panels[2], t, (b) => {
+    ctx.fillStyle = '#12151c';
+    ctx.fillRect(b.x, b.y, b.w, b.h);
+    drawHalftoneRegion(ctx, { x: b.x, y: b.y, w: b.w, h: b.h, spacing: 10, direction: 'horizontal', minR: 0.8, maxR: 3.8, color: 'rgba(242,239,233,0.22)' });
+
+    // 高光切片脸部眼眸特写
+    const bandY = b.y + b.h * 0.36;
+    const bandH = b.h * 0.3;
+    ctx.fillStyle = PAPER;
+    ctx.fillRect(b.x, bandY, b.w, bandH);
+    const eyeX = b.x + b.w * 0.52;
+    const eyeY = bandY + bandH * 0.52;
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.ellipse(eyeX, eyeY, b.w * 0.15, bandH * 0.34, -0.06, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = PAPER;
+    ctx.beginPath();
+    ctx.arc(eyeX + 6, eyeY - 2, bandH * 0.22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = ACCENT;
+    ctx.beginPath();
+    ctx.arc(eyeX + 8, eyeY - 2, bandH * 0.12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.arc(eyeX + 8, eyeY - 2, bandH * 0.06, 0, Math.PI * 2);
+    ctx.fill();
+    // 锐利眉影
+    ctx.fillStyle = INK;
+    ctx.beginPath();
+    ctx.moveTo(eyeX - b.w * 0.22, bandY - 4);
+    ctx.lineTo(eyeX + b.w * 0.22, bandY + bandH * 0.18);
+    ctx.lineTo(eyeX + b.w * 0.22, bandY - 20);
+    ctx.closePath();
+    ctx.fill();
+  });
+
+  // 5. 破格拟声字与硬边叙事方框（严格避让底部字幕区）
+  drawComicBubble(ctx, {
+    x: panels[0].bounds.x + 26,
+    y: panels[0].bounds.y + 24,
+    w: Math.min(340, panels[0].bounds.w * 0.52),
+    h: 54,
+    text: 'CASE #04 · 午夜证物',
+    bg: PAPER,
+    ink: INK,
+    fontSize: 22,
+  });
+  drawComicSfx(ctx, {
+    x: panels[2].bounds.x + panels[2].bounds.w * 0.24,
+    y: panels[2].bounds.y + panels[2].bounds.h * 0.22,
+    text: '咔嚓!',
+    t,
+    triggerAt: 0.45,
+    accent: ACCENT,
+    ink: INK,
+    size: Math.round(Math.min(width, height) * 0.045),
+  });
+
+  // 6. 确定性胶片颗粒收口
+  drawFilmGrain(ctx, width, height, t, { count: 240, seed: 512, alpha: 0.08 });
+});
+</script>
+</body>
+</html>

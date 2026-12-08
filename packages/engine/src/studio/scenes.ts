@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { compareBytes } from '../gojson';
 import * as scene from '../scene';
+import { sceneDirs } from '../schedule';
 import { newUsage, type Usage, usageAdd, usageJSON } from '../tools';
 import { walkDir } from './turns';
 
@@ -28,6 +29,48 @@ export interface SceneSummary {
   rendering?: boolean;
   /** 正在渲染时，这次渲染从什么时候开始（进行中标记的 started_at）；桌宠的摄影面板显示已拍多久。 */
   rendering_since?: string;
+}
+
+export interface SceneTimelineSpan {
+  id: string;
+  start_seconds: number;
+  end_seconds: number;
+}
+
+/**
+ * 按实际拼接顺序（`schedule.sceneDirs`，即 `scenes/` 下子目录名字典序）返回每个镜头在成片中的时间段。
+ * 注意：`discoverScenes` 按 `id` 排序，目录名与 `id` 顺序不一致时不能拿镜头列表顺序推成片时间轴。
+ */
+export function concatTimelineSpans(root: string): SceneTimelineSpan[] {
+  const scenesRoot = path.join(root, 'scenes');
+  let dirs: string[];
+  try {
+    dirs = sceneDirs(scenesRoot);
+  } catch {
+    return [];
+  }
+  const spans: SceneTimelineSpan[] = [];
+  let cursor = 0;
+  for (const dir of dirs) {
+    let raw: { id?: unknown; duration_seconds?: unknown };
+    try {
+      raw = JSON.parse(fs.readFileSync(path.join(dir, 'scene.json'), 'utf8')) as {
+        id?: unknown;
+        duration_seconds?: unknown;
+      };
+    } catch {
+      continue;
+    }
+    const id = typeof raw.id === 'string' && raw.id !== '' ? raw.id : path.basename(dir);
+    const dur =
+      typeof raw.duration_seconds === 'number' && Number.isFinite(raw.duration_seconds) ? raw.duration_seconds : 0;
+    if (dur <= 0) continue;
+    const start = Math.round(cursor * 1000) / 1000;
+    cursor += dur;
+    const end = Math.round(cursor * 1000) / 1000;
+    spans.push({ id, start_seconds: start, end_seconds: end });
+  }
+  return spans;
 }
 
 /** SceneSummary 的 JSON（Go struct 的字段顺序与 omitempty）。 */

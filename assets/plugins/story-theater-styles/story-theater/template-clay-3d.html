@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clay Stop-Motion Miniature 3D</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #2c2434; }
+  #root { position: relative; width: __W__px; height: __H__px; overflow: hidden; }
+  #c { display: block; width: 100%; height: 100%; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three/three.module.js",
+    "three/addons/": "./vendor/three/addons/",
+    "onset-fx/": "./vendor/onset-fx/",
+    "klipp/": "./vendor/klipp/"
+  }
+}
+</script>
+</head>
+<body>
+<!-- 若本镜头只用 Three.js Canvas（无 GSAP 时间轴），保留 data-no-timeline；若叠加 SceneKit.captions 或 GSAP 时间轴，请移除它并注册 window.__timelines -->
+<div id="root" data-composition-id="main" data-start="0" data-duration="__DUR__" data-width="__W__" data-height="__H__" data-no-timeline>
+  <canvas id="c" width="__W__" height="__H__"></canvas>
+</div>
+<script src="./onset-scene.js"></script>
+<script src="./scene-kit.js"></script>
+<script type="module">
+import * as THREE from 'three';
+import { createStageHost, playStage } from 'onset-fx/stage-host.js';
+import {
+  DEFAULT_STOPMOTION_FPS,
+  buildClayMiniatureStage,
+  createClayCharacter,
+  poseClayCharacter,
+  quantizeStopMotion,
+} from './story-theater/onset-clay-kit.js';
+
+playStage(() => {
+  const stage = createStageHost({
+    canvas: document.getElementById('c'),
+    background: '#31283c',
+    cameraType: 'perspective',
+    fov: 32,
+    cameraPosition: [5.4, 4.1, 8.6],
+    cameraTarget: [0, 1.15, -0.2],
+    shadows: true,
+    post: {
+      preset: 'cinematic',
+      bloom: { enabled: true, strength: 0.22, radius: 0.4, threshold: 0.92 },
+      vignetteStrength: 0.26,
+      tiltShiftAmount: 0.16,
+      grainStrength: 0.016,
+    },
+  });
+
+  const { scene, camera, target, frame } = stage;
+
+  // 1. 暖色摄影棚渐变背景穹顶
+  const backdrop = new THREE.Mesh(
+    new THREE.SphereGeometry(48, 20, 14),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: {
+        uTop: { value: new THREE.Color('#2d253a') },
+        uMid: { value: new THREE.Color('#5a485f') },
+        uLow: { value: new THREE.Color('#c98f6d') },
+      },
+      vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader:
+        'uniform vec3 uTop,uMid,uLow; varying vec3 vDir; void main(){ float h = clamp(vDir.y * 0.5 + 0.5, 0.0, 1.0); vec3 c = mix(uLow, uMid, smoothstep(0.32, 0.58, h)); c = mix(c, uTop, smoothstep(0.58, 0.88, h)); gl_FragColor = vec4(c, 1.0); }',
+    }),
+  );
+  scene.add(backdrop);
+
+  // 2. 微缩手工粘土山丘、小屋、树与三点暖光台灯
+  const miniature = buildClayMiniatureStage(THREE, scene, { seed: 404 });
+
+  // 3. 两位圆润捏塑粘土角色（12fps 步进动作）
+  const cast = new THREE.Group();
+  cast.name = 'clay-cast';
+
+  const heroA = createClayCharacter(THREE, {
+    name: 'pip',
+    seed: 301,
+    coatColor: '#d96b52',
+    scarfColor: '#f4c553',
+    pantsColor: '#485f78',
+    hairColor: '#4a3228',
+  });
+  heroA.root.position.set(-0.95, 0, 1.25);
+  heroA.root.rotation.y = 0.45;
+  cast.add(heroA.root);
+
+  const heroB = createClayCharacter(THREE, {
+    name: 'milo',
+    seed: 402,
+    coatColor: '#4c8b78',
+    scarfColor: '#f29e74',
+    pantsColor: '#5c4d42',
+    hairColor: '#6b452e',
+    scale: 0.92,
+  });
+  heroB.root.position.set(1.1, 0, 1.05);
+  heroB.root.rotation.y = -0.52;
+  cast.add(heroB.root);
+
+  miniature.stageGroup.add(cast);
+  stage.registerHero('clay-cast', cast);
+
+  // 4. 镜头连续顺滑推进 + 角色 12fps 确定性定格步进（动作切换亦基于量化时间避免同格跳变）
+  const dur = frame.duration;
+  const pull = frame.portrait ? 1.42 : 1.0;
+  stage.onSeek((t) => {
+    const u = Math.min(1, t / dur);
+    const angle = -0.24 + u * 0.48;
+    const radius = (9.6 - Math.sin(u * Math.PI) * 0.9) * pull;
+    camera.position.set(Math.sin(angle) * radius, (4.15 + Math.sin(t * 0.7) * 0.16) * pull, Math.cos(angle) * radius);
+    camera.lookAt(target);
+
+    const { snappedT: snappedB } = quantizeStopMotion(t, DEFAULT_STOPMOTION_FPS, 0.25);
+    poseClayCharacter(heroA, 'talk', t, { fps: DEFAULT_STOPMOTION_FPS, phase: 0 });
+    poseClayCharacter(heroB, snappedB > dur * 0.5 ? 'bounce' : 'nod', t, { fps: DEFAULT_STOPMOTION_FPS, phase: 0.25 });
+  });
+
+  return stage;
+});
+</script>
+</body>
+</html>

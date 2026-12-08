@@ -19,6 +19,13 @@ export interface Scene {
   rendering_since?: string;
 }
 
+/** 后端按实际拼接顺序（schedule.sceneDirs）计算的成片镜头时间段。 */
+export interface SceneTimelineSpan {
+  id: string;
+  start_seconds: number;
+  end_seconds: number;
+}
+
 /** 渲染器的一步（后端 studio/activity.ts 的 ActivityStep）。 */
 export interface ActivityStep {
   kind: 'tool' | 'thinking' | 'text' | 'error';

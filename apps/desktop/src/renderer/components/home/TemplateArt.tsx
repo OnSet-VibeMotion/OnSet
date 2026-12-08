@@ -132,6 +132,31 @@ export function TemplateArt({ id, canvas }: { id: string; canvas: string }) {
         </>
       );
       break;
+    case 'story':
+    case 'story-cast': {
+      const cast = id === 'story-cast';
+      scene = (
+        <>
+          <rect x={x(0)} y={y(0)} width={fw} height={fh * 0.13} className="tpl-track" />
+          <rect x={x(0)} y={y(0.87)} width={fw} height={fh * 0.13} className="tpl-track" />
+          <circle cx={x(0.76)} cy={y(0.32)} r={fh * 0.11} className="tpl-accent-soft" />
+          <path
+            d={`M${x(0.06)} ${y(0.7)}L${x(0.3)} ${y(0.48)}L${x(0.58)} ${y(0.64)}L${x(0.94)} ${y(0.44)}V${y(0.87)}H${x(0.06)}Z`}
+            className="tpl-soft"
+          />
+          <circle cx={x(cast ? 0.34 : 0.44)} cy={y(0.56)} r={fh * 0.065} className="tpl-accent" />
+          <rect x={x(cast ? 0.29 : 0.39)} y={y(0.64)} width={fw * 0.1} height={fh * 0.16} rx="2" className="tpl-ink" />
+          {cast && (
+            <>
+              <circle cx={x(0.62)} cy={y(0.58)} r={fh * 0.06} className="tpl-dim" />
+              <rect x={x(0.57)} y={y(0.66)} width={fw * 0.1} height={fh * 0.14} rx="2" className="tpl-dim" />
+            </>
+          )}
+          <rect x={x(0.2)} y={y(0.91)} width={fw * 0.6} height={fh * 0.045} rx="1" className="tpl-cap" />
+        </>
+      );
+      break;
+    }
     default: {
       const r = fw * 0.075;
       scene = (

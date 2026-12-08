@@ -4,7 +4,7 @@ import { app } from 'electron';
 
 /**
  * onset 程序。客户端自带 Node（Electron 以 ELECTRON_RUN_AS_NODE=1 运行即是 Node），所以 onset 是打包进资源目录的
- * 一个 JS 文件（resources/cli/onset.cjs），由一段 shim 脚本调起。命令行不对外提供：这份 shim 只给客户端自己用——
+ * 一个 JS 文件（resources/cli/onset.cjs），由一段私有 shim 脚本调起。这份 shim 只给客户端自己用（与用户经 `onset install-cli` 安装的外部 shim 隔离）——
  * 后台任务直接调它，编排工具与渲染器经它启动的工具服务（onset studio tools-mcp）调用 onset，onset 不在它们的 PATH 里。
  * ONSET_SELF 指向它，onset 起子进程时据此找到自己。
  */

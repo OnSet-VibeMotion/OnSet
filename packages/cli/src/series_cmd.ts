@@ -80,6 +80,7 @@ defineOp({
       type: 'string',
       required: true,
       description: '资产类型：shared / cast / bumper / audio / cover / directions / publish_template',
+      enum: [...series.ValidAssetKinds],
     },
     name: { type: 'string', description: '资产名（directions 与 publish_template 可省略）' },
     replace: { type: 'boolean', description: '本地已有改动时强制用专栏版本覆盖' },
@@ -116,7 +117,12 @@ defineOp({
     'series_promote_asset({"kind": "audio", "name": "main-bgm", "from": "assets/bgm", "replace": true})',
   ],
   params: {
-    kind: { type: 'string', required: true, description: '资产类型：shared / cast / bumper / audio / cover' },
+    kind: {
+      type: 'string',
+      required: true,
+      description: '资产类型：shared / cast / bumper / audio / cover',
+      enum: ['shared', 'cast', 'bumper', 'audio', 'cover'],
+    },
     name: { type: 'string', required: true, description: '资产名（小写字母开头，只含小写字母、数字和短横线）' },
     from: { type: 'string', description: '项目内源目录或文件路径；留空按类型取默认路径' },
     replace: { type: 'boolean', description: '专栏已有同名且不同内容时覆盖' },

@@ -49,11 +49,14 @@ describe('builtin plugins', () => {
       'lemo-styles',
       'mg-styles',
       'papercraft-styles',
+      'pixelcore-styles',
       'publishing',
       'shader3d-styles',
       'skins',
       'song',
       'stage',
+      'story',
+      'story-theater-styles',
       'text-to-lottie',
     ];
     expect(loadStations().stations.map((s) => s.manifest.id)).toEqual(all);

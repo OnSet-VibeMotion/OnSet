@@ -28,6 +28,8 @@ export interface Outbox {
   draftOnly?: boolean;
   /** 在现有内容之后添加这段草稿。 */
   appendDraft?: boolean;
+  /** 投递完成回调（true 表示已送入对话或写入草稿；false 表示被挡或请求失败）。 */
+  onResult?: (delivered: boolean) => void;
 }
 
 export interface ChatActionsParams {
@@ -303,9 +305,13 @@ export function useChatActions(params: ChatActionsParams) {
       setDraft((current) => (out.appendDraft && current.trim() ? current + '\n\n' + out.text : out.text));
       if (out.attachments.length) params.onAddAttachments(out.attachments);
       textarea.current?.focus();
+      out.onResult?.(true);
       return;
     }
-    void deliver(out.text, out.attachments);
+    void deliver(out.text, out.attachments).then(
+      (ok) => out.onResult?.(ok),
+      () => out.onResult?.(false),
+    );
   }, [params.outbox]);
 
   return {

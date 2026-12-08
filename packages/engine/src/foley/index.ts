@@ -6,6 +6,13 @@
  */
 export { type AmbienceRenderOptions, renderAmbienceBed } from './ambience';
 export {
+  DefaultFoleyLoudnessToleranceLU,
+  DefaultFoleyTargetLUFS,
+  type FoleyLoudnessEvaluation,
+  type FoleyLoudnessMeasurer,
+  processFoleyLoudness,
+} from './loudness';
+export {
   type FoleyEventTrace,
   type FoleyRenderReport,
   type FoleySceneSummary,
@@ -47,6 +54,14 @@ export {
   type ZzfxShapeName,
   type ZzfxWaveShape,
 } from './schema';
+export {
+  computeTelemetryModulation,
+  parseTelemetryTrack,
+  type SfxTelemetryTrack,
+  sampleTelemetryCurve,
+  stitchSceneTelemetry,
+  type TelemetryModulation,
+} from './telemetry';
 export {
   createPrng,
   hashSeed,

@@ -147,14 +147,20 @@ export function readGates(root: string): Record<string, GateRecord> {
   }
 }
 
-/** 记下用户确认了某个关卡：绑定的文件一个都没有时拒绝（没东西可确认）。 */
+const requireAllGateFiles = new Set(['gate-bible']);
+
+/** 记下用户确认了某个关卡：绑定的文件一个都没有时拒绝（没东西可确认）；requireAllGateFiles 中的关卡要求所有绑定文件齐备。 */
 export function recordGate(root: string, id: string, now = new Date(), said = ''): GateRecord {
   const bound = gateFilesFor(root)[id];
   if (!bound) throw new Error(`没有这个审核关卡：${id}`);
   const files: Record<string, string> = {};
+  const missing: string[] = [];
   for (const rel of bound) {
     const state = fileState(path.join(root, rel));
-    if (!state) continue;
+    if (!state) {
+      missing.push(rel);
+      continue;
+    }
     files[rel] = state;
     // 只比显示文字的文件要留一份确认时的内容，之后才比得出改的是不是只有读法。
     if (displayOnlyGateFiles.has(rel) && state.startsWith('sha256:')) {
@@ -164,6 +170,9 @@ export function recordGate(root: string, id: string, now = new Date(), said = ''
         // 存不下就只能按字节比，最多多问一次。
       }
     }
+  }
+  if (requireAllGateFiles.has(id) && missing.length > 0) {
+    throw new Error(`要确认的内容尚未齐备，缺少：${missing.join('、')}`);
   }
   if (Object.keys(files).length === 0) {
     throw new Error(
@@ -177,6 +186,41 @@ export function recordGate(root: string, id: string, now = new Date(), said = ''
   for (const key of Object.keys(gates).sort()) sorted[key] = gates[key];
   atomicWrite(path.join(root, gatesPath), marshalIndent({ version: 1, gates: sorted }) + '\n', 0o644);
   return record;
+}
+
+/** 清除一个或全部已确认关卡（供纯 CLI `onset gate reset` 使用）。 */
+export function resetGate(root: string, id = ''): { removed: string[] } {
+  const gates = readGates(root);
+  const removed: string[] = [];
+  const target = id.trim();
+  if (target === '') {
+    removed.push(...Object.keys(gates).sort());
+    if (removed.length > 0) {
+      atomicWrite(path.join(root, gatesPath), marshalIndent({ version: 1, gates: {} }) + '\n', 0o644);
+    }
+    return { removed };
+  }
+  const files = gateFilesFor(root);
+  const resolved = gates[target]
+    ? target
+    : gates[`gate-${target}`]
+      ? `gate-${target}`
+      : files[target]
+        ? target
+        : files[`gate-${target}`]
+          ? `gate-${target}`
+          : '';
+  if (!resolved) {
+    throw new Error(`没有这个审核关卡：${target}（可选：${gateIDs(root).join('、')}）`);
+  }
+  if (gates[resolved]) {
+    delete gates[resolved];
+    removed.push(resolved);
+    const sorted: Record<string, GateRecord> = {};
+    for (const key of Object.keys(gates).sort()) sorted[key] = gates[key];
+    atomicWrite(path.join(root, gatesPath), marshalIndent({ version: 1, gates: sorted }) + '\n', 0o644);
+  }
+  return { removed };
 }
 
 /** 比对用：去掉空白与常见标点，「确认，开始渲染」与「确认 开始渲染。」算同一句。 */
@@ -259,19 +303,27 @@ export function candidateIsApproved(root: string, approvalFile: string): boolean
  * - 开启 pilot_gate 且本次仅派发代表镜本身时放行；
  * - 否则必须先完成 gate-pilot 确认且当前代表镜及其输出文件未改动，才解锁全量渲染。
  */
-export function assertPilotGateUnlocked(root: string, batchSceneIds: readonly string[]): void {
+export function assertPilotGateUnlocked(
+  root: string,
+  batchSceneIds: readonly string[],
+  options: { cliMode?: boolean; allowSkipPilotHint?: boolean } = {},
+): void {
   if (!root || !flow.isPilotGateEnabled(root)) return;
   const pilotId = resolvePilotScene(root).id || 'scene-001';
   if (batchSceneIds.length === 1 && batchSceneIds[0] === pilotId) return;
+  const confirmCmd = options.cliMode
+    ? `onset gate confirm ${flow.PilotGateID} --said "<用户原话>"`
+    : `studio_confirm({"gate":"${flow.PilotGateID}","said":"<用户原话>"})`;
+  const skipHint = options.allowSkipPilotHint ? '（纯 CLI 自主出片可追加 --skip-pilot-gate 跳过）' : '';
   const record = readGates(root)[flow.PilotGateID];
   if (!record) {
     throw new Error(
-      `项目已开启单镜打样闸门（${flow.PilotGateID}）：请先仅渲染代表镜头 ${pilotId} 供用户审看，待用户通过 studio_confirm({"gate":"${flow.PilotGateID}","said":"<用户原话>"}) 确认方向后再解锁全量 scene_run_all 渲染`,
+      `项目已开启单镜打样闸门（${flow.PilotGateID}）：请先仅渲染代表镜头 ${pilotId} 供用户审看，待用户通过 ${confirmCmd} 确认方向后再解锁全量 scene_run_all 渲染${skipHint}`,
     );
   }
   if (gateChanged(root, record, flow.PilotGateID)) {
     throw new Error(
-      `打样镜头 ${pilotId} 在确认后发生变化，请重新请用户审看并通过 studio_confirm({"gate":"${flow.PilotGateID}","said":"<用户原话>"}) 确认后再全量渲染`,
+      `打样镜头 ${pilotId} 在确认后发生变化，请重新请用户审看并通过 ${confirmCmd} 确认后再全量渲染${skipHint}`,
     );
   }
 }

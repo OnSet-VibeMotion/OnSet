@@ -497,6 +497,10 @@
     ],
     "gate-beat-storyboard": [
       "production/beat/plan.json"
+    ],
+    "gate-bible": [
+      "production/story/story-bible.json",
+      "production/story/outline.json"
     ]
   },
   "stationOwners": [

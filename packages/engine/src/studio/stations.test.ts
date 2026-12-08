@@ -25,11 +25,14 @@ describe('stations API', () => {
       ['lemo-styles', true],
       ['mg-styles', true],
       ['papercraft-styles', true],
+      ['pixelcore-styles', true],
       ['publishing', true],
       ['shader3d-styles', true],
       ['skins', true],
       ['song', true],
       ['stage', true],
+      ['story', true],
+      ['story-theater-styles', true],
       ['text-to-lottie', true],
     ]);
     // 内置插件常开：没有开关，也没有「因为关掉而藏起来的页面」。

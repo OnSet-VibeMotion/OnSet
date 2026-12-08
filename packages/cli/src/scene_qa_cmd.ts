@@ -45,6 +45,10 @@ defineOp({
     },
     entry: { type: 'string', description: '可选：指定合成入口 HTML 的相对路径（默认自动发现 index.html）' },
     report_json: { type: 'string', description: '把完整探针报告写成 JSON 到该路径' },
+    contact_sheet: {
+      type: 'string',
+      description: '可选：将采样帧拼成单张带帧号与时间戳徽章的 2×3 / 2×2 联系表 PNG 写到此路径',
+    },
     allow_static: {
       type: 'boolean',
       description: '显式声明静态/单帧镜头，跳过 qa.static_frame 静止帧判定',
@@ -75,6 +79,7 @@ defineOp({
       durationSeconds: s.duration_seconds,
       allowStatic: p.allow_static === true,
       strictBroadcast: p.strict_broadcast === true,
+      contactSheetPath: str(p.contact_sheet) || undefined,
       env: currentEnvironment(),
       signal: effectiveSignal,
       timeoutMs: Math.max(1000, Math.ceil(timeoutNs / 1e6)),
@@ -100,6 +105,11 @@ defineOp({
       `几何/视锥 QA 探针通过：${report.frames_checked.length} 帧（${report.elapsed_ms}ms，${report.warnings.length} 条警告）。\n`,
     );
     if (reportPath !== '') out.write(`探针报告：${reportPath}\n`);
+    if (report.contact_sheet) {
+      out.write(
+        `探针联系表：${report.contact_sheet.path}（${report.contact_sheet.columns}×${report.contact_sheet.rows}，${report.contact_sheet.tiles.length} 格）\n`,
+      );
+    }
     return { data: report };
   },
 });
