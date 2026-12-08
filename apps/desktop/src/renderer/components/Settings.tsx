@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, errorText, post } from '../api';
 import '../settings.css';
 import type { AgentsResponse, SettingRow, SettingsResponse } from '../types';
+import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { DirectorServices } from './DirectorServices';
 import { Icon, type IconName } from './Icon';
 import type { RunAction } from './Preview';
@@ -65,6 +66,13 @@ const groups: Group[] = [
     title: '网络与更新',
     icon: 'globe',
     blurb: '取插件中心、下载插件、检查新版本时怎样联网。只对这台电脑生效。',
+    keys: [],
+  },
+  {
+    id: 'diagnostics',
+    title: '诊断与日志',
+    icon: 'file',
+    blurb: '排查异常或反馈问题时，一键导出脱敏后的运行日志与环境摘要。',
     keys: [],
   },
 ];
@@ -256,6 +264,7 @@ export function Settings({
             {g.id === 'look' && <SkinPicker version={version} />}
             {g.id === 'network' && <UpdatePanel state={update} />}
             {g.id === 'network' && <MachineSettings rows={data.machine ?? []} onSaved={() => void reload()} />}
+            {g.id === 'diagnostics' && <DiagnosticsPanel hasProject={Boolean(project)} />}
             {g.id === 'plugins' && (
               <PluginSettings
                 version={version}

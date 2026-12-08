@@ -19,11 +19,20 @@ import { filmVideos } from './reviewreport';
 import { discoverScenes, fileExists, type SceneSummary } from './scenes';
 import { readStepMark, viewPages } from './view';
 
+export interface StudioLogEntry {
+  level: 'info' | 'warn' | 'error';
+  source: string;
+  message: string;
+  detail?: string;
+}
+
 export interface Config {
   /** 桌面端按来源地址解析系统/PAC 代理；只用于插件的 Git 下载，返回 Chromium resolveProxy 的原样结果。 */
   stationProxy?: (url: string) => Promise<string>;
   /** 只有桌面端提供；插件逻辑仍在子进程，不加载到宿主。 */
   stationBrowser?: (request: flow.StationBrowserRequest) => Promise<flow.StationBrowserLease>;
+  /** 桌面端运行日志回调：记录任务失败、Agent 异常与子进程退出信息（落盘前脱敏）。 */
+  onLog?: (entry: StudioLogEntry) => void;
   projectPath?: string;
   configPath?: string;
   /** 对应 onset --unsafe：编排工具与 onset 子命令都关闭权限隔离。 */

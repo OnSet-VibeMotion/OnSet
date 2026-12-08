@@ -232,6 +232,7 @@ onset setup --json
 | `onset gate list\|confirm\|reset` | 纯 CLI 模式下查看、确认或重置审核关卡（桌面端托管会话内自动禁用以防绕过人工确认） |
 | `onset concat` / `onset media frame-qc` / `onset review` / `onset validate video` | 拼接静音母版、帧级质检、整片复查与交付规格校验 |
 | `onset split` / `onset series` | 长片零重渲多集拆分与跨期专栏资产管理 |
+| `onset logs export [--output <zip>] [--project <dir>] [--no-project] --json` | 一键导出自动脱敏的诊断日志 ZIP 包（系统与依赖摘要、桌面端/安装日志与可选项目诊断） |
 | `onset install-cli` | 从源码构建产物或已安装的桌面客户端安装用户级 shim 到 `~/.local/bin/onset` |
 
 #### 常用操作与 AI Agent 自主制片

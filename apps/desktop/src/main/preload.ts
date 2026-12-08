@@ -67,7 +67,10 @@ contextBridge.exposeInMainWorld('onset', {
   updateState(): Promise<unknown> {
     return ipcRenderer.invoke('onset:update-state');
   },
-  updateAction(action: 'check' | 'download' | 'install' | 'open-release', force?: boolean): Promise<{ ok: boolean; busy?: string[] }> {
+  updateAction(
+    action: 'check' | 'download' | 'install' | 'open-release',
+    force?: boolean,
+  ): Promise<{ ok: boolean; busy?: string[] }> {
     return ipcRenderer.invoke('onset:update-action', action, force);
   },
   onUpdate(callback: (state: unknown) => void): () => void {
@@ -80,5 +83,21 @@ contextBridge.exposeInMainWorld('onset', {
     const listener = (_event: unknown, command: unknown) => callback(command);
     ipcRenderer.on('onset:pet-command', listener);
     return () => ipcRenderer.removeListener('onset:pet-command', listener);
+  },
+  /** 向主进程滚动日志转发一条渲染进程异常/警告（主进程端自动脱敏并限流）。 */
+  log(entry: { level: 'info' | 'warn' | 'error'; source: string; message: string; detail?: string }): void {
+    ipcRenderer.send('onset:log', entry);
+  },
+  /** 诊断日志信息（日志目录、是否已打开项目）。 */
+  diagnosticsInfo(): Promise<unknown> {
+    return ipcRenderer.invoke('onset:diagnostics-info');
+  },
+  /** 弹窗选择路径并一键打包导出脱敏诊断日志 ZIP。 */
+  exportDiagnostics(options?: { includeProject?: boolean }): Promise<unknown> {
+    return ipcRenderer.invoke('onset:diagnostics-export', options);
+  },
+  /** 打开诊断日志目录，或选中刚刚导出的诊断包（仅放行受控路径）。 */
+  openDiagnosticsFolder(filePath?: string): Promise<string> {
+    return ipcRenderer.invoke('onset:diagnostics-open-folder', filePath);
   },
 });

@@ -21,7 +21,12 @@ defineGroup({
 });
 
 function domainFor(op: Op): { id: string; label: string } {
-  if (op.name.startsWith('ops_') || op.name === 'project_status' || op.name.startsWith('gate_')) {
+  if (
+    op.name.startsWith('ops_') ||
+    op.name === 'project_status' ||
+    op.name.startsWith('gate_') ||
+    op.name.startsWith('logs_')
+  ) {
     return { id: 'cli', label: 'CLI 自省与项目状态' };
   }
   const cat = toolCategory(op.name);

@@ -50,6 +50,7 @@ onset ops schema scene run-all --json
 | `onset gate list\|confirm\|reset` | Manage review gates in pure CLI mode (blocked inside Desktop Studio sessions) |
 | `onset concat` / `onset media frame-qc` / `onset review` / `onset validate video` | Concatenate scenes, run frame QC, review candidate film, and validate final delivery |
 | `onset split` / `onset series` | Zero-rerender episode splitting and cross-episode series management |
+| `onset logs export [--output <zip>] [--project <dir>] [--no-project] --json` | Export a redacted diagnostic logs ZIP bundle (system summary, desktop/setup logs, and optional project diagnostics) |
 | `onset studio tools-mcp` | Start the stdio MCP tool server (`--profile orchestrator\|renderer`) |
 
 ## Autonomous CLI Production

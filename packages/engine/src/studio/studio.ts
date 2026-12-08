@@ -18,7 +18,14 @@ import { BusyError, type Session } from './sessions';
 import { cancelSetup } from './setup';
 import { SkillsState } from './skills';
 import { tickStationSchedules } from './stations';
-import { type Config, canonicalProjectPath, type Project, projectID, type Registry } from './studio_inspect';
+import {
+  type Config,
+  canonicalProjectPath,
+  type Project,
+  projectID,
+  type Registry,
+  type StudioLogEntry,
+} from './studio_inspect';
 import type { ProjectAPIHost } from './studio_projects_api';
 import { defaultConfigPath, loadRegistryFile, revealProjectPath, saveRegistryFile } from './studio_registry';
 import { buildRouteTable, dispatchRoute, type Handler } from './studio_routes';
@@ -30,6 +37,7 @@ export {
   type Project,
   type ProjectSummary,
   projectMetadata,
+  type StudioLogEntry,
   stageFor,
   stepOf,
 } from './studio_inspect';
@@ -88,6 +96,11 @@ export class Server {
   /** onset 命令行入口（Go 版的 os.Executable()）。 */
   executable(): string {
     return this.config.executable || onsetExecutable();
+  }
+
+  /** 向宿主（桌面端滚动日志）上报一条运行事件或错误。 */
+  log(level: StudioLogEntry['level'], source: string, message: string, detail?: string): void {
+    this.config.onLog?.({ level, source, message, detail });
   }
 
   private loadRegistry(): void {

@@ -55,7 +55,7 @@
 .settings .settings-file {
   margin: auto 0 0;
   padding: 12px 12px 0;
-  font: 10px/1.6 var(--mono);
+  font: 10px / 1.6 var(--mono);
   color: var(--faint);
   word-break: break-all;
 }
@@ -390,7 +390,7 @@
   border-color: var(--accent);
   color: var(--accent-text);
 }
-.settings .agent-service-form input:not([type='checkbox']),
+.settings .agent-service-form input:not([type="checkbox"]),
 .settings .agent-service-form select {
   width: 100%;
   min-width: 0;
@@ -709,6 +709,99 @@
   border-radius: 8px;
   background: var(--well);
   color: var(--text-2);
-  font: 12px/1.7 var(--sans);
+  font: 12px / 1.7 var(--sans);
   white-space: pre-wrap;
+}
+
+/* 诊断与日志（DiagnosticsPanel.tsx）。 */
+.settings .diagnostics-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+}
+.settings .diagnostics-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.settings .diagnostics-title {
+  flex: 1;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.settings .diagnostics-title strong {
+  font: 600 14px var(--serif);
+  color: var(--text);
+}
+.settings .diagnostics-title span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.settings .diagnostics-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.settings .diagnostics-privacy,
+.settings .diagnostics-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--muted);
+}
+.settings .diagnostics-note code {
+  font: 11px var(--mono);
+  color: var(--text-2);
+}
+.settings .diagnostics-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+.settings .diagnostics-dir {
+  margin: 0;
+  font: 11px / 1.6 var(--mono);
+  color: var(--faint);
+  word-break: break-all;
+}
+.settings .diagnostics-error {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--danger, var(--accent-text));
+}
+.settings .diagnostics-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent-line);
+  border-radius: 8px;
+  background: var(--accent-soft);
+}
+.settings .diagnostics-result-meta {
+  flex: 1;
+  min-width: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.settings .diagnostics-result-meta strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.settings .diagnostics-path {
+  font: 11px / 1.5 var(--mono);
+  color: var(--text-2);
+  word-break: break-all;
 }
