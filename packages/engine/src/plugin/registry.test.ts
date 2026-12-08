@@ -116,6 +116,7 @@ describe('builtin plugin apply', () => {
       'papercraft-styles',
       'pixelcore-styles',
       'shader3d-styles',
+      'story-theater-styles',
       'skins',
       'stage',
     ]);
@@ -235,6 +236,7 @@ describe('builtin plugin apply', () => {
       'papercraft-styles',
       'pixelcore-styles',
       'shader3d-styles',
+      'story-theater-styles',
       'skins',
       'stage',
     ]);

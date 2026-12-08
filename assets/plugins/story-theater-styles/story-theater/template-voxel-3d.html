@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voxel Theater 3D</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #1c1938; }
+  #root { position: relative; width: __W__px; height: __H__px; overflow: hidden; }
+  #c { display: block; width: 100%; height: 100%; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three/three.module.js",
+    "three/addons/": "./vendor/three/addons/",
+    "onset-fx/": "./vendor/onset-fx/",
+    "klipp/": "./vendor/klipp/"
+  }
+}
+</script>
+</head>
+<body>
+<!-- 若本镜头只用 Three.js Canvas（无 GSAP 时间轴），保留 data-no-timeline；若叠加 SceneKit.captions 或 GSAP 时间轴，请移除它并注册 window.__timelines -->
+<div id="root" data-composition-id="main" data-start="0" data-duration="__DUR__" data-width="__W__" data-height="__H__" data-no-timeline>
+  <canvas id="c" width="__W__" height="__H__"></canvas>
+</div>
+<script src="./onset-scene.js"></script>
+<script src="./scene-kit.js"></script>
+<script type="module">
+import * as THREE from 'three';
+import { createStageHost, playStage } from 'onset-fx/stage-host.js';
+import { createCutsceneDirector } from 'klipp/cutscene-director.js';
+import {
+  applyAtmosphere,
+  buildStagePreset,
+  buildTheaterCameraRig,
+  buildVoxelMesh,
+  createVoxelAtlas,
+  createVoxelCharacter,
+  poseCharacter,
+} from './story-theater/onset-voxel-kit.js';
+
+playStage(() => {
+  const stage = createStageHost({
+    canvas: document.getElementById('c'),
+    background: '#24224f',
+    cameraType: 'perspective',
+    fov: 34,
+    cameraPosition: [9.5, 6.2, 12.2],
+    cameraTarget: [0, 1.8, -0.4],
+    shadows: true,
+    post: {
+      preset: 'cinematic',
+      bloom: { enabled: true, strength: 0.24, radius: 0.35, threshold: 0.9 },
+      vignetteStrength: 0.18,
+      grainStrength: 0.012,
+    },
+  });
+
+  const { scene, camera, frame } = stage;
+
+  // 1. 程序化 16×16 体素图集 + 面剔除/体素 AO 村庄木屋舞台
+  const atlas = createVoxelAtlas(THREE, { seed: 1337 });
+  const world = buildStagePreset('village_cottage', { seed: 42 });
+  const worldMesh = buildVoxelMesh(THREE, world, atlas);
+  scene.add(worldMesh.group);
+
+  // 2. 黄昏剧场光影（可选 day / sunset / night / rain）
+  const atmosphere = applyAtmosphere(THREE, scene, 'sunset', {
+    lightPoints: worldMesh.lightPoints,
+    seed: 909,
+  });
+
+  // 3. 两位程序化 6 关节方块角色（同一参数跨镜 100% 保持外观一致）
+  const castGroup = new THREE.Group();
+  castGroup.name = 'voxel-theater-cast';
+
+  const traveler = createVoxelCharacter(THREE, {
+    name: 'traveler',
+    seed: 101,
+    skinTone: '#f1c29b',
+    hairColor: '#3a241b',
+    eyeColor: '#2563eb',
+    expression: 'happy',
+    shirtColor: '#2c6aa0',
+    shirtAccent: '#eab308',
+    pantsColor: '#334155',
+    capeColor: '#b8323c',
+    heldItem: 'lantern',
+    emitLight: true,
+    scale: 1.05,
+  });
+  traveler.root.position.set(-1.3, 1, 2.3);
+  traveler.root.rotation.y = 0.52;
+  castGroup.add(traveler.root);
+
+  const scholar = createVoxelCharacter(THREE, {
+    name: 'scholar',
+    seed: 202,
+    skinTone: '#f4ccb0',
+    hairColor: '#1f2937',
+    hairStyle: 'bob',
+    eyeColor: '#059669',
+    expression: 'neutral',
+    shirtColor: '#2f855a',
+    shirtAccent: '#f59e0b',
+    pantsColor: '#475569',
+    glasses: true,
+    slim: true,
+    heldItem: 'book',
+    scale: 1.0,
+  });
+  scholar.root.position.set(1.5, 1, 2.1);
+  scholar.root.rotation.y = -0.62;
+  castGroup.add(scholar.root);
+
+  scene.add(castGroup);
+  stage.registerHero('voxel-cast', castGroup);
+
+  // 4. 接入片场 ClearShot / CutsceneDirector 电影多机位调度（建置全景 → 角色特写）
+  const rig = buildTheaterCameraRig({
+    center: [0, 1.8, -0.5],
+    heroA: [-1.3, 2.4, 2.3],
+    heroB: [1.5, 2.3, 2.1],
+    portrait: frame.portrait,
+  });
+  const dur = frame.duration;
+  const director = createCutsceneDirector({
+    camera,
+    fps: frame.fps,
+    clearShots: rig.clearShots,
+    obstacles: [worldMesh.group],
+    defaultBlend: { curve: 'easeInOut', time: Math.min(0.9, dur * 0.25) },
+    cues: [
+      { at: 0, clearShot: 'shot-establishing', priority: 10, active: true },
+      { at: dur * 0.45, clearShot: 'shot-closeup', priority: 20, active: true },
+    ],
+  });
+  stage.attachDirector(director);
+
+  // 5. 纯时间 t 确定性求值（零时钟、零 Math.random，支持任意帧乱序 seek）
+  stage.onSeek((t) => {
+    atlas.updateWater(t);
+    atmosphere.update(t);
+    poseCharacter(traveler, t < dur * 0.5 ? 'holdItem' : 'talk', t, 0);
+    poseCharacter(scholar, t < dur * 0.5 ? 'nod' : 'wave', t, 0.7);
+  });
+
+  return stage;
+});
+</script>
+</body>
+</html>

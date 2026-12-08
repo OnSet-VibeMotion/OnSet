@@ -31,6 +31,7 @@ describe('stations API', () => {
       ['skins', true],
       ['song', true],
       ['stage', true],
+      ['story-theater-styles', true],
       ['text-to-lottie', true],
     ]);
     // 内置插件常开：没有开关，也没有「因为关掉而藏起来的页面」。
