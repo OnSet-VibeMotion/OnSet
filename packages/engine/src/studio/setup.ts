@@ -12,10 +12,14 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { envMap } from '../envutil';
+import { redactText } from '../diagnostics/redact';
+import { binDir, envMap } from '../envutil';
 import { SetupCommand } from '../prereq';
 import * as prereqs from '../prereqs';
+import { GitHubMirrorEnv } from '../toolinstall';
+import { findOptional } from '../toolpath';
 import { methodNotAllowed, writeError, writeJSON } from './http';
+import type { StudioLogEntry } from './studio_inspect';
 
 /** 一项在这次安装里的进展。 */
 export interface ItemProgress {
@@ -95,7 +99,11 @@ function skipAll(): boolean {
 
 function currentStatus(projectRoot: string): SetupStatus {
   const env = envMap();
-  const resp: SetupStatus = { ready: true, items: prereqs.check(env, prereqs.selection(env, projectRoot)), command: SetupCommand };
+  const resp: SetupStatus = {
+    ready: true,
+    items: prereqs.check(env, prereqs.selection(env, projectRoot)),
+    command: SetupCommand,
+  };
   if (skipAll()) for (const item of resp.items) item.ready = true;
   for (const item of resp.items) if (item.required && !item.ready) resp.ready = false;
   if (task) resp.task = task;
@@ -108,10 +116,16 @@ export function setupAPI(request: Request, projectRoot = ''): Response {
   const resp = currentStatus(projectRoot);
   const now = Date.now();
   for (const item of Object.values(resp.task?.items ?? {})) {
-    if (item.state === 'running' && item.active_at !== undefined) item.quiet = Math.max(0, Math.round((now - item.active_at) / 1000));
+    if (item.state === 'running' && item.active_at !== undefined)
+      item.quiet = Math.max(0, Math.round((now - item.active_at) / 1000));
     else delete item.quiet;
   }
-  return writeJSON(200, { ready: resp.ready, items: resp.items.map(statusJSON), command: resp.command, task: resp.task });
+  return writeJSON(200, {
+    ready: resp.ready,
+    items: resp.items.map(statusJSON),
+    command: resp.command,
+    task: resp.task,
+  });
 }
 
 /** 一段子进程输出里最后一行有字的：去掉终端控制序列，进度条用的回车只取最后一段，截到 160 字。 */
@@ -120,7 +134,13 @@ export function lastLine(chunk: string): string {
   const clean = chunk.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
   const lines = clean
     .split('\n')
-    .map((l) => l.split('\r').filter((s) => s.trim() !== '').pop() ?? '')
+    .map(
+      (l) =>
+        l
+          .split('\r')
+          .filter((s) => s.trim() !== '')
+          .pop() ?? '',
+    )
     .map((l) => l.trim())
     .filter((l) => l !== '' && !l.startsWith('====='));
   const last = lines.pop() ?? '';
@@ -134,12 +154,34 @@ export function splitStage(text: string): { stage: string; percent?: number } {
   return { stage: m[1], percent: Math.min(100, Number(m[2])) };
 }
 
+function formatErrorTrace(err: unknown): string {
+  const lines: string[] = [];
+  let cur: unknown = err;
+  for (let depth = 0; depth < 4 && cur !== undefined && cur !== null; depth++) {
+    if (cur instanceof Error) {
+      const code = (cur as NodeJS.ErrnoException).code;
+      lines.push(`${depth > 0 ? 'Caused by: ' : ''}${code ? `[${code}] ` : ''}${cur.message}`);
+      if (cur.stack) lines.push(cur.stack);
+      cur = cur.cause;
+    } else {
+      lines.push(String(cur));
+      break;
+    }
+  }
+  return redactText(lines.join('\n'));
+}
+
 /**
  * POST /api/setup/run {only?: string[], proxy?: string}：在后台准备缺的项，立即返回 202。
  * only 认的写法与 onset setup --only 相同（组名或项 ID）；不给时准备全部必需项与配音、对齐工具
  * ——节拍分析环境与整片风格来源动辄上 GB，只在点名时才装。
  */
-export async function setupRunAPI(request: Request, projectRoot = '', run: (fn: () => Promise<void>) => void = (fn) => void fn()): Promise<Response> {
+export async function setupRunAPI(
+  request: Request,
+  projectRoot = '',
+  run: (fn: () => Promise<void>) => void = (fn) => void fn(),
+  onLog?: (entry: StudioLogEntry) => void,
+): Promise<Response> {
   if (request.method !== 'POST') return methodNotAllowed('POST');
   if (task?.running) return writeError(409, 'setup_running', '已经在安装了');
   let body: { only?: unknown; proxy?: unknown } = {};
@@ -149,15 +191,19 @@ export async function setupRunAPI(request: Request, projectRoot = '', run: (fn: 
   } catch {
     return writeError(400, 'bad_request', '请求不是合法的 JSON');
   }
-  const only = Array.isArray(body.only) ? body.only.filter((v): v is string => typeof v === 'string' && v.trim() !== '') : [];
+  const only = Array.isArray(body.only)
+    ? body.only.filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+    : [];
   const proxy = typeof body.proxy === 'string' ? body.proxy.trim() : '';
-  if (proxy !== '' && !/^(https?|socks5h?):\/\/[^\s'"]+$/.test(proxy)) return writeError(400, 'bad_proxy', '代理地址要写成 http://127.0.0.1:7890 这样');
+  if (proxy !== '' && !/^(https?|socks5h?):\/\/[^\s'"]+$/.test(proxy))
+    return writeError(400, 'bad_proxy', '代理地址要写成 http://127.0.0.1:7890 这样');
 
   const env = envMap();
   const all = prereqs.items(prereqs.selection(env, projectRoot));
   const wanted = new Set(only);
   for (const id of wanted) {
-    if (!all.some((item) => item.id === id || item.group === id)) return writeError(400, 'unknown_item', `不认识 ${id}`);
+    if (!all.some((item) => item.id === id || item.group === id))
+      return writeError(400, 'unknown_item', `不认识 ${id}`);
   }
   const picked = all.filter((item) => {
     if (wanted.size > 0) return wanted.has(item.id) || wanted.has(item.group);
@@ -174,6 +220,14 @@ export async function setupRunAPI(request: Request, projectRoot = '', run: (fn: 
 
   run(async () => {
     let fd: number | null = null;
+    const safeProxy = proxy ? redactText(proxy) : 'none';
+    const safeMirror = env[GitHubMirrorEnv] ? redactText(env[GitHubMirrorEnv]) : 'none';
+    const itemIds = todo.map((item) => item.id);
+    onLog?.({
+      level: 'info',
+      source: 'studio.setup',
+      message: `setup started: items=[${itemIds.join(',')}] platform=${process.platform}/${process.arch} proxy=${safeProxy} mirror=${safeMirror}`,
+    });
     try {
       fs.mkdirSync(path.dirname(log), { recursive: true });
       fd = fs.openSync(log, 'w');
@@ -182,25 +236,39 @@ export async function setupRunAPI(request: Request, projectRoot = '', run: (fn: 
       let active: ItemProgress | null = null;
       const writer = {
         write: (chunk: string) => {
+          const safeChunk = redactText(chunk);
           if (active) {
             active.active_at = Date.now();
-            const line = lastLine(chunk);
+            const line = lastLine(safeChunk);
             if (line !== '') active.activity = line;
           }
-          return fs.writeSync(out, chunk);
+          return fs.writeSync(out, safeChunk);
         },
       };
+      writer.write(
+        `[onset-setup] started=${current.started} platform=${process.platform}/${process.arch} node=${process.versions.node}\n` +
+          `[onset-setup] items=[${itemIds.join(',')}] proxy=${safeProxy} mirror=${safeMirror}\n` +
+          `[onset-setup] bin_dir=${binDir(env) || 'none'} path_ffmpeg=${findOptional('ffmpeg', env) || 'missing'} path_ffprobe=${findOptional('ffprobe', env) || 'missing'}\n`,
+      );
       const prep = prereqs.newRun(env, proxy, '', writer);
       for (const item of todo) {
         const progress = current.items[item.id];
         progress.state = 'running';
         progress.stage = '准备中';
         progress.started_at = progress.active_at = Date.now();
-        writer.write(`\n===== ${item.name} ${item.version} =====\n`);
+        writer.write(`\n===== ${item.name} ${item.version} (${item.id}) =====\n`);
+        onLog?.({
+          level: 'info',
+          source: 'studio.setup',
+          message: `item start: id=${item.id} name=${item.name} version=${item.version || 'n/a'}`,
+        });
         active = progress;
         prep.stage = (text, bytes) => {
           const { stage, percent } = splitStage(text);
-          const moved = stage !== progress.stage || percent !== progress.percent || (bytes !== undefined && bytes !== progress.bytes);
+          const moved =
+            stage !== progress.stage ||
+            percent !== progress.percent ||
+            (bytes !== undefined && bytes !== progress.bytes);
           progress.stage = stage;
           if (percent === undefined) delete progress.percent;
           else progress.percent = percent;
@@ -214,17 +282,43 @@ export async function setupRunAPI(request: Request, projectRoot = '', run: (fn: 
           progress.state = 'done';
           progress.stage = '';
           progress.percent = 100;
+          const elapsed = Date.now() - (progress.started_at ?? Date.now());
+          writer.write(`[onset-setup] done id=${item.id} elapsed_ms=${elapsed}\n`);
+          onLog?.({ level: 'info', source: 'studio.setup', message: `item done: id=${item.id} elapsed_ms=${elapsed}` });
         } catch (err) {
           const message = signal.aborted ? '已取消' : (err as Error).message;
-          writer.write(`\n[onset] ${message}\n`);
+          const trace = signal.aborted ? '' : formatErrorTrace(err);
+          if (trace) {
+            writer.write(
+              `\n[onset-setup] failed id=${item.id} platform=${process.platform}/${process.arch} proxy=${safeProxy} mirror=${safeMirror}\n${trace}\n`,
+            );
+          }
+          writer.write(`\n[onset] ${redactText(message)}\n`);
           progress.state = 'failed';
           progress.error = message;
           current.error = `${item.name} 没准备好：${message}`;
+          if (!signal.aborted) {
+            onLog?.({
+              level: 'error',
+              source: 'studio.setup',
+              message: `setup failed: id=${item.id} (${item.name}) platform=${process.platform}/${process.arch}: ${message}`,
+              detail: `proxy=${safeProxy} mirror=${safeMirror}\n${trace}`,
+            });
+          } else {
+            onLog?.({ level: 'warn', source: 'studio.setup', message: `setup cancelled at id=${item.id}` });
+          }
           break;
         }
       }
     } catch (err) {
-      current.error = (err as Error).message;
+      const msg = (err as Error).message;
+      current.error = msg;
+      onLog?.({
+        level: 'error',
+        source: 'studio.setup',
+        message: `setup runner error: ${msg}`,
+        detail: formatErrorTrace(err),
+      });
     } finally {
       if (fd !== null) fs.closeSync(fd);
       if (current.error) current.log_tail = logTail(log);

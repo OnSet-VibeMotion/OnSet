@@ -149,6 +149,10 @@ onset story bible validate --json
 onset story outline set --outline-json @outline.json --json
 onset story episode list --before-episode 2 --json
 onset story episode record-recap --episode 1 --title "雾夜灯塔" --recap "守塔人发现逆行怀表" --cliffhanger "地下室响起第二声雾笛" --json
+
+# Diagnostics export (redacted ZIP with system summary, desktop/setup logs, and optional project diagnostics)
+onset logs export --output ./onset-diagnostics.zip --project . --json
+onset logs export --no-project --json
 ```
 
 > **Desktop Studio boundary**: Inside a Desktop-managed session (`ONSET_STUDIO_INBOX` set), `onset gate confirm/reset` and `onset scene run-all --skip-pilot-gate` are intentionally blocked so agents cannot bypass user confirmation (`studio_confirm` / UI button).

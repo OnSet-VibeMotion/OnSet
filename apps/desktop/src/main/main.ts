@@ -5,8 +5,10 @@ import { setHostVersion } from '@onset/engine/version';
 import { app, BrowserWindow, dialog, ipcMain, Notification, protocol, session, shell } from 'electron';
 import { assetsDir, browserPath, browserScript, cliEntry, npmCLI, shimScript, writeScript } from './clishim';
 import { debugPort } from './devtools';
+import { setupMainDiagnostics } from './diagnostics';
 import { installDirectoryPicker } from './directory';
 import { installKeyCodec } from './keycodec';
+import * as logger from './logger';
 import { installMenu } from './menu';
 import { installNetworkFetch } from './network';
 import { createPet, installPetIPC, mainWindow, petPreferred, setPetVisible } from './pet';
@@ -41,6 +43,8 @@ app.setName('片场');
 // 端到端测试用（apps/desktop/e2e）：把 userData 指到临时目录，私有 onset shim、单实例锁与浏览器存储都不碰
 // 真实的 ~/Library/Application Support/片场。必须在 requestSingleInstanceLock 之前设。
 if (process.env.ONSET_DESKTOP_USER_DATA) app.setPath('userData', process.env.ONSET_DESKTOP_USER_DATA);
+logger.initDesktopLogger();
+logger.installProcessErrorLogging();
 
 // 端到端测试用：ONSET_DESKTOP_BACKGROUND=1 时在后台运行——不进 Dock、不激活、窗口不显示，
 // 跑测试时不会一次次弹到最前面抢走开发者手上的焦点。Playwright 经 CDP 操作页面，窗口可见与否不影响。
@@ -153,8 +157,14 @@ async function handleRequest(request: Request): Promise<Response> {
   ) {
     if (!backend)
       return new Response(JSON.stringify({ code: 'backend_down', message: '后台服务没有启动' }), { status: 503 });
-    const response = await backend.handle(request);
-    return singleInstance ? singleInstance.wrapStartResponse(url.pathname, response) : response;
+    try {
+      const response = await backend.handle(request);
+      if (response.status >= 500) logger.logError('api', `${request.method} ${url.pathname} -> ${response.status}`);
+      return singleInstance ? singleInstance.wrapStartResponse(url.pathname, response) : response;
+    } catch (err) {
+      logger.logCaught('api', `${request.method} ${url.pathname} threw`, err);
+      throw err;
+    }
   }
   return serveStatic(url.pathname);
 }
@@ -234,6 +244,7 @@ function createWindow(): BrowserWindow {
       if (/^https?:\/\//.test(url)) void shell.openExternal(url);
     }
   });
+  logger.attachWindowLogging(win, 'main');
   void win.loadURL(`${ORIGIN}/`);
   return win;
 }
@@ -249,6 +260,7 @@ if (singleInstance) {
   // 插件清单的 requires.onset 按客户端的版本号查（发布时取 tag）。只设宿主版本：工具版本进渲染指纹，客户端不改它。
   setHostVersion(app.getVersion());
   app.whenReady().then(async () => {
+    logger.logStartup();
     // 打包后的 .app 用 build/icon.icns；开发时跑的是裸 Electron，Dock 里会是 Electron 的图标。
     if (!app.isPackaged) {
       const devIcon = path.join(__dirname, '..', 'build', 'icon.png');
@@ -276,9 +288,11 @@ if (singleInstance) {
         executable,
         stationBrowser: (request) => stationBrowsers.lease(request),
         stationProxy: (url) => session.defaultSession.resolveProxy(url),
+        onLog: logger.writeDesktopLog,
       });
       stopOperationBroker = startOperationBroker(backend);
     } catch (err) {
+      logger.logCaught('main', 'backend startup failed', err);
       dialog.showErrorBox('后台服务起不来', err instanceof Error ? err.message : String(err));
       app.quit();
       return;
@@ -288,9 +302,11 @@ if (singleInstance) {
     try {
       installUpdater({ activeWork: () => backend?.activeWork() ?? [] });
     } catch (err) {
+      logger.logCaught('updater', '更新器初始化失败', err);
       console.error('更新器初始化失败', err);
     }
-    const menu = (visible: boolean) => installMenu({ visible, toggle: setPetVisible });
+    const diagMenu = setupMainDiagnostics(() => backend?.projectRoot() ?? '', mainWindow);
+    const menu = (visible: boolean) => installMenu({ visible, toggle: setPetVisible }, diagMenu);
     installPetIPC();
     installDirectoryPicker();
     installWindowsChrome();

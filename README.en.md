@@ -366,6 +366,7 @@ Outside the desktop app, external AI agents (Claude Code, Codex, Antigravity, Op
 | `onset gate list\|confirm\|reset` | Inspect, confirm, or reset review gates in pure CLI mode (blocked inside Desktop-managed sessions) |
 | `onset concat` / `onset media frame-qc` / `onset review` / `onset validate video` | Concatenate scenes, run frame-level QC, review the candidate film, and validate final delivery |
 | `onset split` / `onset series` | Zero-rerender episode splitting and cross-episode series management |
+| `onset logs export [--output <zip>] [--project <dir>] [--no-project] --json` | Export a redacted diagnostic logs ZIP bundle (system summary, desktop/setup logs, and optional project diagnostics) |
 | `onset install-cli` | Install a user-level shim (`~/.local/bin/onset`) from a repo build or an installed desktop app |
 
 #### Autonomous production & `onset-cli` Skill integration

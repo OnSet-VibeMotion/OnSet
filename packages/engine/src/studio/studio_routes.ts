@@ -147,7 +147,13 @@ export function buildRouteTable(s: Server, host: ProjectAPIHost, health: () => R
     ['/api/skins', (r) => skinsAPI(s, r)],
     ['/api/skins/current', (r) => currentSkinAPI(s, r)],
     ['/api/setup', (r) => setupAPI(r, s.projectRoot())],
-    ['/api/setup/run', (r) => setupRunAPI(r, s.projectRoot())],
+    [
+      '/api/setup/run',
+      (r) =>
+        setupRunAPI(r, s.projectRoot(), undefined, (entry) =>
+          s.log(entry.level, entry.source, entry.message, entry.detail),
+        ),
+    ],
     ['/api/setup/cancel', (r) => setupCancelAPI(r)],
     ['/api/setup/render-check', (r) => renderCheckAPI(r)],
     // 内置插件在 apply 里登记的接口（例如发布页的 /api/publish）。

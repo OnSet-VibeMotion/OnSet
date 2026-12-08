@@ -8,11 +8,25 @@
  * - 重启前先看有没有正在跑的对话、渲染（Server.activeWork），有就把会打断的事交给界面问用户，用户确认了才装。
  * 开发版、端到端测试（ONSET_DESKTOP_BACKGROUND=1）与 ONSET_DISABLE_UPDATE=1 时不接 electron-updater，状态是 disabled。
  */
+
+import * as config from '@onset/engine/config';
 import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import { autoUpdater, type ProgressInfo, type UpdateInfo } from 'electron-updater';
-import * as config from '@onset/engine/config';
+import { logError, logInfo } from './logger';
 import { proxyRules } from './network';
-import { busyLines, CheckIntervalMs, disabledReason, errorText, FirstCheckDelayMs, initialState, notesText, ReleaseOwner, ReleaseRepo, wantsPrerelease, type UpdateState } from './updatestate';
+import {
+  busyLines,
+  CheckIntervalMs,
+  disabledReason,
+  errorText,
+  FirstCheckDelayMs,
+  initialState,
+  notesText,
+  ReleaseOwner,
+  ReleaseRepo,
+  type UpdateState,
+  wantsPrerelease,
+} from './updatestate';
 
 export type UpdateAction = 'check' | 'download' | 'install' | 'open-release';
 
@@ -37,7 +51,9 @@ async function configure(): Promise<void> {
   const proxy = config.machineSetting(env, 'NETWORK_PROXY', config.parseConfFile);
   await autoUpdater.netSession.setProxy(proxy === '' ? { mode: 'system' } : { proxyRules: proxyRules(proxy) });
   const feed = config.machineSetting(env, 'UPDATE_FEED_URL', config.parseConfFile);
-  autoUpdater.setFeedURL(feed === '' ? { provider: 'github', owner: ReleaseOwner, repo: ReleaseRepo } : { provider: 'generic', url: feed });
+  autoUpdater.setFeedURL(
+    feed === '' ? { provider: 'github', owner: ReleaseOwner, repo: ReleaseRepo } : { provider: 'generic', url: feed },
+  );
 }
 
 async function check(): Promise<void> {
@@ -47,6 +63,7 @@ async function check(): Promise<void> {
     await configure();
     await autoUpdater.checkForUpdates();
   } catch (err) {
+    logError('updater', `check failed: ${err instanceof Error ? err.message : String(err)}`);
     publish({ status: 'error', error: errorText(err), checked_at: new Date().toISOString() });
   }
 }
@@ -64,6 +81,7 @@ async function download(): Promise<void> {
     publish({ status: 'downloading', percent: 0, transferred: 0, total: 0, bytes_per_second: 0, error: '' });
     await autoUpdater.downloadUpdate();
   } catch (err) {
+    logError('updater', `download failed: ${err instanceof Error ? err.message : String(err)}`);
     publish({ status: 'error', version: verified ? state.version : '', error: errorText(err) });
   } finally {
     downloading = false;
@@ -93,8 +111,11 @@ export function installUpdater(opts: UpdaterOptions): void {
         // 关窗、走 before-quit / will-quit（停掉进行中的对话与任务、关插件网页），再由 Squirrel / NSIS 换上新版本并重新打开。
         publish({ status: 'installing', error: '' });
         setImmediate(() => {
-          try { autoUpdater.quitAndInstall(false, true); }
-          catch (err) { publish({ status: 'error', version: '', error: errorText(err) }); }
+          try {
+            autoUpdater.quitAndInstall(false, true);
+          } catch (err) {
+            publish({ status: 'error', version: '', error: errorText(err) });
+          }
         });
         return { ok: true };
       }
@@ -110,24 +131,40 @@ export function installUpdater(opts: UpdaterOptions): void {
   autoUpdater.logger = null;
 
   autoUpdater.on('update-available', (info: UpdateInfo) => {
-    publish({ status: 'available', version: info.version, notes: notesText(info.releaseNotes), released_at: info.releaseDate ?? '', checked_at: new Date().toISOString(), error: '' });
+    logInfo('updater', `update available: ${info.version}`);
+    publish({
+      status: 'available',
+      version: info.version,
+      notes: notesText(info.releaseNotes),
+      released_at: info.releaseDate ?? '',
+      checked_at: new Date().toISOString(),
+      error: '',
+    });
   });
   autoUpdater.on('update-not-available', () => {
     publish({ status: 'latest', version: '', checked_at: new Date().toISOString(), error: '' });
   });
   autoUpdater.on('download-progress', (p: ProgressInfo) => {
-    publish({ status: 'downloading', percent: Math.round(p.percent), transferred: p.transferred, total: p.total, bytes_per_second: p.bytesPerSecond });
+    publish({
+      status: 'downloading',
+      percent: Math.round(p.percent),
+      transferred: p.transferred,
+      total: p.total,
+      bytes_per_second: p.bytesPerSecond,
+    });
   });
   autoUpdater.on('update-downloaded', (info: UpdateInfo) => {
     publish({ status: 'downloaded', version: info.version, percent: 100, error: '' });
   });
   autoUpdater.on('error', (err: Error) => {
+    logError('updater', `autoUpdater error: ${err.message}`, err.stack);
     // 下载中途出错：保留版本号，界面给「重试下载」；检查出错由 check() 的 catch 记。
     if (state.status === 'installing') {
       publish({ status: 'error', version: '', error: errorText(err) });
       return;
     }
-    if (state.status === 'downloading' || state.status === 'checking') publish({ status: 'error', error: errorText(err) });
+    if (state.status === 'downloading' || state.status === 'checking')
+      publish({ status: 'error', error: errorText(err) });
   });
 
   const first = setTimeout(() => void check(), FirstCheckDelayMs);

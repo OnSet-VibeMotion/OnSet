@@ -5,18 +5,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as config from '../config';
+import { redactArgs } from '../diagnostics';
 import * as director from '../director';
-import { onsetCommand, envMap, parsePassthrough } from '../envutil';
-import { marshal, marshalIndent } from '../gojson';
-import { parseWorkerOutput, workerArgs } from '../opworker';
-import { ExitError, start } from '../procgroup';
-import { goMap, methodNotAllowed, nowTime, writeError, writeJSON } from './http';
-import { BusyError, overrideAgents, type AgentChoice } from './sessions';
-import type { Project, Server } from './studio';
-import { emitStudioEvent } from './events';
+import { envMap, onsetCommand, parsePassthrough } from '../envutil';
 import { stationsDir } from '../flow/fetch';
 import { installedEntry } from '../flow/update';
+import { marshalIndent } from '../gojson';
+import { parseWorkerOutput, workerArgs } from '../opworker';
+import { ExitError, start } from '../procgroup';
+import { emitStudioEvent } from './events';
+import { nowTime, writeError } from './http';
+import { type AgentChoice, BusyError, overrideAgents } from './sessions';
 import { stationDownloadEnv } from './stationproxy';
+import type { Project, Server } from './studio';
 
 export interface Task {
   task_id: string;
@@ -56,7 +57,7 @@ export interface TaskEvent {
   timestamp: string;
 }
 
-function taskEventJSON(e: TaskEvent): Record<string, unknown> {
+export function taskEventJSON(e: TaskEvent): Record<string, unknown> {
   return { event: e.event, task_id: e.task_id, progress: e.progress, message: e.message, timestamp: e.timestamp };
 }
 
@@ -103,7 +104,13 @@ export function loadPersistedTasks(s: Server): void {
     };
     s.tasks.tasks.set(t.task_id, t);
     const events = s.tasks.events.get(t.task_id) ?? [];
-    events.push({ event: 'task.restored', task_id: t.task_id, progress: t.progress, message: t.message, timestamp: t.updated_at });
+    events.push({
+      event: 'task.restored',
+      task_id: t.task_id,
+      progress: t.progress,
+      message: t.message,
+      timestamp: t.updated_at,
+    });
     s.tasks.events.set(t.task_id, events);
   }
 }
@@ -142,7 +149,14 @@ export function addTask(s: Server, type: string, message: string): Task {
   return t;
 }
 
-export function updateTask(s: Server, id: string, status: string, message: string, progress: number, taskErr: Error | null): void {
+export function updateTask(
+  s: Server,
+  id: string,
+  status: string,
+  message: string,
+  progress: number,
+  taskErr: Error | null,
+): void {
   const t = s.tasks.tasks.get(id);
   if (!t) return;
   t.status = status;
@@ -179,6 +193,7 @@ export function runTask(s: Server, t: Task, work: (signal: AbortSignal) => Promi
     s.tasks.cancel.delete(t.task_id);
     if (s.tasks.tasks.get(t.task_id)?.status === 'cancelled') return;
     if (err) {
+      s.log('error', 'studio.task', `task ${t.type} (${t.task_id}) failed: ${err.message}`, err.stack);
       updateTask(s, t.task_id, 'failed', err.message, 1, err);
       return;
     }
@@ -198,7 +213,13 @@ export function runTask(s: Server, t: Task, work: (signal: AbortSignal) => Promi
  * runWriteTask 占用项目写权后再跑任务，任务结束时释放。渲染、拼接、复查都会改项目文件，
  * 不能和一轮对话同时进行：快照会把任务写的文件算进那一轮的改动，回退时误删。
  */
-export function runWriteTask(s: Server, p: Project, type: string, message: string, work: (signal: AbortSignal, t: Task) => Promise<void>): Task {
+export function runWriteTask(
+  s: Server,
+  p: Project,
+  type: string,
+  message: string,
+  work: (signal: AbortSignal, t: Task) => Promise<void>,
+): Task {
   s.acquire(p.path, message);
   const t = addTask(s, type, message);
   runTask(s, t, async (signal) => {
@@ -223,7 +244,14 @@ export interface OpOutcome {
   data?: unknown;
 }
 
-export function runStudioOp(s: Server, signal: AbortSignal, p: Project, name: string, params: Record<string, unknown>, opts: OpRunOptions = {}): Promise<OpOutcome> {
+export function runStudioOp(
+  s: Server,
+  signal: AbortSignal,
+  p: Project,
+  name: string,
+  params: Record<string, unknown>,
+  opts: OpRunOptions = {},
+): Promise<OpOutcome> {
   return runStudioOpWith(s, signal, p, { tool: '', renderer: '' }, name, params, opts);
 }
 
@@ -255,27 +283,63 @@ export async function runStudioOpWith(
  * 跑一条与项目无关的操作（装、去掉、更新插件）：工作目录是插件的存放目录，配置只有全局设置，
  * 不占项目写锁，没有打开项目也能跑。
  */
-export async function runUserOp(s: Server, signal: AbortSignal, name: string, params: Record<string, unknown>, opts: OpRunOptions = {}): Promise<OpOutcome> {
+export async function runUserOp(
+  s: Server,
+  signal: AbortSignal,
+  name: string,
+  params: Record<string, unknown>,
+  opts: OpRunOptions = {},
+): Promise<OpOutcome> {
   const base = envMap();
   const dir = stationsDir(base);
   fs.mkdirSync(dir, { recursive: true });
-  const source = name === 'station_add' ? String(params.source ?? '')
-    : name === 'station_update' ? String(params.source ?? '') || (installedEntry(String(params.id ?? ''), base)?.source ?? '') : '';
+  const source =
+    name === 'station_add'
+      ? String(params.source ?? '')
+      : name === 'station_update'
+        ? String(params.source ?? '') || (installedEntry(String(params.id ?? ''), base)?.source ?? '')
+        : '';
   const env = await stationDownloadEnv(source, base, s.config.stationProxy);
-  return runOpIn(s, signal, dir, config.load(dir, null), name, params, { ...opts, env: { ...env, ...(opts.env ?? {}) } });
+  return runOpIn(s, signal, dir, config.load(dir, null), name, params, {
+    ...opts,
+    env: { ...env, ...(opts.env ?? {}) },
+  });
 }
 
-async function runOpIn(s: Server, signal: AbortSignal, cwd: string, cfg: config.Config, name: string, params: Record<string, unknown>, opts: OpRunOptions = {}): Promise<OpOutcome> {
+async function runOpIn(
+  s: Server,
+  signal: AbortSignal,
+  cwd: string,
+  cfg: config.Config,
+  name: string,
+  params: Record<string, unknown>,
+  opts: OpRunOptions = {},
+): Promise<OpOutcome> {
   // Windows 上 executable 是 onset.cjs，用 Electron / Node 来跑（envutil.onsetCommand）。
   const onset = onsetCommand(s.executable());
   const args = [...onset.args, ...(s.config.unsafe ? ['--unsafe'] : []), ...workerArgs(name, params)];
-  const env = { ...config.childEnvironment(cfg, envMap(), s.config.unsafe, parsePassthrough(process.env.ONSET_PASSTHROUGH_ENV ?? '')), ...onset.env, ...(opts.env ?? {}) };
+  const env = {
+    ...config.childEnvironment(
+      cfg,
+      envMap(),
+      s.config.unsafe,
+      parsePassthrough(process.env.ONSET_PASSTHROUGH_ENV ?? ''),
+    ),
+    ...onset.env,
+    ...(opts.env ?? {}),
+  };
   // 执行进程无法解密模型服务，由客户端经 stdin 交下去；检查画面描述仅在优化工具为制作人时需要。
-  const needsService = director.KeyOps.has(name) && (name !== 'scene_prompt_check' || director.keyTool(name, cfg) === director.Tool);
+  const needsService =
+    director.KeyOps.has(name) && (name !== 'scene_prompt_check' || director.keyTool(name, cfg) === director.Tool);
   const service = needsService ? director.resolveService(director.defaultDir(envMap())) : null;
   const handKeys = service !== null;
   if (handKeys) env[director.ServiceStdinEnv] = '1';
-  const started = await start(onset.command, args, { cwd, env, stdio: [handKeys ? 'pipe' : 'ignore', 'pipe', 'pipe'], signal });
+  const started = await start(onset.command, args, {
+    cwd,
+    env,
+    stdio: [handKeys ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+    signal,
+  });
   if (handKeys && started.child.stdin) {
     started.child.stdin.on('error', () => {});
     started.child.stdin.end(JSON.stringify(service) + '\n');
@@ -295,74 +359,18 @@ async function runOpIn(s: Server, signal: AbortSignal, cwd: string, cfg: config.
   const { text, result } = parseWorkerOutput(Buffer.concat(chunks).toString('utf8'));
   if (result?.ok) return { text, data: result.data };
   // 失败原因放在前面；操作写下的文字（例如逐条列出的不合格项）接在后面。
-  const reason = result?.error ?? (waitErr instanceof ExitError ? waitErr.message : waitErr ? (waitErr as Error).message : '执行进程意外退出');
+  const reason =
+    result?.error ??
+    (waitErr instanceof ExitError ? waitErr.message : waitErr ? (waitErr as Error).message : '执行进程意外退出');
   const detail = text.trim();
+  const exitCode = waitErr instanceof ExitError ? waitErr.code : (result?.exit_code ?? -1);
+  s.log(
+    'error',
+    'studio.op',
+    `op ${name} failed (exit=${exitCode}): ${reason}`,
+    `cmd=${path.basename(onset.command)} ${redactArgs(args).join(' ')}${detail ? `\n${detail.slice(-2000)}` : ''}`,
+  );
   throw new Error(detail === '' || detail.includes(reason) ? reason : `${reason}\n${detail.slice(-4000)}`);
 }
 
-export function tasksAPI(s: Server, request: Request): Response {
-  if (request.method !== 'GET') return methodNotAllowed('GET');
-  return writeJSON(200, goMap({ tasks: [...s.tasks.tasks.values()].map(taskJSON) }));
-}
-
-export function taskFeatureAPI(s: Server, request: Request, rest: string): Response {
-  const parts = rest.replace(/^\/+|\/+$/g, '').split('/');
-  if (parts.length === 0 || parts[0] === '') return writeError(404, 'task_not_found', '任务不存在');
-  const t = s.tasks.tasks.get(parts[0]);
-  if (!t) return writeError(404, 'task_not_found', '任务不存在');
-  const events = [...(s.tasks.events.get(parts[0]) ?? [])];
-  if (parts.length > 1 && parts[1] === 'events') return taskSSE(s, request, parts[0], events);
-  if (parts.length > 1 && parts[1] === 'cancel' && request.method === 'POST') {
-    if (t.status !== 'queued' && t.status !== 'running') return writeError(409, 'task_not_cancellable', '任务已经结束');
-    s.tasks.cancel.get(t.task_id)?.abort();
-    updateTask(s, t.task_id, 'cancelled', '用户已取消', t.progress, null);
-    return writeJSON(200, goMap({ task_id: t.task_id, status: 'cancelled' }));
-  }
-  return writeJSON(200, taskJSON(t));
-}
-
-function taskSSE(s: Server, request: Request, taskID: string, events: TaskEvent[]): Response {
-  const encoder = new TextEncoder();
-  const frame = (ev: TaskEvent) => encoder.encode(`event: ${ev.event}\ndata: ${marshal(taskEventJSON(ev))}\n\n`);
-  const follow = new URL(request.url).searchParams.get('follow') === '1';
-  let timer: NodeJS.Timeout | undefined;
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      for (const ev of events) controller.enqueue(frame(ev));
-      if (!follow) {
-        controller.close();
-        return;
-      }
-      let seen = events.length;
-      const stop = () => {
-        if (timer) clearInterval(timer);
-        timer = undefined;
-      };
-      request.signal.addEventListener('abort', () => {
-        stop();
-        try {
-          controller.close();
-        } catch {
-          // 已经关了。
-        }
-      });
-      timer = setInterval(() => {
-        const current = s.tasks.events.get(taskID) ?? [];
-        const status = s.tasks.tasks.get(taskID)?.status ?? '';
-        for (const ev of current.slice(seen)) controller.enqueue(frame(ev));
-        seen = current.length;
-        if (status === 'succeeded' || status === 'failed' || status === 'cancelled') {
-          stop();
-          controller.close();
-        }
-      }, 250);
-    },
-    cancel() {
-      if (timer) clearInterval(timer);
-    },
-  });
-  return new Response(stream, {
-    status: 200,
-    headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' },
-  });
-}
+export { taskFeatureAPI, tasksAPI } from './tasks_http';

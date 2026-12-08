@@ -179,6 +179,11 @@ export async function executeTurn(
         !signal.aborted &&
         resumeFallbackAllowed(outcome.error)
       ) {
+        s.log(
+          'warn',
+          'studio.agent',
+          `resume fallback (${cfg.orchestrator}, turn=${turn.turn_id}): ${outcome.error.message}`,
+        );
         emit(sess, turn.turn_id, {
           kind: kindNotice,
           text: '原会话无法续接（' + outcome.error.message + '），已带上之前的对话记录开新会话',
@@ -214,6 +219,14 @@ export async function executeTurn(
     runErr = err instanceof Error ? err : new Error(String(err));
   }
   stopViews();
+  if (runErr && !signal.aborted) {
+    s.log(
+      'error',
+      'studio.agent',
+      `turn failed (${cfg.orchestrator}/${cfg.orchestratorModel || 'default'}, turn=${turn.turn_id}): ${runErr.message}`,
+      runErr.stack,
+    );
+  }
   return { runErr, confirmedGates };
 }
 

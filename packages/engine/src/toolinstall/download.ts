@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { redactArgs, redactText } from '../diagnostics/redact';
 import { lookPath } from '../envutil';
 import type { Progress, Writer } from '../hyperframes';
 import { abortReason } from '../procgroup';
@@ -50,9 +51,34 @@ export function mirrored(url: string, env: Record<string, string | undefined>): 
   return mirror.replace(/\/?$/, '/') + url.slice('https://github.com/'.length);
 }
 
+/** 格式化下载/子进程错误根因（含 errno code 与 cause 链），输出前统一脱敏。 */
+export function formatInstallError(err: unknown): string {
+  const parts: string[] = [];
+  let cur: unknown = err;
+  for (let depth = 0; depth < 4 && cur !== undefined && cur !== null; depth++) {
+    if (cur instanceof Error) {
+      const code = (cur as NodeJS.ErrnoException).code;
+      parts.push(`${depth > 0 ? 'cause: ' : ''}${code ? `[${code}] ` : ''}${cur.message}`);
+      cur = cur.cause;
+    } else {
+      parts.push(String(cur));
+      break;
+    }
+  }
+  return redactText(parts.join(' | '));
+}
+
+function fileSizeOrZero(file: string): number {
+  try {
+    return fs.statSync(file).size;
+  } catch {
+    return 0;
+  }
+}
+
 /**
  * 下载 asset 到 dir/name，核对 sha256 后返回路径。断点续传：中途失败留下 .partial，下次接着下；
- * 核对不过就删掉重下（每次运行最多重试 3 次）。
+ * 核对不过就删掉重下（每次运行最多重试 3 次）。全程记录脱敏后的 URL、代理、HTTP 状态与校验根因。
  */
 export async function download(
   asset: Asset,
@@ -63,12 +89,28 @@ export async function download(
 ): Promise<string> {
   const target = path.join(dir, name);
   const partial = target + '.partial';
-  const curl =
-    process.platform === 'darwin' && fs.existsSync('/usr/bin/curl')
-      ? '/usr/bin/curl'
-      : lookPath('curl', opts.env.PATH ?? '');
+  let curl: string;
+  try {
+    curl =
+      process.platform === 'darwin' && fs.existsSync('/usr/bin/curl')
+        ? '/usr/bin/curl'
+        : lookPath('curl', opts.env.PATH ?? '');
+  } catch (err) {
+    opts.output?.write(
+      `[download] curl_missing name=${name} platform=${platformKey()} error=${formatInstallError(err)}\n`,
+    );
+    throw err;
+  }
+  const resolvedUrl = mirrored(asset.url, opts.env);
+  const mirror = opts.env[GitHubMirrorEnv] || '';
+  const proxy = opts.env.HTTPS_PROXY || opts.env.https_proxy || opts.env.ALL_PROXY || opts.env.all_proxy || '';
+  const curlRetries = opts.env.ONSET_DOWNLOAD_RETRIES === '0' ? [] : ['--retry', '5', '--retry-all-errors'];
   let lastErr: unknown;
   for (let attempt = 1; attempt <= 3; attempt++) {
+    const resumeFrom = fileSizeOrZero(partial);
+    opts.output?.write(
+      `[download] start name=${name} attempt=${attempt}/3 platform=${platformKey()} url=${redactText(resolvedUrl)} mirror=${mirror ? redactText(mirror) : 'none'} proxy=${proxy ? redactText(proxy) : 'none'} resume_from=${resumeFrom} expected_bytes=${asset.size}\n`,
+    );
     const timer = setInterval(() => {
       try {
         onBytes(fs.statSync(partial).size);
@@ -84,40 +126,49 @@ export async function download(
           '--silent',
           '--show-error',
           '--location',
-          '--retry',
-          '5',
-          '--retry-all-errors',
+          ...curlRetries,
           '--connect-timeout',
           '20',
           '--speed-limit',
           '1024',
           '--speed-time',
           '60',
+          '--write-out',
+          '\n[curl] http_code=%{http_code} size_download=%{size_download} time_total=%{time_total}s\n',
           // 只在有上次没下完的文件时续传：全新下载不带 Range，少一种出错的可能。
           ...(fs.existsSync(partial) ? ['--continue-at', '-'] : []),
           '--output',
           partial,
-          mirrored(asset.url, opts.env),
+          resolvedUrl,
         ],
         opts,
       );
     } catch (err) {
       lastErr = err;
       if (opts.signal?.aborted) throw abortReason(opts.signal);
-      opts.output?.write(`下载 ${name} 失败（${attempt}/3）：${(err as Error).message}\n`);
+      const downloaded = fileSizeOrZero(partial);
+      opts.output?.write(
+        `[download] failed name=${name} attempt=${attempt}/3 downloaded_bytes=${downloaded} error=${formatInstallError(err)}\n`,
+      );
+      opts.output?.write(`下载 ${name} 失败（${attempt}/3）：${redactText((err as Error).message)}\n`);
       // 416：本地 .partial 已经比远端大或已完整，丢掉重下。
       if (/416/.test(String((err as Error).message))) fs.rmSync(partial, { force: true });
       continue;
     } finally {
       clearInterval(timer);
     }
+    const actualBytes = fileSizeOrZero(partial);
     const digest = await sha256File(partial);
     if (digest === asset.sha256) {
       fs.renameSync(partial, target);
+      opts.output?.write(`[download] verified name=${name} bytes=${actualBytes} sha256=${digest}\n`);
       return target;
     }
     fs.rmSync(partial, { force: true });
     lastErr = new Error(`${name} 的 sha256 是 ${digest}，期望 ${asset.sha256}`);
+    opts.output?.write(
+      `[download] sha256_mismatch name=${name} attempt=${attempt}/3 bytes=${actualBytes} expected=${asset.sha256} actual=${digest}\n`,
+    );
     opts.output?.write(`${(lastErr as Error).message}，删掉重下\n`);
   }
   throw new Error(
@@ -155,10 +206,21 @@ export function run(file: string, args: string[], opts: InstallOptions): Promise
       stderr += chunk.toString('utf8');
       opts.output?.write(chunk.toString('utf8'));
     });
-    child.on('error', reject);
-    child.on('close', (code) => {
+    child.on('error', (err) => {
+      opts.output?.write(
+        `[exec] spawn_error cmd=${path.basename(file)} args=${redactArgs(args).join(' ')} error=${formatInstallError(err)}\n`,
+      );
+      reject(err);
+    });
+    child.on('close', (code, signal) => {
       if (code === 0) resolve();
-      else reject(new Error(`${path.basename(file)} 退出码 ${code}：${stderr.trim().split('\n').slice(-2).join(' ')}`));
+      else {
+        const tail = redactText(stderr.trim().split('\n').slice(-2).join(' '));
+        opts.output?.write(
+          `[exec] exit_error cmd=${path.basename(file)} code=${code ?? 'null'} signal=${signal ?? 'none'} stderr=${tail}\n`,
+        );
+        reject(new Error(`${path.basename(file)} 退出码 ${code}：${stderr.trim().split('\n').slice(-2).join(' ')}`));
+      }
     });
   });
 }
@@ -185,15 +247,25 @@ export function runCommandIn(
     };
     child.stdout.on('data', take);
     child.stderr.on('data', take);
-    child.on('error', reject);
-    child.on('close', (code) => {
+    child.on('error', (err) => {
+      output.write(
+        `[exec] spawn_error cmd=${path.basename(file)} args=${redactArgs(args).join(' ')} error=${formatInstallError(err)}\n`,
+      );
+      reject(err);
+    });
+    child.on('close', (code, sig) => {
       if (code === 0) resolve();
-      else
+      else {
+        const summary = redactText(tail.trim().split('\n').slice(-3).join(' '));
+        output.write(
+          `[exec] exit_error cmd=${path.basename(file)} code=${code ?? 'null'} signal=${sig ?? 'none'} output=${summary}\n`,
+        );
         reject(
           new Error(
             `${path.basename(file)} ${args.slice(0, 2).join(' ')} 退出码 ${code}：${tail.trim().split('\n').slice(-3).join(' ')}`,
           ),
         );
+      }
     });
   });
 }

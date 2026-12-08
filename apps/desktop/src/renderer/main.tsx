@@ -1,14 +1,28 @@
 import { createRoot } from 'react-dom/client';
 import { App } from './app';
-import { Pet } from './components/Pet';
 import type { CrewSignal, PetCommand } from './components/chat/crew';
-import { installSkin } from './skin';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { Pet } from './components/Pet';
+import {
+  type DiagnosticsExportResponse,
+  type DiagnosticsInfo,
+  installRendererErrorForwarding,
+  type RendererLogEntry,
+} from './diagnostics';
 import { installExclusiveAudioPlayback } from './media';
+import { installSkin } from './skin';
 import type { SkinView, UpdateState } from './types';
 import './styles.css';
 
 /** 原生菜单发给界面的动作，与主进程 menu.ts 的 MenuAction 一致。 */
-export type MenuAction = { type: 'new' } | { type: 'home' } | { type: 'open'; path: string } | { type: 'step'; index: number } | { type: 'settings' } | { type: 'panel' } | { type: 'reveal' };
+export type MenuAction =
+  | { type: 'new' }
+  | { type: 'home' }
+  | { type: 'open'; path: string }
+  | { type: 'step'; index: number }
+  | { type: 'settings' }
+  | { type: 'panel' }
+  | { type: 'reveal' };
 
 declare global {
   interface Window {
@@ -38,8 +52,16 @@ declare global {
       reveal?: (path: string, project?: string) => Promise<string>;
       /** 客户端更新（main/updater.ts）。 */
       updateState?: () => Promise<UpdateState>;
-      updateAction?: (action: 'check' | 'download' | 'install' | 'open-release', force?: boolean) => Promise<{ ok: boolean; busy?: string[] }>;
+      updateAction?: (
+        action: 'check' | 'download' | 'install' | 'open-release',
+        force?: boolean,
+      ) => Promise<{ ok: boolean; busy?: string[] }>;
       onUpdate?: (callback: (state: UpdateState) => void) => () => void;
+      /** 渲染进程异常/警告日志转发与一键诊断日志导出（main/logger.ts & main/diagnostics.ts）。 */
+      log?: (entry: RendererLogEntry) => void;
+      diagnosticsInfo?: () => Promise<DiagnosticsInfo>;
+      exportDiagnostics?: (options?: { includeProject?: boolean }) => Promise<DiagnosticsExportResponse>;
+      openDiagnosticsFolder?: (filePath?: string) => Promise<string>;
     };
   }
 }
@@ -54,5 +76,6 @@ if (petWindow) document.documentElement.classList.add('pet-window');
 // 界面皮肤：两个窗口都在画之前开始取（studio/skins.ts），取到前是放映室的默认色。
 installSkin();
 installExclusiveAudioPlayback();
+installRendererErrorForwarding();
 
-createRoot(document.getElementById('app')!).render(petWindow ? <Pet /> : <App />);
+createRoot(document.getElementById('app')!).render(<ErrorBoundary>{petWindow ? <Pet /> : <App />}</ErrorBoundary>);

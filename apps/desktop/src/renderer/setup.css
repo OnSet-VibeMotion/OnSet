@@ -18,7 +18,9 @@
   background:
     radial-gradient(70% 90% at 12% 0%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 60%),
     linear-gradient(180deg, color-mix(in srgb, var(--panel) 50%, var(--raised)) 0%, var(--panel) 100%);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 24px 60px -30px rgba(0, 0, 0, 0.8);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.03) inset,
+    0 24px 60px -30px rgba(0, 0, 0, 0.8);
   text-align: left;
 }
 
@@ -299,6 +301,45 @@
   gap: 18px;
   margin-left: auto;
 }
+.setup-guide .setup-export-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent-line);
+  border-radius: 8px;
+  background: var(--accent-soft);
+  font-size: 12px;
+  color: var(--text-2);
+}
+.setup-guide .setup-export-notice.error {
+  border-color: color-mix(in srgb, var(--bad) 45%, var(--line));
+  background: color-mix(in srgb, var(--bad) 8%, var(--panel));
+  color: var(--bad);
+}
+.setup-guide .setup-export-meta {
+  flex: 1;
+  min-width: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.setup-guide .setup-export-meta strong {
+  font-weight: 600;
+  color: var(--text);
+}
+.setup-guide .setup-export-path {
+  font: 11px / 1.5 var(--mono);
+  color: var(--muted);
+  word-break: break-all;
+}
+.setup-guide .setup-export-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
 
 .setup-guide .setup-link {
   height: auto;
@@ -449,7 +490,9 @@
   );
   filter: blur(14px);
   transform-origin: 50% 0%;
-  animation: beam-sweep 7s ease-in-out infinite alternate, beam-flicker 2.3s steps(1) infinite;
+  animation:
+    beam-sweep 7s ease-in-out infinite alternate,
+    beam-flicker 2.3s steps(1) infinite;
 }
 
 @keyframes beam-sweep {
@@ -486,7 +529,8 @@
   height: 9px;
   opacity: 0.55;
   background:
-    repeating-linear-gradient(90deg, transparent 0 9px, color-mix(in srgb, var(--accent) 28%, transparent) 9px 15px) 0 2px / 100% 4px no-repeat,
+    repeating-linear-gradient(90deg, transparent 0 9px, color-mix(in srgb, var(--accent) 28%, transparent) 9px 15px) 0
+    2px / 100% 4px no-repeat,
     linear-gradient(180deg, color-mix(in srgb, var(--accent) 7%, transparent), transparent);
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
   mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
@@ -574,7 +618,7 @@
 }
 
 .setup-guide .setup-progress > span::after {
-  content: '';
+  content: "";
   position: absolute;
   inset: 0;
   background: linear-gradient(90deg, transparent, rgba(255, 240, 215, 0.75), transparent);
@@ -609,7 +653,7 @@
 
 /* 准备中：一道光从卡片上斜着掠过，边框微微发亮。 */
 .setup-guide .crew-card.working::before {
-  content: '';
+  content: "";
   position: absolute;
   inset: -40% auto -40% -60%;
   width: 45%;
@@ -650,10 +694,15 @@
 
 /* 刚就位：一道亮光扫过、对勾弹出（对勾的动画在上面）。 */
 .setup-guide .crew-card.ready::after {
-  content: '';
+  content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(110deg, transparent 30%, color-mix(in srgb, var(--ok) 16%, transparent) 50%, transparent 70%);
+  background: linear-gradient(
+    110deg,
+    transparent 30%,
+    color-mix(in srgb, var(--ok) 16%, transparent) 50%,
+    transparent 70%
+  );
   background-size: 260% 100%;
   background-position: 120% 0;
   pointer-events: none;
@@ -704,7 +753,9 @@
   border-radius: 10px;
   width: 100%;
   height: 100%;
-  transition: opacity 0.5s var(--ease), filter 0.5s var(--ease);
+  transition:
+    opacity 0.5s var(--ease),
+    filter 0.5s var(--ease);
 }
 
 .setup-guide .crew-stage-svg .pet-shadow,
@@ -794,7 +845,9 @@
   height: 100%;
   border-radius: inherit;
   background: var(--accent);
-  transition: width 0.9s var(--ease), background 0.4s var(--ease);
+  transition:
+    width 0.9s var(--ease),
+    background 0.4s var(--ease);
 }
 
 .setup-guide .crew-meter.ready > span {
@@ -831,7 +884,7 @@
 
 /* 一道光从左往右掠过。 */
 .setup-guide .setup-now::before {
-  content: '';
+  content: "";
   position: absolute;
   inset: -40% auto -40% -40%;
   width: 30%;
@@ -935,14 +988,18 @@
   background:
     repeating-linear-gradient(115deg, transparent 0 6px, rgba(255, 255, 255, 0.14) 6px 12px),
     linear-gradient(90deg, color-mix(in srgb, var(--accent) 45%, transparent), var(--accent));
-  background-size: 26px 100%, 100% 100%;
+  background-size:
+    26px 100%,
+    100% 100%;
   transition: width 0.9s var(--ease);
   animation: bar-stripes 0.9s linear infinite;
 }
 
 @keyframes bar-stripes {
   to {
-    background-position: 26px 0, 0 0;
+    background-position:
+      26px 0,
+      0 0;
   }
 }
 
@@ -1050,11 +1107,15 @@
 
 /* 药丸自己就是一根进度条：底色从左往右填上去。 */
 .setup-guide .later-pill.working::before {
-  content: '';
+  content: "";
   position: absolute;
   inset: 0 auto 0 0;
   width: var(--p, 0%);
-  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 8%, transparent), color-mix(in srgb, var(--accent) 22%, transparent));
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 8%, transparent),
+    color-mix(in srgb, var(--accent) 22%, transparent)
+  );
   transition: width 0.9s var(--ease);
   pointer-events: none;
 }
