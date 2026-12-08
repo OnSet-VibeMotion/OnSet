@@ -5,6 +5,7 @@ import type { SetupStatus } from '../types';
 import { CrewCard, laterIcons, NowPlaying, Percent, Projector } from './setup-guide/CrewCards';
 import { coreCrews, crewState, inTask, laterCrews, shortPath, technical } from './setup-guide/crews';
 import { RenderCheck } from './setup-guide/RenderCheck';
+import { SetupExportNotice, useSetupDiagnosticsExport } from './setup-guide/SetupExport';
 
 export { formatBytes } from './setup-guide/crews';
 
@@ -99,6 +100,7 @@ export function SetupGuide(props: { setup: SetupHandle; compact?: boolean }) {
   const { setup } = props;
   const status = setup.status;
   const [drawer, setDrawer] = useState<'' | 'network' | 'advanced'>('');
+  const diag = useSetupDiagnosticsExport();
   if (!status) return null;
   const task = status.task;
   const running = task?.running ?? false;
@@ -188,9 +190,21 @@ export function SetupGuide(props: { setup: SetupHandle; compact?: boolean }) {
             </>
           ) : (
             showCrew && (
-              <button className="primary setup-go" onClick={() => void setup.start()}>
-                {failed || paused ? '继续' : '开始准备'}
-              </button>
+              <>
+                {failed && diag.available && (
+                  <button
+                    type="button"
+                    className="ghost"
+                    disabled={diag.exporting}
+                    onClick={() => void diag.exportLogs()}
+                  >
+                    {diag.exporting ? '正在导出…' : '导出日志'}
+                  </button>
+                )}
+                <button className="primary setup-go" onClick={() => void setup.start()}>
+                  {failed || paused ? '继续' : '开始准备'}
+                </button>
+              </>
             )
           )}
         </div>
@@ -219,6 +233,7 @@ export function SetupGuide(props: { setup: SetupHandle; compact?: boolean }) {
       )}
 
       {setup.startError && <p className="setup-error">{setup.startError}</p>}
+      <SetupExportNotice diag={diag} />
 
       <footer className="setup-foot">
         <span className="setup-later">
@@ -250,6 +265,16 @@ export function SetupGuide(props: { setup: SetupHandle; compact?: boolean }) {
           })}
         </span>
         <span className="setup-links">
+          {diag.available && (
+            <button
+              type="button"
+              className="setup-link"
+              disabled={diag.exporting}
+              onClick={() => void diag.exportLogs()}
+            >
+              {diag.exporting ? '正在导出…' : '导出日志'}
+            </button>
+          )}
           <button className={'setup-link' + (drawer === 'network' ? ' on' : '')} onClick={() => toggle('network')}>
             网络{setup.proxy.trim() ? ' · 已设代理' : ''}
           </button>

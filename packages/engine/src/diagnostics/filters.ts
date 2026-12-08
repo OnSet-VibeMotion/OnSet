@@ -10,6 +10,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import * as envutil from '../envutil';
+import * as prereqs from '../prereqs';
 import { redactConfText, redactText } from './redact';
 
 export const DefaultMaxTotalBytes = 20 * 1024 * 1024;
@@ -271,4 +273,36 @@ export function defaultDiagnosticsZipName(now = new Date()): string {
 /** 生成默认诊断包输出路径。 */
 export function defaultDiagnosticsZipPath(baseDir: string, now = new Date()): string {
   return path.join(baseDir, defaultDiagnosticsZipName(now));
+}
+
+/** 扫描用户级 onset 日志目录（兼容 macOS/Linux/Windows 与显式 prereqs.logPath）。 */
+export function discoverOnsetLogFiles(env: Record<string, string>): {
+  foundDir: boolean;
+  entries: Array<{ zipName: string; abs: string }>;
+  skipped: number;
+} {
+  const dataDir =
+    envutil.dataDir(env) ||
+    (process.platform === 'win32' ? '' : os.homedir() ? path.join(os.homedir(), '.local', 'share', 'onset') : '');
+  const setupLog = prereqs.logPath(env);
+  const hasSetupLog = Boolean(setupLog && fs.existsSync(setupLog));
+  const hasDir = Boolean(dataDir && fs.existsSync(dataDir));
+  if (!hasDir && !hasSetupLog) return { foundDir: false, entries: [], skipped: 0 };
+
+  const rootLogs = listDirLogFiles(dataDir);
+  const subLogs = listDirLogFiles(dataDir ? path.join(dataDir, 'logs') : '');
+  const seen = new Set<string>();
+  const entries: Array<{ zipName: string; abs: string }> = [];
+  for (const f of rootLogs.files) {
+    seen.add(path.resolve(f));
+    entries.push({ zipName: path.basename(f), abs: f });
+  }
+  for (const f of subLogs.files) {
+    seen.add(path.resolve(f));
+    entries.push({ zipName: `logs/${path.basename(f)}`, abs: f });
+  }
+  if (hasSetupLog && !seen.has(path.resolve(setupLog))) {
+    entries.push({ zipName: path.basename(setupLog), abs: setupLog });
+  }
+  return { foundDir: true, entries, skipped: rootLogs.skipped + subLogs.skipped };
 }

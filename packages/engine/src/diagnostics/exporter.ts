@@ -24,6 +24,7 @@ import {
 import {
   DefaultMaxFileBytes,
   DefaultMaxTotalBytes,
+  discoverOnsetLogFiles,
   listDirLogFiles,
   readSafeTextFile,
   resolveDesktopLogsDir,
@@ -220,21 +221,15 @@ export function exportDiagnosticsZip(options: ExportDiagnosticsOptions): ExportD
     });
   }
 
-  // 3. onset-logs/
-  const dataDir = envutil.dataDir(env);
-  if (!dataDir || !fs.existsSync(dataDir)) {
+  // 3. onset-logs/（兼容 macOS ~/.local/share/onset 与 Windows %LOCALAPPDATA%\onset，并显式核对 prereqs.logPath）
+  const onsetLogs = discoverOnsetLogFiles(env);
+  if (!onsetLogs.foundDir) {
     sources.push({ name: 'onset-logs', status: 'missing', file_count: 0, note: '未找到 onset 用户级数据目录' });
   } else {
-    const rootLogs = listDirLogFiles(dataDir);
-    const subLogs = listDirLogFiles(path.join(dataDir, 'logs'));
-    skippedFiles += rootLogs.skipped + subLogs.skipped;
-    const allOnsetLogs: Array<{ zipName: string; abs: string }> = [
-      ...rootLogs.files.map((f) => ({ zipName: path.basename(f), abs: f })),
-      ...subLogs.files.map((f) => ({ zipName: `logs/${path.basename(f)}`, abs: f })),
-    ];
+    skippedFiles += onsetLogs.skipped;
     let added = 0;
     let partial = false;
-    for (const item of allOnsetLogs) {
+    for (const item of onsetLogs.entries) {
       const read = readSafeTextFile(item.abs, maxFileBytes);
       if (read.skippedReason) {
         skippedFiles++;
