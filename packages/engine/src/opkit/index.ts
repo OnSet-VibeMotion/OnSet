@@ -30,7 +30,8 @@ export function parseDuration(s: string): Duration {
     const u = /^[^\d.]+/.exec(s)?.[0] ?? '';
     if (!u) throw new Error(`time: missing unit in duration ${JSON.stringify(orig)}`);
     const unit = unitMap[u];
-    if (unit === undefined) throw new Error(`time: unknown unit ${JSON.stringify(u)} in duration ${JSON.stringify(orig)}`);
+    if (unit === undefined)
+      throw new Error(`time: unknown unit ${JSON.stringify(u)} in duration ${JSON.stringify(orig)}`);
     s = s.slice(u.length);
     d += Number(m[1] || '0') * unit + (m[2] ? Number('0.' + m[2]) * unit : 0);
   }
@@ -78,4 +79,20 @@ export function num(v: unknown): number {
 
 export function strs(v: unknown): string[] {
   return Array.isArray(v) ? v.map((x) => String(x)) : [];
+}
+
+/** normalizeParams 写入到参数对象上的隐藏标记，用于区分「未传」与「显式传入零值/false」。 */
+export const ProvidedParamsKey = Symbol.for('onset.providedParams');
+
+/** 判断某参数是否在本次调用里由调用方显式传入（用于区分“未传”与“显式传 false / 0 / 空串 / 空数组”）。 */
+export function isParamProvided(params: Record<string, unknown>, key: string): boolean {
+  const set = (params as Record<symbol, unknown>)[ProvidedParamsKey];
+  if (set instanceof Set) return set.has(key);
+  return Object.hasOwn(params, key) && params[key] !== undefined && params[key] !== null;
+}
+
+/** 将预处理阶段补写进 params 的字段标记为已提供，确保跨进程序列化时不会丢失。 */
+export function markParamProvided(params: Record<string, unknown>, key: string): void {
+  const set = (params as Record<symbol, unknown>)[ProvidedParamsKey];
+  if (set instanceof Set) set.add(key);
 }

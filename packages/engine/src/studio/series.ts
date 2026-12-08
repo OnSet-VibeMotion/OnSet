@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import { envMap } from '../envutil';
 import * as series from '../series';
+import * as story from '../story';
 import { DecodeError, decodeJSON, fieldString, goMap, methodNotAllowed, writeError, writeJSON } from './http';
 import { handleProjectSeriesAssetAction, handleSeriesAssetsSubroute } from './series_assets';
 import { seriesAssistAPI } from './series_assist';
@@ -155,7 +156,10 @@ export async function seriesAPI(s: Server, request: Request, rest: string): Prom
       return writeError(409, 'project_busy', (err as Error).message);
     }
     try {
-      if (fs.existsSync(target.path)) series.unbindProject(target.path);
+      if (fs.existsSync(target.path)) {
+        series.unbindProject(target.path);
+        story.clearSeriesStoryOnUnbind(target.path);
+      }
       const updated = s.updateProjectSeries(target.id, undefined, undefined) ?? target;
       return writeJSON(200, goMap({ project: projectJSON(updated) }));
     } finally {
@@ -291,7 +295,10 @@ export async function seriesAPI(s: Server, request: Request, rest: string): Prom
         if (fs.existsSync(p.path)) {
           try {
             const binding = series.readBinding(p.path);
-            if (binding?.series_id === id) series.unbindProject(p.path);
+            if (binding?.series_id === id) {
+              series.unbindProject(p.path);
+              story.clearSeriesStoryOnUnbind(p.path);
+            }
           } catch {
             // 忽略单个损坏文件。
           }

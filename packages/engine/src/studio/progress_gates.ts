@@ -147,14 +147,20 @@ export function readGates(root: string): Record<string, GateRecord> {
   }
 }
 
-/** 记下用户确认了某个关卡：绑定的文件一个都没有时拒绝（没东西可确认）。 */
+const requireAllGateFiles = new Set(['gate-bible']);
+
+/** 记下用户确认了某个关卡：绑定的文件一个都没有时拒绝（没东西可确认）；requireAllGateFiles 中的关卡要求所有绑定文件齐备。 */
 export function recordGate(root: string, id: string, now = new Date(), said = ''): GateRecord {
   const bound = gateFilesFor(root)[id];
   if (!bound) throw new Error(`没有这个审核关卡：${id}`);
   const files: Record<string, string> = {};
+  const missing: string[] = [];
   for (const rel of bound) {
     const state = fileState(path.join(root, rel));
-    if (!state) continue;
+    if (!state) {
+      missing.push(rel);
+      continue;
+    }
     files[rel] = state;
     // 只比显示文字的文件要留一份确认时的内容，之后才比得出改的是不是只有读法。
     if (displayOnlyGateFiles.has(rel) && state.startsWith('sha256:')) {
@@ -164,6 +170,9 @@ export function recordGate(root: string, id: string, now = new Date(), said = ''
         // 存不下就只能按字节比，最多多问一次。
       }
     }
+  }
+  if (requireAllGateFiles.has(id) && missing.length > 0) {
+    throw new Error(`要确认的内容尚未齐备，缺少：${missing.join('、')}`);
   }
   if (Object.keys(files).length === 0) {
     throw new Error(

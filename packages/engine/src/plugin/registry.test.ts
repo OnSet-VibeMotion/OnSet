@@ -119,6 +119,7 @@ describe('builtin plugin apply', () => {
       'story-theater-styles',
       'skins',
       'stage',
+      'story',
     ]);
     expect(() => registerBuiltin({ id: 'publishing', apply: () => {} })).toThrow('登记了两次');
   });
@@ -239,6 +240,7 @@ describe('builtin plugin apply', () => {
       'story-theater-styles',
       'skins',
       'stage',
+      'story',
     ]);
   });
 });

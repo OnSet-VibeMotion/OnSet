@@ -136,6 +136,8 @@ export interface PluginParamSpec {
   description: string;
   default?: string | number | boolean | string[];
   required?: boolean;
+  enum?: readonly string[];
+  fileRef?: boolean;
   positional?: number | 'rest';
   flag?: string;
   shorthand?: string;

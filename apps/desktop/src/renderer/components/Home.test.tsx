@@ -230,3 +230,74 @@ test('home imports dropped folders as references, preserves nested files', async
   });
   expect(backend.unmatched).toEqual([]);
 }, 15000);
+
+test('home renders story and story-cast templates and creates a story project', async () => {
+  const storyStyles: StylesResponse = {
+    canvases: [
+      { id: 'vertical-3x4', label: '3:4 竖屏', width: 1080, height: 1440, orientation: 'portrait' },
+      { id: 'landscape-16x9', label: '16:9 横屏', width: 1920, height: 1080, orientation: 'landscape' },
+    ],
+    default_canvas: 'vertical-3x4',
+    modes: [
+      { id: 'speech', label: '口播讲解', hint: '配音 + 动画，最常用', delivery: 'speech', narration: 'solo' },
+      {
+        id: 'story',
+        label: '讲故事',
+        hint: '单集或连载剧场叙事，去 PPT 化',
+        delivery: 'story',
+        narration: 'solo',
+        canvas: 'landscape-16x9',
+        example: '把这段故事做成 2 分钟的剧场动画短片',
+      },
+      {
+        id: 'story-cast',
+        label: '多角色故事',
+        hint: '旁白 + 多角色分轨对白与连载设定集',
+        delivery: 'story',
+        narration: 'cast',
+        canvas: 'landscape-16x9',
+        example: '用旁白加两位角色对白拍一集悬疑短剧',
+      },
+    ],
+  };
+  const backend = mockApi({
+    '/api/styles': storyStyles,
+    '/api/series': { dir: '', series: [] },
+    '/api/setup': { ready: true, items: [], command: '' },
+    '/api/skills': { status: { installed: true, installing: false } },
+    'POST /api/projects/name': { name: '雾夜灯塔', naming: 'n2' },
+    'POST /api/projects/create': (req: MockRequest) => ({
+      project: { id: 'p-story', name: (req.body as { name: string }).name, path: '/home/u/片场/雾夜灯塔' },
+    }),
+    'POST /api/production/start': { session_id: 's-story' },
+  });
+  const onStarted = vi.fn(async () => {});
+  const user = userEvent.setup();
+  render(
+    <Home
+      projects={[]}
+      summaries={{}}
+      defaultParent="/home/u/片场"
+      currentId=""
+      agents={agents}
+      onOpen={async () => {}}
+      onRemove={async () => {}}
+      onBrowse={() => {}}
+      onStarted={onStarted}
+    />,
+  );
+
+  const storyTpl = await screen.findByRole('button', { name: /讲故事/ });
+  expect(screen.getByRole('button', { name: /多角色故事/ })).toBeTruthy();
+  await user.click(storyTpl);
+  await user.type(document.querySelector<HTMLTextAreaElement>('#home-prompt')!, '拍一个雾夜灯塔的悬疑短片');
+  await user.click(document.querySelector<HTMLButtonElement>('#home-send')!);
+  await waitFor(() => expect(onStarted).toHaveBeenCalledWith('p-story', 's-story'), { timeout: 8000 });
+
+  const create = backend.calls.find((c) => c.path === '/api/projects/create')!;
+  expect(create.body).toMatchObject({
+    canvas: 'landscape-16x9',
+    delivery: 'story',
+    narration: 'solo',
+  });
+}, 15000);

@@ -138,6 +138,17 @@ onset series create "硬核科普周刊" --id tech-weekly --canvas vertical-3x4 
 onset init ep01 --series tech-weekly --skip-hyperframes --json
 onset series bind tech-weekly --project-root ./existing-proj --episode 2 --json
 onset series unbind --project-root ./existing-proj --json
+
+# Story track (single episode or serialized with Story Bible + Story Ledger)
+# Optional offline theater styles: story-theater/voxel-theater-3d | clay-stopmotion-3d | noir-comic-2d | watercolor-storybook-2d (or any registered film-style)
+onset init ep01 --delivery story --canvas landscape-16x9 --film-style story-theater/voxel-theater-3d --skip-hyperframes --json
+cd ep01
+onset story init --mode series --series-id midnight-tales --create-series --series-name "午夜怪谈" --episode 1 --title "雾夜灯塔" --visual-style story-theater/voxel-theater-3d --json
+onset story bible set --bible-json @story-bible.json --json
+onset story bible validate --json
+onset story outline set --outline-json @outline.json --json
+onset story episode list --before-episode 2 --json
+onset story episode record-recap --episode 1 --title "雾夜灯塔" --recap "守塔人发现逆行怀表" --cliffhanger "地下室响起第二声雾笛" --json
 ```
 
 > **Desktop Studio boundary**: Inside a Desktop-managed session (`ONSET_STUDIO_INBOX` set), `onset gate confirm/reset` and `onset scene run-all --skip-pilot-gate` are intentionally blocked so agents cannot bypass user confirmation (`studio_confirm` / UI button).

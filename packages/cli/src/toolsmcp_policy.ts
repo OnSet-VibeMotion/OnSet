@@ -117,6 +117,24 @@ export const ToolCategories: readonly ToolCategorySpec[] = [
   { id: 'beat', label: '卡点与节拍', keywords: ['卡点', '节拍', '小节', 'bpm', 'beat'] },
   { id: 'song', label: '歌曲讲解', keywords: ['歌曲', '唱词', '歌词', '翻唱', 'song'] },
   {
+    id: 'story',
+    label: '讲故事与连载',
+    keywords: [
+      '故事',
+      '连载',
+      '设定集',
+      '大纲',
+      '伏笔',
+      '前情',
+      '剧场',
+      'story',
+      'bible',
+      'ledger',
+      'outline',
+      'episode',
+    ],
+  },
+  {
     id: 'scene',
     label: '分镜与渲染',
     keywords: ['镜头', '分镜', '渲染', '抽帧', '接缝', '舞台', '机位', 'scene', 'stage'],
@@ -160,6 +178,7 @@ export function toolCategory(name: string, external?: boolean): ToolCategorySpec
   if (name.startsWith('audio_')) return categoryById.get('audio')!;
   if (name.startsWith('beat_') || name === 'validate_beat') return categoryById.get('beat')!;
   if (name.startsWith('song_') || name === 'validate_song') return categoryById.get('song')!;
+  if (name.startsWith('story_')) return categoryById.get('story')!;
   if (
     name.startsWith('scene_') ||
     name.startsWith('stage_') ||
@@ -222,10 +241,21 @@ export function allowedForProjectFlow(opName: string, root: string): boolean {
   if (!rec) return true;
   const id = rec.id;
   if (id === 'speech') {
-    // 保留 song_init（已有项目转歌曲讲解入口）与 cast_*/dialogue_*（同一会话里 cast_new 后可立即使用）。
+    // 保留 song_init（已有项目转歌曲讲解入口）、story_init（已有项目转讲故事入口）与 cast_*/dialogue_*（同一会话里 cast_new 后可立即使用）。
     if (
       opName.startsWith('beat_') ||
       (opName.startsWith('song_') && opName !== 'song_init') ||
+      (opName.startsWith('story_') && opName !== 'story_init') ||
+      opName === 'validate_beat' ||
+      opName === 'validate_song'
+    )
+      return false;
+    return true;
+  }
+  if (id === 'story') {
+    if (
+      opName.startsWith('beat_') ||
+      opName.startsWith('song_') ||
       opName === 'validate_beat' ||
       opName === 'validate_song'
     )
@@ -237,6 +267,7 @@ export function allowedForProjectFlow(opName: string, root: string): boolean {
       opName.startsWith('voice_') ||
       opName.startsWith('align_') ||
       opName.startsWith('song_') ||
+      opName.startsWith('story_') ||
       opName.startsWith('cast_') ||
       opName.startsWith('dialogue_') ||
       opName === 'validate_song' ||
@@ -252,6 +283,7 @@ export function allowedForProjectFlow(opName: string, root: string): boolean {
       opName.startsWith('beat_') ||
       opName.startsWith('voice_') ||
       opName.startsWith('align_') ||
+      opName.startsWith('story_') ||
       opName.startsWith('cast_') ||
       opName.startsWith('dialogue_') ||
       opName === 'validate_beat' ||
@@ -293,6 +325,15 @@ export const instantOps: ReadonlySet<string> = new Set([
   'inputs_manifest',
   'shared_component_promote',
   'timing_report',
+  'story_init',
+  'story_status',
+  'story_bible_show',
+  'story_bible_set',
+  'story_bible_validate',
+  'story_outline_show',
+  'story_outline_set',
+  'story_episode_list',
+  'story_episode_record_recap',
 ]);
 
 /** 校验并归一化 hyperframes 参数：与渲染提示词禁令同一份。 */

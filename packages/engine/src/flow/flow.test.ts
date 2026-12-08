@@ -66,11 +66,32 @@ describe('stations and flows', () => {
       'gate-final',
       'publish',
     ]);
+    expect(route('story').map((r) => r.node.id)).toEqual([
+      'intake',
+      'bible',
+      'gate-bible',
+      'script',
+      'gate-script',
+      'voice',
+      'gate-voice',
+      'timeline',
+      'style',
+      'plan',
+      'gate-storyboard',
+      'render',
+      'visual-qc',
+      'assemble',
+      'sound',
+      'review',
+      'gate-final',
+      'publish',
+    ]);
   });
 
   it('collects the gates confirmed from the client', () => {
     expect(Object.keys(gateFiles()).sort()).toEqual([
       'gate-beat-storyboard',
+      'gate-bible',
       'gate-script',
       'gate-story',
       'gate-storyboard',

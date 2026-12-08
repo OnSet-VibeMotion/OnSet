@@ -127,8 +127,15 @@ function inspectArtifacts(root: string): Record<string, unknown> {
       // 镜头目录尚不完整时降级为空统计。
     }
   }
+  const isStory = check('story.yaml') || check('production/story/story-bible.json');
   return {
     frame_md: check('frame.md'),
+    ...(isStory
+      ? {
+          story_bible: check('production/story/story-bible.json'),
+          story_outline: check('production/story/outline.json'),
+        }
+      : {}),
     script_final: check('production/script-final.md'),
     voice_wav: check('production/audio/voice.wav'),
     transcription_srt: check('transcription.srt'),
