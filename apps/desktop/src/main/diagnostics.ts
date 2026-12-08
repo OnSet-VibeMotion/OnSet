@@ -8,7 +8,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { defaultDiagnosticsZipName, exportDiagnosticsZip } from '@onset/engine/diagnostics';
+import { Worker } from 'node:worker_threads';
+import {
+  defaultDiagnosticsZipName,
+  type ExportDiagnosticsOptions,
+  type ExportDiagnosticsResult,
+  exportDiagnosticsZip,
+} from '@onset/engine/diagnostics';
 import { app, type BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import { getDesktopLogDir, installRendererLogIPC, logError, logInfo } from './logger';
 import type { DiagnosticsMenu } from './menu';
@@ -60,6 +66,52 @@ function formatSize(bytes: number): string {
   return `${bytes} B`;
 }
 
+/** 定位打包后（含 asarUnpack）或开发构建出的工作线程脚本；源码直跑单元测试时返回空串。 */
+function resolveWorkerScript(): string {
+  const candidates = [
+    path.join(__dirname.replace(/app\.asar(?=[\\/]|$)/, 'app.asar.unpacked'), 'diagnostics-worker.js'),
+    path.join(__dirname, 'diagnostics-worker.js'),
+  ];
+  for (const file of candidates) {
+    if (fs.existsSync(file)) return file;
+  }
+  return '';
+}
+
+/** 在工作线程执行完整诊断扫描、脱敏与 ZIP 打包，避免阻塞 Electron 主进程事件循环。 */
+function runExportInWorker(options: ExportDiagnosticsOptions): Promise<ExportDiagnosticsResult> {
+  const workerScript = resolveWorkerScript();
+  if (workerScript === '') {
+    return Promise.resolve(exportDiagnosticsZip(options));
+  }
+  return new Promise<ExportDiagnosticsResult>((resolve, reject) => {
+    const worker = new Worker(workerScript, { workerData: options });
+    let settled = false;
+    worker.once('message', (msg: { ok: boolean; result?: ExportDiagnosticsResult; error?: string; stack?: string }) => {
+      settled = true;
+      if (msg?.ok && msg.result) {
+        resolve(msg.result);
+      } else {
+        const err = new Error(msg?.error || '诊断导出工作线程失败');
+        if (msg?.stack) err.stack = msg.stack;
+        reject(err);
+      }
+    });
+    worker.once('error', (err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
+    worker.once('exit', (code) => {
+      if (!settled) {
+        settled = true;
+        reject(new Error(`诊断导出工作线程异常退出（code=${code}）`));
+      }
+    });
+  });
+}
+
 export function installDiagnosticsIPC(opts: DiagnosticsIPCOptions): DiagnosticsController {
   let lastExportedZipPath = '';
 
@@ -78,7 +130,7 @@ export function installDiagnosticsIPC(opts: DiagnosticsIPCOptions): DiagnosticsC
     const targetPath = picked.filePath.toLowerCase().endsWith('.zip') ? picked.filePath : `${picked.filePath}.zip`;
     try {
       const appVersion = opts.getAppVersion ? opts.getAppVersion() : app.getVersion();
-      const res = exportDiagnosticsZip({
+      const res = await runExportInWorker({
         outputPath: targetPath,
         exporter: 'desktop',
         appVersion,

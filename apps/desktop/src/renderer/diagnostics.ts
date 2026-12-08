@@ -35,20 +35,33 @@ export interface DiagnosticsExportResponse {
 
 const WindowMs = 10_000;
 const MaxPerWindow = 20;
+const SensitiveKeyRe =
+  /(?:api[_-]?key|apikey|token|secret|password|passwd|private[_-]?key|privatekey|cookie|authorization|auth(?!or\b)|credential)/i;
+const NumericTokenMetricRe =
+  /(?:^|[_-])(?:input|output|total|cached|cached_input|prompt|completion|reasoning|cache_read|cache_write|cache_creation)_tokens$/i;
+
+function sensitiveJsonReplacer(key: string, value: unknown): unknown {
+  if (key && SensitiveKeyRe.test(key)) {
+    if (typeof value === 'number' && (NumericTokenMetricRe.test(key) || key.toLowerCase() === 'tokens')) return value;
+    if (value !== '' && value !== null && value !== undefined) return '[REDACTED]';
+  }
+  return value;
+}
 
 function formatArg(arg: unknown): string {
   if (arg instanceof Error) return arg.stack || `${arg.name}: ${arg.message}`;
   if (typeof arg === 'string') return arg;
   if (typeof arg === 'number' || typeof arg === 'boolean' || arg === null || arg === undefined) return String(arg);
   try {
-    return JSON.stringify(arg);
+    return JSON.stringify(arg, sensitiveJsonReplacer);
   } catch {
     return Object.prototype.toString.call(arg);
   }
 }
 
 export function formatConsoleArgs(args: unknown[]): string {
-  return args.map(formatArg).join(' ').slice(0, 2000);
+  // 不在渲染端把长对象截断到 2 KB 导致引号丢失；主进程会先完整脱敏再限长落盘。
+  return args.map(formatArg).join(' ').slice(0, 16_000);
 }
 
 let installed = false;

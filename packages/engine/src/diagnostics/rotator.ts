@@ -9,7 +9,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { redactText } from './redact';
+import { REDACTED, redactText } from './redact';
 
 export type LogLevel = 'info' | 'warn' | 'error';
 
@@ -122,7 +122,8 @@ export class RotatingLogger {
   private formatEntry(entry: LogEntry): string {
     const ts = entry.timestamp || new Date().toISOString();
     const level = entry.level.toUpperCase();
-    const source = (entry.source || 'app').replace(/[\r\n\]]+/g, '_').slice(0, 64);
+    const rawSource = this.redact(sanitizeSingleLine(entry.source || 'app')).replaceAll(REDACTED, 'REDACTED');
+    const source = rawSource.replace(/[\r\n[\]]+/g, '_').slice(0, 64) || 'app';
     const msg = this.redact(sanitizeSingleLine(entry.message || '')).replace(/\n/g, '\\n');
     let body = `${ts} [${level}] [${source}] ${msg}`;
     if (entry.detail) {

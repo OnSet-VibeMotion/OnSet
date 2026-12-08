@@ -215,5 +215,53 @@ describe('exportDiagnosticsZip', () => {
     // 尾部最新行必须保留
     expect(logContent).toContain('line-0399');
     expect(logContent).not.toContain('line-0000');
+
+    // manifest.json 必须计入总预算且与返回值口径一致
+    const manifest = JSON.parse(unpacked.get('manifest.json')!.toString('utf8'));
+    expect(manifest.totals.uncompressed_bytes).toBe(res.uncompressed_bytes);
+    expect(res.uncompressed_bytes).toBeLessThanOrEqual(80 * 1024);
+  });
+
+  it('rejects symlinked ancestor directories pointing outside project root and strips split PEM keys across tail truncation', () => {
+    const root = tempDir();
+    const outside = path.join(root, 'outside-private');
+    const project = path.join(root, 'proj');
+    const desktopLogs = path.join(root, 'logs');
+    fs.mkdirSync(outside, { recursive: true });
+    fs.mkdirSync(project, { recursive: true });
+    fs.mkdirSync(desktopLogs, { recursive: true });
+
+    fs.writeFileSync(path.join(outside, 'notes.txt'), 'private outside content must never be exported\n');
+    fs.writeFileSync(path.join(project, 'onset.conf'), 'ORCHESTRATOR=claude\n');
+    if (process.platform !== 'win32') {
+      fs.symlinkSync(outside, path.join(project, 'production'), 'dir');
+    }
+
+    // 构造 BEGIN 位于保留窗口之前、密钥正文与 END 落在保留窗口之内的 PEM 私钥日志
+    const prefix = 'P'.repeat(8192) + '\n-----BEGIN RSA PRIVATE KEY-----\n';
+    const keyTail =
+      'MIIEowIBAAKCAQEASplitPrivateKeySecretMaterial1234567890\n-----END RSA PRIVATE KEY-----\nafter-pem-line\n';
+    fs.writeFileSync(path.join(desktopLogs, 'desktop.log'), prefix + keyTail);
+
+    const output = path.join(root, 'safe.zip');
+    const res = exportDiagnosticsZip({
+      outputPath: output,
+      exporter: 'cli',
+      desktopLogsDir: desktopLogs,
+      projectRoot: project,
+      includeProject: true,
+      maxFileBytes: 4096,
+      env: { HOME: path.join(root, 'empty-home'), PATH: process.env.PATH ?? '' },
+    });
+
+    const unpacked = readZip(fs.readFileSync(output));
+    const names = [...unpacked.keys()];
+    expect(names.some((n) => n.includes('notes.txt'))).toBe(false);
+    expect(names).toContain('project-diagnostics/onset.conf');
+
+    const logContent = unpacked.get('desktop-logs/desktop.log')!.toString('utf8');
+    expect(logContent).not.toContain('SplitPrivateKeySecretMaterial');
+    expect(logContent).toContain('after-pem-line');
+    expect(res.uncompressed_bytes).toBeLessThanOrEqual(20 * 1024 * 1024);
   });
 });

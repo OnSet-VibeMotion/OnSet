@@ -227,4 +227,44 @@ describe('diagnostics redaction pipeline', () => {
     expect(serialized).toContain('"encrypted":true');
     expect(serialized).toContain('"ORCHESTRATOR":"director"');
   });
+
+  it('handles embedded @ in URL passwords, inline multi-value Cookie headers, non-string JSON secrets, nested escaped JSON, truncated JSON, and large non-URL strings linearly', () => {
+    // 1. 密码内嵌多个 @，不得越过 authority 边界
+    const urlOut = redactText('proxy=http://alice:p@ss@tail@proxy.internal:8080/path?x=1#frag');
+    expect(urlOut).toBe(`proxy=http://${REDACTED}:${REDACTED}@proxy.internal:8080/path?x=1#frag`);
+    expect(urlOut).not.toContain('tail');
+
+    // 2. 带日志前缀的多键值行内 Cookie 头必须全部脱敏
+    const cookieOut = redactText('2026-12-08 HTTP Cookie: theme=light; sid=q7Vr9pLm2nX5');
+    expect(cookieOut).toContain(`HTTP Cookie: ${REDACTED}`);
+    expect(cookieOut).not.toContain('q7Vr9pLm2nX5');
+    expect(cookieOut).not.toContain('sid=');
+
+    // 3. 非字符串 JSON 敏感值（如数值密码）需隐藏，数值 token 用量保留
+    const numJsonOut = redactText('{"password":123456,"api_token":987654,"input_tokens":420}');
+    expect(numJsonOut).not.toContain('123456');
+    expect(numJsonOut).not.toContain('987654');
+    expect(JSON.parse(numJsonOut)).toMatchObject({ password: REDACTED, api_token: REDACTED, input_tokens: 420 });
+
+    // 4. JSON 字符串内再次转义的敏感字段
+    const nestedJson = JSON.stringify({
+      kind: 'text',
+      text: JSON.stringify({ password: 'nested-secret-99', ok: true }),
+    });
+    const nestedOut = redactText(nestedJson);
+    expect(nestedOut).not.toContain('nested-secret-99');
+    expect(JSON.parse(JSON.parse(nestedOut).text)).toEqual({ password: REDACTED, ok: true });
+
+    // 5. 未闭合的截断 JSON 敏感值
+    const truncatedJsonOut = redactText('{"cookie":"session=secret-unclosed-val' + 'x'.repeat(100));
+    expect(truncatedJsonOut).not.toContain('secret-unclosed-val');
+
+    // 6. 线性时间性能验证：160 KB 连续字母/点号与含 =/: 的长串均无回溯卡顿
+    const start = Date.now();
+    const big = 'a.'.repeat(80_000);
+    expect(redactText(big)).toBe(big);
+    const bigEq = `${'a.'.repeat(80_000)} = 1`;
+    expect(redactText(bigEq)).toBe(bigEq);
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
 });

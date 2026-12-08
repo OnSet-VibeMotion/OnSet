@@ -5,13 +5,14 @@
  * 所有日志内容在落盘前均由 `@onset/engine/diagnostics` 的 RotatingLogger 自动脱敏。
  */
 import path from 'node:path';
-import { type LogEntry, type LogLevel, RotatingLogger } from '@onset/engine/diagnostics';
+import { type LogEntry, type LogLevel, RotatingLogger, redactText } from '@onset/engine/diagnostics';
 import { app, type BrowserWindow, ipcMain } from 'electron';
 
 export const RendererLogWindowMs = 10_000;
 export const RendererLogMaxPerWindow = 30;
 const MaxRendererMessageChars = 2000;
 const MaxRendererDetailChars = 8000;
+const MaxRawIncomingChars = 64 * 1024;
 
 export interface RateLimiter {
   allow(now?: number): { ok: boolean; droppedBefore: number };
@@ -127,24 +128,36 @@ function normalizeLevel(raw: unknown): LogLevel {
   return raw === 'error' || raw === 'warn' || raw === 'info' ? raw : 'error';
 }
 
-/** 安装渲染进程错误转发 IPC（带限流与字段长度约束）。 */
+/** 安装渲染进程错误转发 IPC（带限流、严格类型校验与先脱敏后截断）。 */
 export function installRendererLogIPC(): void {
   const limiter = createRateLimiter(RendererLogMaxPerWindow, RendererLogWindowMs);
   ipcMain.on('onset:log', (_event, payload: unknown) => {
-    if (!payload || typeof payload !== 'object') return;
-    const gate = limiter.allow();
-    if (!gate.ok) return;
-    if (gate.droppedBefore > 0) {
-      logWarn('renderer.throttle', `suppressed ${gate.droppedBefore} renderer log entries in last window`);
+    try {
+      if (!payload || typeof payload !== 'object') return;
+      const gate = limiter.allow();
+      if (!gate.ok) return;
+      if (gate.droppedBefore > 0) {
+        logWarn('renderer.throttle', `suppressed ${gate.droppedBefore} renderer log entries in last window`);
+      }
+      const raw = payload as Record<string, unknown>;
+      // 严格校验 message 类型：绝不对不受信任对象调用 String(...)，防止 {toString: 0} 触发未捕获异常。
+      if (raw.message !== undefined && typeof raw.message !== 'string') return;
+      const level = normalizeLevel(raw.level);
+      const sourceRaw =
+        typeof raw.source === 'string' && raw.source.trim() !== ''
+          ? redactText(raw.source.trim().slice(0, 256))
+          : 'renderer';
+      const source = sourceRaw.startsWith('renderer') ? sourceRaw : `renderer.${sourceRaw}`;
+      // 先脱敏再截断，避免长 JSON / 凭据在截断处丢失结束引号导致绕过脱敏。
+      const rawMsg = typeof raw.message === 'string' ? raw.message.slice(0, MaxRawIncomingChars) : '';
+      const message = redactText(rawMsg).slice(0, MaxRendererMessageChars);
+      const rawDetail =
+        typeof raw.detail === 'string' && raw.detail !== '' ? raw.detail.slice(0, MaxRawIncomingChars) : '';
+      const detail = rawDetail !== '' ? redactText(rawDetail).slice(0, MaxRendererDetailChars) : undefined;
+      if (message === '' && !detail) return;
+      writeDesktopLog({ level, source, message, detail });
+    } catch {
+      // IPC 日志处理绝不能抛出未捕获异常影响主进程。
     }
-    const raw = payload as Record<string, unknown>;
-    const level = normalizeLevel(raw.level);
-    const sourceRaw = typeof raw.source === 'string' && raw.source.trim() !== '' ? raw.source.trim() : 'renderer';
-    const source = sourceRaw.startsWith('renderer') ? sourceRaw : `renderer.${sourceRaw}`;
-    const message = String(raw.message ?? '').slice(0, MaxRendererMessageChars);
-    const detail =
-      typeof raw.detail === 'string' && raw.detail !== '' ? raw.detail.slice(0, MaxRendererDetailChars) : undefined;
-    if (message === '' && !detail) return;
-    writeDesktopLog({ level, source, message, detail });
   });
 }

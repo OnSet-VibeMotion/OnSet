@@ -96,6 +96,10 @@ describe('DiagnosticsPanel and renderer error forwarding', () => {
       expect(log).toHaveBeenCalledWith(
         expect.objectContaining({ level: 'warn', source: 'console.warn', message: 'warning sample 42' }),
       );
+      console.warn({ cookie: `session=renderer-secret-xyz-${'a'.repeat(2200)}` });
+      const lastCall = log.mock.calls[log.mock.calls.length - 1][0];
+      expect(lastCall.message).not.toContain('renderer-secret-xyz');
+      expect(lastCall.message).toContain('[REDACTED]');
       origSpy.mockRestore();
     } finally {
       cleanup();

@@ -72,12 +72,19 @@ describe('desktop main logger and diagnostics IPC', () => {
     installRendererLogIPC();
 
     const onLog = fake.listeners.get('onset:log')!;
-    onLog({}, { level: 'error', source: 'window.onerror', message: 'boom token=ghp_renderer123456789' });
+    onLog({}, { level: 'error', source: 'token=Zq8mW2nV7pL4kR9t', message: 'boom token=ghp_renderer123456789' });
+    // 非字符串 message（如恶意 {toString: 0}）不得抛未捕获异常
+    expect(() => onLog({}, { level: 'error', source: 'bad', message: { toString: 0 } })).not.toThrow();
+    // 超长敏感 JSON 在截断前已脱敏，不得泄露 session 凭据
+    const longJson = JSON.stringify({ cookie: `session=long-secret-cookie-${'x'.repeat(2500)}` });
+    onLog({}, { level: 'error', source: 'console.error', message: longJson });
 
     const written = fs.readFileSync(logger.activePath(), 'utf8');
-    expect(written).toContain('[ERROR] [renderer.window.onerror]');
+    expect(written).toContain('[ERROR] [renderer.token=REDACTED]');
     expect(written).toContain('[REDACTED]');
     expect(written).not.toContain('ghp_renderer123456789');
+    expect(written).not.toContain('Zq8mW2nV7pL4kR9t');
+    expect(written).not.toContain('long-secret-cookie');
   });
 
   it('exports diagnostics via IPC, restricts open-folder to allowed paths, and supports Help menu export', async () => {

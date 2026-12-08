@@ -174,8 +174,16 @@ export function readSafeTextFile(filePath: string, maxBytes: number, mode: 'text
 
   let body = raw.toString('utf8');
   if (truncated) {
-    const firstNewline = body.indexOf('\n');
-    if (firstNewline >= 0 && firstNewline < 512) body = body.slice(firstNewline + 1);
+    // 若尾读窗口起点落在 PEM 私钥块内部（BEGIN 位于窗口之前、END 落在窗口之内），
+    // 直接丢弃窗口开头至 END 行的全部残片，避免密钥正文残留。
+    const endMatch = /-----END [A-Z0-9 ]*PRIVATE KEY-----[^\r\n]*/.exec(body);
+    const beginIdx = body.search(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/);
+    if (endMatch && (beginIdx < 0 || beginIdx > endMatch.index)) {
+      body = `[REDACTED]${body.slice(endMatch.index + endMatch[0].length)}`;
+    } else {
+      const firstNewline = body.indexOf('\n');
+      if (firstNewline >= 0 && firstNewline < 512) body = body.slice(firstNewline + 1);
+    }
     const header = `[TRUNCATED: kept last ${Buffer.byteLength(body, 'utf8')} bytes of ${originalBytes} bytes]\n`;
     body = header + body;
   }
@@ -249,4 +257,18 @@ export function listDirLogFiles(dir: string): { files: string[]; skipped: number
     files.push(abs);
   }
   return { files, skipped };
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+/** 生成默认诊断包文件名：`onset-diagnostics-YYYYMMDD-HHmmss.zip`。 */
+export function defaultDiagnosticsZipName(now = new Date()): string {
+  return `onset-diagnostics-${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}-${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}.zip`;
+}
+
+/** 生成默认诊断包输出路径。 */
+export function defaultDiagnosticsZipPath(baseDir: string, now = new Date()): string {
+  return path.join(baseDir, defaultDiagnosticsZipName(now));
 }

@@ -107,25 +107,7 @@ export interface ExportDiagnosticsResult {
   sources: DiagnosticSourceStatus[];
 }
 
-function pad2(n: number): string {
-  return String(n).padStart(2, '0');
-}
-
-/** 生成默认诊断包文件名：`onset-diagnostics-YYYYMMDD-HHmmss.zip`。 */
-export function defaultDiagnosticsZipName(now = new Date()): string {
-  const y = now.getFullYear();
-  const m = pad2(now.getMonth() + 1);
-  const d = pad2(now.getDate());
-  const hh = pad2(now.getHours());
-  const mm = pad2(now.getMinutes());
-  const ss = pad2(now.getSeconds());
-  return `onset-diagnostics-${y}${m}${d}-${hh}${mm}${ss}.zip`;
-}
-
-/** 生成默认诊断包输出路径。 */
-export function defaultDiagnosticsZipPath(baseDir: string, now = new Date()): string {
-  return path.join(baseDir, defaultDiagnosticsZipName(now));
-}
+export { defaultDiagnosticsZipName, defaultDiagnosticsZipPath } from './filters';
 
 /**
  * 采集、脱敏并打包诊断日志 ZIP 文件。
@@ -138,7 +120,10 @@ export function exportDiagnosticsZip(options: ExportDiagnosticsOptions): ExportD
   const exportedAt = now.toISOString();
   const env = options.env ?? envutil.envMap();
   const maxTotalBytes = Math.max(64 * 1024, options.maxTotalBytes ?? DefaultMaxTotalBytes);
-  const maxFileBytes = Math.max(4 * 1024, Math.min(maxTotalBytes, options.maxFileBytes ?? DefaultMaxFileBytes));
+  // 为 manifest.json 预留预算，确保最终含 manifest 在内的总未压缩字节数绝不超过 maxTotalBytes。
+  const manifestReserve = Math.min(256 * 1024, Math.max(4 * 1024, Math.floor(maxTotalBytes * 0.1)));
+  const contentBudget = Math.max(16 * 1024, maxTotalBytes - manifestReserve);
+  const maxFileBytes = Math.max(4 * 1024, Math.min(contentBudget, options.maxFileBytes ?? DefaultMaxFileBytes));
 
   const projectRoot =
     options.projectRoot && options.projectRoot.trim() !== '' ? path.resolve(options.projectRoot.trim()) : '';
@@ -154,8 +139,8 @@ export function exportDiagnosticsZip(options: ExportDiagnosticsOptions): ExportD
 
   const addBuffer = (zipPath: string, content: string, originalBytes: number, alreadyTruncated: boolean): boolean => {
     const buf = Buffer.from(content, 'utf8');
-    if (usedBytes + buf.length > maxTotalBytes) {
-      const remaining = maxTotalBytes - usedBytes;
+    if (usedBytes + buf.length > contentBudget) {
+      const remaining = contentBudget - usedBytes;
       if (remaining < 1024) {
         budgetExhausted = true;
         skippedFiles++;
@@ -167,6 +152,11 @@ export function exportDiagnosticsZip(options: ExportDiagnosticsOptions): ExportD
       const nl = tail.indexOf('\n');
       if (nl >= 0 && nl < 256) tail = tail.slice(nl + 1);
       const clipped = Buffer.from(header + tail, 'utf8');
+      if (usedBytes + clipped.length > contentBudget) {
+        budgetExhausted = true;
+        skippedFiles++;
+        return false;
+      }
       zipFiles.set(zipPath, clipped);
       usedBytes += clipped.length;
       truncatedFiles++;
@@ -331,36 +321,54 @@ export function exportDiagnosticsZip(options: ExportDiagnosticsOptions): ExportD
     });
   }
 
-  // 5. manifest.json（总在 ZIP 中保留，不受日志正文预算挤压）
-  const manifest: DiagnosticsManifest = {
-    format: DiagnosticsFormat,
-    schema_version: DiagnosticsSchemaVersion,
-    exported_at: exportedAt,
-    exporter,
-    app_version: options.appVersion || getHostVersion() || '',
-    tool_version: options.cliVersion || getToolVersion() || '',
-    include_project: includedProject,
-    ...(projectName ? { project_name: projectName } : {}),
-    redacted: true,
-    limits: {
-      max_total_bytes: maxTotalBytes,
-      max_file_bytes: maxFileBytes,
-    },
-    totals: {
-      file_count: manifestFiles.length + 1,
-      uncompressed_bytes: usedBytes,
-      truncated_files: truncatedFiles,
-      skipped_files: skippedFiles,
-    },
-    sources,
-    files: manifestFiles.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
+  // 5. manifest.json：纳入 maxTotalBytes 总预算，并与返回值采用一致的 uncompressed_bytes 口径。
+  const buildManifestBuf = (): { manifest: DiagnosticsManifest; buf: Buffer } => {
+    const sorted = [...manifestFiles].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    let manifestBytes = 0;
+    let manifest!: DiagnosticsManifest;
+    let buf!: Buffer;
+    for (let pass = 0; pass < 4; pass++) {
+      manifest = {
+        format: DiagnosticsFormat,
+        schema_version: DiagnosticsSchemaVersion,
+        exported_at: exportedAt,
+        exporter,
+        app_version: options.appVersion || getHostVersion() || '',
+        tool_version: options.cliVersion || getToolVersion() || '',
+        include_project: includedProject,
+        ...(projectName ? { project_name: projectName } : {}),
+        redacted: true,
+        limits: { max_total_bytes: maxTotalBytes, max_file_bytes: maxFileBytes },
+        totals: {
+          file_count: sorted.length + 1,
+          uncompressed_bytes: usedBytes + manifestBytes,
+          truncated_files: truncatedFiles,
+          skipped_files: skippedFiles,
+        },
+        sources,
+        files: sorted,
+      };
+      buf = Buffer.from(`${marshalIndent(manifest, '  ', false)}\n`, 'utf8');
+      if (buf.length === manifestBytes) break;
+      manifestBytes = buf.length;
+    }
+    return { manifest, buf };
   };
-  const manifestText = `${marshalIndent(manifest, '  ', false)}\n`;
-  const manifestBuf = Buffer.from(manifestText, 'utf8');
-  zipFiles.set('manifest.json', manifestBuf);
+
+  let built = buildManifestBuf();
+  while (usedBytes + built.buf.length > maxTotalBytes && manifestFiles.length > 1) {
+    const dropped = manifestFiles.pop()!;
+    zipFiles.delete(dropped.path);
+    usedBytes -= dropped.bytes;
+    if (dropped.truncated) truncatedFiles = Math.max(0, truncatedFiles - 1);
+    skippedFiles++;
+    built = buildManifestBuf();
+  }
+  const totalUncompressed = built.manifest.totals.uncompressed_bytes;
+  zipFiles.set('manifest.json', built.buf);
 
   const zipBuffer = buildZip(zipFiles, {
-    maxBytes: maxTotalBytes + manifestBuf.length + 1024 * 1024,
+    maxBytes: Math.max(maxTotalBytes, totalUncompressed) + 64 * 1024,
     maxFiles: Math.max(2000, zipFiles.size + 10),
   });
   atomicWrite(outputPath, zipBuffer, 0o644);
@@ -369,7 +377,7 @@ export function exportDiagnosticsZip(options: ExportDiagnosticsOptions): ExportD
     path: outputPath,
     bytes: zipBuffer.length,
     file_count: zipFiles.size,
-    uncompressed_bytes: usedBytes + manifestBuf.length,
+    uncompressed_bytes: totalUncompressed,
     included_project: includedProject,
     truncated_files: truncatedFiles,
     skipped_files: skippedFiles,

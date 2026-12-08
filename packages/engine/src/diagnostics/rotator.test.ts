@@ -65,4 +65,13 @@ describe('RotatingLogger', () => {
     expect(fs.readdirSync(dir)).toEqual(['single.log']);
     expect(fs.readFileSync(logger.activePath(), 'utf8')).toContain('msg-19');
   });
+
+  it('redacts sensitive secrets passed in the source field before writing', () => {
+    const dir = tempDir();
+    const logger = new RotatingLogger({ dir, filename: 'source.log' });
+    logger.error('token=Zq8mW2nV7pL4kR9t', 'something failed');
+    const content = fs.readFileSync(logger.activePath(), 'utf8');
+    expect(content).not.toContain('Zq8mW2nV7pL4kR9t');
+    expect(content).toContain('[token=REDACTED]');
+  });
 });

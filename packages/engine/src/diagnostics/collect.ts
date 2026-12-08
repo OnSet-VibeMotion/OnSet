@@ -159,8 +159,39 @@ export function collectDirectoryListing(
   return { entries, truncated };
 }
 
-function readJsonIfExists(filePath: string): unknown {
-  if (!fs.existsSync(filePath) || isForbiddenSecretFile(filePath)) return undefined;
+/** 校验目标路径位于项目根目录内且所有祖先段与自身均不含符号链接。 */
+export function isContainedWithoutSymlinks(projectRoot: string, targetPath: string): boolean {
+  let rootReal: string;
+  try {
+    rootReal = fs.realpathSync(projectRoot);
+  } catch {
+    return false;
+  }
+  const absRoot = path.resolve(projectRoot);
+  const absTarget = path.resolve(targetPath);
+  const rel = path.relative(absRoot, absTarget);
+  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return false;
+
+  let cur = absRoot;
+  for (const part of rel.split(path.sep)) {
+    cur = path.join(cur, part);
+    try {
+      const st = fs.lstatSync(cur);
+      if (st.isSymbolicLink()) return false;
+    } catch {
+      return false;
+    }
+  }
+  try {
+    const targetReal = fs.realpathSync(absTarget);
+    return targetReal === rootReal || targetReal.startsWith(rootReal + path.sep);
+  } catch {
+    return false;
+  }
+}
+
+function readJsonIfExists(projectRoot: string, filePath: string): unknown {
+  if (!isContainedWithoutSymlinks(projectRoot, filePath) || isForbiddenSecretFile(filePath)) return undefined;
   try {
     const stat = fs.lstatSync(filePath);
     if (stat.isSymbolicLink() || !stat.isFile() || stat.size > 1024 * 1024) return undefined;
@@ -174,7 +205,7 @@ function readJsonIfExists(filePath: string): unknown {
 export function collectProjectSnapshot(projectRoot: string): Record<string, unknown> {
   const scenesDir = path.join(projectRoot, 'scenes');
   let sceneIds: string[] = [];
-  if (fs.existsSync(scenesDir)) {
+  if (isContainedWithoutSymlinks(projectRoot, scenesDir)) {
     try {
       sceneIds = fs
         .readdirSync(scenesDir, { withFileTypes: true })
@@ -187,14 +218,14 @@ export function collectProjectSnapshot(projectRoot: string): Record<string, unkn
   }
   return redactObject({
     project_name: path.basename(projectRoot),
-    has_onset_conf: fs.existsSync(path.join(projectRoot, 'onset.conf')),
-    flow: readJsonIfExists(path.join(projectRoot, 'onset.flow.json')),
-    series: readJsonIfExists(path.join(projectRoot, 'onset.series.json')),
-    step: readJsonIfExists(path.join(projectRoot, 'production', 'studio', 'step.json')),
-    gates: readJsonIfExists(path.join(projectRoot, 'production', 'studio', 'gates.json')),
+    has_onset_conf: isContainedWithoutSymlinks(projectRoot, path.join(projectRoot, 'onset.conf')),
+    flow: readJsonIfExists(projectRoot, path.join(projectRoot, 'onset.flow.json')),
+    series: readJsonIfExists(projectRoot, path.join(projectRoot, 'onset.series.json')),
+    step: readJsonIfExists(projectRoot, path.join(projectRoot, 'production', 'studio', 'step.json')),
+    gates: readJsonIfExists(projectRoot, path.join(projectRoot, 'production', 'studio', 'gates.json')),
     review:
-      readJsonIfExists(path.join(projectRoot, 'review.json')) ??
-      readJsonIfExists(path.join(projectRoot, 'production', 'review.json')),
+      readJsonIfExists(projectRoot, path.join(projectRoot, 'review.json')) ??
+      readJsonIfExists(projectRoot, path.join(projectRoot, 'production', 'review.json')),
     scene_count: sceneIds.length,
     scene_ids: sceneIds,
   }) as Record<string, unknown>;
@@ -218,6 +249,7 @@ export function discoverProjectDiagnosticFiles(projectRoot: string): {
   const pushFile = (zipRel: string, absPath: string, mode: 'text' | 'conf' = 'text') => {
     const key = zipRel.toLowerCase();
     if (seen.has(key)) return;
+    if (!isContainedWithoutSymlinks(projectRoot, absPath)) return;
     if (isForbiddenSecretFile(absPath) || isBinaryOrMediaFile(absPath)) {
       skippedCount++;
       return;
@@ -239,7 +271,7 @@ export function discoverProjectDiagnosticFiles(projectRoot: string): {
   pushFile('review.json', path.join(projectRoot, 'review.json'));
 
   const studioDir = path.join(projectRoot, 'production', 'studio');
-  if (fs.existsSync(studioDir)) {
+  if (isContainedWithoutSymlinks(projectRoot, studioDir)) {
     try {
       const studioFiles = fs
         .readdirSync(studioDir, { withFileTypes: true })
@@ -285,10 +317,10 @@ export function discoverProjectDiagnosticFiles(projectRoot: string): {
       pushFile(`production/${rel ? `${rel}/` : ''}${item.name}`, abs);
     }
   };
-  if (fs.existsSync(productionDir)) walkProduction(productionDir, '', 0);
+  if (isContainedWithoutSymlinks(projectRoot, productionDir)) walkProduction(productionDir, '', 0);
 
   const scenesDir = path.join(projectRoot, 'scenes');
-  if (fs.existsSync(scenesDir)) {
+  if (isContainedWithoutSymlinks(projectRoot, scenesDir)) {
     try {
       const scenes = fs
         .readdirSync(scenesDir, { withFileTypes: true })
