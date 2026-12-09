@@ -76,6 +76,26 @@ function fileSizeOrZero(file: string): number {
   }
 }
 
+/** 解析可用的 curl 路径：macOS 优先系统 /usr/bin/curl；Windows 在 PATH 找不到时兜底 System32\curl.exe。 */
+export function findCurl(
+  env: Record<string, string | undefined>,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (platform === 'darwin' && fs.existsSync('/usr/bin/curl')) return '/usr/bin/curl';
+  try {
+    return lookPath('curl', env.PATH ?? '', platform);
+  } catch (err) {
+    if (platform === 'win32') {
+      const systemRoot = env.SystemRoot || env.windir || process.env.SystemRoot || 'C:\\Windows';
+      const systemCurl = path.win32.join(systemRoot, 'System32', 'curl.exe');
+      if (fs.existsSync(systemCurl)) return systemCurl;
+    } else if (fs.existsSync('/usr/bin/curl')) {
+      return '/usr/bin/curl';
+    }
+    throw err;
+  }
+}
+
 /**
  * 下载 asset 到 dir/name，核对 sha256 后返回路径。断点续传：中途失败留下 .partial，下次接着下；
  * 核对不过就删掉重下（每次运行最多重试 3 次）。全程记录脱敏后的 URL、代理、HTTP 状态与校验根因。
@@ -91,10 +111,7 @@ export async function download(
   const partial = target + '.partial';
   let curl: string;
   try {
-    curl =
-      process.platform === 'darwin' && fs.existsSync('/usr/bin/curl')
-        ? '/usr/bin/curl'
-        : lookPath('curl', opts.env.PATH ?? '');
+    curl = findCurl(opts.env);
   } catch (err) {
     opts.output?.write(
       `[download] curl_missing name=${name} platform=${platformKey()} error=${formatInstallError(err)}\n`,
@@ -199,7 +216,12 @@ export function run(file: string, args: string[], opts: InstallOptions): Promise
       reject(abortReason(opts.signal));
       return;
     }
-    const child = spawn(file, args, { env: opts.env, stdio: ['ignore', 'pipe', 'pipe'], signal: opts.signal });
+    const child = spawn(file, args, {
+      env: opts.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      signal: opts.signal,
+      windowsHide: true,
+    });
     let stderr = '';
     child.stdout.on('data', (chunk: Buffer) => opts.output?.write(chunk.toString('utf8')));
     child.stderr.on('data', (chunk: Buffer) => {
@@ -238,7 +260,7 @@ export function runCommandIn(
       reject(abortReason(signal));
       return;
     }
-    const child = spawn(file, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], signal });
+    const child = spawn(file, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], signal, windowsHide: true });
     let tail = '';
     const take = (chunk: Buffer) => {
       const text = chunk.toString('utf8');

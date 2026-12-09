@@ -95,6 +95,15 @@
   line-height: 1.7;
 }
 
+.setup-guide .setup-failure-summary {
+  max-width: 560px;
+  margin: 6px 0 0;
+  color: var(--bad);
+  font-size: 12px;
+  line-height: 1.55;
+  word-break: break-word;
+}
+
 .setup-guide .setup-cta {
   display: flex;
   flex: none;

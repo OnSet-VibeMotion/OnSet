@@ -141,3 +141,121 @@ test('exposes one-click diagnostic log export directly on the failed onboarding 
   await user.click(screen.getByRole('button', { name: '在访达中显示' }));
   expect(openDiagnosticsFolder).toHaveBeenCalledWith('/Users/demo/Downloads/onset-diagnostics-20261209-001000.zip');
 });
+
+test('shows concise redacted root cause instead of misleading network copy on non-network setup failure', async () => {
+  const items: PrereqStatus[] = [
+    { id: 'skills', group: 'skills', name: 'HyperFrames 技能', ready: true, required: true, location: '' },
+    { id: 'cli', group: 'cli', name: 'HyperFrames CLI', ready: true, required: true, location: '' },
+    { id: 'browser', group: 'browser', name: '渲染用浏览器', ready: true, required: true, location: '' },
+    { id: 'ffmpeg', group: 'ffmpeg', name: 'ffmpeg / ffprobe', ready: false, required: true, location: '' },
+  ];
+  const failedTask: SetupTask = {
+    running: false,
+    started: '2026-12-09T02:39:20.000Z',
+    finished: '2026-12-09T02:39:25.000Z',
+    items: {
+      ffmpeg: {
+        state: 'failed',
+        stage: '准备中',
+        error: '没有给 win32/arm64 准备 ffmpeg 的下载：请用系统的包管理器安装 ffmpeg（含 ffprobe）后重试',
+      },
+    },
+    error:
+      'ffmpeg / ffprobe 没准备好：没有给 win32/arm64 准备 ffmpeg 的下载：请用系统的包管理器安装 ffmpeg（含 ffprobe）后重试',
+    log: 'C:\\Users\\demo\\AppData\\Local\\onset\\setup.log',
+  };
+  mockApi({
+    '/api/setup': (): SetupStatus => ({ ready: false, items, task: failedTask, command: 'onset setup' }),
+  });
+  window.onset = {
+    desktop: true,
+    platform: 'win32',
+    exportDiagnostics: vi.fn(),
+    openDiagnosticsFolder: vi.fn(),
+  };
+
+  render(<Dialog />);
+
+  expect(await screen.findByText('有人在路上耽搁了')).toBeTruthy();
+  expect(screen.queryByText(/多半是网络不太顺/)).toBeNull();
+  expect(screen.getByText(/这次看起来不是网络问题/)).toBeTruthy();
+  expect(screen.getByRole('alert').textContent).toContain('没有给 win32/arm64 准备 ffmpeg 的下载');
+});
+
+test('classifies checksum mismatch and redacts embedded proxy credentials in failure summary', async () => {
+  const items: PrereqStatus[] = [
+    { id: 'ffmpeg', group: 'ffmpeg', name: 'ffmpeg / ffprobe', ready: false, required: true, location: '' },
+  ];
+  const failedTask: SetupTask = {
+    running: false,
+    started: '2026-12-09T02:39:20.000Z',
+    finished: '2026-12-09T02:39:25.000Z',
+    items: {
+      ffmpeg: {
+        state: 'failed',
+        stage: '下载 ffmpeg',
+        error:
+          '下载 ffmpeg.gz 失败：ffmpeg.gz 的 sha256 是 aaa，期望 bbb（代理 http://alice:topsecret@127.0.0.1:7890）',
+      },
+    },
+    error:
+      'ffmpeg / ffprobe 没准备好：下载 ffmpeg.gz 失败：ffmpeg.gz 的 sha256 是 aaa，期望 bbb（代理 http://alice:topsecret@127.0.0.1:7890）',
+    log: '/tmp/setup.log',
+  };
+  mockApi({
+    '/api/setup': (): SetupStatus => ({ ready: false, items, task: failedTask, command: 'onset setup' }),
+  });
+
+  render(<Dialog />);
+
+  expect(await screen.findByText('有人在路上耽搁了')).toBeTruthy();
+  expect(screen.queryByText(/多半是网络不太顺/)).toBeNull();
+  const alert = screen.getByRole('alert').textContent ?? '';
+  expect(alert).toContain('sha256');
+  expect(alert).not.toContain('topsecret');
+  expect(alert).toContain('[REDACTED]');
+});
+
+test('classifies long model checksum failures where sha256 appears past the 140-char display summary limit', async () => {
+  const items: PrereqStatus[] = [
+    {
+      id: 'tts:breeze',
+      group: 'tts',
+      name: '配音 Breeze TTS 2',
+      ready: false,
+      required: false,
+      location: '',
+    },
+  ];
+  const longError =
+    '配音 Breeze TTS 2 没准备好：下载模型文件 model.safetensors.index.json 失败：' +
+    '下载 model.safetensors.index.json.download 失败（可以加 --proxy 走代理，或设 ONSET_GITHUB_MIRROR 用镜像；断了重跑会接着下）：' +
+    'model.safetensors.index.json.download 的 sha256 是 111111，期望 222222';
+  expect(longError.indexOf('sha256')).toBeGreaterThan(140);
+  const failedTask: SetupTask = {
+    running: false,
+    started: '2026-12-09T02:39:20.000Z',
+    finished: '2026-12-09T02:39:25.000Z',
+    items: {
+      'tts:breeze': { state: 'failed', stage: '下载模型', error: longError },
+    },
+    error: longError,
+    log: '/tmp/setup.log',
+  };
+  mockApi({
+    '/api/setup': (): SetupStatus => ({ ready: true, items, task: failedTask, command: 'onset setup' }),
+  });
+
+  render(<Dialog />);
+
+  expect(await screen.findByText('有人在路上耽搁了')).toBeTruthy();
+  expect(screen.queryByText(/多半是网络不太顺/)).toBeNull();
+  expect(screen.getByText(/这次看起来不是网络问题/)).toBeTruthy();
+  const alert = screen.getByRole('alert').textContent ?? '';
+  expect(alert).toContain('model.safetensors.index.json');
+  expect(alert).toContain('sha256');
+  expect(alert).toContain('期望');
+  expect(alert).not.toContain('--proxy');
+  expect(alert).not.toContain('走代理');
+  expect(alert.length).toBeLessThanOrEqual(140);
+});

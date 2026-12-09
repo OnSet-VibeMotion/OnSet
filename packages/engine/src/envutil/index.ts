@@ -21,7 +21,12 @@ export class MissingToolError extends Error {
  * Windows 上没有执行权限位（stat 的 mode 永远不带 0o111），可执行与否看扩展名：名字没带扩展名时按
  * PATHEXT（缺省 .COM;.EXE;.BAT;.CMD）逐个试，`claude` 找到的是 `claude.exe` 或 npm 装的 `claude.cmd`。
  */
-export function lookPath(name: string, pathValue: string, platform: NodeJS.Platform = process.platform, pathext: string = process.env.PATHEXT ?? ''): string {
+export function lookPath(
+  name: string,
+  pathValue: string,
+  platform: NodeJS.Platform = process.platform,
+  pathext: string = process.env.PATHEXT ?? '',
+): string {
   const windows = platform === 'win32';
   if (name.includes('/') || (windows && name.includes('\\'))) return name;
   const exts = windows ? windowsExtensions(name, pathext) : [''];
@@ -41,7 +46,10 @@ export function lookPath(name: string, pathValue: string, platform: NodeJS.Platf
 
 /** Windows 上要试的扩展名：名字已经带了 PATHEXT 里的扩展名就只试它本身。 */
 function windowsExtensions(name: string, pathext: string): string[] {
-  const exts = (pathext || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean).map((e) => e.toLowerCase());
+  const exts = (pathext || '.COM;.EXE;.BAT;.CMD')
+    .split(';')
+    .filter(Boolean)
+    .map((e) => e.toLowerCase());
   const own = path.win32.extname(name).toLowerCase();
   if (own !== '' && exts.includes(own)) return [''];
   return exts;
@@ -58,7 +66,10 @@ export function envMap(): Record<string, string> {
  * Windows 的环境变量名不分大小写，PATH 在那里通常叫 `Path`。process.env 自己能按 `PATH` 取到，可一旦拷进普通对象，
  * `env.PATH` 就是 undefined——引擎里到处按 `env.PATH` 读写。所以拷贝时把 PATH 的名字统一成大写（只留一份）。
  */
-export function normalizeWindowsEnv(env: Record<string, string>, platform: NodeJS.Platform = process.platform): Record<string, string> {
+export function normalizeWindowsEnv(
+  env: Record<string, string>,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string> {
   if (platform !== 'win32') return env;
   for (const key of Object.keys(env)) {
     if (key !== 'PATH' && key.toUpperCase() === 'PATH') {
@@ -106,10 +117,27 @@ export function onsetExecutable(): string {
  * macOS / Linux 上没有这些变量，不影响。
  */
 export const WindowsBaseEnvKeys = [
-  'SystemRoot', 'SystemDrive', 'windir', 'ComSpec', 'PATHEXT',
-  'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'ProgramData',
-  'ProgramFiles', 'ProgramFiles(x86)', 'CommonProgramFiles', 'TEMP', 'TMP', 'USERNAME', 'USERDOMAIN',
-  'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'OS',
+  'SystemRoot',
+  'SystemDrive',
+  'windir',
+  'ComSpec',
+  'PATHEXT',
+  'USERPROFILE',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'ProgramData',
+  'ProgramFiles',
+  'ProgramFiles(x86)',
+  'CommonProgramFiles',
+  'TEMP',
+  'TMP',
+  'USERNAME',
+  'USERDOMAIN',
+  'NUMBER_OF_PROCESSORS',
+  'PROCESSOR_ARCHITECTURE',
+  'OS',
 ];
 
 /** 启动 onset 的命令：文件、前置参数与要并进环境的变量。 */
@@ -182,7 +210,7 @@ export function preferWindowsGit(env: Record<string, string>, platform: NodeJS.P
   if (platform !== 'win32') return;
   try {
     const directory = path.dirname(lookPath('git.exe', env.PATH ?? '', 'win32', '.EXE'));
-    const kept = (env.PATH ?? '').split(';').filter(dir => dir && dir.toLowerCase() !== directory.toLowerCase());
+    const kept = (env.PATH ?? '').split(';').filter((dir) => dir && dir.toLowerCase() !== directory.toLowerCase());
     env.PATH = [directory, ...kept].join(';');
   } catch {
     // Git 未安装时保持环境；不在制作过程中下载或修改系统目录。
@@ -269,31 +297,47 @@ export function dataDir(env: Record<string, string | undefined>, platform: NodeJ
 }
 
 /** onset setup 下载的工具目录（默认 <数据目录>/onset/bin，BinDirEnv 覆盖）。 */
-export function binDir(env: Record<string, string | undefined>): string {
+export function binDir(env: Record<string, string | undefined>, platform: NodeJS.Platform = process.platform): string {
   if (env[BinDirEnv]) return env[BinDirEnv]!;
-  const data = dataDir(env);
-  return data === '' ? '' : path.join(data, 'bin');
+  const data = dataDir(env, platform);
+  return data === '' ? '' : (platform === 'win32' ? path.win32 : path).join(data, 'bin');
 }
 
 /** Windows 上已安装的 Python，优先使用工具准备页的环境；只检查，不在制作中安装。 */
-export function windowsPython(env: Record<string, string | undefined>, platform: NodeJS.Platform = process.platform): string {
+export function windowsPython(
+  env: Record<string, string | undefined>,
+  platform: NodeJS.Platform = process.platform,
+): string {
   if (platform !== 'win32') return '';
   const bin = binDir(env);
   const roots = [...new Set([bin ? path.dirname(bin) : '', dataDir(env)].filter(Boolean))];
   for (const root of roots) {
     for (const relative of ['tools/venv/funasr/Scripts/python.exe', 'tools/uv/edge-tts/Scripts/python.exe']) {
       const file = path.join(root, relative);
-      try { if (fs.statSync(file).isFile()) return file; } catch { /* 尚未准备。 */ }
+      try {
+        if (fs.statSync(file).isFile()) return file;
+      } catch {
+        /* 尚未准备。 */
+      }
     }
   }
-  try { return lookPath('python.exe', env.PATH ?? '', 'win32', '.EXE'); } catch { return ''; }
+  try {
+    return lookPath('python.exe', env.PATH ?? '', 'win32', '.EXE');
+  } catch {
+    return '';
+  }
 }
 
 /** 让项目规则中的 python3 在 Windows 上也指向已准备好的解释器，保留 UTF-8 与退出码。 */
 export function windowsPythonScript(python: string): string {
   return [
-    '@echo off', 'chcp 65001 >nul', 'setlocal',
-    'set "PYTHONUTF8=1"', 'set "PYTHONIOENCODING=utf-8"',
-    `"${python.replaceAll('%', '%%')}" %*`, 'exit /b %errorlevel%', '',
+    '@echo off',
+    'chcp 65001 >nul',
+    'setlocal',
+    'set "PYTHONUTF8=1"',
+    'set "PYTHONIOENCODING=utf-8"',
+    `"${python.replaceAll('%', '%%')}" %*`,
+    'exit /b %errorlevel%',
+    '',
   ].join('\r\n');
 }

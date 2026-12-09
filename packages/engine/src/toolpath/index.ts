@@ -22,10 +22,8 @@ export const BundledBinEnv = 'ONSET_BUNDLED_BIN';
 /** 随客户端下发的 npm 入口（.app/Contents/Resources/npm/bin/npm-cli.js）。 */
 export const NpmCliEnv = 'ONSET_NPM_CLI';
 
-
 /** 这些变量要显式传给子进程（config.childEnvironment）：编排工具与渲染器调用的 onset 要找到同一套自带工具。 */
 export const childEnvKeys = [BundledBinEnv, NpmCliEnv, BinDirEnv];
-
 
 /** 用 onset 自己的运行时执行一个 JS 入口的命令。 */
 export interface NodeCommand {
@@ -69,7 +67,9 @@ export function nodeDir(): string {
   const dir = path.join(os.tmpdir(), `onset-node-${digest}`);
   const windows = process.platform === 'win32';
   const file = path.join(dir, windows ? 'node.cmd' : 'node');
-  const body = windows ? windowsNodeScript(process.execPath) : `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec '${process.execPath.replace(/'/g, `'\\''`)}' "$@"\n`;
+  const body = windows
+    ? windowsNodeScript(process.execPath)
+    : `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec '${process.execPath.replace(/'/g, `'\\''`)}' "$@"\n`;
   let existing = '';
   try {
     existing = fs.readFileSync(file, 'utf8');
@@ -101,28 +101,41 @@ export function withNode(env: Record<string, string>): Record<string, string> {
 }
 
 /** 随客户端下发的、或 onset setup 下载的 name；都没有时为空。 */
-export function bundled(name: string, env: Record<string, string | undefined>): string {
+export function bundled(
+  name: string,
+  env: Record<string, string | undefined>,
+  platform: NodeJS.Platform = process.platform,
+): string {
   // Windows 上可执行文件带扩展名（ffmpeg.exe、uv.exe，npm 类工具是 .cmd）。
-  const names = process.platform === 'win32' && path.extname(name) === '' ? [name + '.exe', name + '.cmd'] : [name];
-  for (const dir of [env[BundledBinEnv] ?? '', binDir(env)]) {
+  const ext = platform === 'win32' ? path.win32.extname(name) : path.extname(name);
+  const names = platform === 'win32' && ext === '' ? [name + '.exe', name + '.cmd'] : [name];
+  for (const dir of [env[BundledBinEnv] ?? '', binDir(env, platform)]) {
     if (dir === '') continue;
     for (const n of names) {
       const file = path.join(dir, n);
-      if (isExecutable(file)) return file;
+      if (isExecutable(file, platform)) return file;
     }
   }
   return '';
 }
 
 /** 找外部工具：自带或 onset 下载的优先，其次 PATH。找不到时抛 MissingToolError（cli 把它映射成退出码 127）。 */
-export function find(name: string, env: Record<string, string | undefined>): string {
-  return bundled(name, env) || lookPath(name, env.PATH ?? '');
+export function find(
+  name: string,
+  env: Record<string, string | undefined>,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  return bundled(name, env, platform) || lookPath(name, env.PATH ?? '', platform);
 }
 
 /** 同 find，找不到时返回空串。 */
-export function findOptional(name: string, env: Record<string, string | undefined>): string {
+export function findOptional(
+  name: string,
+  env: Record<string, string | undefined>,
+  platform: NodeJS.Platform = process.platform,
+): string {
   try {
-    return find(name, env);
+    return find(name, env, platform);
   } catch {
     return '';
   }
@@ -150,7 +163,9 @@ export function usableGit(env: Record<string, string | undefined>): string {
 
 /** 缺 git 时给用户的说明：只有 macOS 才有一键装的命令行工具。 */
 export function gitHint(): string {
-  return process.platform === 'darwin' ? '在终端运行 xcode-select --install 安装 Xcode 命令行工具（含 git）后重试' : '先安装 git 后重试';
+  return process.platform === 'darwin'
+    ? '在终端运行 xcode-select --install 安装 Xcode 命令行工具（含 git）后重试'
+    : '先安装 git 后重试';
 }
 
 function isFile(file: string): boolean {
@@ -161,9 +176,9 @@ function isFile(file: string): boolean {
   }
 }
 
-function isExecutable(file: string): boolean {
+function isExecutable(file: string, platform: NodeJS.Platform = process.platform): boolean {
   try {
-    fs.accessSync(file, fs.constants.X_OK);
+    if (platform !== 'win32') fs.accessSync(file, fs.constants.X_OK);
     return fs.statSync(file).isFile();
   } catch {
     return false;

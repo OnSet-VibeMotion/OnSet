@@ -1,3 +1,4 @@
+import { forUser } from '../../api';
 import type { PrereqStatus, SetupStatus } from '../../types';
 
 /** 路径里的家目录换成 ~（只为显示短一些）。 */
@@ -182,3 +183,73 @@ export const stateLabel: Record<State, string> = {
   failed: '没成功',
   paused: '已暂停',
 };
+
+export interface SetupFailureHint {
+  kind: 'network' | 'non-network' | 'other';
+  lead: string;
+  summary: string;
+}
+
+const NON_NETWORK_FAILURE =
+  /没有给\s+\S+\s+准备|不支持\s+\S+|sha256|校验|解压或安装|解压.*失败|无效或不受支持的\s*ZIP|ZIP\s*归档里缺少|包结构|EACCES|EPERM|ENOSPC|EROFS|EBUSY|权限不足|没有权限|磁盘|空间不足|无法确定.*目录|缺少必需工具|请先准备|版本仍低于|没有\s+\S+\s+这个命令/i;
+
+const NETWORK_FAILURE =
+  /下载.*失败|curl|ETIMEDOUT|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|TLS|SSL|socket|proxy|代理|timed?\s*out|\b(?:502|503|504|429)\b|network|fetch/i;
+
+const URL_CREDENTIALS = /\b(https?|socks5h?):\/\/([^/\s:@]+):([^/\s@]+)@/gi;
+const DOWNLOAD_PROXY_HINT = /（[^（）]*(?:--proxy|ONSET_GITHUB_MIRROR|走代理)[^（）]*）/g;
+
+function cleanFailureError(raw: string): string {
+  return forUser(raw).replace(URL_CREDENTIALS, '$1://[REDACTED]:[REDACTED]@').replace(/\s+/g, ' ').trim();
+}
+
+function truncateFailureSummary(cleaned: string): string {
+  if (cleaned.length <= 140) return cleaned;
+  return cleaned.slice(0, 139).trimEnd() + '…';
+}
+
+function summarizeNonNetworkFailure(cleaned: string): string {
+  const withoutProxyHint = cleaned.replace(DOWNLOAD_PROXY_HINT, '').replace(/\s+/g, ' ').trim();
+  if (withoutProxyHint.length <= 140) return withoutProxyHint;
+  const match = NON_NETWORK_FAILURE.exec(withoutProxyHint);
+  if (!match || match.index + match[0].length <= 120) return truncateFailureSummary(withoutProxyHint);
+  const firstColon = withoutProxyHint.indexOf('：');
+  const causeStart = withoutProxyHint.lastIndexOf('：', match.index);
+  if (causeStart > 0) {
+    const cause = withoutProxyHint.slice(causeStart + 1).trim();
+    if (firstColon > 0 && firstColon < causeStart) {
+      const prefix = withoutProxyHint.slice(0, firstColon).trim();
+      return truncateFailureSummary(`${prefix}：${cause}`);
+    }
+    return truncateFailureSummary(cause);
+  }
+  return truncateFailureSummary(withoutProxyHint.slice(Math.max(0, match.index - 24)));
+}
+
+/** 根据真实失败原因区分网络波动与非网络故障（平台缺失、权限不足、校验或解压失败等），避免误导用户去调代理。 */
+export function describeSetupFailure(rawError: string, canExportLogs: boolean): SetupFailureHint {
+  const cleaned = cleanFailureError(rawError);
+  if (NON_NETWORK_FAILURE.test(cleaned)) {
+    return {
+      kind: 'non-network',
+      lead: canExportLogs
+        ? '这次看起来不是网络问题，可以先看下面的原因；需要排查时点「导出日志」，或在「高级」里查看详情。'
+        : '这次看起来不是网络问题，可以先看下面的原因，或在「高级」里查看完整日志。',
+      summary: summarizeNonNetworkFailure(cleaned),
+    };
+  }
+  if (NETWORK_FAILURE.test(cleaned)) {
+    return {
+      kind: 'network',
+      lead: '多半是网络不太顺。点「继续」会从刚才的进度接着下载；总是不行的话，在「网络」里填一个代理。',
+      summary: '',
+    };
+  }
+  return {
+    kind: 'other',
+    lead: canExportLogs
+      ? '安装过程遇到了问题。可以点「继续」重试；反复失败时点「导出日志」，或在「高级」里查看详情。'
+      : '安装过程遇到了问题。可以点「继续」重试，或在「高级」里查看完整日志。',
+    summary: truncateFailureSummary(cleaned),
+  };
+}
