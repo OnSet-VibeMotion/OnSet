@@ -363,4 +363,159 @@ describe('brandbumper cache & FFmpeg stitching', () => {
       expect(matchingBumperReceipt(proj, finalPath)).toBeNull();
     },
   );
+
+  it.skipIf(!hasFfmpeg)(
+    'isolates receipts per target, normalizes ./ paths, rejects traversal/symlinks and incompatible codecs',
+    async () => {
+      const work = tempDir('onset-bumper-reg-');
+      const cacheDir = path.join(work, 'cache');
+      const env = { ...(process.env as Record<string, string>), [BumperCacheDirEnv]: cacheDir };
+      const toolchain = newToolchain(env);
+      const fps = 24;
+      const renderFrames = async (
+        spec: { widthPx: number; heightPx: number },
+        totalFrames: number,
+        writePng: (png: Buffer) => Promise<void>,
+      ) => {
+        const png = makeSyntheticPng(spec.widthPx, spec.heightPx, 3);
+        for (let i = 0; i < totalFrames; i++) await writePng(png);
+      };
+
+      const proj = path.join(work, 'proj');
+      fs.mkdirSync(path.join(proj, 'production', 'audio'), { recursive: true });
+      const candidatePath = path.join(proj, 'production', 'audio', 'candidate.mp4');
+      const finalPath = path.join(proj, 'final.mp4');
+      const silentPath = path.join(proj, 'production', 'silent-master.mp4');
+      makeTestVideo(candidatePath, { width: 320, height: 180, fps, duration: 1, withAudio: true });
+      makeTestVideo(finalPath, { width: 320, height: 180, fps, duration: 1, withAudio: true });
+      makeTestVideo(silentPath, { width: 320, height: 180, fps, duration: 1, withAudio: false });
+
+      const origCandidateSha = sha256(fs.readFileSync(candidatePath));
+      const origFinalSha = sha256(fs.readFileSync(finalPath));
+      const mainFrames = toolchain.countFrames(candidatePath);
+      const introFrames = bumperFrameCount('intro', fps);
+      const outroFrames = bumperFrameCount('outro', fps);
+
+      await applyProjectBrandBumpers({
+        root: proj,
+        targetRel: 'production/audio/candidate.mp4',
+        brandIntro: true,
+        brandOutro: false,
+        env,
+        toolchain,
+        renderFrames,
+      });
+      expect(toolchain.countFrames(candidatePath)).toBe(introFrames + mainFrames);
+
+      await applyProjectBrandBumpers({
+        root: proj,
+        targetRel: 'final.mp4',
+        brandIntro: false,
+        brandOutro: true,
+        env,
+        toolchain,
+        renderFrames,
+      });
+      expect(toolchain.countFrames(finalPath)).toBe(mainFrames + outroFrames);
+      const copyOfFinal = path.join(proj, 'production', 'final-copy.mp4');
+      fs.copyFileSync(finalPath, copyOfFinal);
+      expect(matchingBumperReceipt(proj, candidatePath)?.target).toBe('production/audio/candidate.mp4');
+      expect(matchingBumperReceipt(proj, copyOfFinal)?.target).toBe('final.mp4');
+
+      await applyProjectBrandBumpers({
+        root: proj,
+        targetRel: 'production/audio/candidate.mp4',
+        brandIntro: false,
+        brandOutro: false,
+        env,
+        toolchain,
+        renderFrames,
+      });
+      expect(sha256(fs.readFileSync(candidatePath))).toBe(origCandidateSha);
+      expect(matchingBumperReceipt(proj, finalPath)?.target).toBe('final.mp4');
+
+      await applyProjectBrandBumpers({
+        root: proj,
+        targetRel: 'final.mp4',
+        brandIntro: false,
+        brandOutro: false,
+        env,
+        toolchain,
+        renderFrames,
+      });
+      expect(sha256(fs.readFileSync(finalPath))).toBe(origFinalSha);
+
+      await applyProjectBrandBumpers({
+        root: proj,
+        targetRel: './production/silent-master.mp4',
+        brandIntro: true,
+        brandOutro: false,
+        env,
+        toolchain,
+        renderFrames,
+      });
+      expect(toolchain.probe(silentPath).audio).toBeNull();
+      expect(matchingBumperReceipt(proj, silentPath)?.target).toBe('production/silent-master.mp4');
+
+      const outside = path.join(work, 'outside.mp4');
+      makeTestVideo(outside, { width: 320, height: 180, fps, duration: 1, withAudio: true });
+      const outsideSha = sha256(fs.readFileSync(outside));
+      await expect(
+        applyProjectBrandBumpers({
+          root: proj,
+          targetRel: '../outside.mp4',
+          brandIntro: true,
+          brandOutro: false,
+          env,
+          toolchain,
+          renderFrames,
+        }),
+      ).rejects.toThrow();
+      await expect(
+        applyProjectBrandBumpers({
+          root: proj,
+          targetRel: outside,
+          brandIntro: true,
+          brandOutro: false,
+          env,
+          toolchain,
+          renderFrames,
+        }),
+      ).rejects.toThrow();
+      expect(sha256(fs.readFileSync(outside))).toBe(outsideSha);
+
+      const mpeg4 = path.join(proj, 'legacy-mpeg4.mp4');
+      const r = spawnSync(
+        'ffmpeg',
+        [
+          '-v',
+          'error',
+          '-y',
+          '-f',
+          'lavfi',
+          '-i',
+          'testsrc2=size=320x180:rate=24:duration=1',
+          '-c:v',
+          'mpeg4',
+          '-an',
+          mpeg4,
+        ],
+        { encoding: 'utf8' },
+      );
+      expect(r.status).toBe(0);
+      const mpeg4Sha = sha256(fs.readFileSync(mpeg4));
+      await expect(
+        applyProjectBrandBumpers({
+          root: proj,
+          targetRel: 'legacy-mpeg4.mp4',
+          brandIntro: true,
+          brandOutro: false,
+          env,
+          toolchain,
+          renderFrames,
+        }),
+      ).rejects.toThrow(/h264\/yuv420p/);
+      expect(sha256(fs.readFileSync(mpeg4))).toBe(mpeg4Sha);
+    },
+  );
 });

@@ -1,13 +1,10 @@
 /**
- * 品牌片头/片尾无痕拼接与项目幂等切换（零重渲正片镜头、零重复嵌套）。
+ * 品牌片头/片尾无痕拼接（零重渲正片镜头、编码兼容性校验、字幕与章节时间轴偏移）。
  */
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { envMap } from '../envutil';
-import { atomicWrite } from '../fsutil';
-import { marshalIndent } from '../gojson';
 import {
   addSilentAudioTrack,
   concatBumperParts,
@@ -17,27 +14,7 @@ import {
   type Toolchain,
 } from '../mediaprobe';
 import { type EnsureBumperOptions, ensureBrandBumper } from './render';
-import {
-  type BumperCacheEntry,
-  type BumperReceipt,
-  BumperReceiptRelPath,
-  BumperSampleRate,
-  BumperVersion,
-} from './types';
-
-function sha256FileSync(file: string): string {
-  const hash = crypto.createHash('sha256');
-  const fd = fs.openSync(file, 'r');
-  try {
-    const buf = Buffer.allocUnsafe(1 << 20);
-    for (let n = 0; (n = fs.readSync(fd, buf, 0, buf.length, null)) > 0; ) {
-      hash.update(buf.subarray(0, n));
-    }
-  } finally {
-    fs.closeSync(fd);
-  }
-  return hash.digest('hex');
-}
+import { type BumperCacheEntry, BumperCodec, BumperPixelFormat, BumperSampleRate } from './types';
 
 function parseSrtTimeMs(ts: string): number | null {
   const m = /^(\d{2,}):(\d{2}):(\d{2})[,.](\d{3})$/.exec(ts.trim());
@@ -74,7 +51,7 @@ export interface StitchBumpersOptions {
   dest: string;
   brandIntro: boolean;
   brandOutro: boolean;
-  /** true 时强制只输出纯画面无音轨（如静音母版场景）；默认 false（有声输出，保留或补齐 48kHz 立体声音轨）。 */
+  /** true 时强制只输出纯画面无音轨；默认 false（有声输出，保留或补齐 48kHz 立体声音轨）。 */
   silentOutput?: boolean;
   env?: Record<string, string>;
   toolchain?: Toolchain;
@@ -99,8 +76,9 @@ export interface StitchBumpersResult {
 
 /**
  * 将已缓存的方案 C 片头/片尾无痕拼接到主视频前后：
- * - 自动匹配主视频分辨率、帧率、时间基与音轨参数，仅对齐轻量的 ~2s 标识片段，正片画面零重编码；
- * - 主视频无音轨且 silentOutput !== true 时，为正片零视频重编码补齐静音音轨，保留片头/片尾电影音效；
+ * - 校验主视频编码与像素格式兼容性（要求 h264/yuv420p），拒绝不兼容编码并保留原视频；
+ * - 仅对齐轻量的 ~2s 标识片段的时间基/B 帧/音频参数，正片画面零重编码；
+ * - 主视频无音轨且 silentOutput !== true 时，零视频重编码补齐静音音轨，保留片头/片尾电影音效；
  * - 自动保留并平移内封字幕轨与章节时间戳（+introDurationSeconds）。
  */
 export async function stitchVideoWithBumpers(opts: StitchBumpersOptions): Promise<StitchBumpersResult> {
@@ -127,6 +105,13 @@ export async function stitchVideoWithBumpers(opts: StitchBumpersOptions): Promis
       hasAudio: layout.hasAudio,
       cacheHits: {},
     };
+  }
+
+  // concat demuxer 无损拼接要求主视频与 H.264/yuv420p 品牌标识编码一致，不兼容时明确拒收并保留原视频。
+  if (layout.codec.toLowerCase() !== BumperCodec || layout.pixelFormat.toLowerCase() !== BumperPixelFormat) {
+    throw new Error(
+      `品牌片头/片尾无损拼接要求主视频为 ${BumperCodec}/${BumperPixelFormat}，收到 ${layout.codec || '未知'}/${layout.pixelFormat || '未知'}（已保留原视频未改动）`,
+    );
   }
 
   const withAudio = !opts.silentOutput;
@@ -162,7 +147,6 @@ export async function stitchVideoWithBumpers(opts: StitchBumpersOptions): Promis
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-bumper-stitch-'));
   try {
     let mainPart = opts.mainVideo;
-    // 若主视频本身无音轨但需要带片头/片尾电影音效输出，为主视频零重编码补齐等长静音音轨
     if (withAudio && !layout.hasAudio) {
       mainPart = path.join(workDir, 'main-with-silence.mp4');
       await addSilentAudioTrack(
@@ -204,7 +188,11 @@ export async function stitchVideoWithBumpers(opts: StitchBumpersOptions): Promis
 
     const conformIfNeeded = async (entry: BumperCacheEntry, label: string): Promise<string> => {
       const bLayout = await probeBumperStreamLayout(toolchain, entry.path, opts.signal);
-      const videoAligned = bLayout.timescale === layout.timescale && bLayout.bFrames === layout.bFrames;
+      const videoAligned =
+        bLayout.codec.toLowerCase() === layout.codec.toLowerCase() &&
+        bLayout.pixelFormat.toLowerCase() === layout.pixelFormat.toLowerCase() &&
+        bLayout.timescale === layout.timescale &&
+        bLayout.bFrames === layout.bFrames;
       const audioAligned =
         !withAudio ||
         (bLayout.hasAudio &&
@@ -257,132 +245,5 @@ export async function stitchVideoWithBumpers(opts: StitchBumpersOptions): Promis
     };
   } finally {
     fs.rmSync(workDir, { recursive: true, force: true });
-  }
-}
-
-/** 读取项目内的品牌片头/片尾拼装回执（不存在或损坏时返回 null）。 */
-export function readBumperReceipt(root: string): BumperReceipt | null {
-  const file = path.join(root, BumperReceiptRelPath);
-  try {
-    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<BumperReceipt>;
-    if (raw.schema !== 1 || typeof raw.target !== 'string' || typeof raw.output_sha256 !== 'string') return null;
-    return raw as BumperReceipt;
-  } catch {
-    return null;
-  }
-}
-
-/** 原子写出项目品牌片头/片尾拼装回执。 */
-export function writeBumperReceipt(root: string, receipt: BumperReceipt): void {
-  const file = path.join(root, BumperReceiptRelPath);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  atomicWrite(file, marshalIndent(receipt) + '\n', 0o644);
-}
-
-/** 查询某个成片视频是否命中当前记录的品牌片头/片尾回执（按 SHA-256 精确核对）。 */
-export function matchingBumperReceipt(root: string, videoPath: string): BumperReceipt | null {
-  const receipt = readBumperReceipt(root);
-  if (!receipt) return null;
-  if (!receipt.brand_intro && !receipt.brand_outro) return null;
-  try {
-    const actualSha = sha256FileSync(videoPath);
-    return actualSha === receipt.output_sha256 ? receipt : null;
-  } catch {
-    return null;
-  }
-}
-
-export interface ApplyProjectBumpersOptions {
-  root: string;
-  /** 相对于项目根的目标视频路径（如 final.mp4 或 production/audio/candidate.mp4）。 */
-  targetRel: string;
-  brandIntro: boolean;
-  brandOutro: boolean;
-  env?: Record<string, string>;
-  toolchain?: Toolchain;
-  browserPath?: string;
-  signal?: AbortSignal;
-  renderFrames?: EnsureBumperOptions['renderFrames'];
-}
-
-/**
- * 在已有项目成片上幂等应用/切换品牌片头与片尾：
- * - 首次应用时以 CoW（COPYFILE_FICLONE）保留干净正片副本，记录 SHA-256 回执；
- * - 再次切换任意组合（仅片头 / 仅片尾 / 双开 / 双关）始终从干净正片重建，绝不重复嵌套、绝不重渲镜头；
- * - 双关时原样恢复干净正片字节并清理回执。
- */
-export async function applyProjectBrandBumpers(opts: ApplyProjectBumpersOptions): Promise<StitchBumpersResult> {
-  const targetAbs = path.resolve(opts.root, opts.targetRel);
-  if (!fs.existsSync(targetAbs)) throw new Error(`找不到目标成片：${opts.targetRel}`);
-  const normRel = opts.targetRel.split(path.sep).join('/');
-  const cleanDir = path.join(opts.root, 'production', '.brand-bumper-source');
-  const cleanName = normRel.replace(/[\\/]/g, '__');
-  const cleanRel = `production/.brand-bumper-source/${cleanName}`;
-  const cleanAbs = path.join(cleanDir, cleanName);
-
-  const currentSha = sha256FileSync(targetAbs);
-  const prev = readBumperReceipt(opts.root);
-  let cleanSha = currentSha;
-
-  // 若当前目标文件正是上一次品牌拼装的产物且干净源仍在，继续以干净源为基准；否则刷新干净源。
-  if (
-    prev &&
-    prev.target === normRel &&
-    prev.output_sha256 === currentSha &&
-    fs.existsSync(cleanAbs) &&
-    sha256FileSync(cleanAbs) === prev.clean_sha256
-  ) {
-    cleanSha = prev.clean_sha256;
-  } else {
-    fs.mkdirSync(cleanDir, { recursive: true });
-    const tmpClean = path.join(cleanDir, `.tmp-${crypto.randomBytes(6).toString('hex')}.mp4`);
-    fs.copyFileSync(targetAbs, tmpClean, fs.constants.COPYFILE_FICLONE);
-    fs.renameSync(tmpClean, cleanAbs);
-    cleanSha = currentSha;
-  }
-
-  const tmpOut = path.join(path.dirname(targetAbs), `.bumper-apply-${crypto.randomBytes(6).toString('hex')}.mp4`);
-  const env = opts.env ?? envMap();
-  const toolchain = opts.toolchain ?? newToolchain(env);
-  const silentOutput = normRel === 'production/silent-master.mp4';
-  try {
-    const result = await stitchVideoWithBumpers({
-      mainVideo: cleanAbs,
-      dest: tmpOut,
-      brandIntro: opts.brandIntro,
-      brandOutro: opts.brandOutro,
-      silentOutput,
-      env,
-      toolchain,
-      browserPath: opts.browserPath,
-      signal: opts.signal,
-      renderFrames: opts.renderFrames,
-    });
-    fs.renameSync(tmpOut, targetAbs);
-    const outSha = sha256FileSync(targetAbs);
-    const layout = await probeBumperStreamLayout(toolchain, cleanAbs, opts.signal);
-    if (opts.brandIntro || opts.brandOutro) {
-      writeBumperReceipt(opts.root, {
-        schema: 1,
-        version: BumperVersion,
-        target: normRel,
-        clean_source: cleanRel,
-        clean_sha256: cleanSha,
-        output_sha256: outSha,
-        brand_intro: opts.brandIntro,
-        brand_outro: opts.brandOutro,
-        intro_frames: result.introFrames,
-        outro_frames: result.outroFrames,
-        main_frames: result.mainFrames,
-        fps: layout.fps,
-        width_px: layout.widthPx,
-        height_px: layout.heightPx,
-      });
-    } else {
-      fs.rmSync(path.join(opts.root, BumperReceiptRelPath), { force: true });
-    }
-    return { ...result, dest: targetAbs };
-  } finally {
-    fs.rmSync(tmpOut, { force: true });
   }
 }

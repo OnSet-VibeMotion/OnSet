@@ -1,16 +1,21 @@
 export { BumperTruePeakCeilingDB, type SynthesizeBumperAudioResult, synthesizeBumperAudio } from './audio';
 export { bumperCacheDir, bumperCacheKey, bumperCachePath, readBumperCache } from './cache';
-export { type EnsureBumperOptions, ensureBrandBumper, resolveBumperBrowser } from './render';
 export {
   type ApplyProjectBumpersOptions,
   applyProjectBrandBumpers,
+  deleteBumperReceipt,
   matchingBumperReceipt,
   readBumperReceipt,
+  recordProjectBumperCleanSource,
+  resolveContainedVideoTarget,
+  writeBumperReceipt,
+} from './project_apply';
+export { type EnsureBumperOptions, ensureBrandBumper, resolveBumperBrowser } from './render';
+export {
   type StitchBumpersOptions,
   type StitchBumpersResult,
   shiftSrtTimestamps,
   stitchVideoWithBumpers,
-  writeBumperReceipt,
 } from './stitch';
 export { buildBumperHtml, formatAspectHudLabel } from './template';
 export {

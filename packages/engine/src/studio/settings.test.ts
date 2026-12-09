@@ -71,5 +71,15 @@ describe('settings API', () => {
     ({ body } = await studioRequest(f.s, 'GET', '/api/settings'));
     expect(row('BRAND_INTRO')).toMatchObject({ global: 'on', effective: 'on', source: 'global' });
     expect(row('BRAND_OUTRO')).toMatchObject({ global: '', effective: 'off', source: 'default' });
+
+    // project.brand_bumper 在写入配置或启动任务前校验目标视频路径边界，越界路径立即返回 400。
+    ({ status } = await studioRequest(
+      f.s,
+      'POST',
+      '/api/commands/project.brand_bumper',
+      JSON.stringify({ video: '../outside.mp4', brand_intro: true, persist: true }),
+    ));
+    expect(status).toBe(400);
+    expect(fs.readFileSync(path.join(f.root, 'onset.conf'), 'utf8')).not.toContain('BRAND_INTRO=on');
   });
 });

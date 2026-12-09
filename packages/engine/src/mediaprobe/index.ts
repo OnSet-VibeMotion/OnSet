@@ -166,6 +166,7 @@ export {
   DefaultMixIntegratedLUFS,
   DefaultMixLoudnessTolerance,
   DefaultMixTruePeakMax,
+  decodedSamples,
   MixOutputs,
   MixSampleRate,
   mixProgram,

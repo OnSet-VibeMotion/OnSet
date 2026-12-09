@@ -250,7 +250,17 @@ export async function commandAPI(s: Server, request: Request, rest: string): Pro
       const persist = body.persist === true;
       const resetToGlobal = body.reset_to_global === true;
       const applyParams: Record<string, unknown> = { project_root: p.path };
-      if (video !== '') applyParams.video = video;
+      if (video !== '') {
+        if (path.isAbsolute(video)) {
+          return writeError(400, 'invalid_video', '目标视频必须使用项目内相对路径');
+        }
+        try {
+          const resolved = containedPath(p.path, video);
+          applyParams.video = path.relative(p.path, resolved).split(path.sep).join('/');
+        } catch (err) {
+          return writeError(400, 'invalid_video', (err as Error).message);
+        }
+      }
       const stepsList: Array<{ name: string; params: Record<string, unknown> }> = [];
       if (resetToGlobal) {
         stepsList.push(

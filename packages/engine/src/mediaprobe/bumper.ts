@@ -174,44 +174,74 @@ export async function encodeBumperVideoFromPngPipe(t: Toolchain, opts: EncodeBum
     });
     const stderrChunks: Buffer[] = [];
     child.stderr?.on('data', (chunk: Buffer) => stderrChunks.push(chunk));
-    const exitPromise = new Promise<{ code: number | null; err?: Error }>((resolve) => {
-      child.once('error', (err) => resolve({ code: null, err }));
-      child.once('close', (code) => resolve({ code }));
-    });
-
     const stdin = child.stdin!;
+    let pipeDone = false;
+    let pipeError: Error | null = null;
+    const pipeWaiters = new Set<(err: Error) => void>();
+    const failPipe = (err: Error) => {
+      if (pipeDone) return;
+      pipeDone = true;
+      pipeError = err;
+      for (const wake of pipeWaiters) wake(err);
+      pipeWaiters.clear();
+    };
+    const exitPromise = new Promise<{ code: number | null; err?: Error }>((resolve) => {
+      child.once('error', (err) => {
+        failPipe(err);
+        resolve({ code: null, err });
+      });
+      child.once('close', (code) => {
+        const msg = Buffer.concat(stderrChunks).toString('utf8').trim() || `exit ${code}`;
+        failPipe(new Error(`FFmpeg 编码进程提前退出：${msg}`));
+        resolve({ code });
+      });
+    });
+    stdin.once('error', (err) => failPipe(err));
+    stdin.once('close', () => failPipe(new Error('FFmpeg 输入管道提前关闭')));
+
     const writePng = async (png: Buffer): Promise<void> => {
       opts.signal?.throwIfAborted();
+      if (pipeDone || stdin.destroyed || stdin.writableEnded) {
+        throw pipeError ?? new Error('FFmpeg 输入管道已关闭');
+      }
       if (!stdin.write(png)) {
         await new Promise<void>((resolve, reject) => {
+          if (pipeDone) {
+            reject(pipeError ?? new Error('FFmpeg 输入管道已关闭'));
+            return;
+          }
           const onDrain = () => {
             cleanup();
             resolve();
           };
-          const onErr = (e: Error) => {
+          const onFail = (err: Error) => {
             cleanup();
-            reject(e);
+            reject(err);
           };
           const cleanup = () => {
             stdin.off('drain', onDrain);
-            stdin.off('error', onErr);
+            pipeWaiters.delete(onFail);
           };
           stdin.once('drain', onDrain);
-          stdin.once('error', onErr);
+          pipeWaiters.add(onFail);
         });
       }
     };
 
+    let writeErr: unknown = null;
     try {
       await opts.writeFrames(writePng);
+    } catch (e) {
+      writeErr = e;
     } finally {
-      stdin.end();
+      if (!stdin.destroyed && !stdin.writableEnded) stdin.end();
     }
     const { code, err } = await exitPromise;
     if (err || code !== 0) {
       const msg = Buffer.concat(stderrChunks).toString('utf8').trim() || err?.message || `exit ${code}`;
       throw new Error(`编码品牌片头/片尾失败：${msg}`);
     }
+    if (writeErr) throw writeErr;
     fs.renameSync(tmp, opts.dest);
   } finally {
     fs.rmSync(tmp, { force: true });
