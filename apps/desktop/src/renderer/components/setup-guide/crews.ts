@@ -198,16 +198,20 @@ const NETWORK_FAILURE =
 
 const URL_CREDENTIALS = /\b(https?|socks5h?):\/\/([^/\s:@]+):([^/\s@]+)@/gi;
 
-function summarizeFailureError(raw: string): string {
-  const cleaned = forUser(raw).replace(URL_CREDENTIALS, '$1://[REDACTED]:[REDACTED]@').replace(/\s+/g, ' ').trim();
+function cleanFailureError(raw: string): string {
+  return forUser(raw).replace(URL_CREDENTIALS, '$1://[REDACTED]:[REDACTED]@').replace(/\s+/g, ' ').trim();
+}
+
+function truncateFailureSummary(cleaned: string): string {
   if (cleaned.length <= 140) return cleaned;
   return cleaned.slice(0, 139).trimEnd() + '…';
 }
 
 /** 根据真实失败原因区分网络波动与非网络故障（平台缺失、权限不足、校验或解压失败等），避免误导用户去调代理。 */
 export function describeSetupFailure(rawError: string, canExportLogs: boolean): SetupFailureHint {
-  const summary = summarizeFailureError(rawError);
-  if (NON_NETWORK_FAILURE.test(summary)) {
+  const cleaned = cleanFailureError(rawError);
+  const summary = truncateFailureSummary(cleaned);
+  if (NON_NETWORK_FAILURE.test(cleaned)) {
     return {
       kind: 'non-network',
       lead: canExportLogs
@@ -216,7 +220,7 @@ export function describeSetupFailure(rawError: string, canExportLogs: boolean): 
       summary,
     };
   }
-  if (NETWORK_FAILURE.test(summary)) {
+  if (NETWORK_FAILURE.test(cleaned)) {
     return {
       kind: 'network',
       lead: '多半是网络不太顺。点「继续」会从刚才的进度接着下载；总是不行的话，在「网络」里填一个代理。',

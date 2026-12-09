@@ -215,3 +215,43 @@ test('classifies checksum mismatch and redacts embedded proxy credentials in fai
   expect(alert).not.toContain('topsecret');
   expect(alert).toContain('[REDACTED]');
 });
+
+test('classifies long model checksum failures where sha256 appears past the 140-char display summary limit', async () => {
+  const items: PrereqStatus[] = [
+    {
+      id: 'tts:breeze',
+      group: 'tts',
+      name: '配音 Breeze TTS 2',
+      ready: false,
+      required: false,
+      location: '',
+    },
+  ];
+  const longError =
+    '配音 Breeze TTS 2 没准备好：下载模型文件 model.safetensors.index.json 失败：' +
+    '下载 model.safetensors.index.json.download 失败（可以加 --proxy 走代理，或设 ONSET_GITHUB_MIRROR 用镜像；断了重跑会接着下）：' +
+    'model.safetensors.index.json.download 的 sha256 是 111111，期望 222222';
+  expect(longError.indexOf('sha256')).toBeGreaterThan(140);
+  const failedTask: SetupTask = {
+    running: false,
+    started: '2026-12-09T02:39:20.000Z',
+    finished: '2026-12-09T02:39:25.000Z',
+    items: {
+      'tts:breeze': { state: 'failed', stage: '下载模型', error: longError },
+    },
+    error: longError,
+    log: '/tmp/setup.log',
+  };
+  mockApi({
+    '/api/setup': (): SetupStatus => ({ ready: true, items, task: failedTask, command: 'onset setup' }),
+  });
+
+  render(<Dialog />);
+
+  expect(await screen.findByText('有人在路上耽搁了')).toBeTruthy();
+  expect(screen.queryByText(/多半是网络不太顺/)).toBeNull();
+  expect(screen.getByText(/这次看起来不是网络问题/)).toBeTruthy();
+  const alert = screen.getByRole('alert').textContent ?? '';
+  expect(alert).toContain('model.safetensors.index.json');
+  expect(alert.length).toBeLessThanOrEqual(140);
+});

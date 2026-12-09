@@ -7,7 +7,7 @@ import zlib from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildZip } from '../projectzip';
 import { bundled, find } from '../toolpath';
-import { download } from './download';
+import { download, findCurl } from './download';
 import {
   binaryFileName,
   extractBinariesFromZip,
@@ -20,6 +20,15 @@ import {
   uvAssetFor,
   uvStatus,
 } from './index';
+
+const hasCurl = (() => {
+  try {
+    findCurl({ PATH: process.env.PATH ?? '', SystemRoot: process.env.SystemRoot, windir: process.env.windir });
+    return true;
+  } catch {
+    return false;
+  }
+})();
 
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const tempDirs: string[] = [];
@@ -119,7 +128,6 @@ describe('cross-platform archive extraction and SHA-256 verification', () => {
         { name: 'ffprobe.exe', required: true },
       ],
       bin,
-      { platform: 'win32' },
     );
 
     expect(written).toEqual({
@@ -155,7 +163,6 @@ describe('cross-platform archive extraction and SHA-256 verification', () => {
         { name: 'uvw.exe', required: false },
       ],
       bin,
-      { platform: 'win32' },
     );
 
     expect(Object.keys(written).sort()).toEqual(['uv.exe', 'uvx.exe']);
@@ -177,7 +184,6 @@ describe('cross-platform archive extraction and SHA-256 verification', () => {
           { name: 'ffprobe.exe', required: true },
         ],
         bin,
-        { platform: 'win32' },
       ),
     ).toThrow(/缺少必需文件 ffprobe\.exe/);
     expect(fs.existsSync(bin)).toBe(false);
@@ -190,18 +196,18 @@ describe('cross-platform archive extraction and SHA-256 verification', () => {
     const target = path.join(dir, 'bin', binaryFileName('ffmpeg', 'win32'));
     fs.writeFileSync(gzPath, zlib.gzipSync(payload));
 
-    const res = extractGzipBinary(gzPath, target, 'win32');
+    const res = extractGzipBinary(gzPath, target);
     expect(res.bytes).toBe(payload.length);
     expect(fs.readFileSync(target)).toEqual(payload);
 
     const badGz = path.join(dir, 'bad.gz');
     const badTarget = path.join(dir, 'bin', binaryFileName('ffprobe', 'win32'));
     fs.writeFileSync(badGz, Buffer.from('not-gzip'));
-    expect(() => extractGzipBinary(badGz, badTarget, 'win32')).toThrow(/gunzip/);
+    expect(() => extractGzipBinary(badGz, badTarget)).toThrow(/gunzip/);
     expect(fs.readdirSync(path.join(dir, 'bin'))).toEqual(['ffmpeg.exe']);
   });
 
-  it('verifies SHA-256 on download and rejects mismatched archives', async () => {
+  it.skipIf(!hasCurl)('verifies SHA-256 on download and rejects mismatched archives', async () => {
     const payload = buildZip(new Map([['ffmpeg-7.1.1/bin/ffmpeg.exe', Buffer.from('MZ-valid')]]));
     const validSha = crypto.createHash('sha256').update(payload).digest('hex');
     const { url } = await startLocalServer((req, res) => {

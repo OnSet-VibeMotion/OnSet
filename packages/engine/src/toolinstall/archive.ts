@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { atomicWrite } from '../fsutil';
 import { DefaultZipLimits, readZip, type ZipLimits } from '../projectzip';
 
 export interface ZipBinaryTarget {
@@ -19,33 +20,20 @@ export function binaryFileName(name: string, platform: NodeJS.Platform = process
   return name;
 }
 
-/** 原子写出可执行二进制：先写同目录临时文件、Unix 赋可执行权限、再 rename 到位，异常时清掉临时文件。 */
-export function writeBinaryAtomic(target: string, content: Buffer, platform: NodeJS.Platform = process.platform): void {
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    fs.writeFileSync(tmp, content, { mode: 0o755 });
-    if (platform !== 'win32') fs.chmodSync(tmp, 0o755);
-    fs.renameSync(tmp, target);
-  } catch (err) {
-    fs.rmSync(tmp, { force: true });
-    throw err;
-  }
+/** 原子写出可执行二进制：复用 fsutil.atomicWrite（含 Windows 共享冲突重试与异常清理，不留半成品）。 */
+export function writeBinaryAtomic(target: string, content: Buffer): void {
+  atomicWrite(target, content, 0o755);
 }
 
 /** 解压单个 .gz 压缩二进制并原子写入目标路径，返回解压后字节数。 */
-export function extractGzipBinary(
-  archivePath: string,
-  targetPath: string,
-  platform: NodeJS.Platform = process.platform,
-): { bytes: number; phase: 'done' } {
+export function extractGzipBinary(archivePath: string, targetPath: string): { bytes: number; phase: 'done' } {
   let phase = 'read_archive';
   try {
     const compressed = fs.readFileSync(archivePath);
     phase = 'gunzip';
     const uncompressed = zlib.gunzipSync(compressed);
     phase = 'write_atomic';
-    writeBinaryAtomic(targetPath, uncompressed, platform);
+    writeBinaryAtomic(targetPath, uncompressed);
     return { bytes: uncompressed.length, phase: 'done' };
   } catch (err) {
     const wrapped = new Error(
@@ -66,9 +54,8 @@ export function extractBinariesFromZip(
   archivePath: string,
   targets: readonly ZipBinaryTarget[],
   destDir: string,
-  options: { platform?: NodeJS.Platform; limits?: ZipLimits } = {},
+  options: { limits?: ZipLimits } = {},
 ): Record<string, string> {
-  const platform = options.platform ?? process.platform;
   const raw = fs.readFileSync(archivePath);
   const entries = readZip(raw, options.limits ?? DefaultZipLimits);
 
@@ -98,7 +85,7 @@ export function extractBinariesFromZip(
   const written: Record<string, string> = {};
   for (const item of matched) {
     const targetPath = path.join(destDir, item.name);
-    writeBinaryAtomic(targetPath, item.data, platform);
+    writeBinaryAtomic(targetPath, item.data);
     written[item.name] = targetPath;
   }
   return written;
