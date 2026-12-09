@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Retro TV CRT Stickman</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #080c12; }
+  #root { position: relative; width: __W__px; height: __H__px; overflow: hidden; }
+  #c { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="__DUR__" data-width="__W__" data-height="__H__" data-no-timeline>
+  <canvas id="c" width="__W__" height="__H__"></canvas>
+</div>
+<script src="./onset-scene.js"></script>
+<script src="./scene-kit.js"></script>
+<script type="module">
+import {
+  bindStickmanStage,
+  computeSafeLayout,
+  drawCrtOverlay,
+  drawHandCircle,
+  drawHandLine,
+  drawHandRect,
+  drawPaperBackground,
+  drawStickman,
+  quantizeBoil,
+} from './stickman/onset-stickman-kit.js';
+
+const CHALK = '#eef4fb';
+const SHADOW_INK = '#151c28';
+const PHOSPHOR = '#7dd3fc';
+const DANGER = '#f87171';
+
+bindStickmanStage(document.getElementById('c'), (ctx, t, { width, height }) => {
+  const layout = computeSafeLayout(width, height, 'crt-screen');
+  const { safe, groundY, portrait } = layout;
+  const { frameIndex: boilFrame } = quantizeBoil(t, 10);
+
+  // 1. 深夜显像管荧光冷黑底景
+  drawPaperBackground(ctx, width, height, { theme: 'crt-night', seed: 303, grainCount: 300 });
+
+  // 2. 深夜走廊/巷口透视线与微闪孤灯
+  const doorX = safe.x + safe.w * (portrait ? 0.68 : 0.72);
+  const doorW = Math.min(safe.w * 0.24, 210);
+  const doorH = Math.min(safe.h * 0.56, 390);
+  drawHandRect(ctx, doorX - doorW * 0.5, groundY - doorH, doorW, doorH, {
+    color: 'rgba(148, 197, 255, 0.34)',
+    fill: 'rgba(6, 10, 18, 0.85)',
+    lineWidth: 3,
+    radius: 4,
+    wobble: 1.8,
+    boilFrame,
+    seed: 311,
+  });
+
+  // 走廊墙角微光与地面透视线
+  drawHandLine(ctx, safe.x * 0.4, groundY, width - safe.x * 0.4, groundY, {
+    color: 'rgba(203, 213, 225, 0.45)',
+    lineWidth: 3.2,
+    wobble: 1.6,
+    boilFrame,
+    seed: 317,
+  });
+
+  // 悬疑走廊顶灯（确定性微闪）
+  const lampX = safe.x + safe.w * 0.46;
+  const lampY = safe.y + safe.h * 0.08;
+  const lampFlicker = Math.sin(t * 23) > 0.78 ? 0.32 : 0.92;
+  drawHandLine(ctx, lampX, 0, lampX, lampY, { color: 'rgba(203,213,225,0.45)', lineWidth: 2.5, wobble: 0.9, boilFrame, seed: 319 });
+  ctx.save();
+  ctx.globalAlpha = lampFlicker;
+  const halo = ctx.createRadialGradient(lampX, lampY + 14, 6, lampX, lampY + 14, Math.min(width, height) * 0.28);
+  halo.addColorStop(0, 'rgba(186, 230, 253, 0.34)');
+  halo.addColorStop(1, 'rgba(186, 230, 253, 0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(lampX, lampY + 14, Math.min(width, height) * 0.28, 0, Math.PI * 2);
+  ctx.fill();
+  drawHandCircle(ctx, lampX, lampY + 12, 12, { color: CHALK, fill: '#e0f2fe', lineWidth: 2.5, wobble: 0.8, boilFrame, seed: 321 });
+  ctx.restore();
+
+  // 3. 门后神秘黑影（带微弱发光双眸）
+  const shadowScale = Math.round(Math.min(safe.w, safe.h) * (portrait ? 0.26 : 0.3));
+  const shadowReveal = Math.min(1, Math.max(0.35, (t - 0.5) / 1.5));
+  ctx.save();
+  ctx.globalAlpha = shadowReveal * 0.88;
+  const stalker = drawStickman(
+    ctx,
+    {
+      x: doorX,
+      y: groundY - 4,
+      scale: shadowScale,
+      bodyType: 'round-chibi',
+      action: 'idle',
+      expression: 'neutral',
+      facing: -1,
+      ink: 'rgba(148, 197, 255, 0.38)',
+      bodyFill: '#070a10',
+      headFill: '#070a10',
+      faceColor: 'rgba(0, 0, 0, 0)',
+      blushColor: 'rgba(0, 0, 0, 0)',
+      shadow: false,
+      seed: 351,
+    },
+    { t, boilFrame },
+  );
+  // 诡异红点微光眼睛
+  ctx.fillStyle = DANGER;
+  ctx.beginPath();
+  ctx.arc(stalker.head.x - shadowScale * 0.11, stalker.head.y - shadowScale * 0.03, 5, 0, Math.PI * 2);
+  ctx.arc(stalker.head.x + shadowScale * 0.05, stalker.head.y - shadowScale * 0.03, 5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // 4. B3 标志性圆润白色主角（持手电筒照向暗影，由 worried 转 shock）
+  const heroScale = Math.round(Math.min(safe.w, safe.h) * (portrait ? 0.25 : 0.29));
+  const heroX = safe.x + safe.w * (portrait ? 0.3 : 0.32);
+  const shocked = t > 1.75;
+
+  drawStickman(
+    ctx,
+    {
+      x: heroX,
+      y: groundY,
+      scale: heroScale,
+      bodyType: 'round-chibi',
+      action: shocked ? 'shock' : 'walk',
+      expression: shocked ? 'surprised' : 'worried',
+      emote: shocked ? 'exclamation' : 'sweat',
+      facing: 1,
+      ink: '#101521',
+      bodyFill: CHALK,
+      headFill: CHALK,
+      faceColor: SHADOW_INK,
+      accent: shocked ? DANGER : PHOSPHOR,
+      heldProp: 'flashlight',
+      shadowColor: 'rgba(125, 211, 252, 0.14)',
+      seed: 367,
+    },
+    { t, boilFrame },
+  );
+
+  // 5. 复古 CRT 扫描线、荧光暗角与信号微闪顶层
+  drawCrtOverlay(ctx, width, height, t, { channel: 'CH-03 · 02:17', recText: 'REC', scanlineAlpha: 0.22, seed: 707 });
+});
+</script>
+</body>
+</html>

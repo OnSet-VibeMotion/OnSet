@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Sketch Stickman</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #fcfbf7; }
+  #root { position: relative; width: __W__px; height: __H__px; overflow: hidden; }
+  #c { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="__DUR__" data-width="__W__" data-height="__H__" data-no-timeline>
+  <canvas id="c" width="__W__" height="__H__"></canvas>
+</div>
+<script src="./onset-scene.js"></script>
+<script src="./scene-kit.js"></script>
+<script type="module">
+import {
+  bindStickmanStage,
+  computeSafeLayout,
+  createStrokeSchedule,
+  drawEmoteBadge,
+  drawHandArrow,
+  drawHandCircle,
+  drawHandLine,
+  drawHandRect,
+  drawPaperBackground,
+  drawPenNib,
+  drawScribbleFill,
+  drawStickman,
+  evaluateStrokeSchedule,
+  quantizeBoil,
+} from './stickman/onset-stickman-kit.js';
+
+const INK = '#18181b';
+const RED = '#dc2626';
+const BLUE = '#2563eb';
+const GOLD = '#eab308';
+
+const schedule = createStrokeSchedule(
+  [
+    { id: 'ground', weight: 0.7 },
+    { id: 'hero', weight: 2.4 },
+    { id: 'arrow', weight: 0.9 },
+    { id: 'ideaBox', weight: 1.3 },
+    { id: 'scribble', weight: 0.9 },
+    { id: 'sun', weight: 0.8 },
+  ],
+  { startT: 0.08, endT: 3.4, overlap: 0.06 },
+);
+
+bindStickmanStage(document.getElementById('c'), (ctx, t, { width, height }) => {
+  const layout = computeSafeLayout(width, height, 'sketch-canvas');
+  const { safe, groundY, portrait } = layout;
+  const { frameIndex: boilFrame } = quantizeBoil(t, 8);
+  const st = evaluateStrokeSchedule(schedule, t);
+
+  // 1. 素描本纸面 + 左侧红色笔记本边线
+  drawPaperBackground(ctx, width, height, { theme: 'paper', seed: 606, grid: false, grainCount: 380 });
+  const marginX = Math.round(safe.x * 0.72);
+  drawHandLine(ctx, marginX, 0, marginX, height, { color: 'rgba(220, 38, 38, 0.22)', lineWidth: 2, wobble: 0.9, boilFrame, seed: 607 });
+
+  let activeTip = null;
+  const captureTip = (id, res) => {
+    if (st.byId[id]?.active && res?.tip) activeTip = res.tip;
+  };
+
+  // 2. 逐笔绘制地平线
+  captureTip(
+    'ground',
+    drawHandLine(ctx, safe.x, groundY, safe.x + safe.w, groundY, {
+      color: INK,
+      lineWidth: 4.2,
+      wobble: 2.0,
+      boilFrame,
+      seed: 611,
+      progress: st.progressOf('ground'),
+    }),
+  );
+
+  // 3. 逐笔绘制火柴人主角（头 -> 躯干 -> 双腿 -> 双臂 -> 道具）
+  const heroX = portrait ? safe.x + safe.w * 0.36 : safe.x + safe.w * 0.28;
+  const heroScale = Math.round(Math.min(safe.w, safe.h) * (portrait ? 0.25 : 0.29));
+  const heroRes = drawStickman(
+    ctx,
+    {
+      x: heroX,
+      y: groundY,
+      scale: heroScale,
+      bodyType: 'classic-stick',
+      action: st.progressOf('hero') < 1 ? 'point' : 'cheer',
+      expression: 'happy',
+      facing: 1,
+      ink: INK,
+      hat: 'cap',
+      hatColor: BLUE,
+      accent: RED,
+      heldProp: 'book',
+      seed: 619,
+    },
+    { t, boilFrame, progress: st.progressOf('hero') },
+  );
+  captureTip('hero', heroRes);
+
+  // 4. 逐笔手绘弧形箭头 -> 核心灵感卡片
+  const cardW = Math.min(safe.w * (portrait ? 0.78 : 0.42), 520);
+  const cardH = Math.min(safe.h * (portrait ? 0.24 : 0.34), 240);
+  const cardX = portrait ? safe.x + (safe.w - cardW) * 0.5 : safe.x + safe.w * 0.52;
+  const cardY = portrait ? safe.y + safe.h * 0.08 : safe.y + safe.h * 0.18;
+
+  const arrowFromX = portrait ? heroX + heroScale * 0.92 : heroX + heroScale * 0.55;
+  const arrowFromY = portrait ? groundY - heroScale * 1.55 : groundY - heroScale * 1.45;
+  const arrowToX = portrait ? cardX + cardW * 0.62 : cardX - 16;
+  const arrowToY = portrait ? cardY + cardH + 14 : cardY + cardH * 0.52;
+  captureTip(
+    'arrow',
+    drawHandArrow(ctx, arrowFromX, arrowFromY, arrowToX, arrowToY, {
+      color: RED,
+      lineWidth: 4.5,
+      curve: portrait ? 34 : -28,
+      boilFrame,
+      seed: 631,
+      progress: st.progressOf('arrow'),
+    }),
+  );
+
+  // 涂鸦底色高光
+  captureTip(
+    'scribble',
+    drawScribbleFill(ctx, cardX + 18, cardY + cardH * 0.54, cardW - 36, cardH * 0.3, {
+      color: 'rgba(234, 179, 8, 0.34)',
+      spacing: 11,
+      lineWidth: 6.5,
+      boilFrame,
+      seed: 641,
+      progress: st.progressOf('scribble'),
+    }),
+  );
+
+  // 灵感卡片外框与标题
+  const boxP = st.progressOf('ideaBox');
+  captureTip(
+    'ideaBox',
+    drawHandRect(ctx, cardX, cardY, cardW, cardH, {
+      color: INK,
+      fill: 'rgba(255, 255, 255, 0.5)',
+      lineWidth: 4.2,
+      radius: 14,
+      wobble: 1.8,
+      boilFrame,
+      seed: 647,
+      progress: boxP,
+    }),
+  );
+  if (boxP > 0.4) {
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, (boxP - 0.4) / 0.5);
+    ctx.fillStyle = INK;
+    ctx.font = `800 ${Math.round(Math.min(cardW * 0.088, 40))}px "LXGW WenKai", "Noto Sans SC", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('一笔一画 · 实时展开', cardX + cardW * 0.5, cardY + cardH * 0.36, cardW - 36);
+    ctx.fillStyle = BLUE;
+    ctx.font = `700 ${Math.round(Math.min(cardW * 0.062, 26))}px "LXGW WenKai", "Noto Sans SC", sans-serif`;
+    ctx.fillText('strokeSchedule 确定性驱动', cardX + cardW * 0.5, cardY + cardH * 0.69, cardW - 40);
+    ctx.restore();
+  }
+
+  // 5. 逐笔绘制装饰灵感星与太阳
+  const sunP = st.progressOf('sun');
+  if (sunP > 0) {
+    const sx = safe.x + safe.w * 0.88;
+    const sy = safe.y + safe.h * (portrait ? 0.45 : 0.14);
+    captureTip(
+      'sun',
+      drawHandCircle(ctx, sx, sy, 32, { color: GOLD, fill: 'rgba(253, 224, 71, 0.45)', lineWidth: 3.5, wobble: 1.5, boilFrame, seed: 653, progress: sunP }),
+    );
+    if (sunP > 0.6) {
+      drawEmoteBadge(ctx, 'bulb', heroX + heroScale * 0.62, groundY - heroScale * 2.1, heroScale * 0.25, t, {
+        boilFrame,
+        ink: INK,
+        progress: (sunP - 0.6) / 0.4,
+      });
+    }
+  }
+
+  // 6. 活跃绘制笔尖（当任一笔划正在绘制时紧贴笔尖运动）
+  if (activeTip) {
+    drawPenNib(ctx, activeTip.x, activeTip.y, { scale: portrait ? 1.0 : 1.15, color: INK, accent: RED });
+  }
+});
+</script>
+</body>
+</html>

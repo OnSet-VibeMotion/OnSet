@@ -55,6 +55,7 @@ describe('builtin plugins', () => {
       'skins',
       'song',
       'stage',
+      'stickman-styles',
       'story',
       'story-theater-styles',
       'text-to-lottie',

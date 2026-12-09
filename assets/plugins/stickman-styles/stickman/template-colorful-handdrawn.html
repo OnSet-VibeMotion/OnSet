@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Colorful Handdrawn Story</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #fff7e8; }
+  #root { position: relative; width: __W__px; height: __H__px; overflow: hidden; }
+  #c { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="__DUR__" data-width="__W__" data-height="__H__" data-no-timeline>
+  <canvas id="c" width="__W__" height="__H__"></canvas>
+</div>
+<script src="./onset-scene.js"></script>
+<script src="./scene-kit.js"></script>
+<script type="module">
+import {
+  bindStickmanStage,
+  computeSafeLayout,
+  drawHandCircle,
+  drawHandLine,
+  drawHandRect,
+  drawPaperBackground,
+  drawSpeechBubble,
+  drawStickman,
+  drawWarmEnvironmentLayer,
+  quantizeBoil,
+} from './stickman/onset-stickman-kit.js';
+
+const INK = '#3b2f2f';
+const CORAL = '#e76f51';
+const SAGE = '#588157';
+const HONEY = '#f4a261';
+const SKY = '#4ea8de';
+
+bindStickmanStage(document.getElementById('c'), (ctx, t, { width, height }) => {
+  const layout = computeSafeLayout(width, height, 'center');
+  const { safe, groundY, portrait } = layout;
+  const { frameIndex: boilFrame } = quantizeBoil(t, 8);
+
+  // 1. 暖调纸纹与柔和彩绘户外场景
+  drawPaperBackground(ctx, width, height, { theme: 'warm-pastel', seed: 202, grainCount: 400 });
+  drawWarmEnvironmentLayer(ctx, layout, t, { boilFrame, ink: INK });
+
+  // 2. 暖手绘小树与路牌配景
+  const treeX = safe.x + safe.w * (portrait ? 0.14 : 0.12);
+  const treeH = Math.min(safe.h * 0.34, 240);
+  drawHandLine(ctx, treeX, groundY, treeX, groundY - treeH * 0.65, { color: '#7c4d34', lineWidth: 14, wobble: 1.5, boilFrame, seed: 41 });
+  drawHandCircle(ctx, treeX, groundY - treeH * 0.78, treeH * 0.32, { color: INK, fill: '#90be6d', lineWidth: 3.6, wobble: 2.2, boilFrame, seed: 43 });
+  drawHandCircle(ctx, treeX + treeH * 0.22, groundY - treeH * 0.66, treeH * 0.22, { color: INK, fill: '#a7c957', lineWidth: 3.2, wobble: 2.0, boilFrame, seed: 45 });
+
+  // 右侧温馨木牌小屋剪影
+  const signX = safe.x + safe.w * (portrait ? 0.86 : 0.87);
+  drawHandLine(ctx, signX, groundY, signX, groundY - 120, { color: '#7c4d34', lineWidth: 8, wobble: 1.2, boilFrame, seed: 51 });
+  drawHandRect(ctx, signX - 56, groundY - 144, 112, 44, { color: INK, fill: '#f6d5a8', lineWidth: 3, radius: 6, wobble: 1.2, boilFrame, seed: 53 });
+
+  // 3. 双圆润简笔主角互动（支持 Story Bible 多角色配色与头饰区分）
+  const scale = Math.round(Math.min(safe.w, safe.h) * (portrait ? 0.22 : 0.27));
+  const walkOffset = Math.min(1, t / 1.1) * (portrait ? 20 : 54);
+  const aX = safe.x + safe.w * (portrait ? 0.27 : 0.35) + walkOffset;
+  const bX = safe.x + safe.w * (portrait ? 0.73 : 0.67);
+
+  const charA = drawStickman(
+    ctx,
+    {
+      x: aX,
+      y: groundY,
+      scale,
+      bodyType: 'round-chibi',
+      action: t < 1.0 ? 'walk' : 'talk',
+      expression: 'happy',
+      emote: t > 1.3 ? 'sparkle' : 'none',
+      facing: 1,
+      ink: INK,
+      bodyFill: '#fffdf9',
+      headFill: '#fffdf9',
+      shirtColor: CORAL,
+      hat: 'beanie',
+      hatColor: HONEY,
+      accent: CORAL,
+      heldProp: 'mug',
+      seed: 411,
+    },
+    { t, boilFrame },
+  );
+
+  const charB = drawStickman(
+    ctx,
+    {
+      x: bX,
+      y: groundY,
+      scale: scale * 0.96,
+      bodyType: 'round-chibi',
+      action: t < 1.6 ? 'idle' : 'cheer',
+      expression: t < 1.6 ? 'neutral' : 'happy',
+      emote: t > 1.8 ? 'bulb' : 'none',
+      facing: -1,
+      ink: INK,
+      bodyFill: '#fffdf9',
+      headFill: '#fffdf9',
+      shirtColor: SKY,
+      glasses: true,
+      capeColor: SAGE,
+      accent: SAGE,
+      heldProp: 'book',
+      seed: 419,
+    },
+    { t, boilFrame },
+  );
+
+  // 4. 温暖对话气泡（竖屏上下错落排布避免互相遮挡）
+  if (t > 0.6) {
+    const bw = Math.min(260, safe.w * (portrait ? 0.48 : 0.44));
+    const bh = 70;
+    const by = portrait ? charA.head.y - scale * 1.48 - bh : charA.head.y - scale * 1.05 - bh * 0.5;
+    drawSpeechBubble(ctx, {
+      x: Math.max(safe.x, charA.head.x - bw * 0.46),
+      y: by,
+      w: bw,
+      h: bh,
+      text: '今天的故事很暖!',
+      tailTo: { x: charA.head.x + 6, y: charA.head.y - scale * 0.62 },
+      bg: '#fffdf8',
+      ink: INK,
+      fontSize: 22,
+      boilFrame,
+      progress: Math.min(1, (t - 0.6) / 0.35),
+      seed: 611,
+    });
+  }
+  if (t > 1.65) {
+    const bw = Math.min(240, safe.w * (portrait ? 0.46 : 0.42));
+    const bh = 68;
+    const by = portrait ? charB.head.y - scale * 0.92 - bh : charB.head.y - scale * 1.02 - bh * 0.5;
+    drawSpeechBubble(ctx, {
+      x: Math.min(safe.x + safe.w - bw, charB.head.x - bw * 0.52),
+      y: by,
+      w: bw,
+      h: bh,
+      text: '慢慢讲给你听',
+      tailTo: { x: charB.head.x - 6, y: charB.head.y - scale * 0.44 },
+      bg: '#fef9ef',
+      ink: INK,
+      fontSize: 22,
+      boilFrame,
+      progress: Math.min(1, (t - 1.65) / 0.35),
+      seed: 619,
+    });
+  }
+});
+</script>
+</body>
+</html>

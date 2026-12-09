@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Character Explainer Split</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #faf8f3; }
+  #root { position: relative; width: __W__px; height: __H__px; overflow: hidden; }
+  #c { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="__DUR__" data-width="__W__" data-height="__H__" data-no-timeline>
+  <canvas id="c" width="__W__" height="__H__"></canvas>
+</div>
+<script src="./onset-scene.js"></script>
+<script src="./scene-kit.js"></script>
+<script type="module">
+import {
+  bindStickmanStage,
+  computeSafeLayout,
+  drawExplainerBoard,
+  drawHandArrow,
+  drawHandLine,
+  drawHandRect,
+  drawPaperBackground,
+  drawSpeechBubble,
+  drawStickman,
+  quantizeBoil,
+} from './stickman/onset-stickman-kit.js';
+
+const INK = '#1e293b';
+const BLUE = '#2563eb';
+const AMBER = '#f59e0b';
+const RED = '#d94436';
+
+bindStickmanStage(document.getElementById('c'), (ctx, t, { width, height }) => {
+  const layout = computeSafeLayout(width, height, 'split-explainer');
+  const { host, board, groundY, heroX, heroScale, portrait } = layout;
+  const { frameIndex: boilFrame } = quantizeBoil(t, 8);
+
+  // 1. 方格笔记纸底景
+  drawPaperBackground(ctx, width, height, { theme: 'paper', seed: 505, grid: true, grainCount: 340 });
+
+  // 2. 解说看板区（16:9 居右，9:16 自动居上）
+  drawExplainerBoard(ctx, board, {
+    title: '三步看懂底层逻辑',
+    items: [
+      { label: '拆清输入条件与约束边界', bar: 0.58, color: BLUE, revealAt: 0.2 },
+      { label: '对比两条路径的时间成本', bar: 0.76, color: '#0ea5e9', revealAt: 0.9 },
+      { label: '锁定最高杠杆的核心动作', bar: 0.94, color: AMBER, revealAt: 1.6 },
+    ],
+    t,
+    boilFrame,
+    ink: INK,
+    accent: BLUE,
+    highlight: AMBER,
+  });
+
+  // 3. 主持人讲台与地平线
+  drawHandLine(ctx, host.x, groundY, host.x + host.w, groundY, {
+    color: INK,
+    lineWidth: 4,
+    wobble: 1.8,
+    boilFrame,
+    seed: 511,
+  });
+  const deskW = Math.min(host.w * (portrait ? 0.38 : 0.36), 148);
+  const deskH = Math.min(heroScale * 0.78, 122);
+  const deskX = Math.min(heroX + heroScale * 0.45, host.x + host.w - deskW - 14);
+  drawHandRect(ctx, deskX, groundY - deskH, deskW, deskH, {
+    color: INK,
+    fill: '#f1e7d0',
+    lineWidth: 3.4,
+    radius: 6,
+    wobble: 1.4,
+    boilFrame,
+    seed: 515,
+  });
+
+  // 4. 火柴人主讲人（眼镜 + 蓝领带 + 指挥棒，随讲解阶段切换动作）
+  const action = t < 0.85 ? 'talk' : t < 2.2 ? 'point' : 'cheer';
+  const expression = t < 0.85 ? 'neutral' : t < 2.2 ? 'smug' : 'happy';
+  const emote = t < 0.85 ? 'none' : t < 2.2 ? 'bulb' : 'sparkle';
+
+  const presenter = drawStickman(
+    ctx,
+    {
+      x: heroX,
+      y: groundY,
+      scale: heroScale,
+      bodyType: 'classic-stick',
+      action,
+      expression,
+      emote,
+      facing: 1,
+      ink: INK,
+      glasses: true,
+      tie: BLUE,
+      accent: RED,
+      heldProp: action === 'point' ? 'pointer' : 'none',
+      seed: 523,
+    },
+    { t, boilFrame },
+  );
+
+  // 5. 从主讲人指向看板重点的动态红箭头
+  if (t > 0.9) {
+    const fromX = portrait ? host.x + host.w * 0.44 : presenter.handR.x + 18;
+    const fromY = portrait ? host.y + host.h * 0.24 : presenter.handR.y + 8;
+    const toX = portrait ? board.x + board.w * 0.52 : board.x - 12;
+    const toY = portrait ? board.y + board.h + 10 : board.y + board.h * 0.5;
+    drawHandArrow(ctx, fromX, fromY, toX, toY, {
+      color: RED,
+      lineWidth: 4.2,
+      curve: portrait ? -24 : -22,
+      boilFrame,
+      seed: 541,
+      progress: Math.min(1, (t - 0.9) / 0.45),
+    });
+  }
+
+  // 6. 主持人简短口语旁白气泡（竖屏放在主持人右侧并从左侧引尾标）
+  if (t > 0.4) {
+    const bw = Math.min(240, host.w * (portrait ? 0.44 : 0.78));
+    const bh = 68;
+    const bx = portrait ? host.x + host.w * 0.54 : host.x + (host.w - bw) * 0.5;
+    const by = portrait ? presenter.head.y - bh * 0.42 : host.y + 8;
+    drawSpeechBubble(ctx, {
+      x: bx,
+      y: by,
+      w: bw,
+      h: bh,
+      text: t < 1.8 ? '看白板第 2 步!' : '结论就在这',
+      tailTo: portrait
+        ? { x: presenter.head.x + heroScale * 0.44, y: presenter.head.y }
+        : { x: presenter.head.x + 8, y: presenter.head.y - heroScale * 0.4 },
+      bg: '#fffdf8',
+      ink: INK,
+      fontSize: 22,
+      boilFrame,
+      progress: Math.min(1, (t - 0.4) / 0.35),
+      seed: 557,
+    });
+  }
+});
+</script>
+</body>
+</html>

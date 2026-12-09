@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Survival Drama Stickman</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #121318; }
+  #root { position: relative; width: __W__px; height: __H__px; overflow: hidden; }
+  #c { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="__DUR__" data-width="__W__" data-height="__H__" data-no-timeline>
+  <canvas id="c" width="__W__" height="__H__"></canvas>
+</div>
+<script src="./onset-scene.js"></script>
+<script src="./scene-kit.js"></script>
+<script type="module">
+import {
+  bindStickmanStage,
+  computeCameraShake,
+  computeSafeLayout,
+  drawDramaStageOverlay,
+  drawHandLine,
+  drawHandPolyline,
+  drawHandRect,
+  drawPaperBackground,
+  drawStickman,
+  quantizeBoil,
+} from './stickman/onset-stickman-kit.js';
+
+const CHALK = '#f8fafc';
+const RED = '#e63946';
+const AMBER = '#f59e0b';
+
+bindStickmanStage(document.getElementById('c'), (ctx, t, { width, height }) => {
+  const layout = computeSafeLayout(width, height, 'dramatic-stage');
+  const { safe, groundY, portrait } = layout;
+  const { frameIndex: boilFrame } = quantizeBoil(t, 10);
+  const shake = computeCameraShake(t, 1.5, { intensity: 14, decay: 4.8, freq: 44, seed: 909 });
+
+  ctx.save();
+  ctx.translate(width * 0.5 + shake.dx, height * 0.5 + shake.dy);
+  ctx.rotate(shake.rot);
+  ctx.translate(-width * 0.5, -height * 0.5);
+
+  // 1. 高反差暗色戏剧舞台
+  drawPaperBackground(ctx, width, height, { theme: 'dark-stage', seed: 404, grainCount: 380 });
+
+  // 舞台地平线与裂石危机剪影
+  drawHandLine(ctx, safe.x * 0.4, groundY, width - safe.x * 0.4, groundY, {
+    color: 'rgba(248, 250, 252, 0.65)',
+    lineWidth: 4.5,
+    wobble: 2.2,
+    boilFrame,
+    seed: 411,
+  });
+
+  // 右侧压迫感危机尖碑/落石结构
+  const rockX = safe.x + safe.w * (portrait ? 0.78 : 0.78);
+  const rockH = Math.min(safe.h * 0.46, 310);
+  drawHandPolyline(
+    ctx,
+    [
+      { x: rockX - 95, y: groundY },
+      { x: rockX - 48, y: groundY - rockH * 0.72 },
+      { x: rockX + 12, y: groundY - rockH },
+      { x: rockX + 78, y: groundY - rockH * 0.58 },
+      { x: rockX + 108, y: groundY },
+    ],
+    {
+      color: RED,
+      fill: 'rgba(42, 16, 22, 0.85)',
+      lineWidth: 4,
+      wobble: 2.0,
+      boilFrame,
+      closed: true,
+      seed: 419,
+    },
+  );
+
+  // 冲击瞬间的暗红闪电裂痕（避开顶部倒计时状态条）
+  if (t > 1.35) {
+    const boltTopY = portrait ? safe.y + 148 : safe.y + 78;
+    drawHandPolyline(
+      ctx,
+      [
+        { x: rockX - 18, y: boltTopY },
+        { x: rockX - 54, y: groundY - rockH * 1.1 },
+        { x: rockX + 4, y: groundY - rockH * 1.04 },
+        { x: rockX - 24, y: groundY - rockH * 0.55 },
+      ],
+      { color: AMBER, lineWidth: 5, wobble: 2.5, boilFrame, seed: 423 },
+    );
+  }
+
+  // 2. 双角色紧张对峙（主角持盾/火把 vs 对手拍桌/威压）
+  const scale = Math.round(Math.min(safe.w, safe.h) * (portrait ? 0.24 : 0.28));
+  const heroX = safe.x + safe.w * (portrait ? 0.29 : 0.34);
+  const rivalX = safe.x + safe.w * (portrait ? 0.58 : 0.62);
+  const impact = t >= 1.5;
+
+  drawStickman(
+    ctx,
+    {
+      x: heroX,
+      y: groundY,
+      scale,
+      bodyType: 'classic-stick',
+      action: impact ? 'shock' : 'run',
+      expression: impact ? 'angry' : 'worried',
+      emote: impact ? 'lightning' : 'exclamation',
+      facing: 1,
+      ink: CHALK,
+      faceColor: CHALK,
+      hat: 'headband',
+      hatColor: RED,
+      capeColor: 'rgba(230, 57, 70, 0.78)',
+      accent: AMBER,
+      heldProp: impact ? 'shield' : 'torch',
+      shadowColor: 'rgba(245, 158, 11, 0.22)',
+      seed: 431,
+    },
+    { t, boilFrame },
+  );
+
+  // 对立角色剪影
+  drawStickman(
+    ctx,
+    {
+      x: rivalX,
+      y: groundY,
+      scale: scale * 0.94,
+      bodyType: 'classic-stick',
+      action: impact ? 'deskSlam' : 'point',
+      expression: 'angry',
+      facing: -1,
+      ink: '#fca5a5',
+      faceColor: '#fca5a5',
+      hat: 'fedora',
+      hatColor: '#27141a',
+      accent: RED,
+      shadowColor: 'rgba(230, 57, 70, 0.25)',
+      seed: 439,
+    },
+    { t, boilFrame },
+  );
+
+  // 3. 生命/倒计时手绘状态条（右上紧凑位置，不遮人物）
+  const gaugeW = Math.min(220, safe.w * 0.34);
+  const gaugeX = safe.x + safe.w - gaugeW;
+  const gaugeY = safe.y + 72;
+  const remain = Math.max(0.18, 1 - t * 0.18);
+  drawHandRect(ctx, gaugeX, gaugeY, gaugeW, 22, { color: CHALK, fill: 'rgba(18,19,24,0.85)', lineWidth: 2.5, radius: 5, wobble: 1, boilFrame, seed: 443 });
+  drawHandRect(ctx, gaugeX + 3, gaugeY + 3, (gaugeW - 6) * remain, 16, { color: RED, fill: remain < 0.45 ? RED : AMBER, lineWidth: 1.5, radius: 3, wobble: 0.7, boilFrame, seed: 447 });
+
+  // 4. 聚光灯锥、尘埃与危机警示盒
+  drawDramaStageOverlay(ctx, layout, t, {
+    spotX: heroX + 24,
+    alertText: '⚠ 绝境倒计时 · 唯一生路',
+    dangerLevel: impact ? 0.92 : 0.55,
+    boilFrame,
+  });
+
+  ctx.restore();
+});
+</script>
+</body>
+</html>
