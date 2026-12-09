@@ -21,9 +21,15 @@ import {
   uvStatus,
 } from './index';
 
+const downloadTestBaseEnv: Record<string, string> = {
+  PATH: process.env.PATH ?? '',
+  ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+  ...(process.env.windir ? { windir: process.env.windir } : {}),
+};
+
 const hasCurl = (() => {
   try {
-    findCurl({ PATH: process.env.PATH ?? '', SystemRoot: process.env.SystemRoot, windir: process.env.windir });
+    findCurl(downloadTestBaseEnv);
     return true;
   } catch {
     return false;
@@ -221,11 +227,12 @@ describe('cross-platform archive extraction and SHA-256 verification', () => {
     });
 
     const dir = tempDir();
+    const downloadEnv = { ...downloadTestBaseEnv, HOME: dir, ONSET_DOWNLOAD_RETRIES: '0' };
     const okPath = await download(
       { url: `${url}/ok.zip`, sha256: validSha, size: payload.length },
       dir,
       'ok.zip',
-      { env: { HOME: dir, PATH: process.env.PATH ?? '', ONSET_DOWNLOAD_RETRIES: '0' } },
+      { env: downloadEnv },
       () => {},
     );
     expect(fs.existsSync(okPath)).toBe(true);
@@ -235,7 +242,7 @@ describe('cross-platform archive extraction and SHA-256 verification', () => {
         { url: `${url}/tampered.zip`, sha256: validSha, size: payload.length },
         dir,
         'tampered.zip',
-        { env: { HOME: dir, PATH: process.env.PATH ?? '', ONSET_DOWNLOAD_RETRIES: '0' } },
+        { env: downloadEnv },
         () => {},
       ),
     ).rejects.toThrow(/sha256/);
