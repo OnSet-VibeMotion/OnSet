@@ -1,0 +1,282 @@
+{
+  "source": "stickman",
+  "license": "MIT",
+  "version": "stickman@1.0.0",
+  "styles": [
+    {
+      "slug": "minimal-handdrawn",
+      "order": "01",
+      "archetype": "B1",
+      "template": "template-minimal-handdrawn.html",
+      "cn": "极简手绘火柴人",
+      "en": "Minimal Handdrawn Stickman",
+      "category_cn": "火柴人动画",
+      "category_en": "Stickman Animation",
+      "uses": ["知识科普", "观点解说", "方法论拆解", "极简故事", "口播动画"],
+      "summary": "离线 Canvas2D 极简手绘火柴人（对标 B1）：素白/黑板高对比手绘纸面、8fps 确定性线条微颤（Line Boil）、经典细线多关节火柴人配合逐笔浮现图示与精炼关键词层次，兼顾科普、观点与极简叙事。",
+      "tags": ["stickman", "handdrawn", "minimal", "speech", "story", "dialogue", "canvas2d", "2d", "mit"],
+      "engine_contract": {
+        "required": ["canvas2d"],
+        "severity": "warn",
+        "note": "推荐使用离线 Canvas2D 与 stickman/onset-stickman-kit.js 绘制 8fps 手绘抖动线、classic-stick 火柴人与 strokeSchedule 渐进图示；纯 2D 零 Three.js 开销。"
+      },
+      "motion_effects": ["motion-prompt:004", "motion-prompt:001", "motion-prompt:002"],
+      "palette": {
+        "bg": "#FAF8F3",
+        "surface": "#FFFDF8",
+        "primary": "#1B1D22",
+        "secondary": "#2563EB",
+        "accent": "#D94436",
+        "ink": "#1B1D22"
+      },
+      "typography": "精炼手写/黑体短标签（每框不超过 6–8 字）配红蓝重点勾勒；底部字幕稳置安全区，画面保持 40%+ 素纸呼吸留白。",
+      "composition": "横屏 16:9 左人右图、竖屏 9:16 上图下人；调用 computeSafeLayout('center') 严格避让底部字幕区与竖屏右侧互动栏。",
+      "texture": "细微确定性素描纸纤维底纹 + 8fps 离散量化手绘微颤墨线（Line Boil）+ 局部浅琥珀马克笔斜线涂鸦高光。",
+      "motion_grammar": "图示节点按 strokeSchedule 顺次勾勒浮现，火柴人按话语节拍在 think / point / shrug / cheer 间干净切换，一拍一个视觉焦点。",
+      "recipes": {
+        "transition": "由上一幕手绘箭头自然延伸或素纸轻扫切入下一组概念图示，避免生硬整页闪白。",
+        "impact": "核心结论出现时叠加手绘涂鸦高光（drawScribbleFill）与角色头顶灯泡/惊叹号（drawEmoteBadge）。",
+        "camera": "保持纸面稳态，仅在重点揭示时配合图示逐笔推进引导视线从左到右或从上到下阅读。",
+        "grain": "低强度确定性静态素描纸纤点阵（drawPaperBackground）搭配极淡纸缘暗角，不产生随机噪点闪烁。",
+        "secondary": "8fps 离散手绘线条微颤（quantizeBoil）赋予静态火柴人与箭头持久的手绘生命力。"
+      },
+      "taboos": [
+        "严禁在素纸上堆砌整段长文案或密密麻麻 PPT 列表破坏极简手绘留白",
+        "严禁使用未量化的连续高频抖动导致线条鬼畜晃眼，抖动必须走 8fps/10fps 离散量化",
+        "严禁把角色脚底或气泡压进底部 16%（横屏）/ 19%（竖屏）字幕安全区",
+        "严禁在镜头内输出音轨、引入外网资源或使用 Math.random() / Date.now()"
+      ]
+    },
+    {
+      "slug": "colorful-handdrawn",
+      "order": "02",
+      "archetype": "B2",
+      "template": "template-colorful-handdrawn.html",
+      "cn": "彩色手绘简笔故事",
+      "en": "Colorful Handdrawn Story",
+      "category_cn": "火柴人动画",
+      "category_en": "Stickman Animation",
+      "uses": ["治愈故事", "情感日常", "生活寓言", "多角色对话", "连载短剧"],
+      "summary": "离线 Canvas2D 彩色手绘简笔故事（对标 B2）：暖杏色手绘纸感背景、柔和彩铅户外/室内环境层、圆润可爱 round-chibi 多角色（支持 Story Bible 头饰/服装/道具区分）与温馨对白气泡。",
+      "tags": ["stickman", "handdrawn", "colorful", "chibi", "story", "speech", "dialogue", "canvas2d", "2d", "mit"],
+      "engine_contract": {
+        "required": ["canvas2d"],
+        "severity": "warn",
+        "note": "推荐使用离线 Canvas2D 与 stickman/onset-stickman-kit.js 绘制暖调纸纹、drawWarmEnvironmentLayer 环境层与 round-chibi 圆润角色；纯 2D 零 Three.js 开销。"
+      },
+      "motion_effects": ["motion-prompt:011", "motion-prompt:001", "motion-prompt:016"],
+      "palette": {
+        "bg": "#FFF7E8",
+        "surface": "#F2E1C1",
+        "primary": "#E76F51",
+        "secondary": "#588157",
+        "accent": "#F4A261",
+        "ink": "#3B2F2F"
+      },
+      "typography": "手写楷体/温润圆体短对话气泡轻放角色斜上方，底部字幕稳居草地暗角区，杜绝生硬商务标题栏。",
+      "composition": "双角色黄金三分对话站位（横屏左右舒展、竖屏紧凑居中且避开右侧互动栏），上方留出暖阳与手绘云朵呼吸感。",
+      "texture": "暖奶油手绘纸底（warm-pastel）+ 柔和彩铅山丘树影 + 暖深褐墨线包裹圆润白身角色与低饱和色块衣饰。",
+      "motion_grammar": "角色以柔和弹性步伐（walk / talk / cheer）配轻微挤压拉伸呼吸感互动，云朵缓慢飘移、闪光与气泡按对白节拍轻盈弹出。",
+      "recipes": {
+        "transition": "沿暖色手绘地平线横移或角色步行入画自然衔接下一处生活场景。",
+        "impact": "温馨反转或共鸣瞬间弹出圆润气泡与头顶 sparkle / bulb 漫画符号，角色切换 happy 弯眼笑脸。",
+        "camera": "舒缓平视叙事构图，保证 16:9 与 9:16 下双角色头身与气泡均完整落于安全区内。",
+        "grain": "固定种子暖纸纤维纹理与柔和暖褐边角光晕，保持绘本般温润观感。",
+        "secondary": "手绘云朵闭式缓飘、角色披风微摆与 8fps 温柔手绘线微颤。"
+      },
+      "taboos": [
+        "严禁使用刺眼高饱和荧光色或纯黑硬直角框破坏治愈温暖调性",
+        "严禁在多角色连载中随意改变同一角色的服装色、帽子与手持道具（须严格对齐 Story Bible）",
+        "严禁让气泡互相遮挡或覆盖另一位角色的脸部表情",
+        "严禁在镜头内输出音轨、引入外网资源或使用 Math.random() / Date.now()"
+      ]
+    },
+    {
+      "slug": "retro-tv-crt",
+      "order": "03",
+      "archetype": "B3",
+      "template": "template-retro-tv-crt.html",
+      "cn": "复古电视悬疑简笔",
+      "en": "Retro TV CRT Stickman",
+      "category_cn": "火柴人动画",
+      "category_en": "Stickman Animation",
+      "uses": ["都市传说", "深夜悬疑", "规则怪谈", "奇闻轶事", "故事剧场"],
+      "summary": "离线 Canvas2D 复古 CRT 电视悬疑简笔（对标 B3）：深邃夜色荧光管底景、高辨识度圆润白色主角持手电探路、潜伏暗影轮廓与确定性 CRT 扫描线/信号微扰/暗角边框/REC 频道印记。",
+      "tags": ["stickman", "crt", "retro", "mystery", "story", "speech", "dialogue", "canvas2d", "2d", "mit"],
+      "engine_contract": {
+        "required": ["canvas2d"],
+        "severity": "warn",
+        "note": "推荐使用离线 Canvas2D 与 stickman/onset-stickman-kit.js 绘制 round-chibi 白色主角、手电光束与 drawCrtOverlay 扫描线/荧光暗角；纯 2D 零 Three.js 开销。"
+      },
+      "motion_effects": ["motion-prompt:023", "motion-prompt:024", "motion-prompt:027"],
+      "palette": {
+        "bg": "#0B1018",
+        "surface": "#151C28",
+        "primary": "#EEF4FB",
+        "secondary": "#7DD3FC",
+        "accent": "#F87171",
+        "ink": "#101521"
+      },
+      "typography": "仅在顶角保留极简等宽电视频道印记（REC / CH-03），剧情对白交由底部安全区字幕承担，保持深夜监控/电视录像沉浸感。",
+      "composition": "computeSafeLayout('crt-screen') 留出复古圆角显像管边框；前景偏左放置白色圆润主角、右后方幽暗门框潜伏黑影，手电锥光连接视觉动线。",
+      "texture": "深夜冷青黑荧光底 + 10fps 略显不安的手绘线微颤 + 确定性水平 CRT 扫描线、缓慢滚动刷新带、微弱雪花噪点与厚重电视暗角。",
+      "motion_grammar": "前期压抑缓步试探（walk + worried + 汗滴），关键揭晓瞬间走廊顶灯微闪、主角切 shock 后仰配红色惊叹号与暗影红眼显现。",
+      "recipes": {
+        "transition": "利用确定性水平信号扰动条与短暂暗角加深模拟老电视换台切场。",
+        "impact": "诡异线索浮现时触发顶灯闭式频闪与角色 shock 动作，突出单一警示红点（红眼/REC/惊叹号）。",
+        "camera": "固定监视器/电视机位视点，通过手电光束扫动与前景人物后仰制造压迫景深。",
+        "grain": "16fps 离散确定性 CRT 雪花微扰与缓慢下滚荧光刷新带（drawCrtOverlay）。",
+        "secondary": "顶部 REC 红点每秒稳频闪烁、孤灯偶发微闪与主角紧张微颤。"
+      },
+      "taboos": [
+        "严禁让扫描线或雪花过重遮挡白色主角的表情与清晰轮廓",
+        "严禁堆砌彩色现代弹窗 UI 破坏复古深夜显像管悬疑氛围",
+        "严禁把 REC 或频道文字放进竖屏右侧互动栏或底部字幕区",
+        "严禁在镜头内输出音轨、引入外网资源或使用 Math.random() / Date.now()"
+      ]
+    },
+    {
+      "slug": "survival-drama",
+      "order": "04",
+      "archetype": "B4",
+      "template": "template-survival-drama.html",
+      "cn": "求生短剧火柴人",
+      "en": "Survival Drama Stickman",
+      "category_cn": "火柴人动画",
+      "category_en": "Stickman Animation",
+      "uses": ["求生短剧", "历史危机", "硬核反转", "冲突对抗", "故事剧场"],
+      "summary": "离线 Canvas2D 求生短剧火柴人（对标 B4）：高戏剧张力暗色舞台、斜向锥形聚光灯与光柱微尘、警示红/琥珀危机标牌与状态条、高反差粉笔白火柴人激烈对抗与确定性微镜头冲击抖动。",
+      "tags": ["stickman", "drama", "survival", "story", "speech", "dialogue", "canvas2d", "2d", "mit"],
+      "engine_contract": {
+        "required": ["canvas2d"],
+        "severity": "warn",
+        "note": "推荐使用离线 Canvas2D 与 stickman/onset-stickman-kit.js 绘制暗色舞台、drawDramaStageOverlay 聚光灯/警示框与 computeCameraShake 冲击抖动；纯 2D 零 Three.js 开销。"
+      },
+      "motion_effects": ["motion-prompt:024", "motion-prompt:003", "motion-prompt:034"],
+      "palette": {
+        "bg": "#121318",
+        "surface": "#2A1016",
+        "primary": "#F8FAFC",
+        "secondary": "#F59E0B",
+        "accent": "#E63946",
+        "ink": "#F8FAFC"
+      },
+      "typography": "顶部居中紧凑暗红黑警示牌配明黄短标题（不超过 10 字），绝不遮挡人物头身与聚光灯主体，对白稳放底字幕区。",
+      "composition": "computeSafeLayout('dramatic-stage') 居中对峙构图：主角立于暖琥珀聚光灯核心、危机结构/对手居右侧施压，右上角紧凑放置手绘倒计时/血量状态条。",
+      "texture": "深炭黑剧场底幕 + 10fps 高张力粉笔白手绘抖动线 + 猩红披风/头带 + 暖琥珀锥形光束与悬浮光尘。",
+      "motion_grammar": "奔跑/拍桌/举盾（run / deskSlam / shock）配合爆发瞬间 computeCameraShake 衰减震动与手绘闪电裂痕，形成强烈短剧冲突节奏。",
+      "recipes": {
+        "transition": "由聚光灯切换落点或危机警示闪烁硬切入下一场生死抉择。",
+        "impact": "危机爆发帧同步触发 computeCameraShake(t, triggerAt)、手绘闪电（lightning）与红边警示脉动。",
+        "camera": "爆发前稳持剧场舞台视角，撞击/拍桌瞬间叠加短促衰减微震后迅速回稳，保证可读性。",
+        "grain": "微弱暗场颗粒配聚光灯锥内闭式缓升尘埃粒子强化剧场空气感。",
+        "secondary": "主角红披风疾风摆动、火把焰心高频闪烁与状态条平滑消耗。"
+      },
+      "taboos": [
+        "严禁让相机全程剧烈晃动引发眩晕，computeCameraShake 仅在关键撞击/反转拍点短促衰减触发",
+        "严禁使用低对比深灰线条画在暗色背景上导致角色轮廓糊成一团",
+        "严禁把警示框或状态条压住角色头部与底部字幕安全区",
+        "严禁在镜头内输出音轨、引入外网资源或使用 Math.random() / Date.now()"
+      ]
+    },
+    {
+      "slug": "character-explainer",
+      "order": "05",
+      "archetype": "B5",
+      "template": "template-character-explainer.html",
+      "cn": "角色解说分栏火柴人",
+      "en": "Character Explainer Split",
+      "category_cn": "火柴人动画",
+      "category_en": "Stickman Animation",
+      "uses": ["知识拆解", "人物解说", "对比评测", "商业分析", "教程口播"],
+      "summary": "离线 Canvas2D 角色解说分栏火柴人（对标 B5）：横屏左讲台人物表演 + 右手绘结构化白板看板，竖屏自动重排为上看板 + 下讲台（严格避让字幕与互动栏），适合高信息密度知识拆解与人物口播。",
+      "tags": ["stickman", "explainer", "split", "speech", "story", "dialogue", "canvas2d", "2d", "mit"],
+      "engine_contract": {
+        "required": ["canvas2d"],
+        "severity": "warn",
+        "note": "推荐使用离线 Canvas2D 与 stickman/onset-stickman-kit.js 的 computeSafeLayout('split-explainer') 与 drawExplainerBoard 实现 16:9 左右 / 9:16 上下自适应解说分栏。"
+      },
+      "motion_effects": ["motion-prompt:002", "motion-prompt:004", "motion-prompt:008"],
+      "palette": {
+        "bg": "#FAF8F3",
+        "surface": "#FFFFFF",
+        "primary": "#1E293B",
+        "secondary": "#2563EB",
+        "accent": "#F59E0B",
+        "ink": "#1E293B"
+      },
+      "typography": "白板内严格控制 1 个标题 + 至多 3–4 条编号短句，支持手绘进度条/对比柱；讲台侧气泡不超过 8 字，重点靠视觉层次而非满屏文字。",
+      "composition": "强制调用 computeSafeLayout(width, height, 'split-explainer')：16:9 左 35% 火柴人讲台 + 右 61% 白板看板；9:16 上 56% 白板 + 下 40% 讲台并全部位于底字幕安全区之上。",
+      "texture": "清爽浅格笔记纸底 + 硬边微影手绘白板（drawExplainerBoard）+ 琥珀马克笔涂鸦标题底色 + 8fps 手绘抖动墨线。",
+      "motion_grammar": "白板条目按时间轴交错浮现，进度条平滑伸展；主讲火柴人（眼镜+领带+指挥棒）按讲解节奏在 talk / point / shrug / cheer 间自然衔接并用红箭头指向当前论点。",
+      "recipes": {
+        "transition": "保持左侧/下方主讲火柴人位置连贯，右侧/上方白板翻页刷新为下一组结构化论据。",
+        "impact": "讲到结论条目时以琥珀色编号徽章高亮，并由主讲人举起指挥棒拉出弧形红箭头直指核心条。",
+        "camera": "稳定教学舞台构图，靠白板内容渐进揭示与主讲人肢体方向切换建立清晰视觉导引。",
+        "grain": "极淡方格笔记纸底纹与静态纸纤维点阵，确保小字与图示在移动端竖屏依然锐利。",
+        "secondary": "8fps 手绘线微颤、主讲人讲话手势律动与灵感灯泡符号弹出。"
+      },
+      "taboos": [
+        "严禁在竖屏 9:16 仍硬塞左右分栏导致白板字小到看不清，必须使用 split-explainer 自动切换上下主次构图",
+        "严禁把超过 4 条密密麻麻的长段落塞进单块白板",
+        "严禁让指挥棒或红箭头遮住白板里的关键数字与文字",
+        "严禁在镜头内输出音轨、引入外网资源或使用 Math.random() / Date.now()"
+      ]
+    },
+    {
+      "slug": "live-sketch",
+      "order": "06",
+      "archetype": "B9",
+      "template": "template-live-sketch.html",
+      "cn": "实时逐笔手绘火柴人",
+      "en": "Live Sketch Stickman",
+      "category_cn": "火柴人动画",
+      "category_en": "Stickman Animation",
+      "uses": ["白板手绘视频", "快节奏科普", "概念演进", "故事开篇", "创意口播"],
+      "summary": "离线 Canvas2D 实时逐笔手绘火柴人（对标 B9）：全程由 strokeSchedule 按时间顺序一笔一画实时勾勒地平线、角色五官四肢、箭头与涂鸦高光，配合贴合笔尖轨迹的 drawPenNib 推进感与快节奏叙事张力。",
+      "tags": [
+        "stickman",
+        "live-sketch",
+        "whiteboard",
+        "stroke",
+        "speech",
+        "story",
+        "dialogue",
+        "canvas2d",
+        "2d",
+        "mit"
+      ],
+      "engine_contract": {
+        "required": ["canvas2d"],
+        "severity": "warn",
+        "note": "推荐使用离线 Canvas2D 与 stickman/onset-stickman-kit.js 的 createStrokeSchedule / evaluateStrokeSchedule 与 drawPenNib 实现 100% 确定性实时逐笔绘制。"
+      },
+      "motion_effects": ["motion-prompt:004", "motion-prompt:002", "motion-prompt:001"],
+      "palette": {
+        "bg": "#FCFBF7",
+        "surface": "#FFFFFF",
+        "primary": "#18181B",
+        "secondary": "#2563EB",
+        "accent": "#DC2626",
+        "ink": "#18181B"
+      },
+      "typography": "关键词随边框勾勒完成后淡入显现，配合亮黄涂鸦底色强调核心概念；底字幕独立居安全区不与笔尖冲突。",
+      "composition": "computeSafeLayout('sketch-canvas') 素描本居中叙事：左侧淡红竖边线建立手账质感，角色与图示按阅读顺序（先主体、再箭头、后结论框）逐次生成。",
+      "texture": "明亮素描纸底 + 锐利纯黑钢笔/马克笔线稿 + 红蓝双色重点笔触 + 倾斜实体手绘笔尖（drawPenNib）紧跟笔划末端。",
+      "motion_grammar": "每一条线、圆、火柴人躯干肢体与涂鸦填充均由 progress ∈ [0, 1] 闭式截断绘制，笔尖实时贴合活跃笔划 tip 坐标，绘毕瞬间自动收笔让角色进入生动表情动作。",
+      "recipes": {
+        "transition": "当前页素描收笔后快速翻页/清纸，下一镜立即从第一笔地平线重新落笔展开。",
+        "impact": "关键结论框完成勾勒后立即用亮黄斜线涂鸦（drawScribbleFill）扫过底色并点亮头顶灯泡符号。",
+        "camera": "固定俯拍画板视角，以活跃笔尖（drawPenNib）的连续移动充当观众视线的天然引导器。",
+        "grain": "纯净轻纸纹保持极高线条清晰度，8fps 细微线抖动让已画完的笔划保持鲜活。",
+        "secondary": "角色绘制完成后自动激活欢呼/指点动作与头顶灯泡微脉动。"
+      },
+      "taboos": [
+        "严禁所有元素在 t=0 瞬间同时贴出而失去逐笔绘制的推进感，必须按 strokeSchedule 错落落笔",
+        "严禁在绘制完成后仍让静止笔尖挡在画面文字或角色脸部正中央",
+        "严禁单镜塞入过多琐碎细线导致关键主体在镜头结束前还没画完",
+        "严禁在镜头内输出音轨、引入外网资源或使用 Math.random() / Date.now()"
+      ]
+    }
+  ]
+}

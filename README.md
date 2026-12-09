@@ -78,7 +78,7 @@ onset setup --json
 
 横屏的安全区避让底部播放器控制栏与进度条，竖屏避让的是抖音右侧互动栏。
 
-叙事模式也在新建时选：默认单口播；「多角色对话」额外写出班底与角色包目录，见下方「多角色叙事」；另有「讲故事（Story）」剧场叙事赛道（支持单集与连载设定集 Story Bible、跨集剧情账本 Story Ledger 与去 PPT 化电影分镜，开箱可搭配离线故事剧场风格库 `story-theater/voxel-theater-3d`、`story-theater/clay-stopmotion-3d`、`story-theater/noir-comic-2d`、`story-theater/watercolor-storybook-2d` 或任意已注册 2D/3D/手绘风格插件）、单人歌曲讲解与无配音卡点可选。
+叙事模式也在新建时选：默认单口播；「多角色对话」额外写出班底与角色包目录，见下方「多角色叙事」；另有「讲故事（Story）」剧场叙事赛道（支持单集与连载设定集 Story Bible、跨集剧情账本 Story Ledger 与去 PPT 化电影分镜，开箱可搭配离线故事剧场风格库 `story-theater/voxel-theater-3d`、`story-theater/clay-stopmotion-3d`、`story-theater/noir-comic-2d`、`story-theater/watercolor-storybook-2d`、离线火柴人动画风格库 `stickman/*`（极简手绘、彩色手绘故事、复古 CRT 悬疑、求生短剧、角色解说分栏、实时逐笔手绘）或任意已注册 2D/3D/手绘风格插件）、单人歌曲讲解与无配音卡点可选。
 
 编排工具、渲染工具（各自用哪个模型）、配音与对齐工具、并发数与记忆在客户端的「设置」（顶栏右侧的齿轮，或 ⌘,）里选。全局设置对所有项目生效；某个项目要用不一样的，在「这个项目」一栏单独选，写进项目的 `onset.conf`，选「跟随全局」就回去。取值顺序是：环境变量 > 项目 `.env` > 项目 `onset.conf` > 全局设置 > 内置默认。不想另装 AI CLI 时，编排工具选「制作人」：在设置页下方「制作人的模型服务」配一套：协议（OpenAI 兼容或 Anthropic）、base URL、API key 和模型名。DeepSeek、Kimi、智谱、阿里云百炼、MiniMax、Anthropic、OpenAI、OpenRouter 有预设，点一下就填好地址和推荐模型；中转、公司网关或本机服务直接填它的地址。可以存几套，选一套在用；key 只存在用户目录里一个仅自己可读的文件里。画面验收和整片复查要看截图，每套服务都要标明模型能不能看图片（预设已经标好，DeepSeek、智谱 GLM 的推荐模型只读得了文字）：看不了的话设置页会标出来，开工前也会提示，制作人会把要看的图切给你、等你说结论，而不是假装看过。制作人既能编排，也能使用同一套自定义模型服务画镜头；在「画镜头的工具」里选制作人，模型留默认时使用当前服务的模型，也可另选渲染模型。外部渲染工具仍可选 Claude Code、Codex 等；首次引导会确认选中的工具可用。对话输入框底部还可以为每个会话临时另选编排与渲染工具及其模型，不改任何文件。模型列表来自各家工具自己（codex、qoder（两个版本）、codebuddy、opencode 按你的账号与服务商列出，claude 给 fable / opus / sonnet / haiku 这几个别名），列表里没有的可以选「其他…」手填；留「默认」就用那家工具自己的默认模型。模型旁边还有那家工具能调的选项：Claude Code 与 Codex 可选推理强度和快速模式（快速模式要账号开通，Codex 的可选档位随模型变），Qoder 可选推理强度和上下文长度，CodeBuddy 可选推理强度，OpenCode 可选模型的推理档位（要先选模型），制作人可选思考强度；设置页里按编排、渲染、润色与检查各设一份，对话里也能临时改，不选就用那家工具自己的默认。
 
