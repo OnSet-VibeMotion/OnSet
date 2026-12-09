@@ -253,5 +253,9 @@ test('classifies long model checksum failures where sha256 appears past the 140-
   expect(screen.getByText(/这次看起来不是网络问题/)).toBeTruthy();
   const alert = screen.getByRole('alert').textContent ?? '';
   expect(alert).toContain('model.safetensors.index.json');
+  expect(alert).toContain('sha256');
+  expect(alert).toContain('期望');
+  expect(alert).not.toContain('--proxy');
+  expect(alert).not.toContain('走代理');
   expect(alert.length).toBeLessThanOrEqual(140);
 });
