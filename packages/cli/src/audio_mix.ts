@@ -1,45 +1,32 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import * as brandbumper from '@onset/engine/brandbumper';
+import * as config from '@onset/engine/config';
 import { envMap } from '@onset/engine/envutil';
 import { atomicWrite } from '@onset/engine/fsutil';
 import { goRound } from '@onset/engine/gofmt';
 import { marshal, marshalIndent } from '@onset/engine/gojson';
 import { lockFile } from '@onset/engine/hyperframes';
-import { MixOutputs, MixSampleRate, mixProgram, newToolchain, patchVoice } from '@onset/engine/mediaprobe';
+import {
+  AudioPresent,
+  decodedSamples,
+  MixOutputs,
+  MixSampleRate,
+  mixProgram,
+  newToolchain,
+  patchVoice,
+} from '@onset/engine/mediaprobe';
 import { rejectSymlinkPath } from '@onset/engine/project';
 import { audioTargetsOf, canvasOf, contained } from '@onset/engine/scene';
 import { sha256File } from '@onset/engine/toolinstall';
 import { asObject, expectFrame, inputFile, readMixCues, readProjectJSON } from './audio_mix_cues';
+import { publishAudioMixOutputs } from './audio_mix_publish';
 import { bool, projectRoot, str } from './ops/common';
 import { defineOp } from './ops/op';
 
 const outputNames = [...MixOutputs, 'machine-qc.json'] as const;
 const hash = (value: unknown) => crypto.createHash('sha256').update(marshal(value)).digest('hex');
-
-function publish(audio: string, work: string): void {
-  const backup = fs.mkdtempSync(path.join(audio, 'mix-previous-'));
-  const moved: string[] = [],
-    installed: string[] = [];
-  try {
-    for (const name of outputNames) {
-      const target = path.join(audio, name);
-      if (!fs.existsSync(target)) continue;
-      fs.renameSync(target, path.join(backup, name));
-      moved.push(name);
-    }
-    for (const name of outputNames) {
-      fs.renameSync(path.join(work, name), path.join(audio, name));
-      installed.push(name);
-    }
-  } catch (err) {
-    for (const name of installed.reverse()) fs.renameSync(path.join(audio, name), path.join(work, name));
-    for (const name of moved.reverse()) fs.renameSync(path.join(backup, name), path.join(audio, name));
-    throw err;
-  } finally {
-    if (fs.readdirSync(backup).length === 0) fs.rmdirSync(backup);
-  }
-}
 
 defineOp({
   name: 'audio_mix',
@@ -107,6 +94,8 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
       };
       const sourceHashes = await hashes(inputs);
       const allowCueClip = bool(p.allow_cue_clip);
+      const env = envMap();
+      const bumpers = config.resolveBrandBumpers(root, env);
       const signature = hash({
         recipe: 2,
         primaryMusic: !!primaryMusic,
@@ -118,6 +107,8 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
         allowCueClip,
         cues,
         sourceHashes,
+        ...(bumpers.brandIntro ? { brandIntro: true } : {}),
+        ...(bumpers.brandOutro ? { brandOutro: true } : {}),
       });
       const receipt = path.join(audio, 'machine-qc.json');
       const data = {
@@ -138,6 +129,7 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
           previous.signature === signature &&
           marshal(previous.outputs) === marshal(await hashes(outputs))
         ) {
+          await brandbumper.recoverProjectBumperPending(root, 'production/audio/candidate.mp4', signal);
           out.write('输入与候选一致，复用已校验的混音\n');
           return { data: { ...data, reused: true } };
         }
@@ -152,7 +144,8 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
       }
       const work = fs.mkdtempSync(path.join(audio, '.mix-'));
       try {
-        const report = await mixProgram(newToolchain(envMap()), {
+        const toolchain = newToolchain(env);
+        const report = await mixProgram(toolchain, {
           directory: work,
           voice,
           primaryMusic,
@@ -166,15 +159,99 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
           allowCueClip,
           signal,
         });
+        if (!report.ok) {
+          atomicWrite(
+            path.join(work, 'machine-qc.json'),
+            marshalIndent({
+              ...report,
+              signature,
+              outputs: await hashes(MixOutputs.map((name) => path.join(work, name))),
+            }) + '\n',
+          );
+          throw new Error(report.problems.join('；'));
+        }
+        const workCandidate = path.join(work, 'candidate.mp4');
+        const workCleanCopy = path.join(work, 'candidate.clean.mp4');
+        let finalQcRecord: Record<string, unknown> = { ...report };
+        let stitched: brandbumper.StitchBumpersResult | null = null;
+        if (bumpers.brandIntro || bumpers.brandOutro) {
+          // 先在工作目录完成品牌拼接并对最终候选执行真实成片校验，全部通过后再原子发布，避免半发布状态。
+          fs.copyFileSync(workCandidate, workCleanCopy, fs.constants.COPYFILE_FICLONE);
+          const workBranded = path.join(work, 'candidate.branded.mp4');
+          stitched = await brandbumper.stitchVideoWithBumpers({
+            mainVideo: workCleanCopy,
+            dest: workBranded,
+            brandIntro: bumpers.brandIntro,
+            brandOutro: bumpers.brandOutro,
+            env,
+            toolchain,
+            signal,
+          });
+          const totalFrames = stitched.totalFrames;
+          const totalSamples = goRound((totalFrames / fps) * MixSampleRate);
+          const verified = toolchain.verify(workBranded, {
+            spec: {
+              fps,
+              frames: totalFrames,
+              durationSeconds: totalFrames / fps,
+              tolerance: 1 / fps,
+              audio: AudioPresent,
+              sampleRate: MixSampleRate,
+              channels: 2,
+            },
+            exactFrames: true,
+            decode: true,
+          });
+          const decodedCount = await decodedSamples(toolchain, workBranded, signal);
+          const finalLoudness = toolchain.measureProgramLoudness(workBranded);
+          const finalProblems = [...verified.problems];
+          if (decodedCount < totalSamples || decodedCount - totalSamples >= 2048) {
+            finalProblems.push(`品牌拼接后解码采样数不符：期望 ${totalSamples}，实际 ${decodedCount}`);
+          }
+          if (finalLoudness.true_peak_dbtp > truePeakMax) {
+            finalProblems.push(`品牌拼接后真峰超标：${finalLoudness.true_peak_dbtp} dBTP`);
+          }
+          fs.renameSync(workBranded, workCandidate);
+          finalQcRecord = {
+            ...report,
+            ...finalLoudness,
+            ok: finalProblems.length === 0,
+            problems: finalProblems,
+            total_frames: totalFrames,
+            target_samples_per_channel: totalSamples,
+            decoded_samples_per_channel: decodedCount,
+            brand_intro: bumpers.brandIntro,
+            brand_outro: bumpers.brandOutro,
+            intro_frames: stitched.introFrames,
+            outro_frames: stitched.outroFrames,
+            program_qc: {
+              total_frames: report.total_frames,
+              target_samples_per_channel: report.target_samples_per_channel,
+              decoded_samples_per_channel: report.decoded_samples_per_channel,
+              integrated_lufs: report.integrated_lufs,
+              true_peak_dbtp: report.true_peak_dbtp,
+            },
+          };
+          if (finalProblems.length > 0) {
+            atomicWrite(
+              path.join(work, 'machine-qc.json'),
+              marshalIndent({
+                ...finalQcRecord,
+                signature,
+                outputs: await hashes(MixOutputs.map((name) => path.join(work, name))),
+              }) + '\n',
+            );
+            throw new Error(finalProblems.join('；'));
+          }
+        }
         atomicWrite(
           path.join(work, 'machine-qc.json'),
           marshalIndent({
-            ...report,
+            ...finalQcRecord,
             signature,
             outputs: await hashes(MixOutputs.map((name) => path.join(work, name))),
           }) + '\n',
         );
-        if (!report.ok) throw new Error(report.problems.join('；'));
         if (
           marshal(await hashes(inputs)) !== marshal(sourceHashes) ||
           marshal(readMixCues(root, sheet, fps, frames, { anchorsFile })) !== marshal(cues)
@@ -182,13 +259,34 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
           throw new Error('混音输入在执行期间发生变化');
         }
         signal.throwIfAborted();
-        publish(audio, work);
+        const { widthPx, heightPx } = canvasOf(root, 'frame.md');
+        await publishAudioMixOutputs({
+          root,
+          audio,
+          work,
+          outputNames,
+          signal,
+          stitched,
+          workCleanCopy,
+          brandIntro: bumpers.brandIntro,
+          brandOutro: bumpers.brandOutro,
+          fps,
+          widthPx,
+          heightPx,
+        });
+        if (stitched) {
+          const tags = [bumpers.brandIntro ? '片头' : '', bumpers.brandOutro ? '片尾' : ''].filter(Boolean).join('+');
+          out.write(
+            `已为候选成片拼接片场品牌${tags}（+片头 ${stitched.introFrames} 帧 / +片尾 ${stitched.outroFrames} 帧）\n`,
+          );
+        }
         for (const hint of report.hints) out.write(`提示：${hint}\n`);
         out.write('已输出 production/audio/candidate.mp4，编码后真峰与采样数校验通过\n');
         fs.rmSync(work, { recursive: true, force: true });
         return {
           data: {
             ...data,
+            ...(stitched ? { total_frames: stitched.totalFrames } : {}),
             reused: false,
             ...(report.clamped_cues.length > 0 ? { clamped_cues: report.clamped_cues } : {}),
           },

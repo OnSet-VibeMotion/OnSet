@@ -15,6 +15,7 @@ import './align';
 import './audition_cmd';
 import './audio';
 import './audio_mix';
+import './brand_bumper_cmd';
 import './brandkit_cmd';
 import './collect_cmd';
 

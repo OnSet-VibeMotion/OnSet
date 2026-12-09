@@ -1,0 +1,95 @@
+.brand-bumper-card {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--text) 3%, var(--bg));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.brand-bumper-card .bb-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.brand-bumper-card .bb-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.brand-bumper-card .bb-badge {
+  font: 10px / 1.4 var(--mono);
+  color: var(--muted);
+}
+
+.brand-bumper-card .bb-badge.own {
+  color: var(--accent-text);
+}
+
+.brand-bumper-card .bb-sub {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.brand-bumper-card .bb-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.brand-bumper-card .bb-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.brand-bumper-card .bb-toggle.locked {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.brand-bumper-card .bb-toggle-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.brand-bumper-card .bb-toggle-meta small {
+  font: 10px / 1.3 var(--mono);
+  color: var(--muted);
+}
+
+.brand-bumper-card .bb-toggle input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 15px;
+  height: 15px;
+  cursor: inherit;
+}
+
+.brand-bumper-card .bb-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.brand-bumper-card .bb-actions button.bb-apply {
+  padding: 5px 11px;
+  font-size: 12px;
+}
+
+.brand-bumper-card .bb-actions button.link {
+  font-size: 11px;
+}

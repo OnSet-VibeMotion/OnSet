@@ -95,7 +95,8 @@ export async function reviewRunAPI(s: Server, request: Request): Promise<Respons
       const video = selected ? path.join(p.path, selected) : findProjectVideo(p.path);
       if (video === '') throw new Error('找不到可审查的成片，请先生成 candidate.mp4 或 final.mp4');
       contained(p.path, path.relative(p.path, video), 'video');
-      const { scenes, spec } = studioReviewInputs(p.path, silent);
+      const relVideo = path.relative(p.path, video).split(path.sep).join('/');
+      const { scenes, spec } = studioReviewInputs(p.path, silent, relVideo);
       const work = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-studio-review-'));
       try {
         await runStudioOp(

@@ -19,7 +19,24 @@ import { AlignAuto, defaultTTSProvider, validAligner, validTTSProvider } from '.
 export const SettingsFileEnv = 'ONSET_SETTINGS_FILE';
 
 /** 设置页管的几项：「什么用什么」。 */
-export const GlobalKeys = ['ORCHESTRATOR', 'ORCHESTRATOR_MODEL', 'ORCHESTRATOR_OPTIONS', 'RENDERER', 'RENDERER_MODEL', 'RENDERER_OPTIONS', 'OPTIMIZER', 'OPTIMIZER_MODEL', 'OPTIMIZER_OPTIONS', 'TTS_PROVIDER', 'ALIGN_PROVIDER', 'SCENE_JOBS', 'MEMORY', 'AUTO_APPROVE'] as const;
+export const GlobalKeys = [
+  'ORCHESTRATOR',
+  'ORCHESTRATOR_MODEL',
+  'ORCHESTRATOR_OPTIONS',
+  'RENDERER',
+  'RENDERER_MODEL',
+  'RENDERER_OPTIONS',
+  'OPTIMIZER',
+  'OPTIMIZER_MODEL',
+  'OPTIMIZER_OPTIONS',
+  'TTS_PROVIDER',
+  'ALIGN_PROVIDER',
+  'SCENE_JOBS',
+  'MEMORY',
+  'AUTO_APPROVE',
+  'BRAND_INTRO',
+  'BRAND_OUTRO',
+] as const;
 export type GlobalKey = (typeof GlobalKeys)[number];
 
 /**
@@ -37,7 +54,11 @@ export function isMachineKey(key: string): key is MachineKey {
 }
 
 /** 这台电脑的一项设置：环境变量 > settings.conf > 空。read 是读 KEY=VALUE 文件的函数（config.parseConfFile）。 */
-export function machineSetting(env: Record<string, string | undefined>, key: MachineKey, read: (file: string) => Record<string, string>): string {
+export function machineSetting(
+  env: Record<string, string | undefined>,
+  key: MachineKey,
+  read: (file: string) => Record<string, string>,
+): string {
   const fromEnv = env[key]?.trim();
   if (fromEnv) return fromEnv;
   const file = settingsFile(env);
@@ -54,9 +75,13 @@ function validateMachineSetting(key: MachineKey, value: string): string {
   if (/['"\s]/.test(value)) return `${key} 里不能有引号或空白`;
   switch (key) {
     case 'NETWORK_PROXY':
-      return /^(https?|socks5h?|socks4):\/\/[^/]+\/?$/.test(value) ? '' : '代理写成 http://主机:端口、https://… 或 socks5://…';
+      return /^(https?|socks5h?|socks4):\/\/[^/]+\/?$/.test(value)
+        ? ''
+        : '代理写成 http://主机:端口、https://… 或 socks5://…';
     case 'PLUGIN_CATALOG_URL':
-      return /^(https:\/\/|file:\/\/\/)\S+\.json$/.test(value) ? '' : '插件目录地址要是 https://…/index.json（或本机的 file:///…/index.json）';
+      return /^(https:\/\/|file:\/\/\/)\S+\.json$/.test(value)
+        ? ''
+        : '插件目录地址要是 https://…/index.json（或本机的 file:///…/index.json）';
     case 'UPDATE_FEED_URL':
       return /^https:\/\/\S+$/.test(value) ? '' : '更新地址要是 https:// 开头';
   }
@@ -85,6 +110,9 @@ export const GlobalDefaults: Record<GlobalKey, string> = {
   MEMORY: 'on',
   // 客户端里编排工具要跑白名单外的命令时：off 每次弹卡片问，on 直接允许（studio/permissions.ts）。
   AUTO_APPROVE: 'off',
+  // 成片品牌标识（方案 C · 焦点取景）：默认双关，开启后在成片/拼接阶段零重渲拼接片头或片尾 Logo。
+  BRAND_INTRO: 'off',
+  BRAND_OUTRO: 'off',
 };
 
 /**
@@ -157,6 +185,8 @@ export function validateSetting(key: string, value: string): string {
     }
     case 'MEMORY':
     case 'AUTO_APPROVE':
+    case 'BRAND_INTRO':
+    case 'BRAND_OUTRO':
       return value === 'on' || value === 'off' ? '' : `${key} 只能是 on 或 off`;
   }
 }
@@ -166,7 +196,11 @@ const header = `# 片场全局设置：所有项目的默认值，由客户端�
 `;
 
 /** 写全局设置：values 里给的项覆盖，值为空串的项删掉（回到内置默认），没给的项保留。 */
-export function writeGlobal(env: Record<string, string | undefined>, values: Record<string, string>, read: (file: string) => Record<string, string>): Record<string, string> {
+export function writeGlobal(
+  env: Record<string, string | undefined>,
+  values: Record<string, string>,
+  read: (file: string) => Record<string, string>,
+): Record<string, string> {
   const file = settingsFile(env);
   if (file === '') throw new Error('无法确定全局设置文件：环境里没有 HOME');
   for (const [key, value] of Object.entries(values)) {
@@ -181,7 +215,9 @@ export function writeGlobal(env: Record<string, string | undefined>, values: Rec
     if (value.trim() === '') delete current[key];
     else current[key] = value.trim();
   }
-  const lines = [...GlobalKeys, ...MachineKeys].filter((k) => current[k] !== undefined && current[k] !== '').map((k) => `${k}=${current[k]}`);
+  const lines = [...GlobalKeys, ...MachineKeys]
+    .filter((k) => current[k] !== undefined && current[k] !== '')
+    .map((k) => `${k}=${current[k]}`);
   atomicWrite(file, header + lines.join('\n') + (lines.length > 0 ? '\n' : ''));
   return current;
 }

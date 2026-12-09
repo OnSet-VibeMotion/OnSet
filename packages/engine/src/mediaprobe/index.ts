@@ -29,6 +29,16 @@ export {
   locateEnergyPeakInStem,
   matchAudioTemplate,
 } from './av_backtest_signal';
+export type { BumperStreamLayout, ConcatBumperPartsOptions, EncodeBumperMp4Options, MediaChapter } from './bumper';
+export {
+  addSilentAudioTrack,
+  alignMainAudioToVideoDuration,
+  concatBumperParts,
+  conformBumperClip,
+  encodeBumperVideoFromPngPipe,
+  probeBumperStreamLayout,
+  stripBumperAudio,
+} from './bumper';
 export { contactSheetImages, contactSheetPadding, cropImage } from './contact';
 export type {
   ContactSheetOptions,
@@ -157,6 +167,7 @@ export {
   DefaultMixIntegratedLUFS,
   DefaultMixLoudnessTolerance,
   DefaultMixTruePeakMax,
+  decodedSamples,
   MixOutputs,
   MixSampleRate,
   mixProgram,

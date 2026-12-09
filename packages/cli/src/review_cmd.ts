@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import * as brandbumper from '@onset/engine/brandbumper';
 import * as determinism from '@onset/engine/determinism';
 import { atomicWrite } from '@onset/engine/fsutil';
 import { formatFixed } from '@onset/engine/gofmt';
@@ -103,7 +104,16 @@ production/silent-master.mp4）：客户端的成片页与制作路线只认这�
     const project = inProject(rootDir);
     const sceneDir = str(p.scenes);
     const planned = sceneDir ? schedule.plan(sceneDir, project ? rootDir : undefined) : [];
-    const segments = review.reviewSegments(planned, rate);
+    const baseSegments = review.reviewSegments(planned, rate);
+    const bumperReceipt = project ? brandbumper.matchingBumperReceipt(rootDir, video) : null;
+    const segments: review.Segment[] =
+      baseSegments.length > 0 && bumperReceipt
+        ? [
+            ...(bumperReceipt.intro_frames > 0 ? [{ id: 'brand-intro', frames: bumperReceipt.intro_frames }] : []),
+            ...baseSegments,
+            ...(bumperReceipt.outro_frames > 0 ? [{ id: 'brand-outro', frames: bumperReceipt.outro_frames }] : []),
+          ]
+        : baseSegments;
     const loudness = reviewLoudnessTarget(rootDir, silent);
     const toolchain = mediaprobe.newToolchain(currentEnvironment());
     const target = str(p.report_json) || path.join(outDir, 'review.json');

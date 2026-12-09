@@ -103,10 +103,20 @@ defineOp({
   params: {
     key: {
       type: 'string',
-      description: 'ORCHESTRATOR、RENDERER、TTS_PROVIDER、TTS_MODEL、ALIGN_PROVIDER 或 ALIGN_MODEL',
+      description:
+        'ORCHESTRATOR、RENDERER、TTS_PROVIDER、TTS_MODEL、ALIGN_PROVIDER、ALIGN_MODEL、BRAND_INTRO 或 BRAND_OUTRO',
       required: true,
       positional: 0,
-      enum: ['ORCHESTRATOR', 'RENDERER', 'TTS_PROVIDER', 'TTS_MODEL', 'ALIGN_PROVIDER', 'ALIGN_MODEL'],
+      enum: [
+        'ORCHESTRATOR',
+        'RENDERER',
+        'TTS_PROVIDER',
+        'TTS_MODEL',
+        'ALIGN_PROVIDER',
+        'ALIGN_MODEL',
+        'BRAND_INTRO',
+        'BRAND_OUTRO',
+      ],
     },
   },
   run: (p, { out }) => {
@@ -117,6 +127,8 @@ defineOp({
       RENDERER: cfg.renderer,
       TTS_PROVIDER: cfg.ttsProvider,
       ALIGN_PROVIDER: cfg.alignProvider,
+      BRAND_INTRO: cfg.brandIntro ? 'on' : 'off',
+      BRAND_OUTRO: cfg.brandOutro ? 'on' : 'off',
     };
     const env = currentEnvironment();
     const local = (model: toolinstall.ModelSpec | undefined) =>

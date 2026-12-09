@@ -12,12 +12,12 @@
  */
 import * as config from '../config';
 import { envMap } from '../envutil';
+import * as flow from '../flow';
 import * as tools from '../tools';
 import { agentOrder } from './agents';
 import { DecodeError, decodeJSON, fieldString, goMap, methodNotAllowed, writeError, writeJSON } from './http';
 import type { Server } from './studio';
 import { runStudioOp, runWriteTask, writeTaskError } from './tasks';
-import * as flow from '../flow';
 
 /** 下拉框里的短名字：providers.ts 里的名字带着命令名与平台说明，放进下拉框会被截断。 */
 const ttsNames: Record<string, string> = {
@@ -37,23 +37,57 @@ interface Option {
 }
 
 /** 每一项在界面上的名字、一句说明与可选值。 */
-function describe(key: config.GlobalKey): { label: string; hint: string; options: Option[]; modelOf?: string; optionsOf?: string } {
+function describe(key: config.GlobalKey): {
+  label: string;
+  hint: string;
+  options: Option[];
+  modelOf?: string;
+  optionsOf?: string;
+} {
   const agents = agentOrder.map((a) => ({ value: a.id, label: a.label }));
   switch (key) {
     case 'ORCHESTRATOR':
-      return { label: '对话助手', hint: '和你聊天、写口播稿、拆分镜、安排镜头去画的那位。选「制作人」不用另装软件，在下面填一套模型服务就能用', options: agents };
+      return {
+        label: '对话助手',
+        hint: '和你聊天、写口播稿、拆分镜、安排镜头去画的那位。选「制作人」不用另装软件，在下面填一套模型服务就能用',
+        options: agents,
+      };
     case 'ORCHESTRATOR_MODEL':
       // 可选的模型跟着工具变，由界面按工具去 /api/agents/{工具}/models 取，这里不列。
-      return { label: '对话助手的模型', hint: '不确定就选「默认」，由上面那家工具自己决定；换了工具会自动回到默认', options: [], modelOf: 'ORCHESTRATOR' };
+      return {
+        label: '对话助手的模型',
+        hint: '不确定就选「默认」，由上面那家工具自己决定；换了工具会自动回到默认',
+        options: [],
+        modelOf: 'ORCHESTRATOR',
+      };
     case 'ORCHESTRATOR_OPTIONS':
       // 有哪些选项跟着工具变，界面按工具取 /api/agents 里那家的 option_specs。
-      return { label: '对话助手的选项', hint: '推理强度、快速模式、上下文长度这类，每家能调的不一样；不选就用那家工具自己的默认，换了工具会自动清掉', options: [], optionsOf: 'ORCHESTRATOR' };
+      return {
+        label: '对话助手的选项',
+        hint: '推理强度、快速模式、上下文长度这类，每家能调的不一样；不选就用那家工具自己的默认，换了工具会自动清掉',
+        options: [],
+        optionsOf: 'ORCHESTRATOR',
+      };
     case 'RENDERER':
-      return { label: '画镜头的工具', hint: '把每个镜头的画面做出来的那位；制作人使用下方配置的模型服务，其他工具要先装在这台电脑上', options: agents.filter((a) => tools.ValidRenderers.has(a.value)) };
+      return {
+        label: '画镜头的工具',
+        hint: '把每个镜头的画面做出来的那位；制作人使用下方配置的模型服务，其他工具要先装在这台电脑上',
+        options: agents.filter((a) => tools.ValidRenderers.has(a.value)),
+      };
     case 'RENDERER_MODEL':
-      return { label: '画镜头的模型', hint: '不确定就选「默认」，由上面那家工具自己决定；换了工具会自动回到默认', options: [], modelOf: 'RENDERER' };
+      return {
+        label: '画镜头的模型',
+        hint: '不确定就选「默认」，由上面那家工具自己决定；换了工具会自动回到默认',
+        options: [],
+        modelOf: 'RENDERER',
+      };
     case 'RENDERER_OPTIONS':
-      return { label: '画镜头的选项', hint: '推理强度、快速模式、上下文长度这类；调高更细致也更慢、更费额度，换了工具会自动清掉', options: [], optionsOf: 'RENDERER' };
+      return {
+        label: '画镜头的选项',
+        hint: '推理强度、快速模式、上下文长度这类；调高更细致也更慢、更费额度，换了工具会自动清掉',
+        options: [],
+        optionsOf: 'RENDERER',
+      };
     case 'OPTIMIZER':
       // 空是跟随对话助手（promptopt.optimizerOf），界面把空显示成「跟随对话助手」。
       return {
@@ -62,19 +96,40 @@ function describe(key: config.GlobalKey): { label: string; hint: string; options
         options: agents,
       };
     case 'OPTIMIZER_MODEL':
-      return { label: '润色与检查的模型', hint: '跟随对话助手时也跟随它的模型；换了工具会自动回到默认', options: [], modelOf: 'OPTIMIZER' };
+      return {
+        label: '润色与检查的模型',
+        hint: '跟随对话助手时也跟随它的模型；换了工具会自动回到默认',
+        options: [],
+        modelOf: 'OPTIMIZER',
+      };
     case 'OPTIMIZER_OPTIONS':
-      return { label: '润色与检查的选项', hint: '跟随对话助手时也跟随它的选项；润色用不着想太久，可以把推理强度调低', options: [], optionsOf: 'OPTIMIZER' };
+      return {
+        label: '润色与检查的选项',
+        hint: '跟随对话助手时也跟随它的选项；润色用不着想太久，可以把推理强度调低',
+        options: [],
+        optionsOf: 'OPTIMIZER',
+      };
     case 'TTS_PROVIDER':
-      return { label: '配音', hint: '用谁把口播稿读出来', options: config.TTSProviders.map((p) => ({ value: p.id, label: ttsNames[p.id] ?? p.name })) };
+      return {
+        label: '配音',
+        hint: '用谁把口播稿读出来',
+        options: config.TTSProviders.map((p) => ({ value: p.id, label: ttsNames[p.id] ?? p.name })),
+      };
     case 'ALIGN_PROVIDER':
       return {
         label: '字幕对齐',
         hint: '让字幕和声音一个字一个字对上。不确定就选「自动」，会按这台电脑挑合适的',
-        options: [{ value: config.AlignAuto, label: '自动' }, ...config.Aligners.map((a) => ({ value: a.id, label: alignNames[a.id] ?? a.name }))],
+        options: [
+          { value: config.AlignAuto, label: '自动' },
+          ...config.Aligners.map((a) => ({ value: a.id, label: alignNames[a.id] ?? a.name })),
+        ],
       };
     case 'SCENE_JOBS':
-      return { label: '同时画几个镜头', hint: '越多越快，但更占电脑，也更快用完 AI 的额度', options: Array.from({ length: 8 }, (_, i) => ({ value: String(i + 1), label: `${i + 1} 个镜头` })) };
+      return {
+        label: '同时画几个镜头',
+        hint: '越多越快，但更占电脑，也更快用完 AI 的额度',
+        options: Array.from({ length: 8 }, (_, i) => ({ value: String(i + 1), label: `${i + 1} 个镜头` })),
+      };
     case 'MEMORY':
       return {
         label: '记住出过的问题',
@@ -91,6 +146,24 @@ function describe(key: config.GlobalKey): { label: string; hint: string; options
         options: [
           { value: 'off', label: '每次都问我' },
           { value: 'on', label: '不用问，直接做' },
+        ],
+      };
+    case 'BRAND_INTRO':
+      return {
+        label: '片头 Logo（Intro）',
+        hint: "成片开头自动拼接片场「焦点取景 · Director's Cut」片头标识（约 1.65 秒 + 离线电影打板音效），本地内容寻址缓存，零重渲正片镜头",
+        options: [
+          { value: 'off', label: '关闭' },
+          { value: 'on', label: '开启（焦点取景 · ~1.65s）' },
+        ],
+      };
+    case 'BRAND_OUTRO':
+      return {
+        label: '片尾 Logo（Outro）',
+        hint: "成片结尾自动拼接片场「焦点取景 · Director's Cut」电影节落版片尾（约 2.45 秒 + 离线影院和弦音效），与片头独立开关，零重渲正片镜头",
+        options: [
+          { value: 'off', label: '关闭' },
+          { value: 'on', label: '开启（焦点取景 · ~2.45s）' },
         ],
       };
   }
@@ -153,7 +226,8 @@ export function settingsAPI(s: Server, request: Request): Response {
       rows: rows.map((r) => {
         const d = describe(r.key);
         // 已装的第三方插件提供的配音、对齐，也列进可选项。
-        if (r.key === 'TTS_PROVIDER' || r.key === 'ALIGN_PROVIDER') d.options = [...d.options, ...pluginProviders(r.key === 'TTS_PROVIDER' ? 'tts' : 'align')];
+        if (r.key === 'TTS_PROVIDER' || r.key === 'ALIGN_PROVIDER')
+          d.options = [...d.options, ...pluginProviders(r.key === 'TTS_PROVIDER' ? 'tts' : 'align')];
         return goMap({
           key: r.key,
           label: d.label,
@@ -202,7 +276,8 @@ export async function settingsProjectAPI(s: Server, request: Request): Promise<R
   if (kv.key === '*') {
     try {
       const t = runWriteTask(s, p, 'settings.project', '这个项目全部跟随全局设置', async (signal) => {
-        for (const key of config.GlobalKeys) await runStudioOp(s, signal, p, 'config_set', { key, value: '', project_root: p.path });
+        for (const key of config.GlobalKeys)
+          await runStudioOp(s, signal, p, 'config_set', { key, value: '', project_root: p.path });
       });
       return writeJSON(202, goMap({ task_id: t.task_id }));
     } catch (err) {
@@ -214,9 +289,15 @@ export async function settingsProjectAPI(s: Server, request: Request): Promise<R
   if (problem !== '') return writeError(400, 'invalid_setting', problem);
   const label = config.isGlobalKey(kv.key) ? describe(kv.key).label : kv.key;
   try {
-    const t = runWriteTask(s, p, 'settings.project', kv.value === '' ? `${label}改为跟随全局` : `这个项目的${label}：${kv.value}`, async (signal) => {
-      await runStudioOp(s, signal, p, 'config_set', { key: kv.key, value: kv.value, project_root: p.path });
-    });
+    const t = runWriteTask(
+      s,
+      p,
+      'settings.project',
+      kv.value === '' ? `${label}改为跟随全局` : `这个项目的${label}：${kv.value}`,
+      async (signal) => {
+        await runStudioOp(s, signal, p, 'config_set', { key: kv.key, value: kv.value, project_root: p.path });
+      },
+    );
     return writeJSON(202, goMap({ task_id: t.task_id }));
   } catch (err) {
     return writeTaskError(err);
