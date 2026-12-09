@@ -331,6 +331,54 @@ describe('brand bumper CLI & MCP integration', () => {
     const receiptV4 = brandbumper.readBumperReceipt(root, 'production/audio/candidate.mp4');
     expect(receiptV4?.output_sha256).toBe(brandbumper.sha256FileSync(path.join(audio, 'candidate.mp4')));
     expect(fs.readFileSync(path.join(root, receiptV4!.clean_source), 'utf8')).toBe('clean-v4');
+
+    // 6. On first-time publish, if finalize fails AND deleting the new clean source throws inside staged.rollback(),
+    // tx.rollback() MUST still roll back candidate.mp4 and machine-qc.json!
+    const freshRoot = tempDir();
+    const freshAudio = path.join(freshRoot, 'production', 'audio');
+    const freshWork = path.join(freshAudio, '.mix-fresh01');
+    fs.mkdirSync(freshWork, { recursive: true });
+    for (const name of outputNames) fs.writeFileSync(path.join(freshWork, name), `${name}-fresh`);
+    const freshClean = path.join(freshWork, 'candidate.clean.mp4');
+    fs.writeFileSync(freshClean, 'clean-fresh');
+    let receiptWrites = 0;
+    const renameSpy2 = vi.spyOn(fs, 'renameSync').mockImplementation((src, dst) => {
+      if (String(dst).endsWith('brand-bumpers.json')) {
+        receiptWrites += 1;
+        // 1st write is preparePending (succeeds); 2nd write is finalize (fails).
+        if (receiptWrites === 2) throw new Error('simulated finalize failure');
+      }
+      return origRename(src, dst);
+    });
+    const rmSpy2 = vi.spyOn(fs, 'rmSync').mockImplementation((target, opts) => {
+      if (String(target).includes('.brand-bumper-source')) {
+        throw new Error('simulated clean source unlink failure during rollback');
+      }
+      return origRm(target, opts);
+    });
+    try {
+      await expect(
+        publishAudioMixOutputs({
+          root: freshRoot,
+          audio: freshAudio,
+          work: freshWork,
+          outputNames,
+          signal: new AbortController().signal,
+          stitched,
+          workCleanCopy: freshClean,
+          brandIntro: true,
+          brandOutro: false,
+          fps: 24,
+          widthPx: 320,
+          heightPx: 180,
+        }),
+      ).rejects.toThrow(/simulated finalize failure/);
+    } finally {
+      renameSpy2.mockRestore();
+      rmSpy2.mockRestore();
+    }
+    expect(fs.existsSync(path.join(freshAudio, 'candidate.mp4'))).toBe(false);
+    expect(fs.existsSync(path.join(freshAudio, 'machine-qc.json'))).toBe(false);
   });
 
   it('serializes cross-process writers via production/.brand-bumper.lock so candidate and receipt stay consistent', async () => {

@@ -246,7 +246,10 @@ export async function commandAPI(s: Server, request: Request, rest: string): Pro
       ];
       break;
     case 'project.brand_bumper': {
-      const video = fieldString(body, 'video');
+      if (body.video !== undefined && typeof body.video !== 'string') {
+        return writeError(400, 'invalid_video', '目标视频路径必须是字符串');
+      }
+      const video = typeof body.video === 'string' ? body.video : '';
       const persist = body.persist === true;
       const resetToGlobal = body.reset_to_global === true;
       const applyParams: Record<string, unknown> = { project_root: p.path };
@@ -256,7 +259,11 @@ export async function commandAPI(s: Server, request: Request, rest: string): Pro
         }
         try {
           const resolved = containedPath(p.path, video);
-          applyParams.video = path.relative(p.path, resolved).split(path.sep).join('/');
+          const rel = path.relative(p.path, resolved).split(path.sep).join('/');
+          if (rel === '') {
+            return writeError(400, 'invalid_video', '目标视频不能是项目根目录');
+          }
+          applyParams.video = rel;
         } catch (err) {
           return writeError(400, 'invalid_video', (err as Error).message);
         }

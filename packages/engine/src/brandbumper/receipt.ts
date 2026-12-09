@@ -1,12 +1,12 @@
 /**
- * 品牌片头/片尾项目回执读写（schema 2，按目标隔离）、提交中状态持久化与项目级锁。
+ * 品牌片头/片尾项目回执读写（schema 2，按目标隔离）、提交中状态持久化与带存活校验的项目级锁。
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { atomicWrite } from '../fsutil';
 import { marshalIndent } from '../gojson';
-import { lockFile } from '../hyperframes';
 import { rejectSymlinkPath } from '../project';
 import { contained } from '../scene';
 import { type BumperReceipt, BumperReceiptRelPath } from './types';
@@ -49,6 +49,109 @@ export function assertReceiptPathSafe(root: string): string {
   return receiptAbs;
 }
 
+function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === 'EPERM';
+  }
+}
+
+interface LockPayload {
+  pid: number;
+  token: string;
+  createdAt: number;
+}
+
+function parseLockPayload(file: string): LockPayload | null {
+  try {
+    const text = fs.readFileSync(file, 'utf8').trim();
+    if (!text) return null;
+    if (/^\d+$/.test(text)) return { pid: Number(text), token: '', createdAt: 0 };
+    const raw = JSON.parse(text) as Partial<LockPayload>;
+    if (typeof raw.pid === 'number' && Number.isInteger(raw.pid) && raw.pid > 0) {
+      return {
+        pid: raw.pid,
+        token: typeof raw.token === 'string' ? raw.token : '',
+        createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : 0,
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * 基于 PID 存活校验与持有令牌的文件锁：
+ * - 绝不按文件年龄驱逐仍在存活的持锁进程（即使机器休眠超过 30 分钟）；
+ * - 仅在持锁 PID 已确认退出（ESRCH）或锁文件损坏且超过宽限期时通过原子改名回收死锁；
+ * - 释放时核对自身 token，绝不误删其他进程新获得的锁。
+ */
+export async function acquireBumperLock(lockPath: string, signal?: AbortSignal): Promise<() => void> {
+  const token = crypto.randomBytes(8).toString('hex');
+  const payload = JSON.stringify({ pid: process.pid, token, createdAt: Date.now() }) + '\n';
+  for (;;) {
+    signal?.throwIfAborted();
+    try {
+      const fd = fs.openSync(lockPath, 'wx', 0o644);
+      try {
+        fs.writeSync(fd, payload);
+      } finally {
+        fs.closeSync(fd);
+      }
+      const heartbeat = setInterval(() => {
+        try {
+          const now = new Date();
+          fs.utimesSync(lockPath, now, now);
+        } catch {
+          // ignore heartbeat error
+        }
+      }, 30_000);
+      heartbeat.unref();
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        clearInterval(heartbeat);
+        const current = parseLockPayload(lockPath);
+        if (current?.token === token) {
+          fs.rmSync(lockPath, { force: true });
+        }
+      };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== 'EEXIST') {
+        throw err;
+      }
+    }
+
+    // 锁文件已存在：仅在持锁进程确认已死（ESRCH）时原子回收，存活进程永不驱逐。
+    try {
+      const holder = parseLockPayload(lockPath);
+      const stat = fs.statSync(lockPath);
+      const corruptAndOld = !holder && Date.now() - stat.mtimeMs > 10_000;
+      const deadHolder = holder !== null && !isPidAlive(holder.pid);
+      if (deadHolder || corruptAndOld) {
+        const trash = `${lockPath}.stale-${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+        try {
+          fs.renameSync(lockPath, trash);
+          fs.rmSync(trash, { force: true });
+          continue;
+        } catch {
+          // 其他竞争者或原持锁者已处理该锁，进入下一轮重试
+        }
+      }
+    } catch {
+      // 锁刚被释放，立即重试
+      continue;
+    }
+
+    await sleep(120, undefined, { signal });
+  }
+}
+
 /** 持有项目级品牌锁（production/.brand-bumper.lock）执行临界区，防止并发进程交错改写目标成片与回执。 */
 export async function withProjectBumperLock<T>(
   root: string,
@@ -59,7 +162,7 @@ export async function withProjectBumperLock<T>(
   const productionDir = path.join(realRoot, 'production');
   rejectSymlinkPath(realRoot, productionDir);
   fs.mkdirSync(productionDir, { recursive: true });
-  const unlock = await lockFile(path.join(productionDir, '.brand-bumper.lock'), signal);
+  const unlock = await acquireBumperLock(path.join(productionDir, '.brand-bumper.lock'), signal);
   try {
     return await fn(realRoot);
   } finally {

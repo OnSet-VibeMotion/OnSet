@@ -194,8 +194,9 @@ dry_run 只打印分析结果，不写任何文件，用于拼接前确认。
     requireSilentMaster(rootDir, outPath);
     const isProjectSilentMaster = inProject(rootDir) && path.resolve(outPath) === path.resolve(rootDir, SilentMaster);
     // 项目静音母版要交给 audio_mix / song_mux 校验精确正片帧数与人声时间轴：
-    // 禁止往 production/silent-master.mp4 写入品牌标识帧；脱离项目使用时可立即拼接。
-    if (isProjectSilentMaster && (introExplicit || outroExplicit) && (bumpers.brandIntro || bumpers.brandOutro)) {
+    // 仅拦截显式开启往 production/silent-master.mp4 写入品牌标识帧的请求；继承配置在静音母版阶段自动延后至混音。
+    const explicitBrandEnable = (introExplicit && bool(p.brand_intro)) || (outroExplicit && bool(p.brand_outro));
+    if (isProjectSilentMaster && explicitBrandEnable) {
       throw new Error(
         `项目静音母版（${SilentMaster}）必须保留纯正片时间轴以供混音对齐，不能直接写入品牌片头/片尾；` +
           '请先通过配置开启 BRAND_INTRO/BRAND_OUTRO 后运行 audio_mix()，或对成片运行 brand-bumper apply。',

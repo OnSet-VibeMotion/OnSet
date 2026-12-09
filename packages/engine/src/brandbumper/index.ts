@@ -1,14 +1,20 @@
 export { BumperTruePeakCeilingDB, type SynthesizeBumperAudioResult, synthesizeBumperAudio } from './audio';
 export { bumperCacheDir, bumperCacheKey, bumperCachePath, readBumperCache } from './cache';
 export {
-  type ApplyProjectBumpersOptions,
-  applyProjectBrandBumpers,
+  cleanSourceNameFor,
   recordProjectBumperCleanSource,
-  resolveContainedVideoTarget,
+  recoverPendingCommitUnlocked,
+  recoverProjectBumperPending,
   type StagedCleanSource,
   stageProjectBumperCleanSourceUnlocked,
+} from './clean_source';
+export {
+  type ApplyProjectBumpersOptions,
+  applyProjectBrandBumpers,
+  resolveContainedVideoTarget,
 } from './project_apply';
 export {
+  acquireBumperLock,
   assertReceiptPathSafe,
   type BumperReceiptStore,
   deleteBumperReceipt,

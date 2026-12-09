@@ -1,5 +1,5 @@
 /**
- * 项目内成片的品牌片头/片尾路径安全校验、崩溃恢复、干净正片暂存与原子提交/回滚。
+ * 项目内成片的品牌片头/片尾路径安全校验与原子切换应用。
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -8,13 +8,12 @@ import { envMap } from '../envutil';
 import { newToolchain, probeBumperStreamLayout, type Toolchain } from '../mediaprobe';
 import { rejectSymlinkPath } from '../project';
 import { contained } from '../scene';
+import { cleanSourceNameFor, recoverPendingCommitUnlocked, resolveContainedCleanSource } from './clean_source';
 import {
   assertReceiptPathSafe,
-  type BumperReceiptStore,
   readReceiptStore,
   sha256FileSync,
   withProjectBumperLock,
-  writeBumperReceipt,
   writeReceiptStore,
 } from './receipt';
 import type { EnsureBumperOptions } from './render';
@@ -58,161 +57,6 @@ export function resolveContainedVideoTarget(
   return resolveContainedTargetPath(root, targetRel, true);
 }
 
-/** 恢复上次进程强杀遗留的 pending 品牌提交（需在持有项目品牌锁时调用）。 */
-function recoverPendingCommit(realRoot: string, normRel: string, targetAbs: string): BumperReceiptStore {
-  const store = readReceiptStore(realRoot);
-  const pend = store.pending?.[normRel];
-  if (!pend) return store;
-
-  let backupAbs: string | null = null;
-  if (typeof pend.backup_rel === 'string' && pend.backup_rel !== '' && !path.isAbsolute(pend.backup_rel)) {
-    try {
-      const candidate = contained(realRoot, pend.backup_rel, '备份成片');
-      rejectSymlinkPath(realRoot, candidate);
-      backupAbs = candidate;
-    } catch {
-      backupAbs = null;
-    }
-  }
-
-  if (!fs.existsSync(targetAbs) && backupAbs && fs.existsSync(backupAbs)) {
-    fs.renameSync(backupAbs, targetAbs);
-  }
-
-  if (fs.existsSync(targetAbs)) {
-    const actualSha = sha256FileSync(targetAbs);
-    if (actualSha === pend.next_output_sha256) {
-      if (pend.next_receipt) store.targets[normRel] = pend.next_receipt;
-      else delete store.targets[normRel];
-    }
-    // actualSha === prev_output_sha256 时保留原 store.targets[normRel]；其他值按外部改写处理仅清 pending。
-  }
-
-  delete store.pending![normRel];
-  writeReceiptStore(realRoot, store);
-  if (backupAbs) fs.rmSync(backupAbs, { force: true });
-  return store;
-}
-
-export interface StagedCleanSource {
-  normRel: string;
-  cleanRel: string;
-  cleanAbs: string;
-  cleanSha: string;
-  /** 将暂存的干净副本落盘并写入品牌回执（需在持有项目品牌锁时调用）。 */
-  commit(receipt: BumperReceipt): void;
-  /** 提交失败时回滚干净副本并清理暂存文件；若恢复旧副本失败则保留备份不删。 */
-  rollback(): void;
-}
-
-/** 在不重入锁的前提下暂存项目干净正片副本（供 audio_mix 与发布共享同一品牌项目锁）。 */
-export function stageProjectBumperCleanSourceUnlocked(
-  realRoot: string,
-  targetRel: string,
-  cleanSourceFile: string,
-): StagedCleanSource {
-  assertReceiptPathSafe(realRoot);
-  const productionDir = path.join(realRoot, 'production');
-  rejectSymlinkPath(realRoot, productionDir);
-  const cleanDir = path.join(productionDir, '.brand-bumper-source');
-  rejectSymlinkPath(realRoot, cleanDir);
-  fs.mkdirSync(cleanDir, { recursive: true });
-  const normRel = targetRel.split(path.sep).join('/');
-  const cleanName = normRel.replace(/[\\/]/g, '__');
-  const cleanRel = `production/.brand-bumper-source/${cleanName}`;
-  const cleanAbs = path.join(cleanDir, cleanName);
-  rejectSymlinkPath(realRoot, cleanAbs);
-
-  const suffix = crypto.randomBytes(6).toString('hex');
-  const tmpClean = path.join(cleanDir, `.tmp-${suffix}.mp4`);
-  const prevBackup = path.join(cleanDir, `.prev-${suffix}.mp4`);
-  fs.copyFileSync(cleanSourceFile, tmpClean, fs.constants.COPYFILE_FICLONE);
-  const hadPrev = fs.existsSync(cleanAbs);
-  if (hadPrev) {
-    fs.copyFileSync(cleanAbs, prevBackup, fs.constants.COPYFILE_FICLONE);
-  }
-  const cleanSha = sha256FileSync(tmpClean);
-  let installed = false;
-
-  return {
-    normRel,
-    cleanRel,
-    cleanAbs,
-    cleanSha,
-    commit(receipt: BumperReceipt) {
-      fs.renameSync(tmpClean, cleanAbs);
-      installed = true;
-      writeBumperReceipt(realRoot, receipt);
-      // 回执已成功落盘；清理旧备份改为非致命收尾，避免清理失败误触发回滚导致旧候选与新回执失配。
-      if (hadPrev) {
-        try {
-          fs.rmSync(prevBackup, { force: true });
-        } catch {
-          // ignore best-effort backup cleanup failure
-        }
-      }
-    },
-    rollback() {
-      fs.rmSync(tmpClean, { force: true });
-      if (!installed) {
-        if (hadPrev) fs.rmSync(prevBackup, { force: true });
-        return;
-      }
-      if (hadPrev) {
-        try {
-          if (fs.existsSync(prevBackup)) fs.renameSync(prevBackup, cleanAbs);
-        } catch {
-          // 恢复旧干净副本失败时保留 prevBackup，避免丢失可恢复数据
-        }
-      } else {
-        fs.rmSync(cleanAbs, { force: true });
-      }
-    },
-  };
-}
-
-/** 保存项目内干净正片副本（CoW）并写入目标回执（独立持锁入口）。 */
-export async function recordProjectBumperCleanSource(opts: {
-  root: string;
-  targetRel: string;
-  cleanSourceFile: string;
-  outputFile: string;
-  brandIntro: boolean;
-  brandOutro: boolean;
-  introFrames: number;
-  outroFrames: number;
-  mainFrames: number;
-  fps: number;
-  widthPx: number;
-  heightPx: number;
-  signal?: AbortSignal;
-}): Promise<void> {
-  await withProjectBumperLock(opts.root, opts.signal, (realRoot) => {
-    const staged = stageProjectBumperCleanSourceUnlocked(realRoot, opts.targetRel, opts.cleanSourceFile);
-    try {
-      staged.commit({
-        schema: 1,
-        version: BumperVersion,
-        target: staged.normRel,
-        clean_source: staged.cleanRel,
-        clean_sha256: staged.cleanSha,
-        output_sha256: sha256FileSync(opts.outputFile),
-        brand_intro: opts.brandIntro,
-        brand_outro: opts.brandOutro,
-        intro_frames: opts.introFrames,
-        outro_frames: opts.outroFrames,
-        main_frames: opts.mainFrames,
-        fps: opts.fps,
-        width_px: opts.widthPx,
-        height_px: opts.heightPx,
-      });
-    } catch (err) {
-      staged.rollback();
-      throw err;
-    }
-  });
-}
-
 export interface ApplyProjectBumpersOptions {
   root: string;
   /** 相对于项目根的目标视频路径（如 final.mp4 或 production/audio/candidate.mp4）。 */
@@ -227,11 +71,7 @@ export interface ApplyProjectBumpersOptions {
 }
 
 /**
- * 在已有项目成片上安全、串行、幂等地应用/切换品牌片头与片尾：
- * - 严格限制目标视频、干净副本与回执路径位于项目边界内且拒绝越界符号链接；
- * - 全流程持有项目级文件锁（production/.brand-bumper.lock）防止并发进程交错写回执；
- * - 进入临界区先恢复任何进程强杀遗留的 pending 提交，防止已拼装成片被误认作干净源；
- * - 提交阶段先 CoW 备份（不留缺失窗口）并落盘 pending 提交状态，再原子替换成片并终结回执；回滚失败时保留备份不删。
+ * 在已有项目成片上安全、串行、幂等地应用/切换品牌片头与片尾。
  */
 export async function applyProjectBrandBumpers(opts: ApplyProjectBumpersOptions): Promise<StitchBumpersResult> {
   const pre = resolveContainedTargetPath(opts.root, opts.targetRel, false);
@@ -239,28 +79,46 @@ export async function applyProjectBrandBumpers(opts: ApplyProjectBumpersOptions)
     throw new Error('不能对项目静音母版 production/silent-master.mp4 拼接品牌片头/片尾；请对成片或候选成片应用');
   }
   return withProjectBumperLock(pre.realRoot, opts.signal, async (realRoot) => {
-    const store = recoverPendingCommit(realRoot, pre.normRel, pre.targetAbs);
+    const store = recoverPendingCommitUnlocked(realRoot, pre.normRel, pre.targetAbs);
     const { targetAbs, normRel } = resolveContainedVideoTarget(realRoot, opts.targetRel);
     assertReceiptPathSafe(realRoot);
 
     const cleanDir = path.join(realRoot, 'production', '.brand-bumper-source');
     rejectSymlinkPath(realRoot, cleanDir);
-    const cleanName = normRel.replace(/[\\/]/g, '__');
+    const cleanName = cleanSourceNameFor(normRel);
     const cleanRel = `production/.brand-bumper-source/${cleanName}`;
     const cleanAbs = path.join(cleanDir, cleanName);
     rejectSymlinkPath(realRoot, cleanAbs);
 
     const currentSha = sha256FileSync(targetAbs);
-    const prev = store.targets[normRel] ?? null;
-    let cleanSha = currentSha;
+    const directPrev = store.targets[normRel] ?? null;
+    // 查找当前目标或同项目内字节相同的已登记品牌成片（例如用户将带片头的 candidate.mp4 复制为 final.mp4）。
+    const matchedRegistered =
+      directPrev && directPrev.output_sha256 === currentSha
+        ? directPrev
+        : (Object.values(store.targets).find(
+            (r) => (r.brand_intro || r.brand_outro) && r.output_sha256 === currentSha,
+          ) ?? null);
 
-    if (
-      prev &&
-      prev.output_sha256 === currentSha &&
-      fs.existsSync(cleanAbs) &&
-      sha256FileSync(cleanAbs) === prev.clean_sha256
-    ) {
-      cleanSha = prev.clean_sha256;
+    let cleanSha = currentSha;
+    if (matchedRegistered) {
+      const registeredCleanAbs = resolveContainedCleanSource(realRoot, matchedRegistered.clean_source);
+      if (
+        !registeredCleanAbs ||
+        !fs.existsSync(registeredCleanAbs) ||
+        sha256FileSync(registeredCleanAbs) !== matchedRegistered.clean_sha256
+      ) {
+        throw new Error(
+          `目标成片已包含品牌片头/片尾，但对应的干净正片副本缺失或已损坏（${matchedRegistered.clean_source}），无法安全切换；请重新混音或提供未拼接品牌的原始成片`,
+        );
+      }
+      if (path.resolve(registeredCleanAbs) !== path.resolve(cleanAbs)) {
+        fs.mkdirSync(cleanDir, { recursive: true });
+        const tmpClean = path.join(cleanDir, `.tmp-${crypto.randomBytes(6).toString('hex')}.mp4`);
+        fs.copyFileSync(registeredCleanAbs, tmpClean, fs.constants.COPYFILE_FICLONE);
+        fs.renameSync(tmpClean, cleanAbs);
+      }
+      cleanSha = matchedRegistered.clean_sha256;
     } else {
       fs.mkdirSync(cleanDir, { recursive: true });
       const tmpClean = path.join(cleanDir, `.tmp-${crypto.randomBytes(6).toString('hex')}.mp4`);
@@ -311,9 +169,9 @@ export async function applyProjectBrandBumpers(opts: ApplyProjectBumpersOptions)
           : null;
 
       opts.signal?.throwIfAborted();
-      // CoW 保留旧成片备份（不移除 targetAbs），并落盘 pending 提交状态，保证任意时刻强杀都可恢复。
       fs.copyFileSync(targetAbs, backupOut, fs.constants.COPYFILE_FICLONE);
       const commitStore = readReceiptStore(realRoot);
+      const prevTargetReceipt = commitStore.targets[normRel];
       commitStore.pending = {
         ...commitStore.pending,
         [normRel]: {
@@ -328,7 +186,6 @@ export async function applyProjectBrandBumpers(opts: ApplyProjectBumpersOptions)
       };
       writeReceiptStore(realRoot, commitStore);
 
-      const prevTargetReceipt = commitStore.targets[normRel];
       try {
         fs.renameSync(tmpOut, targetAbs);
         if (nextReceipt) commitStore.targets[normRel] = nextReceipt;
@@ -352,7 +209,7 @@ export async function applyProjectBrandBumpers(opts: ApplyProjectBumpersOptions)
             delete commitStore.pending[normRel];
             writeReceiptStore(realRoot, commitStore);
           } catch {
-            // 下次重试进入 recoverPendingCommit 时会按 prev_output_sha256 清理 pending
+            // 下次重试进入 recoverPendingCommitUnlocked 时会按 prev_output_sha256 清理 pending
           }
         } else {
           keepBackup = true;

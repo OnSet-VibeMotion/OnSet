@@ -41,6 +41,47 @@ export interface ConcatBumperPartsOptions {
   signal?: AbortSignal;
 }
 
+/** 将主视频的音轨对齐到与视频流一致的时长（视频流 -c:v copy 零重编码），避免 concat demuxer 按偏长音轨偏移片尾时间戳。 */
+export async function alignMainAudioToVideoDuration(
+  t: Toolchain,
+  srcVideo: string,
+  dest: string,
+  videoDurationSeconds: number,
+  sampleRate: number,
+  channels: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  const dur = formatFixed(Math.max(0.01, videoDurationSeconds), 6);
+  await t.transcode(
+    dest,
+    [
+      '-i',
+      srcVideo,
+      '-map',
+      '0:v:0',
+      '-map',
+      '0:a:0',
+      '-c:v',
+      'copy',
+      '-af',
+      `apad,atrim=duration=${dur},asetpts=PTS-STARTPTS`,
+      '-c:a',
+      'aac',
+      '-b:a',
+      '384k',
+      '-ar',
+      String(sampleRate),
+      '-ac',
+      String(channels),
+      '-t',
+      dur,
+      '-movflags',
+      '+faststart',
+    ],
+    signal,
+  );
+}
+
 /** 用 concat demuxer 无损拼接片段，并保持字幕轨与章节时间戳相对正片偏移精确对齐。 */
 export async function concatBumperParts(t: Toolchain, opts: ConcatBumperPartsOptions): Promise<void> {
   if (opts.parts.length === 0) throw new Error('没有可拼接的片段');

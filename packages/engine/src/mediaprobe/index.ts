@@ -32,6 +32,7 @@ export {
 export type { BumperStreamLayout, ConcatBumperPartsOptions, EncodeBumperMp4Options, MediaChapter } from './bumper';
 export {
   addSilentAudioTrack,
+  alignMainAudioToVideoDuration,
   concatBumperParts,
   conformBumperClip,
   encodeBumperVideoFromPngPipe,

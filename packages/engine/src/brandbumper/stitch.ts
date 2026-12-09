@@ -7,10 +7,12 @@ import path from 'node:path';
 import { envMap } from '../envutil';
 import {
   addSilentAudioTrack,
+  alignMainAudioToVideoDuration,
   concatBumperParts,
   conformBumperClip,
   newToolchain,
   probeBumperStreamLayout,
+  stripBumperAudio,
   type Toolchain,
 } from '../mediaprobe';
 import { type EnsureBumperOptions, ensureBrandBumper } from './render';
@@ -88,7 +90,10 @@ export async function stitchVideoWithBumpers(opts: StitchBumpersOptions): Promis
   const mainFrames = toolchain.countFrames(opts.mainVideo);
 
   if (!opts.brandIntro && !opts.brandOutro) {
-    if (path.resolve(opts.mainVideo) !== path.resolve(opts.dest)) {
+    if (opts.silentOutput && layout.hasAudio) {
+      fs.mkdirSync(path.dirname(opts.dest), { recursive: true });
+      await stripBumperAudio(toolchain, opts.mainVideo, opts.dest, opts.signal);
+    } else if (path.resolve(opts.mainVideo) !== path.resolve(opts.dest)) {
       fs.mkdirSync(path.dirname(opts.dest), { recursive: true });
       fs.copyFileSync(opts.mainVideo, opts.dest, fs.constants.COPYFILE_FICLONE);
     }
@@ -102,7 +107,7 @@ export async function stitchVideoWithBumpers(opts: StitchBumpersOptions): Promis
       totalFrames: mainFrames,
       introDurationSeconds: 0,
       outroDurationSeconds: 0,
-      hasAudio: layout.hasAudio,
+      hasAudio: opts.silentOutput ? false : layout.hasAudio,
       cacheHits: {},
     };
   }
@@ -147,41 +152,31 @@ export async function stitchVideoWithBumpers(opts: StitchBumpersOptions): Promis
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-bumper-stitch-'));
   try {
     let mainPart = opts.mainVideo;
+    const durationTolerance = Math.max(0.1, 2 / Math.max(1, layout.fps));
+    const avBoundaryMismatch =
+      layout.hasAudio &&
+      (Math.abs(layout.audioDurationSeconds - layout.videoDurationSeconds) > durationTolerance ||
+        Math.abs(layout.containerDurationSeconds - layout.videoDurationSeconds) > durationTolerance);
     if (withAudio && !layout.hasAudio) {
       mainPart = path.join(workDir, 'main-with-silence.mp4');
       await addSilentAudioTrack(
         toolchain,
         opts.mainVideo,
         mainPart,
-        layout.durationSeconds,
+        layout.videoDurationSeconds,
         targetSampleRate,
         targetChannels,
         opts.signal,
       );
-    } else if (withAudio && layout.hasAudio && layout.audioCodec.toLowerCase() !== 'aac') {
-      mainPart = path.join(workDir, 'main-aac.mp4');
-      await toolchain.transcode(
+    } else if (withAudio && layout.hasAudio && (layout.audioCodec.toLowerCase() !== 'aac' || avBoundaryMismatch)) {
+      mainPart = path.join(workDir, 'main-aligned.mp4');
+      await alignMainAudioToVideoDuration(
+        toolchain,
+        opts.mainVideo,
         mainPart,
-        [
-          '-i',
-          opts.mainVideo,
-          '-map',
-          '0:v:0',
-          '-map',
-          '0:a:0',
-          '-c:v',
-          'copy',
-          '-c:a',
-          'aac',
-          '-b:a',
-          '384k',
-          '-ar',
-          String(targetSampleRate),
-          '-ac',
-          String(targetChannels),
-          '-movflags',
-          '+faststart',
-        ],
+        layout.videoDurationSeconds,
+        targetSampleRate,
+        targetChannels,
         opts.signal,
       );
     }

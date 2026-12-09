@@ -11,11 +11,12 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { envMap, lookPath } from '../envutil';
 import { atomicWrite } from '../fsutil';
-import { browserStatus, lockFile } from '../hyperframes';
+import { browserStatus } from '../hyperframes';
 import { encodeBumperVideoFromPngPipe, newToolchain, stripBumperAudio, type Toolchain } from '../mediaprobe';
 import { launchCDPBrowser } from '../sceneqa';
 import { synthesizeBumperAudio } from './audio';
 import { bumperCacheDir, bumperCacheKey, bumperCachePath, readBumperCache } from './cache';
+import { acquireBumperLock } from './receipt';
 import { buildBumperHtml } from './template';
 import { type BumperCacheEntry, type BumperSpec, bumperDurationSeconds, bumperFrameCount } from './types';
 
@@ -83,6 +84,7 @@ export interface EnsureBumperOptions {
     spec: Required<BumperSpec>,
     totalFrames: number,
     writePng: (png: Buffer) => Promise<void>,
+    signal?: AbortSignal,
   ) => Promise<void>;
 }
 
@@ -110,6 +112,13 @@ async function captureFramesViaCDP(
   const fileUrl = pathToFileURL(htmlPath).href;
 
   const transport = await launchCDPBrowser(env, spec.widthPx, spec.heightPx, browser, signal);
+  const onAbort = () => {
+    void transport.close().catch(() => {});
+  };
+  if (signal) {
+    if (signal.aborted) onAbort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  }
   try {
     const { targetId } = (await transport.send('Target.createTarget', { url: 'about:blank' })) as { targetId: string };
     const { sessionId } = (await transport.send('Target.attachToTarget', { targetId, flatten: true })) as {
@@ -154,6 +163,7 @@ async function captureFramesViaCDP(
       await writePng(Buffer.from(dataUrl.slice(prefix.length), 'base64'));
     }
   } finally {
+    signal?.removeEventListener('abort', onAbort);
     await transport.close().catch(() => {});
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -190,7 +200,7 @@ export async function ensureBrandBumper(opts: EnsureBumperOptions): Promise<Bump
   const targetPath = bumperCachePath(env, normalized);
   const toolchain = opts.toolchain ?? newToolchain(env);
 
-  const unlock = await lockFile(path.join(cacheDir, `.${avKey.slice(0, 16)}.lock`), opts.signal);
+  const unlock = await acquireBumperLock(path.join(cacheDir, `.${avKey.slice(0, 16)}.lock`), opts.signal);
   try {
     const hitAfterLock = readBumperCache(env, normalized);
     if (hitAfterLock) return hitAfterLock;
@@ -209,10 +219,10 @@ export async function ensureBrandBumper(opts: EnsureBumperOptions): Promise<Bump
           totalFrames,
           wavPath,
           signal: opts.signal,
-          writeFrames: (writePng) =>
+          writeFrames: (writePng, frameSignal) =>
             opts.renderFrames
-              ? opts.renderFrames(avSpec, totalFrames, writePng)
-              : captureFramesViaCDP(avSpec, totalFrames, env, opts.browserPath, opts.signal, writePng),
+              ? opts.renderFrames(avSpec, totalFrames, writePng, frameSignal)
+              : captureFramesViaCDP(avSpec, totalFrames, env, opts.browserPath, frameSignal, writePng),
         });
       } finally {
         fs.rmSync(wavDir, { recursive: true, force: true });

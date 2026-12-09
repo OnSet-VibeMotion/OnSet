@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { newToolchain, probeBumperStreamLayout } from '../mediaprobe';
 import { encodePngRgb } from '../mediaprobe/png_codec';
 import {
+  acquireBumperLock,
   applyProjectBrandBumpers,
   BumperCacheDirEnv,
   BumperDurations,
@@ -18,6 +19,7 @@ import {
   bumperCacheKey,
   bumperCachePath,
   bumperFrameCount,
+  cleanSourceNameFor,
   deleteBumperReceipt,
   ensureBrandBumper,
   formatAspectHudLabel,
@@ -615,7 +617,7 @@ describe('brandbumper cache & FFmpeg stitching', () => {
       expect(committedReceipt).not.toBeNull();
 
       // Simulate SIGKILL right after renameSync(tmpOut, targetAbs) and before clearing pending / setting targets:
-      const fakeBackup = path.join(crashProj, '.bumper-prev-sim.mp4');
+      const fakeBackup = path.join(crashProj, '.bumper-prev-0123456789ab.mp4');
       fs.copyFileSync(path.join(crashProj, committedReceipt.clean_source), fakeBackup);
       writeReceiptStore(crashProj, {
         schema: 2,
@@ -628,7 +630,7 @@ describe('brandbumper cache & FFmpeg stitching', () => {
             next_output_sha256: committedReceipt.output_sha256,
             prev_output_sha256: origSha,
             next_receipt: committedReceipt,
-            backup_rel: '.bumper-prev-sim.mp4',
+            backup_rel: '.bumper-prev-0123456789ab.mp4',
           },
         },
       });
@@ -651,7 +653,7 @@ describe('brandbumper cache & FFmpeg stitching', () => {
 
       // Also verify missing targetAbs recovery from backup_rel:
       const curReceipt = readBumperReceipt(crashProj, 'final.mp4')!;
-      const missingBackup = path.join(crashProj, '.bumper-prev-missing.mp4');
+      const missingBackup = path.join(crashProj, '.bumper-prev-abcdef012345.mp4');
       fs.renameSync(crashVideo, missingBackup);
       writeReceiptStore(crashProj, {
         schema: 2,
@@ -664,7 +666,7 @@ describe('brandbumper cache & FFmpeg stitching', () => {
             next_output_sha256: 'deadbeef',
             prev_output_sha256: curReceipt.output_sha256,
             next_receipt: null,
-            backup_rel: '.bumper-prev-missing.mp4',
+            backup_rel: '.bumper-prev-abcdef012345.mp4',
           },
         },
       });
@@ -786,6 +788,141 @@ describe('brandbumper cache & FFmpeg stitching', () => {
         renderFrames,
       });
       expect(toolchain.countFrames(rbVideo)).toBe(rbMainFrames + outroFrames);
+
+      // 5. Collision-free clean source names, byte-identical copy clean-source reuse, missing clean source rejection,
+      // corrupt backup_rel protection, silentOutput enforcement, AV boundary alignment, and PID-liveness lock checks.
+      expect(cleanSourceNameFor('exports/cut.mp4')).not.toBe(cleanSourceNameFor('exports__cut.mp4'));
+
+      // Copy branded rbVideo -> final-copy.mp4 and toggle to intro-only: must reuse rbVideo's clean source without double-stitching!
+      const copyVideo = path.join(rbProj, 'final-copy.mp4');
+      fs.copyFileSync(rbVideo, copyVideo);
+      await applyProjectBrandBumpers({
+        root: rbProj,
+        targetRel: 'final-copy.mp4',
+        brandIntro: true,
+        brandOutro: false,
+        env,
+        toolchain,
+        renderFrames,
+      });
+      expect(toolchain.countFrames(copyVideo)).toBe(rbMainFrames + bumperFrameCount('intro', fps));
+
+      // Corrupt backup_rel pointing to an unrelated regular project file must NOT touch or delete that file.
+      const unrelated = path.join(rbProj, 'notes.txt');
+      fs.writeFileSync(unrelated, 'keep-me');
+      const copyReceipt = readBumperReceipt(rbProj, 'final-copy.mp4')!;
+      const storeWithCorrupt = readReceiptStore(rbProj);
+      storeWithCorrupt.pending = {
+        'final-copy.mp4': {
+          target: 'final-copy.mp4',
+          clean_source: copyReceipt.clean_source,
+          clean_sha256: copyReceipt.clean_sha256,
+          next_output_sha256: copyReceipt.output_sha256,
+          prev_output_sha256: copyReceipt.output_sha256,
+          next_receipt: copyReceipt,
+          backup_rel: 'notes.txt',
+        },
+      };
+      writeReceiptStore(rbProj, storeWithCorrupt);
+      await applyProjectBrandBumpers({
+        root: rbProj,
+        targetRel: 'final-copy.mp4',
+        brandIntro: false,
+        brandOutro: false,
+        env,
+        toolchain,
+        renderFrames,
+      });
+      expect(fs.readFileSync(unrelated, 'utf8')).toBe('keep-me');
+
+      // Deleting the clean source of a registered branded video must throw instead of re-classifying it as clean.
+      const rbOutroReceipt = readBumperReceipt(rbProj, 'final.mp4')!;
+      fs.rmSync(path.join(rbProj, rbOutroReceipt.clean_source), { force: true });
+      await expect(
+        applyProjectBrandBumpers({
+          root: rbProj,
+          targetRel: 'final.mp4',
+          brandIntro: false,
+          brandOutro: false,
+          env,
+          toolchain,
+          renderFrames,
+        }),
+      ).rejects.toThrow(/干净正片副本缺失/);
+
+      // silentOutput: true with both bumpers off must still strip audio and report hasAudio: false.
+      const strippedOut = path.join(work, 'stripped-none.mp4');
+      const strippedRes = await stitchVideoWithBumpers({
+        mainVideo: rbVideo,
+        dest: strippedOut,
+        brandIntro: false,
+        brandOutro: false,
+        silentOutput: true,
+        env,
+        toolchain,
+        renderFrames,
+      });
+      expect(strippedRes.hasAudio).toBe(false);
+      expect(toolchain.probe(strippedOut).audio).toBeNull();
+
+      // Main clip with 1s video + 2.5s audio must align audio to video duration before concat so total duration matches 1s + outro.
+      const mismatchClip = path.join(work, 'av-mismatch.mp4');
+      const mr = spawnSync(
+        'ffmpeg',
+        [
+          '-v',
+          'error',
+          '-y',
+          '-f',
+          'lavfi',
+          '-i',
+          'color=c=black:s=320x180:r=24:d=1',
+          '-f',
+          'lavfi',
+          '-i',
+          'sine=frequency=440:sample_rate=48000:duration=2.5',
+          '-c:v',
+          'libx264',
+          '-pix_fmt',
+          'yuv420p',
+          '-c:a',
+          'aac',
+          '-ar',
+          '48000',
+          '-ac',
+          '2',
+          mismatchClip,
+        ],
+        { encoding: 'utf8' },
+      );
+      expect(mr.status, mr.stderr).toBe(0);
+      const alignedOut = path.join(work, 'av-mismatch-outro.mp4');
+      await stitchVideoWithBumpers({
+        mainVideo: mismatchClip,
+        dest: alignedOut,
+        brandIntro: false,
+        brandOutro: true,
+        env,
+        toolchain,
+        renderFrames,
+      });
+      const alignedLayout = await probeBumperStreamLayout(toolchain, alignedOut);
+      expect(Math.abs(alignedLayout.containerDurationSeconds - (1 + BumperDurations.outro))).toBeLessThan(0.18);
+
+      // acquireBumperLock must NOT reclaim an aged lock held by a live PID, and MUST reclaim a dead PID lock.
+      const lockPath = path.join(work, 'liveness.lock');
+      fs.writeFileSync(lockPath, JSON.stringify({ pid: process.pid, token: 'live-tok', createdAt: 1 }) + '\n');
+      const past = new Date(Date.now() - 2 * 60 * 60 * 1000);
+      fs.utimesSync(lockPath, past, past);
+      const abortCtrl = new AbortController();
+      setTimeout(() => abortCtrl.abort(new Error('live-lock-held')), 180);
+      await expect(acquireBumperLock(lockPath, abortCtrl.signal)).rejects.toThrow(/live-lock-held|aborted/);
+      expect(fs.existsSync(lockPath)).toBe(true);
+      // Dead PID lock is reclaimed cleanly:
+      fs.writeFileSync(lockPath, JSON.stringify({ pid: 999999, token: 'dead-tok', createdAt: 1 }) + '\n');
+      const unlockDead = await acquireBumperLock(lockPath);
+      unlockDead();
+      expect(fs.existsSync(lockPath)).toBe(false);
     },
   );
 });

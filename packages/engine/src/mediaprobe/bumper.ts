@@ -10,7 +10,7 @@ import { formatFixed } from './gofmt';
 import { videoFPS } from './mediaprobe';
 import type { Toolchain } from './toolchain';
 
-export { type ConcatBumperPartsOptions, concatBumperParts } from './bumper_concat';
+export { alignMainAudioToVideoDuration, type ConcatBumperPartsOptions, concatBumperParts } from './bumper_concat';
 
 export interface MediaChapter {
   startSeconds: number;
@@ -27,6 +27,9 @@ export interface BumperStreamLayout {
   timescale: number;
   bFrames: number;
   durationSeconds: number;
+  videoDurationSeconds: number;
+  audioDurationSeconds: number;
+  containerDurationSeconds: number;
   hasAudio: boolean;
   audioCodec: string;
   sampleRate: number;
@@ -88,6 +91,12 @@ export async function probeBumperStreamLayout(
     }
   }
 
+  const videoDurationSeconds = media.video.duration_seconds > 0 ? media.video.duration_seconds : media.duration_seconds;
+  const audioDurationSeconds = media.audio
+    ? media.audio.duration_seconds > 0
+      ? media.audio.duration_seconds
+      : media.duration_seconds
+    : 0;
   return {
     widthPx: media.video.width_px,
     heightPx: media.video.height_px,
@@ -96,7 +105,10 @@ export async function probeBumperStreamLayout(
     pixelFormat: media.video.pixel_format,
     timescale,
     bFrames,
-    durationSeconds: media.video.duration_seconds > 0 ? media.video.duration_seconds : media.duration_seconds,
+    durationSeconds: videoDurationSeconds,
+    videoDurationSeconds,
+    audioDurationSeconds,
+    containerDurationSeconds: media.duration_seconds > 0 ? media.duration_seconds : videoDurationSeconds,
     hasAudio: media.audio !== null,
     audioCodec: media.audio?.codec ?? '',
     sampleRate: media.audio?.sample_rate ?? 48_000,
@@ -113,7 +125,7 @@ export interface EncodeBumperMp4Options {
   wavPath?: string;
   timescale?: number;
   signal?: AbortSignal;
-  writeFrames: (writePng: (png: Buffer) => Promise<void>) => Promise<void>;
+  writeFrames: (writePng: (png: Buffer) => Promise<void>, signal: AbortSignal) => Promise<void>;
 }
 
 /** 将 PNG 帧流（可选配 48kHz 立体声 WAV）编码为 H.264 yuv420p MP4 并原子落盘。 */
@@ -175,6 +187,12 @@ export async function encodeBumperVideoFromPngPipe(t: Toolchain, opts: EncodeBum
     const stderrChunks: Buffer[] = [];
     child.stderr?.on('data', (chunk: Buffer) => stderrChunks.push(chunk));
     const stdin = child.stdin!;
+    const encoderAbort = new AbortController();
+    const onParentAbort = () => encoderAbort.abort(opts.signal?.reason ?? new Error('编码已取消'));
+    if (opts.signal) {
+      if (opts.signal.aborted) onParentAbort();
+      else opts.signal.addEventListener('abort', onParentAbort, { once: true });
+    }
     let pipeDone = false;
     let pipeError: Error | null = null;
     const pipeWaiters = new Set<(err: Error) => void>();
@@ -182,6 +200,7 @@ export async function encodeBumperVideoFromPngPipe(t: Toolchain, opts: EncodeBum
       if (pipeDone) return;
       pipeDone = true;
       pipeError = err;
+      if (!encoderAbort.signal.aborted) encoderAbort.abort(err);
       for (const wake of pipeWaiters) wake(err);
       pipeWaiters.clear();
     };
@@ -230,10 +249,26 @@ export async function encodeBumperVideoFromPngPipe(t: Toolchain, opts: EncodeBum
 
     let writeErr: unknown = null;
     try {
-      await opts.writeFrames(writePng);
+      // 当 FFmpeg 提前退出时立即通过 encoderAbort 唤醒并中止帧生产方，防止卡死在浏览器 CDP 调用。
+      const abortPromise = new Promise<never>((_, reject) => {
+        if (encoderAbort.signal.aborted) {
+          reject(pipeError ?? encoderAbort.signal.reason ?? new Error('FFmpeg 编码进程提前退出'));
+          return;
+        }
+        encoderAbort.signal.addEventListener(
+          'abort',
+          () => reject(pipeError ?? encoderAbort.signal.reason ?? new Error('FFmpeg 编码进程提前退出')),
+          { once: true },
+        );
+      });
+      const producerPromise = Promise.resolve().then(() => opts.writeFrames(writePng, encoderAbort.signal));
+      // 防止 abort 先胜出后 producerPromise 延迟 reject 触发 unhandledRejection
+      producerPromise.catch(() => {});
+      await Promise.race([producerPromise, abortPromise]);
     } catch (e) {
       writeErr = e;
     } finally {
+      opts.signal?.removeEventListener('abort', onParentAbort);
       if (!stdin.destroyed && !stdin.writableEnded) stdin.end();
     }
     const { code, err } = await exitPromise;

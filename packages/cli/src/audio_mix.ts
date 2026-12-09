@@ -129,6 +129,7 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
           previous.signature === signature &&
           marshal(previous.outputs) === marshal(await hashes(outputs))
         ) {
+          await brandbumper.recoverProjectBumperPending(root, 'production/audio/candidate.mp4', signal);
           out.write('输入与候选一致，复用已校验的混音\n');
           return { data: { ...data, reused: true } };
         }
