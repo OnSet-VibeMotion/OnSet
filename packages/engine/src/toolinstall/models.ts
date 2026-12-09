@@ -3,10 +3,9 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { lookPath } from '../envutil';
 import { abortReason } from '../procgroup';
 import { dataDir } from '../toolpath';
-import { download, type InstallOptions, run } from './download';
+import { download, findCurl, type InstallOptions, run } from './download';
 
 /**
  * 工具第一次运行时才会去下的模型（例如 MLX 强制对齐的 Qwen3-ForcedAligner）。不预先下好的话，就是在制作途中
@@ -59,10 +58,12 @@ function modelURL(source: string, repo: string, file: string, env: Record<string
 
 /** Hugging Face 在几秒内能不能连上：连不上就别让每个文件各自重试一轮再换来源。 */
 async function huggingFaceReachable(opts: InstallOptions): Promise<boolean> {
-  const curl =
-    process.platform === 'darwin' && fs.existsSync('/usr/bin/curl')
-      ? '/usr/bin/curl'
-      : lookPath('curl', opts.env.PATH ?? '');
+  let curl: string;
+  try {
+    curl = findCurl(opts.env);
+  } catch {
+    return false;
+  }
   try {
     await run(
       curl,

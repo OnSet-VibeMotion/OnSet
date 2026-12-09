@@ -302,6 +302,8 @@ export function pipIndexURL(env: Record<string, string | undefined>): string {
   const home = env.HOME ?? '';
   const files = [
     env.PIP_CONFIG_FILE ?? '',
+    env.APPDATA ? path.join(env.APPDATA, 'pip', 'pip.ini') : '',
+    env.USERPROFILE ? path.join(env.USERPROFILE, 'pip', 'pip.ini') : '',
     home && path.join(home, '.config', 'pip', 'pip.conf'),
     home && path.join(home, '.pip', 'pip.conf'),
     home && path.join(home, 'Library', 'Application Support', 'pip', 'pip.conf'),

@@ -293,10 +293,11 @@ export async function setupRunAPI(
               `\n[onset-setup] failed id=${item.id} platform=${process.platform}/${process.arch} proxy=${safeProxy} mirror=${safeMirror}\n${trace}\n`,
             );
           }
-          writer.write(`\n[onset] ${redactText(message)}\n`);
+          const safeMessage = redactText(message);
+          writer.write(`\n[onset] ${safeMessage}\n`);
           progress.state = 'failed';
-          progress.error = message;
-          current.error = `${item.name} 没准备好：${message}`;
+          progress.error = safeMessage;
+          current.error = `${item.name} 没准备好：${safeMessage}`;
           if (!signal.aborted) {
             onLog?.({
               level: 'error',

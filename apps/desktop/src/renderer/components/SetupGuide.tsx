@@ -3,7 +3,15 @@ import { api, errorText, forUser, post } from '../api';
 import '../setup.css';
 import type { SetupStatus } from '../types';
 import { CrewCard, laterIcons, NowPlaying, Percent, Projector } from './setup-guide/CrewCards';
-import { coreCrews, crewState, inTask, laterCrews, shortPath, technical } from './setup-guide/crews';
+import {
+  coreCrews,
+  crewState,
+  describeSetupFailure,
+  inTask,
+  laterCrews,
+  shortPath,
+  technical,
+} from './setup-guide/crews';
 import { RenderCheck } from './setup-guide/RenderCheck';
 import { SetupExportNotice, useSetupDiagnosticsExport } from './setup-guide/SetupExport';
 
@@ -138,6 +146,7 @@ export function SetupGuide(props: { setup: SetupHandle; compact?: boolean }) {
   let eyebrow = '开拍之前';
   let title = '召集你的摄制组';
   let lead = '第一次使用需要把几样工具请到位，只下载这一次，之后每个项目都能用。';
+  let failureSummary = '';
   if (running) {
     eyebrow = '正在就位';
     title = '摄制组正在赶来';
@@ -149,7 +158,9 @@ export function SetupGuide(props: { setup: SetupHandle; compact?: boolean }) {
   } else if (failed) {
     eyebrow = '暂停';
     title = '有人在路上耽搁了';
-    lead = '多半是网络不太顺。点「继续」会从刚才的进度接着下载；总是不行的话，在「网络」里填一个代理。';
+    const hint = describeSetupFailure(failed.error ?? '', diag.available);
+    lead = hint.lead;
+    failureSummary = hint.summary;
   } else if (!showCrew) {
     eyebrow = '按需';
     title = '以后可能用到';
@@ -179,6 +190,11 @@ export function SetupGuide(props: { setup: SetupHandle; compact?: boolean }) {
             )}
           </p>
           <p className="setup-lead">{lead}</p>
+          {failureSummary && (
+            <p className="setup-failure-summary" role="alert">
+              {failureSummary}
+            </p>
+          )}
         </div>
         <div className="setup-cta">
           {running ? (
