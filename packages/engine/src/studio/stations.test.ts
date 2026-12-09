@@ -31,6 +31,7 @@ describe('stations API', () => {
       ['skins', true],
       ['song', true],
       ['stage', true],
+      ['stickman-styles', true],
       ['story', true],
       ['story-theater-styles', true],
       ['text-to-lottie', true],

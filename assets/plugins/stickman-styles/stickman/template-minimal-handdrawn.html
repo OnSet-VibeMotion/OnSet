@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Minimal Handdrawn Stickman</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #faf8f3; }
+  #root { position: relative; width: __W__px; height: __H__px; overflow: hidden; }
+  #c { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<!-- 若本镜头只用 Canvas2D（无 GSAP 时间轴），保留 data-no-timeline；若叠加 SceneKit.captions 或 GSAP 时间轴，请移除它并注册 window.__timelines -->
+<div id="root" data-composition-id="main" data-start="0" data-duration="__DUR__" data-width="__W__" data-height="__H__" data-no-timeline>
+  <canvas id="c" width="__W__" height="__H__"></canvas>
+</div>
+<script src="./onset-scene.js"></script>
+<script src="./scene-kit.js"></script>
+<script type="module">
+import {
+  bindStickmanStage,
+  computeSafeLayout,
+  createStrokeSchedule,
+  drawHandArrow,
+  drawHandLine,
+  drawHandRect,
+  drawPaperBackground,
+  drawScribbleFill,
+  drawSpeechBubble,
+  drawStickman,
+  evaluateStrokeSchedule,
+  quantizeBoil,
+} from './stickman/onset-stickman-kit.js';
+
+const INK = '#1b1d22';
+const RED = '#d94436';
+const BLUE = '#2563eb';
+const GOLD = '#f5b441';
+
+const schedule = createStrokeSchedule(
+  [
+    { id: 'ground', weight: 0.7 },
+    { id: 'box1', weight: 1.0 },
+    { id: 'arrow1', weight: 0.7 },
+    { id: 'box2', weight: 1.0 },
+    { id: 'arrow2', weight: 0.7 },
+    { id: 'box3', weight: 1.1 },
+    { id: 'highlight', weight: 0.8 },
+  ],
+  { startT: 0.1, endT: 2.8, overlap: 0.2 },
+);
+
+bindStickmanStage(document.getElementById('c'), (ctx, t, { width, height }) => {
+  const layout = computeSafeLayout(width, height, 'center');
+  const { safe, groundY, portrait } = layout;
+  const { frameIndex: boilFrame } = quantizeBoil(t, 8);
+  const st = evaluateStrokeSchedule(schedule, t);
+
+  // 1. 干净白纸手绘底纹
+  drawPaperBackground(ctx, width, height, { theme: 'paper', seed: 101, grid: true, grainCount: 360 });
+
+  // 2. 手绘地平线
+  drawHandLine(ctx, safe.x, groundY, safe.x + safe.w, groundY, {
+    color: INK,
+    lineWidth: 4,
+    wobble: 2.0,
+    boilFrame,
+    seed: 11,
+    progress: Math.max(0.25, st.progressOf('ground')),
+  });
+
+  // 3. 三步极简手绘图示（横屏横向排布，竖屏上区阶梯排布）
+  const nodes = portrait
+    ? [
+        { id: 'box1', label: '01 现象', x: safe.x + safe.w * 0.04, y: safe.y + safe.h * 0.02, w: safe.w * 0.44, h: safe.h * 0.11, col: INK },
+        { id: 'box2', label: '02 本质', x: safe.x + safe.w * 0.52, y: safe.y + safe.h * 0.16, w: safe.w * 0.44, h: safe.h * 0.11, col: BLUE },
+        { id: 'box3', label: '03 破局', x: safe.x + safe.w * 0.16, y: safe.y + safe.h * 0.31, w: safe.w * 0.68, h: safe.h * 0.12, col: RED },
+      ]
+    : [
+        { id: 'box1', label: '01 现象', x: safe.x + safe.w * 0.38, y: safe.y + safe.h * 0.12, w: safe.w * 0.25, h: safe.h * 0.19, col: INK },
+        { id: 'box2', label: '02 本质', x: safe.x + safe.w * 0.71, y: safe.y + safe.h * 0.12, w: safe.w * 0.25, h: safe.h * 0.19, col: BLUE },
+        { id: 'box3', label: '03 破局', x: safe.x + safe.w * 0.52, y: safe.y + safe.h * 0.5, w: safe.w * 0.34, h: safe.h * 0.22, col: RED },
+      ];
+
+  // 高亮第三节点涂鸦底色
+  if (st.progressOf('highlight') > 0) {
+    drawScribbleFill(ctx, nodes[2].x + 8, nodes[2].y + 8, nodes[2].w - 16, nodes[2].h - 16, {
+      color: 'rgba(245, 180, 65, 0.32)',
+      spacing: 11,
+      lineWidth: 6,
+      boilFrame,
+      seed: 91,
+      progress: st.progressOf('highlight'),
+    });
+  }
+
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    const p = st.progressOf(n.id);
+    if (p <= 0) continue;
+    drawHandRect(ctx, n.x, n.y, n.w, n.h, {
+      color: n.col,
+      fill: i === 2 ? 'rgba(255,253,248,0.55)' : '#fffdf8',
+      lineWidth: i === 2 ? 4.5 : 3.6,
+      radius: 12,
+      wobble: 1.7,
+      boilFrame,
+      progress: p,
+      seed: 31 + i * 17,
+    });
+    if (p > 0.35) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, (p - 0.35) / 0.5);
+      ctx.fillStyle = n.col;
+      ctx.font = `800 ${Math.round(Math.min(n.h * 0.36, 36))}px "LXGW WenKai", "Noto Sans SC", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(n.label, n.x + n.w * 0.5, n.y + n.h * 0.5 + 1, n.w - 24);
+      ctx.restore();
+    }
+  }
+
+  // 手绘连接箭头
+  if (portrait) {
+    drawHandArrow(ctx, nodes[0].x + nodes[0].w * 0.85, nodes[0].y + nodes[0].h, nodes[1].x + nodes[1].w * 0.25, nodes[1].y, {
+      color: BLUE,
+      lineWidth: 4,
+      curve: 18,
+      boilFrame,
+      seed: 61,
+      progress: st.progressOf('arrow1'),
+    });
+    drawHandArrow(ctx, nodes[1].x + nodes[1].w * 0.5, nodes[1].y + nodes[1].h, nodes[2].x + nodes[2].w * 0.65, nodes[2].y, {
+      color: RED,
+      lineWidth: 4.5,
+      curve: -20,
+      boilFrame,
+      seed: 67,
+      progress: st.progressOf('arrow2'),
+    });
+  } else {
+    drawHandArrow(ctx, nodes[0].x + nodes[0].w + 8, nodes[0].y + nodes[0].h * 0.5, nodes[1].x - 10, nodes[1].y + nodes[1].h * 0.5, {
+      color: BLUE,
+      lineWidth: 4,
+      curve: -16,
+      boilFrame,
+      seed: 61,
+      progress: st.progressOf('arrow1'),
+    });
+    drawHandArrow(ctx, nodes[1].x + nodes[1].w * 0.45, nodes[1].y + nodes[1].h + 8, nodes[2].x + nodes[2].w * 0.72, nodes[2].y - 10, {
+      color: RED,
+      lineWidth: 4.5,
+      curve: 24,
+      boilFrame,
+      seed: 67,
+      progress: st.progressOf('arrow2'),
+    });
+  }
+
+  // 4. 经典火柴人主角（随时间切换 think -> point -> cheer）
+  const heroX = portrait ? safe.x + safe.w * 0.3 : safe.x + safe.w * 0.2;
+  const heroScale = portrait ? Math.round(safe.h * 0.148) : Math.round(safe.h * 0.26);
+  const action = t < 1.1 ? 'think' : t < 2.6 ? 'point' : 'cheer';
+  const expression = t < 1.1 ? 'neutral' : t < 2.6 ? 'smug' : 'happy';
+  const emote = t < 1.1 ? 'question' : t < 2.6 ? 'bulb' : 'sparkle';
+
+  const hero = drawStickman(
+    ctx,
+    {
+      x: heroX,
+      y: groundY,
+      scale: heroScale,
+      bodyType: 'classic-stick',
+      action,
+      expression,
+      emote,
+      facing: 1,
+      ink: INK,
+      accent: RED,
+      tie: RED,
+      heldProp: action === 'point' ? 'pointer' : 'none',
+      seed: 307,
+    },
+    { t, boilFrame },
+  );
+
+  // 5. 精炼手绘气泡（严格留在安全区内）
+  if (t > 0.75) {
+    const bw = Math.min(280, safe.w * 0.44);
+    const bh = 74;
+    const bx = portrait ? safe.x + safe.w * 0.52 : safe.x + safe.w * 0.04;
+    const by = portrait ? hero.head.y - bh * 0.45 : safe.y + safe.h * 0.06;
+    drawSpeechBubble(ctx, {
+      x: bx,
+      y: by,
+      w: bw,
+      h: bh,
+      text: t < 2.4 ? '关键在这一步!' : '一眼看透本质',
+      tailTo: portrait
+        ? { x: hero.head.x + heroScale * 0.42, y: hero.head.y }
+        : { x: hero.head.x - 6, y: hero.head.y - heroScale * 0.4 },
+      bg: '#fffdf8',
+      ink: INK,
+      fontSize: 24,
+      boilFrame,
+      progress: Math.min(1, (t - 0.75) / 0.35),
+      seed: 701,
+    });
+  }
+});
+</script>
+</body>
+</html>
