@@ -111,6 +111,8 @@ export function childEnvironment(
   else if (source.XDG_DATA_HOME && !unsafe) out.ONSET_STATIONS_DIR = path.join(dataDir(source), 'stations');
   // 全局设置同理：子进程（编排工具调用的 onset、渲染）按同一份全局设置解析项目配置。
   if (config.settingsFile !== '') out[SettingsFileEnv] = config.settingsFile;
+  for (const key of ['BRAND_INTRO', 'BRAND_OUTRO', 'ONSET_BRAND_BUMPER_CACHE_DIR'])
+    if (source[key]) out[key] = source[key]!;
   if (source.ONSET_STUDIO_OP_PIPE) out.ONSET_STUDIO_OP_PIPE = source.ONSET_STUDIO_OP_PIPE;
   // 客户端自带的浏览器与用户显式指定的浏览器同理：子进程里的 onset hyperframes 照样用它们，不去下载 headless-shell。
   for (const key of [BrowserEnv, HyperFramesBrowserEnv, BrowserHookEnv, BrowserAppArgEnv])

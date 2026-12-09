@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import * as brandbumper from '@onset/engine/brandbumper';
+import * as config from '@onset/engine/config';
 import { envMap } from '@onset/engine/envutil';
 import { atomicWrite } from '@onset/engine/fsutil';
 import { goRound } from '@onset/engine/gofmt';
@@ -107,6 +109,8 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
       };
       const sourceHashes = await hashes(inputs);
       const allowCueClip = bool(p.allow_cue_clip);
+      const env = envMap();
+      const bumpers = config.resolveBrandBumpers(root, env);
       const signature = hash({
         recipe: 2,
         primaryMusic: !!primaryMusic,
@@ -118,6 +122,8 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
         allowCueClip,
         cues,
         sourceHashes,
+        ...(bumpers.brandIntro ? { brandIntro: true } : {}),
+        ...(bumpers.brandOutro ? { brandOutro: true } : {}),
       });
       const receipt = path.join(audio, 'machine-qc.json');
       const data = {
@@ -183,6 +189,33 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
         }
         signal.throwIfAborted();
         publish(audio, work);
+        if (bumpers.brandIntro || bumpers.brandOutro) {
+          const applied = await brandbumper.applyProjectBrandBumpers({
+            root,
+            targetRel: 'production/audio/candidate.mp4',
+            brandIntro: bumpers.brandIntro,
+            brandOutro: bumpers.brandOutro,
+            env,
+            signal,
+          });
+          // 更新 machine-qc.json 的 candidate 输出哈希以便后续同参数复用。
+          atomicWrite(
+            receipt,
+            marshalIndent({
+              ...report,
+              signature,
+              brand_intro: bumpers.brandIntro,
+              brand_outro: bumpers.brandOutro,
+              intro_frames: applied.introFrames,
+              outro_frames: applied.outroFrames,
+              outputs: await hashes(outputs),
+            }) + '\n',
+          );
+          const tags = [bumpers.brandIntro ? '片头' : '', bumpers.brandOutro ? '片尾' : ''].filter(Boolean).join('+');
+          out.write(
+            `已为候选成片拼接片场品牌${tags}（+片头 ${applied.introFrames} 帧 / +片尾 ${applied.outroFrames} 帧）\n`,
+          );
+        }
         for (const hint of report.hints) out.write(`提示：${hint}\n`);
         out.write('已输出 production/audio/candidate.mp4，编码后真峰与采样数校验通过\n');
         fs.rmSync(work, { recursive: true, force: true });

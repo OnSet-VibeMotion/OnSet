@@ -2,7 +2,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DefaultMemoryExplore, DefaultMemoryRecallBudget, childEnvironment, describeSettings, load, newConfig, parseConfFile } from './config';
+import {
+  childEnvironment,
+  DefaultMemoryExplore,
+  DefaultMemoryRecallBudget,
+  describeSettings,
+  load,
+  newConfig,
+  parseConfFile,
+  resolveBrandBumpers,
+} from './config';
 import { GlobalDefaults, SettingsFileEnv, writeGlobal } from './global';
 import { defaultTTSProvider } from './providers';
 
@@ -31,7 +40,12 @@ describe('config', () => {
   });
 
   it('builds a safe child environment', () => {
-    const cfg = newConfig({ orchestrator: 'codex', renderer: 'claude', ttsProvider: 'minimax', overlay: { MINIMAX_VOICE_ID: 'voice' } });
+    const cfg = newConfig({
+      orchestrator: 'codex',
+      renderer: 'claude',
+      ttsProvider: 'minimax',
+      overlay: { MINIMAX_VOICE_ID: 'voice' },
+    });
     const base = { PATH: '/bin', HOME: '/home/test', AWS_SECRET_ACCESS_KEY: 'secret', CUSTOM: 'ok' };
     expect(childEnvironment(cfg, base, false, ['CUSTOM'])).toEqual({
       PATH: '/bin',
@@ -48,9 +62,16 @@ describe('config', () => {
   // 白名单漏掉它时，渲染器会以「Not logged in」失败，且失败信息和权限隔离毫无关联。
   it('keeps identity variables in safe mode', () => {
     const cfg = newConfig({ orchestrator: 'codex', renderer: 'claude', ttsProvider: 'minimax' });
-    const base: Record<string, string> = { PATH: '/bin', HOME: '/home/test', USER: 'test', LOGNAME: 'test', SHELL: '/bin/zsh' };
+    const base: Record<string, string> = {
+      PATH: '/bin',
+      HOME: '/home/test',
+      USER: 'test',
+      LOGNAME: 'test',
+      SHELL: '/bin/zsh',
+    };
     const env = childEnvironment(cfg, base, false);
-    for (const key of ['USER', 'LOGNAME', 'SHELL']) expect(env[key], `${key} must survive the allowlist`).toBe(base[key]);
+    for (const key of ['USER', 'LOGNAME', 'SHELL'])
+      expect(env[key], `${key} must survive the allowlist`).toBe(base[key]);
     expect('AWS_SECRET_ACCESS_KEY' in env).toBe(false);
   });
 
@@ -93,7 +114,13 @@ describe('config', () => {
       dir: path.join('/home/u', '.local', 'share', 'onset', 'memory'),
     });
     expect(load(root, { MEMORY: 'off' }).memory.enabled, 'MEMORY=off 应当关闭').toBe(false);
-    cfg = load(root, { MEMORY: 'on', MEMORY_SNAPSHOT: '7', MEMORY_RECALL_BUDGET: '800', MEMORY_EXPLORE: '0', ONSET_MEMORY_DIR: '/tmp/mem' });
+    cfg = load(root, {
+      MEMORY: 'on',
+      MEMORY_SNAPSHOT: '7',
+      MEMORY_RECALL_BUDGET: '800',
+      MEMORY_EXPLORE: '0',
+      ONSET_MEMORY_DIR: '/tmp/mem',
+    });
     expect(cfg.memory).toEqual({ enabled: true, snapshot: 7, recallBudget: 800, explore: 0, dir: '/tmp/mem' });
     for (const bad of <Record<string, string>[]>[
       { MEMORY: 'yes' },
@@ -130,10 +157,20 @@ describe('config', () => {
     // 项目这几项留空：没有全局设置时用内置默认，与以前模板里写死的值相同。
     fs.writeFileSync(path.join(root, 'onset.conf'), 'ORCHESTRATOR=\nRENDERER=\nTTS_PROVIDER=\n');
     let cfg = load(root, env);
-    expect([cfg.orchestrator, cfg.renderer, cfg.ttsProvider, cfg.sceneJobs]).toEqual([GlobalDefaults.ORCHESTRATOR, GlobalDefaults.RENDERER, GlobalDefaults.TTS_PROVIDER, 3]);
+    expect([cfg.orchestrator, cfg.renderer, cfg.ttsProvider, cfg.sceneJobs]).toEqual([
+      GlobalDefaults.ORCHESTRATOR,
+      GlobalDefaults.RENDERER,
+      GlobalDefaults.TTS_PROVIDER,
+      3,
+    ]);
     writeGlobal(env, { ORCHESTRATOR: 'claude', TTS_PROVIDER: 'breeze', SCENE_JOBS: '5', MEMORY: 'off' }, parseConfFile);
     cfg = load(root, env);
-    expect([cfg.orchestrator, cfg.ttsProvider, cfg.sceneJobs, cfg.memory.enabled]).toEqual(['claude', 'breeze', 5, false]);
+    expect([cfg.orchestrator, cfg.ttsProvider, cfg.sceneJobs, cfg.memory.enabled]).toEqual([
+      'claude',
+      'breeze',
+      5,
+      false,
+    ]);
     // 项目写了的项只对这个项目生效，压过全局；环境变量压过项目。
     fs.writeFileSync(path.join(root, 'onset.conf'), 'ORCHESTRATOR=qoder\n');
     expect(load(root, env).orchestrator).toBe('qoder');
@@ -165,10 +202,17 @@ describe('config', () => {
     const file = path.join(tempDir(), 'settings.conf');
     const env = { [SettingsFileEnv]: file };
     fs.writeFileSync(path.join(root, 'onset.conf'), 'ORCHESTRATOR=\nRENDERER=\n');
-    writeGlobal(env, { ORCHESTRATOR: 'claude', ORCHESTRATOR_MODEL: 'opus', RENDERER: 'claude', RENDERER_MODEL: 'sonnet' }, parseConfFile);
+    writeGlobal(
+      env,
+      { ORCHESTRATOR: 'claude', ORCHESTRATOR_MODEL: 'opus', RENDERER: 'claude', RENDERER_MODEL: 'sonnet' },
+      parseConfFile,
+    );
     expect(load(root, env)).toMatchObject({ orchestratorModel: 'opus', rendererModel: 'sonnet' });
     fs.writeFileSync(path.join(root, 'onset.conf'), 'ORCHESTRATOR=codex\nRENDERER=claude\n');
-    expect(load(root, env), '项目换了编排工具；渲染还是 claude，全局模型照用').toMatchObject({ orchestratorModel: '', rendererModel: 'sonnet' });
+    expect(load(root, env), '项目换了编排工具；渲染还是 claude，全局模型照用').toMatchObject({
+      orchestratorModel: '',
+      rendererModel: 'sonnet',
+    });
     // 子进程环境里换了渲染工具、没写模型：项目里给旧工具写的模型作废。
     fs.writeFileSync(path.join(root, 'onset.conf'), 'RENDERER=claude\nRENDERER_MODEL=haiku\n');
     expect(load(root, { ...env, RENDERER: 'codex' }).rendererModel).toBe('');
@@ -189,14 +233,29 @@ describe('config', () => {
     const file = path.join(tempDir(), 'settings.conf');
     const env = { [SettingsFileEnv]: file };
     fs.writeFileSync(path.join(root, 'onset.conf'), '');
-    writeGlobal(env, { ORCHESTRATOR: 'claude', ORCHESTRATOR_OPTIONS: 'effort=xhigh,fast=on', RENDERER: 'qoder-intl', RENDERER_OPTIONS: 'context=200000' }, parseConfFile);
-    expect(load(root, env)).toMatchObject({ orchestratorOptions: 'effort=xhigh,fast=on', rendererOptions: 'context=200000', optimizerOptions: '' });
+    writeGlobal(
+      env,
+      {
+        ORCHESTRATOR: 'claude',
+        ORCHESTRATOR_OPTIONS: 'effort=xhigh,fast=on',
+        RENDERER: 'qoder-intl',
+        RENDERER_OPTIONS: 'context=200000',
+      },
+      parseConfFile,
+    );
+    expect(load(root, env)).toMatchObject({
+      orchestratorOptions: 'effort=xhigh,fast=on',
+      rendererOptions: 'context=200000',
+      optimizerOptions: '',
+    });
     const child = childEnvironment(load(root, env), {}, false);
     expect(child.ORCHESTRATOR_OPTIONS).toBe('effort=xhigh,fast=on');
     expect(child.RENDERER_OPTIONS).toBe('context=200000');
     fs.writeFileSync(path.join(root, 'onset.conf'), 'ORCHESTRATOR=codebuddy\n');
     expect(load(root, env).orchestratorOptions, '项目换了编排工具').toBe('');
-    expect(childEnvironment(load(root, env), { ORCHESTRATOR_OPTIONS: 'stale' }, true).ORCHESTRATOR_OPTIONS).toBeUndefined();
+    expect(
+      childEnvironment(load(root, env), { ORCHESTRATOR_OPTIONS: 'stale' }, true).ORCHESTRATOR_OPTIONS,
+    ).toBeUndefined();
     // 优化工具跟随编排时没有自己的选项。
     writeGlobal(env, { OPTIMIZER_OPTIONS: 'effort=low' }, parseConfFile);
     expect(load(root, env).optimizerOptions).toBe('');
@@ -214,5 +273,76 @@ describe('config', () => {
     expect(defaultTTSProvider('darwin', 'x64')).toBe('minimax');
     expect(defaultTTSProvider('linux', 'arm64')).toBe('minimax');
     expect(GlobalDefaults.TTS_PROVIDER).toBe(defaultTTSProvider());
+  });
+
+  it('resolves BRAND_INTRO and BRAND_OUTRO with explicit > env > .env > project > global > default false', () => {
+    const root = tempDir();
+    const file = path.join(tempDir(), 'settings.conf');
+    const env = { [SettingsFileEnv]: file };
+
+    // 1. Default false
+    expect(load(root, env)).toMatchObject({ brandIntro: false, brandOutro: false });
+    expect(resolveBrandBumpers(root, env)).toEqual({
+      brandIntro: false,
+      brandOutro: false,
+      introSource: 'default',
+      outroSource: 'default',
+    });
+
+    // 2. Global settings override default
+    writeGlobal(env, { BRAND_INTRO: 'on', BRAND_OUTRO: 'off' }, parseConfFile);
+    expect(load(root, env)).toMatchObject({ brandIntro: true, brandOutro: false });
+    expect(resolveBrandBumpers(root, env)).toEqual({
+      brandIntro: true,
+      brandOutro: false,
+      introSource: 'global',
+      outroSource: 'global',
+    });
+
+    // 3. Project onset.conf overrides global independently
+    fs.writeFileSync(path.join(root, 'onset.conf'), 'BRAND_INTRO=off\nBRAND_OUTRO=on\n');
+    expect(load(root, env)).toMatchObject({ brandIntro: false, brandOutro: true });
+    expect(resolveBrandBumpers(root, env)).toEqual({
+      brandIntro: false,
+      brandOutro: true,
+      introSource: 'project',
+      outroSource: 'project',
+    });
+
+    // 4. Project .env overrides onset.conf
+    fs.writeFileSync(path.join(root, '.env'), 'BRAND_INTRO=on\n', { mode: 0o600 });
+    expect(resolveBrandBumpers(root, env)).toEqual({
+      brandIntro: true,
+      brandOutro: true,
+      introSource: 'dotenv',
+      outroSource: 'project',
+    });
+
+    // 5. Environment variable overrides .env
+    expect(resolveBrandBumpers(root, { ...env, BRAND_OUTRO: 'off' })).toEqual({
+      brandIntro: true,
+      brandOutro: false,
+      introSource: 'dotenv',
+      outroSource: 'env',
+    });
+
+    // 6. Explicit CLI/call overrides win over everything (including env)
+    expect(
+      resolveBrandBumpers(
+        root,
+        { ...env, BRAND_INTRO: 'on', BRAND_OUTRO: 'on' },
+        { brandIntro: false, brandOutro: true },
+      ),
+    ).toEqual({
+      brandIntro: false,
+      brandOutro: true,
+      introSource: 'explicit',
+      outroSource: 'explicit',
+    });
+
+    // 7. Invalid values rejected
+    expect(() => writeGlobal(env, { BRAND_INTRO: 'yes' }, parseConfFile)).toThrow('BRAND_INTRO');
+    expect(() => load(root, { ...env, BRAND_OUTRO: 'maybe' })).toThrow('BRAND_OUTRO');
+    expect(() => resolveBrandBumpers(root, { ...env, BRAND_INTRO: 'maybe' })).toThrow('BRAND_INTRO');
   });
 });

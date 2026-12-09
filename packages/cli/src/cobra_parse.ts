@@ -32,10 +32,19 @@ export function parseFlags(flags: FlagSet, args: string[]): string[] {
       if (body.startsWith('-') || body.startsWith('=')) throw new FlagError(`bad flag syntax: ${arg}`);
       const eq = body.indexOf('=');
       const name = eq >= 0 ? body.slice(0, eq) : body;
-      const flag = flags.lookup(name);
+      let flag = flags.lookup(name);
+      let negated = false;
+      if (!flag && eq < 0 && name.startsWith('no-') && name.length > 3) {
+        const positive = flags.lookup(name.slice(3));
+        if (positive && positive.type === 'bool') {
+          flag = positive;
+          negated = true;
+        }
+      }
       if (!flag) throw new FlagError(`unknown flag: --${name}${suggestFlags(flags, name)}`);
       let value: string;
-      if (eq >= 0) value = body.slice(eq + 1);
+      if (negated) value = 'false';
+      else if (eq >= 0) value = body.slice(eq + 1);
       else if (flag.noOptDefVal) value = flag.noOptDefVal;
       else if (i + 1 < args.length) value = args[++i];
       else throw new FlagError(`flag needs an argument: --${name}`);
@@ -82,7 +91,9 @@ export function firstNonFlag(args: string[], flags: FlagSet): string | undefined
     if (arg.startsWith('--')) {
       const name = arg.slice(2).split('=')[0];
       const flag = flags.lookup(name);
-      if (!arg.includes('=') && flag && !flag.noOptDefVal) i++;
+      const isNegatedBool =
+        !flag && !arg.includes('=') && name.startsWith('no-') && flags.lookup(name.slice(3))?.type === 'bool';
+      if (!arg.includes('=') && !isNegatedBool && flag && !flag.noOptDefVal) i++;
       continue;
     }
     if (arg.startsWith('-') && arg.length > 1) {

@@ -3,8 +3,12 @@
  *
  * 这里的操作共用一组辅助函数（时间点与画幅解析），放在一起也更好找。
  */
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import * as brandbumper from '@onset/engine/brandbumper';
 import * as concat from '@onset/engine/concat';
+import * as config from '@onset/engine/config';
 import { formatFixed } from '@onset/engine/gofmt';
 import * as mediaprobe from '@onset/engine/mediaprobe';
 import * as plugin from '@onset/engine/plugin';
@@ -12,11 +16,11 @@ import * as review from '@onset/engine/review';
 import * as scene from '@onset/engine/scene';
 import * as schedule from '@onset/engine/schedule';
 import { currentEnvironment } from './cli';
-import { requireSilentMaster } from './deliverables';
+import { inProject, requireSilentMaster, SilentMaster } from './deliverables';
 import './media_frames';
 import { canvasFromProject, parseCanvas } from './media_parse';
 import { bool, num, str } from './ops/common';
-import { defineOp } from './ops/op';
+import { defineOp, isParamProvided } from './ops/op';
 
 export { parseCanvas, parseRegion, parseStrip, parseTimePoints } from './media_parse';
 
@@ -167,12 +171,32 @@ dry_run 只打印分析结果，不写任何文件，用于拼接前确认。
     normalized_dir: { type: 'string', description: '规范化副本目录，缺省为 <out 所在目录>/normalized' },
     dry_run: { type: 'boolean', description: '只分析并打印结果，不写任何文件' },
     smooth_seams: { type: 'boolean', description: '抹平没接上的约定交接（缺省打开）', default: true },
+    brand_intro: {
+      type: 'boolean',
+      description: '片头加入片场（OnSet）焦点取景品牌标识（不传则跟随项目/全局配置，默认关）',
+    },
+    brand_outro: {
+      type: 'boolean',
+      description: '片尾加入片场（OnSet）焦点取景品牌标识（不传则跟随项目/全局配置，默认关）',
+    },
   },
   run: async (p, { out, signal }) => {
     const outPath = str(p.out);
     if (outPath === '') throw new Error('必须用 out 指定母版输出路径');
     const rootDir = str(p.project_root) !== '' ? str(p.project_root) : '.';
+    const env = currentEnvironment();
+    const introExplicit = isParamProvided(p, 'brand_intro');
+    const outroExplicit = isParamProvided(p, 'brand_outro');
+    const bumpers = config.resolveBrandBumpers(rootDir, env, {
+      brandIntro: introExplicit ? bool(p.brand_intro) : undefined,
+      brandOutro: outroExplicit ? bool(p.brand_outro) : undefined,
+    });
     requireSilentMaster(rootDir, outPath);
+    const isProjectSilentMaster = inProject(rootDir) && path.resolve(outPath) === path.resolve(rootDir, SilentMaster);
+    // 项目静音母版要交给 audio_mix / song_mux：仅从全局/项目设置继承时保持静音母版为纯正片，由混音/成片阶段拼品牌标识；
+    // 脱离项目使用或显式传入 brand_intro / brand_outro 参数时立即在 concat 阶段拼接。
+    const applyBumpersNow =
+      (bumpers.brandIntro || bumpers.brandOutro) && (!isProjectSilentMaster || introExplicit || outroExplicit);
     const fps = num(p.fps);
     const target: concat.Target = {
       widthPx: 0,
@@ -196,7 +220,7 @@ dry_run 只打印分析结果，不写任何文件，用于拼接前确认。
     const scenes = schedule.plan(str(p.scenes));
     for (const check of plugin.pluginRenderChecks()) check.value.beforeConcat?.(rootDir, scenes);
     const inputs: concat.Input[] = scenes.map((s) => ({ id: s.id, path: scene.outputPath(s) }));
-    const toolchain = mediaprobe.newToolchain(currentEnvironment());
+    const toolchain = mediaprobe.newToolchain(env);
     const plan = concat.analyze(toolchain, inputs, target);
     out.write(
       `片段 ${inputs.length} 个，合计 ${formatFixed(plan.totalSeconds, 3)} 秒；需要规范化 ${plan.normalize?.length ?? 0} 个\n`,
@@ -226,11 +250,19 @@ dry_run 只打印分析结果，不写任何文件，用于拼接前确认。
     if (bool(p.dry_run)) {
       out.write('dry-run：未写入任何文件\n');
       return {
-        data: { dry_run: true, scenes: inputs.length, total_seconds: plan.totalSeconds, normalize, smoothed: seams },
+        data: {
+          dry_run: true,
+          scenes: inputs.length,
+          total_seconds: plan.totalSeconds,
+          normalize,
+          smoothed: seams,
+          brand_intro: bumpers.brandIntro,
+          brand_outro: bumpers.brandOutro,
+        },
       };
     }
 
-    const runner = concat.newRunner(currentEnvironment(), toolchain);
+    const runner = concat.newRunner(env, toolchain);
     const needsNormalize = new Set(normalize);
     const destinations =
       str(p.normalized_dir) !== '' ? str(p.normalized_dir) : path.join(path.dirname(outPath), 'normalized');
@@ -265,6 +297,58 @@ dry_run 只打印分析结果，不写任何文件，用于拼接前确认。
       await runner.normalize(input.path, dest, target, signal);
       paths.push(dest);
     }
+    if (applyBumpersNow) {
+      const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-concat-bumper-'));
+      try {
+        const scenesMaster = path.join(workDir, 'scenes-only.mp4');
+        await runner.concat(paths, scenesMaster, signal);
+        const stitched = await brandbumper.stitchVideoWithBumpers({
+          mainVideo: scenesMaster,
+          dest: outPath,
+          brandIntro: bumpers.brandIntro,
+          brandOutro: bumpers.brandOutro,
+          silentOutput: isProjectSilentMaster,
+          env,
+          toolchain,
+          signal,
+        });
+        const expectedDuration = plan.totalSeconds + stitched.introDurationSeconds + stitched.outroDurationSeconds;
+        const report = toolchain.verify(outPath, {
+          spec: {
+            widthPx: target.widthPx,
+            heightPx: target.heightPx,
+            fps: target.fps,
+            durationSeconds: expectedDuration,
+            tolerance: 0.15,
+            audio: stitched.hasAudio ? mediaprobe.AudioPresent : mediaprobe.AudioAbsent,
+          },
+        });
+        if (!report.ok) {
+          throw new Error(`带品牌标识的拼接产物不符合预期：${outPath}\n  - ${(report.problems ?? []).join('\n  - ')}`);
+        }
+        const tags = [bumpers.brandIntro ? '片头' : '', bumpers.brandOutro ? '片尾' : ''].filter(Boolean).join('+');
+        out.write(
+          `已生成拼接产物（含片场品牌${tags}）：${outPath}（${formatFixed(report.media.duration_seconds, 3)} 秒）\n`,
+        );
+        return {
+          data: {
+            out: outPath,
+            scenes: inputs.length,
+            duration_seconds: report.media.duration_seconds,
+            normalize,
+            smoothed: seams,
+            brand_intro: bumpers.brandIntro,
+            brand_outro: bumpers.brandOutro,
+            intro_frames: stitched.introFrames,
+            outro_frames: stitched.outroFrames,
+            bumper_cache_hits: stitched.cacheHits,
+          },
+        };
+      } finally {
+        fs.rmSync(workDir, { recursive: true, force: true });
+      }
+    }
+
     await runner.concat(paths, outPath, signal);
     // 自证：拼完的母版必须对得上各片段时长之和，且仍然无音轨。
     const report = toolchain.verify(outPath, {
@@ -281,6 +365,9 @@ dry_run 只打印分析结果，不写任何文件，用于拼接前确认。
       throw new Error(
         `母版已写出但不符合预期，不要直接用于后续阶段：${outPath}\n  - ${(report.problems ?? []).join('\n  - ')}`,
       );
+    }
+    if ((bumpers.brandIntro || bumpers.brandOutro) && isProjectSilentMaster) {
+      out.write('提示：静音母版保持纯正片时间轴以供混音对齐，已开启的品牌片头/片尾将在混音或成片拼装阶段自动加入\n');
     }
     out.write(`静音母版已生成：${outPath}（${formatFixed(report.media.duration_seconds, 3)} 秒）\n`);
     return {

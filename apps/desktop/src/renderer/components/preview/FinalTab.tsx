@@ -5,6 +5,7 @@ import type { Attachment, ProjectState, Scene, SceneTimelineSpan, TreeFile } fro
 import { FilmAnnotatePlayer, type QuickSendResult } from '../frame-annotation';
 import { SplitModal } from '../split/SplitModal';
 import { fetchSplitAnalyze, formatMmSs } from '../split/splitTypes';
+import { BrandBumperControls } from './BrandBumperControls';
 import {
   type FilmReviewProps,
   FilmVersions,
@@ -190,6 +191,7 @@ export function FinalTab({
               </button>
             )}
           </div>
+          <BrandBumperControls video={current} version={version} run={run} />
           <div className="final-more">
             <button className="link" onClick={() => run('/api/commands/project.concat')}>
               拼接无声母版

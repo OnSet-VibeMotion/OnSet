@@ -59,6 +59,14 @@ const groups: Group[] = [
     blurb: '口播稿用谁来读，字幕怎样和声音逐字对上。',
     keys: ['TTS_PROVIDER', 'ALIGN_PROVIDER'],
   },
+  {
+    id: 'brand',
+    title: '成片品牌标识',
+    icon: 'spark',
+    blurb:
+      "方案 C「焦点取景 · Director's Cut」片头（约 1.65s）与片尾（约 2.45s）及离线电影音效，两项独立开关，本地缓存零重渲。",
+    keys: ['BRAND_INTRO', 'BRAND_OUTRO'],
+  },
   { id: 'look', title: '外观', icon: 'brush', blurb: '整个客户端与桌宠的配色。', keys: [] },
   { id: 'plugins', title: '功能与插件', icon: 'plug', blurb: '片场自带的功能，和你自己装的插件。', keys: [] },
   {

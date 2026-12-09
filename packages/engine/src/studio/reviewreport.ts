@@ -6,9 +6,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { canvasOf, contained } from '../scene';
+import { matchingBumperReceipt } from '../brandbumper';
 import { compareBytes } from '../gojson';
 import { deliverySpec, reviewSegments, scenePlanDigest } from '../review';
+import { canvasOf, contained } from '../scene';
 import { plan } from '../schedule';
 
 export interface ReviewReport {
@@ -70,20 +71,30 @@ export function latestReviewReport(root: string, video?: string, { exact = false
   return matching ?? (video && exact ? null : best);
 }
 
-export function studioReviewInputs(root: string, silent: boolean) {
+export function studioReviewInputs(root: string, silent: boolean, videoRel?: string) {
   contained(root, 'frame.md', 'frame.md');
   const canvas = canvasOf(root, 'frame.md');
   const scenes = contained(root, 'scenes', 'scenes');
   const planned = fs.existsSync(scenes) ? plan(scenes, root) : [];
+  const receipt = videoRel ? matchingBumperReceipt(root, path.join(root, videoRel)) : null;
   if (planned.length) {
     // 镜头计划已冻结时以它为准，避免沿用上次混音遗留的时长。
-    const segments = reviewSegments(planned, canvas.fps);
+    const base = reviewSegments(planned, canvas.fps);
+    const segments = receipt
+      ? [
+          ...(receipt.intro_frames > 0 ? [{ id: 'brand-intro', frames: receipt.intro_frames }] : []),
+          ...base,
+          ...(receipt.outro_frames > 0 ? [{ id: 'brand-outro', frames: receipt.outro_frames }] : []),
+        ]
+      : base;
     const frames = segments.reduce((sum, segment) => sum + segment.frames, 0);
     return { scenes, spec: deliverySpec(canvas, frames, silent), planDigest: scenePlanDigest(segments) };
   }
   const timing = contained(root, path.join('production', 'timing-report.json'), 'timing-report.json');
   try {
-    const { total_frames: frames, fps } = JSON.parse(fs.readFileSync(timing, 'utf8')) ?? {};
+    const { total_frames: baseFrames, fps } = JSON.parse(fs.readFileSync(timing, 'utf8')) ?? {};
+    const extra = receipt ? receipt.intro_frames + receipt.outro_frames : 0;
+    const frames = Number.isSafeInteger(baseFrames) ? baseFrames + extra : baseFrames;
     if (Number.isSafeInteger(frames) && frames > 0 && (fps === undefined || fps === canvas.fps)) {
       return { scenes: undefined, spec: deliverySpec(canvas, frames, silent), planDigest: undefined };
     }
@@ -95,15 +106,23 @@ export function studioReviewInputs(root: string, silent: boolean) {
 
 export function reviewApprovalDigest(root: string, report: ReviewReport | null): string {
   const sha = report?.data?.video_sha256;
-  if (!report?.video || !filmVideos.has(report.video) || report.data?.ok !== true ||
-      typeof sha !== 'string' || !/^[0-9a-f]{64}$/.test(sha)) return '';
+  if (
+    !report?.video ||
+    !filmVideos.has(report.video) ||
+    report.data?.ok !== true ||
+    typeof sha !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(sha)
+  )
+    return '';
   const saved = report.data.delivery_spec;
   if (!saved || typeof saved !== 'object') return '';
   const matchesCurrentPlan = () => {
     try {
-      const { spec, planDigest } = studioReviewInputs(root, false);
-      return report.data?.scene_plan_sha256 === planDigest &&
-        Object.entries(spec).every(([field, value]) => (saved as Record<string, unknown>)[field] === value);
+      const { spec, planDigest } = studioReviewInputs(root, false, report.video ?? undefined);
+      return (
+        report.data?.scene_plan_sha256 === planDigest &&
+        Object.entries(spec).every(([field, value]) => (saved as Record<string, unknown>)[field] === value)
+      );
     } catch {
       return false;
     }
@@ -143,8 +162,11 @@ export function projectVideoDigest(root: string, video: string): string {
     try {
       const buf = Buffer.allocUnsafe(1 << 20);
       for (let n; (n = fs.readSync(fd, buf, 0, buf.length, null)) > 0; ) hash.update(buf.subarray(0, n));
-      if (!sameFileState(info, fs.fstatSync(fd, { bigint: true })) ||
-          !sameFileState(info, fs.statSync(file, { bigint: true }))) return '';
+      if (
+        !sameFileState(info, fs.fstatSync(fd, { bigint: true })) ||
+        !sameFileState(info, fs.statSync(file, { bigint: true }))
+      )
+        return '';
     } finally {
       fs.closeSync(fd);
     }

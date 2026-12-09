@@ -183,6 +183,7 @@ export const studioCommands: Readonly<Record<string, string>> = {
   'scene.qc_batch': '批量抽帧质检',
   'project.concat': '拼接无声母版',
   'project.post_render': '修接缝、拼接与复查',
+  'project.brand_bumper': '应用成片品牌片头/片尾',
 };
 
 export async function commandAPI(s: Server, request: Request, rest: string): Promise<Response> {
@@ -244,6 +245,43 @@ export async function commandAPI(s: Server, request: Request, rest: string): Pro
         },
       ];
       break;
+    case 'project.brand_bumper': {
+      const video = fieldString(body, 'video');
+      const persist = body.persist === true;
+      const resetToGlobal = body.reset_to_global === true;
+      const applyParams: Record<string, unknown> = { project_root: p.path };
+      if (video !== '') applyParams.video = video;
+      const stepsList: Array<{ name: string; params: Record<string, unknown> }> = [];
+      if (resetToGlobal) {
+        stepsList.push(
+          { name: 'config_set', params: { key: 'BRAND_INTRO', value: '', project_root: p.path } },
+          { name: 'config_set', params: { key: 'BRAND_OUTRO', value: '', project_root: p.path } },
+        );
+      } else {
+        if (typeof body.brand_intro === 'boolean') {
+          applyParams.brand_intro = body.brand_intro;
+          if (persist) {
+            stepsList.push({
+              name: 'config_set',
+              params: { key: 'BRAND_INTRO', value: body.brand_intro ? 'on' : 'off', project_root: p.path },
+            });
+          }
+        }
+        if (typeof body.brand_outro === 'boolean') {
+          applyParams.brand_outro = body.brand_outro;
+          if (persist) {
+            stepsList.push({
+              name: 'config_set',
+              params: { key: 'BRAND_OUTRO', value: body.brand_outro ? 'on' : 'off', project_root: p.path },
+            });
+          }
+        }
+      }
+      if (body.apply !== false) stepsList.push({ name: 'brand_bumper_apply', params: applyParams });
+      if (stepsList.length === 1) op = stepsList[0]!;
+      else pipeline = stepsList;
+      break;
+    }
   }
   if (command) {
     // 内置插件登记的命令：插件从请求体算出操作参数，请求不合格时照它说的回 400。

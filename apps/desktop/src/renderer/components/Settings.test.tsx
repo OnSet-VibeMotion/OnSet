@@ -7,14 +7,39 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, test } from 'vitest';
-import { MachineSettings } from './Settings';
 import { App } from '../app';
-import { mockApi, type MockRequest } from '../testing';
-import type { AgentInfo, AgentService, AgentServicePreset, AgentServicesResponse, AgentsResponse, SettingRow, SettingsResponse, SetupStatus } from '../types';
+import { type MockRequest, mockApi } from '../testing';
+import type {
+  AgentInfo,
+  AgentService,
+  AgentServicePreset,
+  AgentServicesResponse,
+  AgentsResponse,
+  SettingRow,
+  SettingsResponse,
+  SetupStatus,
+} from '../types';
+import { MachineSettings } from './Settings';
 
 const presets: AgentServicePreset[] = [
-  { id: 'deepseek', label: 'DeepSeek', protocol: 'openai', base_url: 'https://api.deepseek.com', model: 'deepseek-v4-pro', vision: false, key_url: 'https://platform.deepseek.com/api_keys' },
-  { id: 'anthropic', label: 'Anthropic（Claude）', protocol: 'anthropic', base_url: 'https://api.anthropic.com', model: 'claude-sonnet-5-5', vision: true, key_url: 'https://console.anthropic.com/settings/keys' },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    protocol: 'openai',
+    base_url: 'https://api.deepseek.com',
+    model: 'deepseek-v4-pro',
+    vision: false,
+    key_url: 'https://platform.deepseek.com/api_keys',
+  },
+  {
+    id: 'anthropic',
+    label: 'Anthropic（Claude）',
+    protocol: 'anthropic',
+    base_url: 'https://api.anthropic.com',
+    model: 'claude-sonnet-5-5',
+    vision: true,
+    key_url: 'https://console.anthropic.com/settings/keys',
+  },
 ];
 
 const toolOptions = [
@@ -30,17 +55,45 @@ function backend() {
   const global: Record<string, string> = {};
   const agentsResponse = (): AgentsResponse => {
     const ready = active !== '';
-    const director: AgentInfo = { id: 'director', label: '制作人', command: 'onset studio agent', installed: ready, renderer: true, ...(ready ? {} : { hint: '先在设置里配置一个模型服务' }) };
+    const director: AgentInfo = {
+      id: 'director',
+      label: '制作人',
+      command: 'onset studio agent',
+      installed: ready,
+      renderer: true,
+      ...(ready ? {} : { hint: '先在设置里配置一个模型服务' }),
+    };
     return {
       agents: [
         {
-          id: 'claude', label: 'Claude Code', command: 'claude', installed: true, renderer: true, install_url: 'https://code.claude.com/docs/en/setup',
+          id: 'claude',
+          label: 'Claude Code',
+          command: 'claude',
+          installed: true,
+          renderer: true,
+          install_url: 'https://code.claude.com/docs/en/setup',
           option_specs: [
-            { key: 'effort', label: '推理强度', hint: '', kind: 'choice', choices: [{ value: 'low', label: '低' }, { value: 'high', label: '高' }] },
+            {
+              key: 'effort',
+              label: '推理强度',
+              hint: '',
+              kind: 'choice',
+              choices: [
+                { value: 'low', label: '低' },
+                { value: 'high', label: '高' },
+              ],
+            },
             { key: 'fast', label: '快速模式', hint: '', kind: 'toggle' },
           ],
         },
-        { id: 'codex', label: 'Codex', command: 'codex', installed: true, renderer: true, install_url: 'https://developers.openai.com/codex/cli' },
+        {
+          id: 'codex',
+          label: 'Codex',
+          command: 'codex',
+          installed: true,
+          renderer: true,
+          install_url: 'https://developers.openai.com/codex/cli',
+        },
         director,
       ],
       orchestrator: global.ORCHESTRATOR || 'claude',
@@ -50,8 +103,25 @@ function backend() {
       global_renderer: global.RENDERER || 'claude',
     };
   };
-  const row = (key: string, label: string, options: SettingRow['options'], def: string, modelOf?: string, optionsOf?: string): SettingRow => ({
-    key, label, hint: '', options, default: def, global: global[key] ?? '', project: '', effective: global[key] || def, source: global[key] ? 'global' : 'default', ...(modelOf ? { model_of: modelOf } : {}), ...(optionsOf ? { options_of: optionsOf } : {}),
+  const row = (
+    key: string,
+    label: string,
+    options: SettingRow['options'],
+    def: string,
+    modelOf?: string,
+    optionsOf?: string,
+  ): SettingRow => ({
+    key,
+    label,
+    hint: '',
+    options,
+    default: def,
+    global: global[key] ?? '',
+    project: '',
+    effective: global[key] || def,
+    source: global[key] ? 'global' : 'default',
+    ...(modelOf ? { model_of: modelOf } : {}),
+    ...(optionsOf ? { options_of: optionsOf } : {}),
   });
   const settings = (): SettingsResponse => ({
     file: '/tmp/onset/settings.conf',
@@ -63,9 +133,32 @@ function backend() {
       row('ORCHESTRATOR_OPTIONS', '对话助手的选项', [], '', undefined, 'ORCHESTRATOR'),
       row('RENDERER', '画镜头的工具', toolOptions, 'claude'),
       row('RENDERER_MODEL', '画镜头的模型', [], '', 'RENDERER'),
+      row(
+        'BRAND_INTRO',
+        '片头 Logo（Intro）',
+        [
+          { value: 'off', label: '关闭' },
+          { value: 'on', label: '开启（焦点取景 · ~1.65s）' },
+        ],
+        'off',
+      ),
+      row(
+        'BRAND_OUTRO',
+        '片尾 Logo（Outro）',
+        [
+          { value: 'off', label: '关闭' },
+          { value: 'on', label: '开启（焦点取景 · ~2.45s）' },
+        ],
+        'off',
+      ),
     ],
   });
-  const servicesResponse = (): AgentServicesResponse => ({ presets, services: [...services], active, storage: { encrypted: true } });
+  const servicesResponse = (): AgentServicesResponse => ({
+    presets,
+    services: [...services],
+    active,
+    storage: { encrypted: true },
+  });
   const setup: SetupStatus = { ready: true, items: [], command: '' };
   const api = mockApi({
     '/api/projects': { projects: [], current_project_id: '', summaries: {}, default_parent: '' },
@@ -81,7 +174,16 @@ function backend() {
     '/api/agent-services': () => servicesResponse(),
     'POST /api/agent-services': (req: MockRequest) => {
       const body = req.body as Omit<AgentService, 'has_key'> & { key?: string };
-      const service: AgentService = { id: `svc-${services.length + 1}`, name: body.name, preset: body.preset, protocol: body.protocol, base_url: body.base_url.replace(/\/+$/, ''), model: body.model, vision: body.vision, has_key: !!body.key };
+      const service: AgentService = {
+        id: `svc-${services.length + 1}`,
+        name: body.name,
+        preset: body.preset,
+        protocol: body.protocol,
+        base_url: body.base_url.replace(/\/+$/, ''),
+        model: body.model,
+        vision: body.vision,
+        has_key: !!body.key,
+      };
       services.push(service);
       if (!active) active = service.id;
       return servicesResponse();
@@ -91,9 +193,19 @@ function backend() {
       active = services[0]?.id ?? '';
       return servicesResponse();
     },
-    '/api/agent-services/vision': () => ({ model: '', service: services[0]?.name ?? '', vision: services[0] ? services[0].vision : null }),
+    '/api/agent-services/vision': () => ({
+      model: '',
+      service: services[0]?.name ?? '',
+      vision: services[0] ? services[0].vision : null,
+    }),
     // 制作人的模型由在用的那套服务自己报（studio/agents.ts 问服务的 /models）。
-    '/api/agents/director/models': () => ({ tool: 'director', models: [{ id: 'custom-render-model', label: 'custom-render-model' }, { id: 'custom-other-model', label: 'custom-other-model' }] }),
+    '/api/agents/director/models': () => ({
+      tool: 'director',
+      models: [
+        { id: 'custom-render-model', label: 'custom-render-model' },
+        { id: 'custom-other-model', label: 'custom-other-model' },
+      ],
+    }),
     '/api/agents/claude/models': { tool: 'claude', models: [{ id: 'sonnet', label: 'sonnet' }] },
     '/api/stations': { stations: [], problems: [] },
   });
@@ -130,13 +242,19 @@ test('selects the Producer, lists models from the custom service, and keeps the 
   await waitFor(() => expect(dialog.querySelector('.agent-service-list li')?.textContent).toContain('自定义渲染服务'));
   // 存下的是表单里填的那套，key 只随这一次请求交给后端。
   expect(api.calls.find((c) => c.method === 'POST' && c.path === '/api/agent-services')?.body).toMatchObject({
-    name: '自定义渲染服务', protocol: 'openai', base_url: 'http://127.0.0.1:9/v1', model: 'custom-render-model', key: 'sk-refresh-test',
+    name: '自定义渲染服务',
+    protocol: 'openai',
+    base_url: 'http://127.0.0.1:9/v1',
+    model: 'custom-render-model',
+    key: 'sk-refresh-test',
   });
 
   // 存下服务后首页菜单立刻能选制作人，不用重开。
   await user.click(within(dialog).getByRole('button', { name: '关闭' }));
   await user.click(homeTool);
-  await waitFor(() => expect((screen.getByRole('menuitemradio', { name: /^制作人/ }) as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() =>
+    expect((screen.getByRole('menuitemradio', { name: /^制作人/ }) as HTMLButtonElement).disabled).toBe(false),
+  );
   await user.click(screen.getByRole('menuitemradio', { name: /^制作人/ }));
   expect(homeTool.textContent).toContain('制作人');
 
@@ -147,7 +265,11 @@ test('selects the Producer, lists models from the custom service, and keeps the 
   await user.selectOptions(renderer, 'director');
   await waitFor(() => expect(global.RENDERER).toBe('director'));
   // 画镜头的模型换成从自定义服务读到的那几个。
-  await waitFor(() => expect(within(reopened).getByLabelText('全局画镜头的模型').querySelector('option[value="custom-other-model"]')).not.toBeNull());
+  await waitFor(() =>
+    expect(
+      within(reopened).getByLabelText('全局画镜头的模型').querySelector('option[value="custom-other-model"]'),
+    ).not.toBeNull(),
+  );
   await user.selectOptions(within(reopened).getByLabelText('全局画镜头的模型'), 'custom-other-model');
   await waitFor(() => expect(global.RENDERER_MODEL).toBe('custom-other-model'));
   expect(api.calls.filter((c) => c.path === '/api/settings/global').map((c) => c.body)).toEqual([
@@ -161,7 +283,9 @@ test('selects the Producer, lists models from the custom service, and keeps the 
   await waitFor(() => expect(section.querySelectorAll('.agent-service-list li')).toHaveLength(0));
   await user.click(within(reopened).getByRole('button', { name: '关闭' }));
   await user.click(homeTool);
-  await waitFor(() => expect((screen.getByRole('menuitemradio', { name: /^制作人/ }) as HTMLButtonElement).disabled).toBe(true));
+  await waitFor(() =>
+    expect((screen.getByRole('menuitemradio', { name: /^制作人/ }) as HTMLButtonElement).disabled).toBe(true),
+  );
   expect(homeTool.textContent).not.toContain('制作人');
 });
 
@@ -180,14 +304,27 @@ test('sets the orchestrator options for the chosen tool', async () => {
   await waitFor(() => expect(global.ORCHESTRATOR_OPTIONS).toBe('effort=high,fast=on'));
   // 换成没有可调选项的工具（这张假表里的 codex 没给 option_specs）时照实说。
   await user.selectOptions(within(dialog).getByLabelText('全局对话助手'), 'codex');
-  await waitFor(() => expect((within(dialog).getByLabelText('全局对话助手的选项') as HTMLSelectElement).textContent).toContain('没有可调的选项'));
+  await waitFor(() =>
+    expect((within(dialog).getByLabelText('全局对话助手的选项') as HTMLSelectElement).textContent).toContain(
+      '没有可调的选项',
+    ),
+  );
 });
-
 
 test('preserves a newer machine-setting draft while an earlier save finishes', async () => {
   let finish!: (value: unknown) => void;
-  mockApi({ 'POST /api/settings/global': () => new Promise(resolve => { finish = resolve; }) });
-  render(<MachineSettings rows={[{ key: 'NETWORK_PROXY', label: '代理', hint: '', placeholder: '', value: '', overridden: false }]} onSaved={() => {}} />);
+  mockApi({
+    'POST /api/settings/global': () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  });
+  render(
+    <MachineSettings
+      rows={[{ key: 'NETWORK_PROXY', label: '代理', hint: '', placeholder: '', value: '', overridden: false }]}
+      onSaved={() => {}}
+    />,
+  );
   const input = screen.getByRole('textbox');
   fireEvent.change(input, { target: { value: 'https://first.example' } });
   fireEvent.keyDown(input, { key: 'Enter' });
@@ -198,15 +335,49 @@ test('preserves a newer machine-setting draft while an earlier save finishes', a
   expect(screen.queryByText('已保存')).toBeNull();
 });
 
-
 test('recovers settings options after the agents request fails', async () => {
   const { api } = backend();
-  api.set('/api/agents', () => { throw new Error('offline'); });
+  api.set('/api/agents', () => {
+    throw new Error('offline');
+  });
   render(<App />);
   await userEvent.click(await screen.findByRole('button', { name: '设置' }));
   expect(await screen.findByRole('button', { name: '重试读取工具' })).toBeTruthy();
-  api.set('/api/agents', { agents: [{ id: 'claude', label: 'Claude', installed: true, renderer: true, command: 'claude', option_specs: [{ key: 'fast', label: '快速模式', hint: '', kind: 'toggle' }] }], orchestrator: 'claude', renderer: 'claude', global_renderer: 'claude', orchestrator_model: '', renderer_model: '' });
+  api.set('/api/agents', {
+    agents: [
+      {
+        id: 'claude',
+        label: 'Claude',
+        installed: true,
+        renderer: true,
+        command: 'claude',
+        option_specs: [{ key: 'fast', label: '快速模式', hint: '', kind: 'toggle' }],
+      },
+    ],
+    orchestrator: 'claude',
+    renderer: 'claude',
+    global_renderer: 'claude',
+    orchestrator_model: '',
+    renderer_model: '',
+  });
   await userEvent.click(screen.getByRole('button', { name: '重试读取工具' }));
   expect(await screen.findByLabelText('全局快速模式')).toBeTruthy();
   expect(screen.queryByRole('button', { name: '重试读取工具' })).toBeNull();
+});
+
+test('persists global brand intro and outro bumper switches independently in Settings', async () => {
+  const { global } = backend();
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await screen.findByRole('button', { name: '设置' }));
+  const dialog = await screen.findByRole('dialog', { name: '设置' });
+  const introSelect = (await within(dialog).findByLabelText('全局片头 Logo（Intro）')) as HTMLSelectElement;
+  const outroSelect = (await within(dialog).findByLabelText('全局片尾 Logo（Outro）')) as HTMLSelectElement;
+  expect(introSelect.value).toBe('');
+  expect(outroSelect.value).toBe('');
+  await user.selectOptions(introSelect, 'on');
+  await waitFor(() => expect(global.BRAND_INTRO).toBe('on'));
+  expect(global.BRAND_OUTRO).toBeUndefined();
+  await user.selectOptions(outroSelect, 'on');
+  await waitFor(() => expect(global.BRAND_OUTRO).toBe('on'));
 });

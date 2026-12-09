@@ -71,6 +71,10 @@ export interface Config {
   settingsFile: string;
   /** 客户端里编排工具请求批准时直接允许，不弹卡片（AUTO_APPROVE，studio/permissions.ts）。 */
   autoApprove: boolean;
+  /** 成片片头是否加入片场（OnSet）焦点取景品牌标识（BRAND_INTRO，默认关）。 */
+  brandIntro: boolean;
+  /** 成片片尾是否加入片场（OnSet）焦点取景品牌标识（BRAND_OUTRO，默认关）。 */
+  brandOutro: boolean;
   /** 用户在 ORCHESTRATOR_ALLOW_COMMANDS 里补充放行的命令前缀，见 orchestratorAccess。 */
   extraCommands: string[];
 }
@@ -98,6 +102,8 @@ export function newConfig(fields: Partial<Omit<Config, 'memory'>> & { memory?: P
     seriesDir: '',
     settingsFile: '',
     autoApprove: false,
+    brandIntro: false,
+    brandOutro: false,
     extraCommands: [],
     ...fields,
     memory: { enabled: false, dir: '', snapshot: 0, recallBudget: 0, explore: 0, ...fields.memory },
