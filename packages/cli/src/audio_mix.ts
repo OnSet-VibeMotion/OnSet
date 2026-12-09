@@ -21,35 +21,12 @@ import { rejectSymlinkPath } from '@onset/engine/project';
 import { audioTargetsOf, canvasOf, contained } from '@onset/engine/scene';
 import { sha256File } from '@onset/engine/toolinstall';
 import { asObject, expectFrame, inputFile, readMixCues, readProjectJSON } from './audio_mix_cues';
+import { publishAudioMixOutputs } from './audio_mix_publish';
 import { bool, projectRoot, str } from './ops/common';
 import { defineOp } from './ops/op';
 
 const outputNames = [...MixOutputs, 'machine-qc.json'] as const;
 const hash = (value: unknown) => crypto.createHash('sha256').update(marshal(value)).digest('hex');
-
-function publish(audio: string, work: string): void {
-  const backup = fs.mkdtempSync(path.join(audio, 'mix-previous-'));
-  const moved: string[] = [],
-    installed: string[] = [];
-  try {
-    for (const name of outputNames) {
-      const target = path.join(audio, name);
-      if (!fs.existsSync(target)) continue;
-      fs.renameSync(target, path.join(backup, name));
-      moved.push(name);
-    }
-    for (const name of outputNames) {
-      fs.renameSync(path.join(work, name), path.join(audio, name));
-      installed.push(name);
-    }
-  } catch (err) {
-    for (const name of installed.reverse()) fs.renameSync(path.join(audio, name), path.join(work, name));
-    for (const name of moved.reverse()) fs.renameSync(path.join(backup, name), path.join(audio, name));
-    throw err;
-  } finally {
-    if (fs.readdirSync(backup).length === 0) fs.rmdirSync(backup);
-  }
-}
 
 defineOp({
   name: 'audio_mix',
@@ -281,24 +258,22 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
           throw new Error('混音输入在执行期间发生变化');
         }
         signal.throwIfAborted();
-        publish(audio, work);
+        const { widthPx, heightPx } = canvasOf(root, 'frame.md');
+        await publishAudioMixOutputs({
+          root,
+          audio,
+          work,
+          outputNames,
+          signal,
+          stitched,
+          workCleanCopy,
+          brandIntro: bumpers.brandIntro,
+          brandOutro: bumpers.brandOutro,
+          fps,
+          widthPx,
+          heightPx,
+        });
         if (stitched) {
-          const { widthPx, heightPx } = canvasOf(root, 'frame.md');
-          await brandbumper.recordProjectBumperCleanSource({
-            root,
-            targetRel: 'production/audio/candidate.mp4',
-            cleanSourceFile: workCleanCopy,
-            outputFile: path.join(audio, 'candidate.mp4'),
-            brandIntro: bumpers.brandIntro,
-            brandOutro: bumpers.brandOutro,
-            introFrames: stitched.introFrames,
-            outroFrames: stitched.outroFrames,
-            mainFrames: stitched.mainFrames,
-            fps,
-            widthPx,
-            heightPx,
-            signal,
-          });
           const tags = [bumpers.brandIntro ? '片头' : '', bumpers.brandOutro ? '片尾' : ''].filter(Boolean).join('+');
           out.write(
             `已为候选成片拼接片场品牌${tags}（+片头 ${stitched.introFrames} 帧 / +片尾 ${stitched.outroFrames} 帧）\n`,

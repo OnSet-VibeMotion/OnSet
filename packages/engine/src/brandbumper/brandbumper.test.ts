@@ -3,13 +3,14 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { newToolchain, probeBumperStreamLayout } from '../mediaprobe';
 import { encodePngRgb } from '../mediaprobe/png_codec';
 import {
   applyProjectBrandBumpers,
   BumperCacheDirEnv,
   BumperDurations,
+  BumperReceiptRelPath,
   BumperSampleRate,
   BumperTruePeakCeilingDB,
   buildBumperHtml,
@@ -17,13 +18,17 @@ import {
   bumperCacheKey,
   bumperCachePath,
   bumperFrameCount,
+  deleteBumperReceipt,
   ensureBrandBumper,
   formatAspectHudLabel,
   matchingBumperReceipt,
   readBumperCache,
+  readBumperReceipt,
+  readReceiptStore,
   shiftSrtTimestamps,
   stitchVideoWithBumpers,
   synthesizeBumperAudio,
+  writeReceiptStore,
 } from './index';
 
 const hasFfmpeg =
@@ -516,6 +521,187 @@ describe('brandbumper cache & FFmpeg stitching', () => {
         }),
       ).rejects.toThrow(/h264\/yuv420p/);
       expect(sha256(fs.readFileSync(mpeg4))).toBe(mpeg4Sha);
+    },
+  );
+
+  it.skipIf(!hasFfmpeg)(
+    'rejects symlinked receipt paths before reading or deleting, recovers interrupted pending commits, and preserves backup on rollback failure',
+    async () => {
+      const work = tempDir('onset-bumper-crash-');
+      const cacheDir = path.join(work, 'cache');
+      const env = { ...(process.env as Record<string, string>), [BumperCacheDirEnv]: cacheDir };
+      const toolchain = newToolchain(env);
+      const fps = 24;
+      const renderFrames = async (
+        spec: { widthPx: number; heightPx: number },
+        totalFrames: number,
+        writePng: (png: Buffer) => Promise<void>,
+      ) => {
+        const png = makeSyntheticPng(spec.widthPx, spec.heightPx, 5);
+        for (let i = 0; i < totalFrames; i++) await writePng(png);
+      };
+
+      // 1. Receipt symlink pointing outside project must be rejected before read/delete (both ON and OFF).
+      const symProj = path.join(work, 'sym-proj');
+      fs.mkdirSync(path.join(symProj, 'production'), { recursive: true });
+      const symVideo = path.join(symProj, 'final.mp4');
+      makeTestVideo(symVideo, { width: 320, height: 180, fps, duration: 1, withAudio: true });
+      const outsideReceipt = path.join(work, 'outside-receipt.json');
+      const outsideText = JSON.stringify({ schema: 2, targets: {} });
+      fs.writeFileSync(outsideReceipt, outsideText);
+      const receiptLink = path.join(symProj, BumperReceiptRelPath);
+      fs.symlinkSync(outsideReceipt, receiptLink);
+
+      expect(() => readBumperReceipt(symProj, 'final.mp4')).toThrow(/不得逃出|符号链接/);
+      expect(() => deleteBumperReceipt(symProj, 'final.mp4')).toThrow(/不得逃出|符号链接/);
+      await expect(
+        applyProjectBrandBumpers({
+          root: symProj,
+          targetRel: 'final.mp4',
+          brandIntro: false,
+          brandOutro: false,
+          env,
+          toolchain,
+          renderFrames,
+        }),
+      ).rejects.toThrow(/不得逃出|符号链接/);
+      await expect(
+        applyProjectBrandBumpers({
+          root: symProj,
+          targetRel: 'final.mp4',
+          brandIntro: true,
+          brandOutro: false,
+          env,
+          toolchain,
+          renderFrames,
+        }),
+      ).rejects.toThrow(/不得逃出|符号链接/);
+      expect(fs.readFileSync(outsideReceipt, 'utf8')).toBe(outsideText);
+
+      // 2. Mid-commit crash recovery (after renameSync, before finalizing receipt) never treats branded video as clean.
+      const crashProj = path.join(work, 'crash-proj');
+      fs.mkdirSync(path.join(crashProj, 'production'), { recursive: true });
+      const crashVideo = path.join(crashProj, 'final.mp4');
+      makeTestVideo(crashVideo, { width: 320, height: 180, fps, duration: 1, withAudio: true });
+      const origSha = sha256(fs.readFileSync(crashVideo));
+      const mainFrames = toolchain.countFrames(crashVideo);
+      const outroFrames = bumperFrameCount('outro', fps);
+
+      await applyProjectBrandBumpers({
+        root: crashProj,
+        targetRel: 'final.mp4',
+        brandIntro: true,
+        brandOutro: false,
+        env,
+        toolchain,
+        renderFrames,
+      });
+      const committedReceipt = readBumperReceipt(crashProj, 'final.mp4')!;
+      expect(committedReceipt).not.toBeNull();
+
+      // Simulate SIGKILL right after renameSync(tmpOut, targetAbs) and before clearing pending / setting targets:
+      const fakeBackup = path.join(crashProj, '.bumper-prev-sim.mp4');
+      fs.copyFileSync(path.join(crashProj, committedReceipt.clean_source), fakeBackup);
+      writeReceiptStore(crashProj, {
+        schema: 2,
+        targets: {},
+        pending: {
+          'final.mp4': {
+            target: 'final.mp4',
+            clean_source: committedReceipt.clean_source,
+            clean_sha256: committedReceipt.clean_sha256,
+            next_output_sha256: committedReceipt.output_sha256,
+            prev_output_sha256: origSha,
+            next_receipt: committedReceipt,
+            backup_rel: '.bumper-prev-sim.mp4',
+          },
+        },
+      });
+      // matchingBumperReceipt should recognize the pending receipt immediately.
+      expect(matchingBumperReceipt(crashProj, crashVideo)?.intro_frames).toBe(committedReceipt.intro_frames);
+
+      // Switching to outro-only must recover from clean_source rather than double-stitching intro + outro.
+      await applyProjectBrandBumpers({
+        root: crashProj,
+        targetRel: 'final.mp4',
+        brandIntro: false,
+        brandOutro: true,
+        env,
+        toolchain,
+        renderFrames,
+      });
+      expect(toolchain.countFrames(crashVideo)).toBe(mainFrames + outroFrames);
+      expect(fs.existsSync(fakeBackup)).toBe(false);
+      expect(readReceiptStore(crashProj).pending).toBeUndefined();
+
+      // Also verify missing targetAbs recovery from backup_rel:
+      const curReceipt = readBumperReceipt(crashProj, 'final.mp4')!;
+      const missingBackup = path.join(crashProj, '.bumper-prev-missing.mp4');
+      fs.renameSync(crashVideo, missingBackup);
+      writeReceiptStore(crashProj, {
+        schema: 2,
+        targets: { 'final.mp4': curReceipt },
+        pending: {
+          'final.mp4': {
+            target: 'final.mp4',
+            clean_source: curReceipt.clean_source,
+            clean_sha256: curReceipt.clean_sha256,
+            next_output_sha256: 'deadbeef',
+            prev_output_sha256: curReceipt.output_sha256,
+            next_receipt: null,
+            backup_rel: '.bumper-prev-missing.mp4',
+          },
+        },
+      });
+      await applyProjectBrandBumpers({
+        root: crashProj,
+        targetRel: 'final.mp4',
+        brandIntro: false,
+        brandOutro: false,
+        env,
+        toolchain,
+        renderFrames,
+      });
+      expect(sha256(fs.readFileSync(crashVideo))).toBe(origSha);
+
+      // 3. Rollback failure must preserve backup file on disk instead of deleting it in finally.
+      const realCrashVideo = fs.realpathSync(crashVideo);
+      const origRename = fs.renameSync;
+      let commitRenameDone = false;
+      const renameSpy = vi.spyOn(fs, 'renameSync').mockImplementation((src, dst) => {
+        const s = String(src);
+        const d = String(dst);
+        // Let clean copy rename and commit target rename succeed, then fail the final receipt atomic rename AND rollback rename.
+        if (s.includes('.bumper-apply-') && d === realCrashVideo) {
+          commitRenameDone = true;
+          return origRename(src, dst);
+        }
+        if (commitRenameDone && d.endsWith('brand-bumpers.json')) {
+          throw new Error('simulated receipt commit failure');
+        }
+        if (commitRenameDone && s.includes('.bumper-prev-') && d === realCrashVideo) {
+          throw new Error('simulated rollback rename failure');
+        }
+        return origRename(src, dst);
+      });
+      try {
+        await expect(
+          applyProjectBrandBumpers({
+            root: crashProj,
+            targetRel: 'final.mp4',
+            brandIntro: true,
+            brandOutro: false,
+            env,
+            toolchain,
+            renderFrames,
+          }),
+        ).rejects.toThrow(/simulated receipt commit failure/);
+      } finally {
+        renameSpy.mockRestore();
+      }
+      const preservedBackups = fs.readdirSync(crashProj).filter((name) => name.startsWith('.bumper-prev-'));
+      expect(preservedBackups.length).toBe(1);
+      expect(sha256(fs.readFileSync(path.join(crashProj, preservedBackups[0]!)))).toBe(origSha);
     },
   );
 });

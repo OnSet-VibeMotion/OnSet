@@ -3,13 +3,24 @@ export { bumperCacheDir, bumperCacheKey, bumperCachePath, readBumperCache } from
 export {
   type ApplyProjectBumpersOptions,
   applyProjectBrandBumpers,
-  deleteBumperReceipt,
-  matchingBumperReceipt,
-  readBumperReceipt,
   recordProjectBumperCleanSource,
   resolveContainedVideoTarget,
-  writeBumperReceipt,
+  type StagedCleanSource,
+  stageProjectBumperCleanSourceUnlocked,
 } from './project_apply';
+export {
+  assertReceiptPathSafe,
+  type BumperReceiptStore,
+  deleteBumperReceipt,
+  matchingBumperReceipt,
+  type PendingBumperCommit,
+  readBumperReceipt,
+  readReceiptStore,
+  sha256FileSync,
+  withProjectBumperLock,
+  writeBumperReceipt,
+  writeReceiptStore,
+} from './receipt';
 export { type EnsureBumperOptions, ensureBrandBumper, resolveBumperBrowser } from './render';
 export {
   type StitchBumpersOptions,
