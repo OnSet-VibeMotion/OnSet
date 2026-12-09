@@ -143,7 +143,14 @@ export function stageProjectBumperCleanSourceUnlocked(
       fs.renameSync(tmpClean, cleanAbs);
       installed = true;
       writeBumperReceipt(realRoot, receipt);
-      if (hadPrev) fs.rmSync(prevBackup, { force: true });
+      // 回执已成功落盘；清理旧备份改为非致命收尾，避免清理失败误触发回滚导致旧候选与新回执失配。
+      if (hadPrev) {
+        try {
+          fs.rmSync(prevBackup, { force: true });
+        } catch {
+          // ignore best-effort backup cleanup failure
+        }
+      }
     },
     rollback() {
       fs.rmSync(tmpClean, { force: true });
@@ -228,6 +235,9 @@ export interface ApplyProjectBumpersOptions {
  */
 export async function applyProjectBrandBumpers(opts: ApplyProjectBumpersOptions): Promise<StitchBumpersResult> {
   const pre = resolveContainedTargetPath(opts.root, opts.targetRel, false);
+  if (pre.normRel === 'production/silent-master.mp4') {
+    throw new Error('不能对项目静音母版 production/silent-master.mp4 拼接品牌片头/片尾；请对成片或候选成片应用');
+  }
   return withProjectBumperLock(pre.realRoot, opts.signal, async (realRoot) => {
     const store = recoverPendingCommit(realRoot, pre.normRel, pre.targetAbs);
     const { targetAbs, normRel } = resolveContainedVideoTarget(realRoot, opts.targetRel);
@@ -265,7 +275,6 @@ export async function applyProjectBrandBumpers(opts: ApplyProjectBumpersOptions)
     const backupRel = path.relative(realRoot, backupOut).split(path.sep).join('/');
     const env = opts.env ?? envMap();
     const toolchain = opts.toolchain ?? newToolchain(env);
-    const silentOutput = normRel === 'production/silent-master.mp4';
     let keepBackup = false;
     try {
       const result = await stitchVideoWithBumpers({
@@ -273,7 +282,6 @@ export async function applyProjectBrandBumpers(opts: ApplyProjectBumpersOptions)
         dest: tmpOut,
         brandIntro: opts.brandIntro,
         brandOutro: opts.brandOutro,
-        silentOutput,
         env,
         toolchain,
         browserPath: opts.browserPath,
@@ -320,6 +328,7 @@ export async function applyProjectBrandBumpers(opts: ApplyProjectBumpersOptions)
       };
       writeReceiptStore(realRoot, commitStore);
 
+      const prevTargetReceipt = commitStore.targets[normRel];
       try {
         fs.renameSync(tmpOut, targetAbs);
         if (nextReceipt) commitStore.targets[normRel] = nextReceipt;
@@ -338,6 +347,8 @@ export async function applyProjectBrandBumpers(opts: ApplyProjectBumpersOptions)
         }
         if (rollbackOk) {
           try {
+            if (prevTargetReceipt) commitStore.targets[normRel] = prevTargetReceipt;
+            else delete commitStore.targets[normRel];
             delete commitStore.pending[normRel];
             writeReceiptStore(realRoot, commitStore);
           } catch {

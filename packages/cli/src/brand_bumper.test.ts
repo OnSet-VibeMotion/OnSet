@@ -1,8 +1,10 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as brandbumper from '@onset/engine/brandbumper';
 import { SettingsFileEnv } from '@onset/engine/config';
 import { lockFile } from '@onset/engine/hyperframes';
+import { newToolchain } from '@onset/engine/mediaprobe';
 import { describe, expect, it, vi } from 'vitest';
 import { publishAudioMixOutputs } from './audio_mix_publish';
 import { allOps, opScopes } from './ops/op';
@@ -263,5 +265,171 @@ describe('brand bumper CLI & MCP integration', () => {
     const receiptV2 = brandbumper.readBumperReceipt(root, 'production/audio/candidate.mp4');
     expect(receiptV2?.output_sha256).toBe(brandbumper.sha256FileSync(path.join(audio, 'candidate.mp4')));
     expect(fs.readFileSync(path.join(root, receiptV2!.clean_source), 'utf8')).toBe('clean-v2');
+
+    // 4. If deleting the old clean-source backup (.prev-*.mp4) fails AFTER the receipt is committed,
+    // publishAudioMixOutputs must still succeed without rolling back candidate.mp4 out of sync with the new receipt.
+    const clean3 = writeWorkFiles('v3');
+    const origRm = fs.rmSync;
+    const rmSpy = vi.spyOn(fs, 'rmSync').mockImplementation((target, opts) => {
+      if (String(target).includes('.prev-')) {
+        throw new Error('simulated prev backup unlink error');
+      }
+      return origRm(target, opts);
+    });
+    try {
+      await publishAudioMixOutputs({
+        root,
+        audio,
+        work,
+        outputNames,
+        signal: new AbortController().signal,
+        stitched,
+        workCleanCopy: clean3,
+        brandIntro: true,
+        brandOutro: false,
+        fps: 24,
+        widthPx: 320,
+        heightPx: 180,
+      });
+    } finally {
+      rmSpy.mockRestore();
+    }
+    expect(fs.readFileSync(path.join(audio, 'candidate.mp4'), 'utf8')).toBe('candidate.mp4-v3');
+    const receiptV3 = brandbumper.readBumperReceipt(root, 'production/audio/candidate.mp4');
+    expect(receiptV3?.output_sha256).toBe(brandbumper.sha256FileSync(path.join(audio, 'candidate.mp4')));
+    expect(fs.readFileSync(path.join(root, receiptV3!.clean_source), 'utf8')).toBe('clean-v3');
   });
+
+  it.skipIf(!hasFfmpeg)(
+    'keeps candidate.mp4, clean source, and receipt consistent when publishAudioMixOutputs and applyProjectBrandBumpers run concurrently',
+    async () => {
+      const root = tempDir();
+      const cacheDir = path.join(tempDir(), 'cache');
+      const env = { ...(process.env as Record<string, string>), [brandbumper.BumperCacheDirEnv]: cacheDir };
+      const toolchain = newToolchain(env);
+      const audio = path.join(root, 'production', 'audio');
+      const work = path.join(audio, '.mix-conc01');
+      fs.mkdirSync(work, { recursive: true });
+
+      const makeClip = (dest: string, color: string) => {
+        const r = spawnSync(
+          'ffmpeg',
+          [
+            '-v',
+            'error',
+            '-y',
+            '-f',
+            'lavfi',
+            '-i',
+            `color=c=${color}:s=320x180:r=24:d=1`,
+            '-f',
+            'lavfi',
+            '-i',
+            'sine=frequency=440:sample_rate=48000:duration=1',
+            '-c:v',
+            'libx264',
+            '-pix_fmt',
+            'yuv420p',
+            '-c:a',
+            'aac',
+            '-ac',
+            '2',
+            '-ar',
+            '48000',
+            '-shortest',
+            dest,
+          ],
+          { encoding: 'utf8' },
+        );
+        expect(r.status, r.stderr).toBe(0);
+      };
+
+      // Seed an existing published candidate.mp4 so applyProjectBrandBumpers can run concurrently with publishAudioMixOutputs.
+      const existingCandidate = path.join(audio, 'candidate.mp4');
+      makeClip(existingCandidate, 'blue');
+      const workClean = path.join(work, 'candidate.clean.mp4');
+      makeClip(workClean, 'green');
+      const workCandidate = path.join(work, 'candidate.mp4');
+      const renderFrames: NonNullable<brandbumper.EnsureBumperOptions['renderFrames']> = async (
+        spec,
+        totalFrames,
+        writePng,
+      ) => {
+        // Minimal 1-frame PNG via ffmpeg once per call
+        const pngPath = path.join(work, `frame-${spec.widthPx}x${spec.heightPx}.png`);
+        if (!fs.existsSync(pngPath)) {
+          const pr = spawnSync(
+            'ffmpeg',
+            [
+              '-v',
+              'error',
+              '-y',
+              '-f',
+              'lavfi',
+              '-i',
+              `color=c=0x1e1810:s=${spec.widthPx}x${spec.heightPx}:d=0.1`,
+              '-frames:v',
+              '1',
+              pngPath,
+            ],
+            { encoding: 'utf8' },
+          );
+          expect(pr.status, pr.stderr).toBe(0);
+        }
+        const buf = fs.readFileSync(pngPath);
+        for (let i = 0; i < totalFrames; i++) await writePng(buf);
+      };
+
+      const stitched = await brandbumper.stitchVideoWithBumpers({
+        mainVideo: workClean,
+        dest: workCandidate,
+        brandIntro: true,
+        brandOutro: false,
+        env,
+        toolchain,
+        renderFrames,
+      });
+      const outputNames = ['music.wav', 'sfx.wav', 'premaster.wav', 'candidate.mp4', 'machine-qc.json'] as const;
+      for (const name of outputNames) {
+        if (name !== 'candidate.mp4') fs.writeFileSync(path.join(work, name), name);
+      }
+
+      // Run both writers concurrently on production/audio/candidate.mp4 — they must serialize via .brand-bumper.lock.
+      await Promise.all([
+        publishAudioMixOutputs({
+          root,
+          audio,
+          work,
+          outputNames,
+          signal: new AbortController().signal,
+          stitched,
+          workCleanCopy: workClean,
+          brandIntro: true,
+          brandOutro: false,
+          fps: 24,
+          widthPx: 320,
+          heightPx: 180,
+        }),
+        brandbumper.applyProjectBrandBumpers({
+          root,
+          targetRel: 'production/audio/candidate.mp4',
+          brandIntro: false,
+          brandOutro: true,
+          env,
+          toolchain,
+          renderFrames,
+        }),
+      ]);
+
+      // Regardless of which writer acquired the lock second, candidate.mp4 and its receipt MUST match byte-for-byte.
+      const finalSha = brandbumper.sha256FileSync(existingCandidate);
+      const finalReceipt = brandbumper.readBumperReceipt(root, 'production/audio/candidate.mp4')!;
+      expect(finalReceipt).not.toBeNull();
+      expect(finalReceipt.output_sha256).toBe(finalSha);
+      expect(brandbumper.sha256FileSync(path.join(root, finalReceipt.clean_source))).toBe(finalReceipt.clean_sha256);
+      expect(toolchain.countFrames(existingCandidate)).toBe(
+        finalReceipt.intro_frames + finalReceipt.main_frames + finalReceipt.outro_frames,
+      );
+    },
+  );
 });

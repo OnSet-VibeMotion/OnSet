@@ -450,17 +450,32 @@ describe('brandbumper cache & FFmpeg stitching', () => {
       });
       expect(sha256(fs.readFileSync(finalPath))).toBe(origFinalSha);
 
+      const silentSha = sha256(fs.readFileSync(silentPath));
+      await expect(
+        applyProjectBrandBumpers({
+          root: proj,
+          targetRel: './production/silent-master.mp4',
+          brandIntro: true,
+          brandOutro: false,
+          env,
+          toolchain,
+          renderFrames,
+        }),
+      ).rejects.toThrow(/静音母版/);
+      expect(sha256(fs.readFileSync(silentPath))).toBe(silentSha);
+
+      const extraExport = path.join(proj, 'production', 'extra-export.mp4');
+      fs.copyFileSync(finalPath, extraExport);
       await applyProjectBrandBumpers({
         root: proj,
-        targetRel: './production/silent-master.mp4',
+        targetRel: './production/extra-export.mp4',
         brandIntro: true,
         brandOutro: false,
         env,
         toolchain,
         renderFrames,
       });
-      expect(toolchain.probe(silentPath).audio).toBeNull();
-      expect(matchingBumperReceipt(proj, silentPath)?.target).toBe('production/silent-master.mp4');
+      expect(matchingBumperReceipt(proj, extraExport)?.target).toBe('production/extra-export.mp4');
 
       const outside = path.join(work, 'outside.mp4');
       makeTestVideo(outside, { width: 320, height: 180, fps, duration: 1, withAudio: true });
@@ -702,6 +717,75 @@ describe('brandbumper cache & FFmpeg stitching', () => {
       const preservedBackups = fs.readdirSync(crashProj).filter((name) => name.startsWith('.bumper-prev-'));
       expect(preservedBackups.length).toBe(1);
       expect(sha256(fs.readFileSync(path.join(crashProj, preservedBackups[0]!)))).toBe(origSha);
+
+      // 4. Transient receipt write failure with successful video rollback must restore the PREVIOUS receipt (not the new one),
+      // so toggling again from an already-branded video never mistakes it for clean source.
+      const rbProj = path.join(work, 'rb-proj');
+      fs.mkdirSync(path.join(rbProj, 'production'), { recursive: true });
+      const rbVideo = path.join(rbProj, 'final.mp4');
+      makeTestVideo(rbVideo, { width: 320, height: 180, fps, duration: 1, withAudio: true });
+      const rbMainFrames = toolchain.countFrames(rbVideo);
+
+      await applyProjectBrandBumpers({
+        root: rbProj,
+        targetRel: 'final.mp4',
+        brandIntro: true,
+        brandOutro: false,
+        env,
+        toolchain,
+        renderFrames,
+      });
+      const prevIntroReceipt = readBumperReceipt(rbProj, 'final.mp4')!;
+      expect(prevIntroReceipt.brand_intro).toBe(true);
+      expect(prevIntroReceipt.brand_outro).toBe(false);
+
+      const realRbVideo = fs.realpathSync(rbVideo);
+      let failedOnce = false;
+      let rbCommitRenamed = false;
+      const rbSpy = vi.spyOn(fs, 'renameSync').mockImplementation((src, dst) => {
+        const s = String(src);
+        const d = String(dst);
+        if (s.includes('.bumper-apply-') && d === realRbVideo) {
+          rbCommitRenamed = true;
+          return origRename(src, dst);
+        }
+        if (rbCommitRenamed && !failedOnce && d.endsWith('brand-bumpers.json')) {
+          failedOnce = true;
+          throw new Error('transient receipt write error');
+        }
+        return origRename(src, dst);
+      });
+      try {
+        await expect(
+          applyProjectBrandBumpers({
+            root: rbProj,
+            targetRel: 'final.mp4',
+            brandIntro: false,
+            brandOutro: true,
+            env,
+            toolchain,
+            renderFrames,
+          }),
+        ).rejects.toThrow(/transient receipt write error/);
+      } finally {
+        rbSpy.mockRestore();
+      }
+      // Video AND receipt must both match the prior intro-only state, with pending cleared.
+      expect(sha256(fs.readFileSync(rbVideo))).toBe(prevIntroReceipt.output_sha256);
+      expect(readBumperReceipt(rbProj, 'final.mp4')).toEqual(prevIntroReceipt);
+      expect(readReceiptStore(rbProj).pending).toBeUndefined();
+
+      // Re-attempting outro-only must produce exact main + outro frames (no double-stitching of prior intro).
+      await applyProjectBrandBumpers({
+        root: rbProj,
+        targetRel: 'final.mp4',
+        brandIntro: false,
+        brandOutro: true,
+        env,
+        toolchain,
+        renderFrames,
+      });
+      expect(toolchain.countFrames(rbVideo)).toBe(rbMainFrames + outroFrames);
     },
   );
 });
