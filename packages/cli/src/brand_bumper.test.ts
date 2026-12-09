@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as brandbumper from '@onset/engine/brandbumper';
@@ -298,6 +298,122 @@ describe('brand bumper CLI & MCP integration', () => {
     const receiptV3 = brandbumper.readBumperReceipt(root, 'production/audio/candidate.mp4');
     expect(receiptV3?.output_sha256).toBe(brandbumper.sha256FileSync(path.join(audio, 'candidate.mp4')));
     expect(fs.readFileSync(path.join(root, receiptV3!.clean_source), 'utf8')).toBe('clean-v3');
+
+    // 5. If tx.cleanup() fails (e.g. readdirSync throws on mix-previous-*) AFTER the receipt is committed,
+    // publishAudioMixOutputs must still succeed without rolling back candidate.mp4 out of sync with the receipt.
+    const clean4 = writeWorkFiles('v4');
+    const origReaddir = fs.readdirSync;
+    const readdirSpy = vi.spyOn(fs, 'readdirSync').mockImplementation(((p: fs.PathLike, opts?: unknown) => {
+      if (String(p).includes('mix-previous-')) {
+        throw new Error('simulated backup dir readdir error');
+      }
+      return origReaddir(p, opts as never);
+    }) as typeof fs.readdirSync);
+    try {
+      await publishAudioMixOutputs({
+        root,
+        audio,
+        work,
+        outputNames,
+        signal: new AbortController().signal,
+        stitched,
+        workCleanCopy: clean4,
+        brandIntro: true,
+        brandOutro: false,
+        fps: 24,
+        widthPx: 320,
+        heightPx: 180,
+      });
+    } finally {
+      readdirSpy.mockRestore();
+    }
+    expect(fs.readFileSync(path.join(audio, 'candidate.mp4'), 'utf8')).toBe('candidate.mp4-v4');
+    const receiptV4 = brandbumper.readBumperReceipt(root, 'production/audio/candidate.mp4');
+    expect(receiptV4?.output_sha256).toBe(brandbumper.sha256FileSync(path.join(audio, 'candidate.mp4')));
+    expect(fs.readFileSync(path.join(root, receiptV4!.clean_source), 'utf8')).toBe('clean-v4');
+  });
+
+  it('serializes cross-process writers via production/.brand-bumper.lock so candidate and receipt stay consistent', async () => {
+    const root = tempDir();
+    const audio = path.join(root, 'production', 'audio');
+    const work = path.join(audio, '.mix-xproc01');
+    fs.mkdirSync(work, { recursive: true });
+    const outputNames = ['music.wav', 'sfx.wav', 'premaster.wav', 'candidate.mp4', 'machine-qc.json'] as const;
+    for (const name of outputNames) fs.writeFileSync(path.join(work, name), `${name}-from-parent`);
+    const cleanCopy = path.join(work, 'candidate.clean.mp4');
+    fs.writeFileSync(cleanCopy, 'clean-from-parent');
+    const lockPath = path.join(root, 'production', '.brand-bumper.lock');
+    const candPath = path.join(audio, 'candidate.mp4');
+
+    // Spawn a separate OS process that acquires .brand-bumper.lock, writes its own candidate.mp4, holds the lock briefly, then releases it.
+    const childScript = `
+      const fs = require('node:fs');
+      const lockPath = process.argv[1];
+      const candPath = process.argv[2];
+      const fd = fs.openSync(lockPath, 'wx', 0o644);
+      fs.writeSync(fd, process.pid + '\\n');
+      fs.closeSync(fd);
+      fs.writeFileSync(candPath, 'candidate-from-child-proc');
+      process.stdout.write('LOCKED\\n');
+      setTimeout(() => {
+        // Parent must not have overwritten candidate.mp4 while child holds the lock.
+        const stillChild = fs.readFileSync(candPath, 'utf8') === 'candidate-from-child-proc';
+        fs.rmSync(lockPath, { force: true });
+        process.exit(stillChild ? 0 : 2);
+      }, 250);
+    `;
+    const child = spawn(process.execPath, ['-e', childScript, lockPath, candPath], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    await new Promise<void>((resolve, reject) => {
+      let buf = '';
+      child.stdout.on('data', (chunk: globalThis.Buffer) => {
+        buf += chunk.toString('utf8');
+        if (buf.includes('LOCKED')) resolve();
+      });
+      child.on('error', reject);
+      child.on('exit', (code) => {
+        if (!buf.includes('LOCKED')) reject(new Error(`child exited early: ${code}`));
+      });
+    });
+
+    const stitched: brandbumper.StitchBumpersResult = {
+      dest: path.join(work, 'candidate.mp4'),
+      brandIntro: true,
+      brandOutro: false,
+      introFrames: 40,
+      outroFrames: 0,
+      mainFrames: 48,
+      totalFrames: 88,
+      introDurationSeconds: 40 / 24,
+      outroDurationSeconds: 0,
+      hasAudio: true,
+      cacheHits: { intro: true, outro: false },
+    };
+
+    const [childExitCode] = await Promise.all([
+      new Promise<number | null>((resolve) => child.on('exit', resolve)),
+      publishAudioMixOutputs({
+        root,
+        audio,
+        work,
+        outputNames,
+        signal: new AbortController().signal,
+        stitched,
+        workCleanCopy: cleanCopy,
+        brandIntro: true,
+        brandOutro: false,
+        fps: 24,
+        widthPx: 320,
+        heightPx: 180,
+      }),
+    ]);
+
+    expect(childExitCode).toBe(0);
+    expect(fs.readFileSync(candPath, 'utf8')).toBe('candidate.mp4-from-parent');
+    const finalReceipt = brandbumper.readBumperReceipt(root, 'production/audio/candidate.mp4')!;
+    expect(finalReceipt.output_sha256).toBe(brandbumper.sha256FileSync(candPath));
+    expect(fs.readFileSync(path.join(root, finalReceipt.clean_source), 'utf8')).toBe('clean-from-parent');
   });
 
   it.skipIf(!hasFfmpeg)(

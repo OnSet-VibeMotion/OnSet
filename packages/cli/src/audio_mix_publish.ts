@@ -73,7 +73,11 @@ function publishOutputs(audio: string, work: string, outputNames: readonly strin
     backup,
     rollback,
     cleanup() {
-      if (fs.existsSync(backup) && fs.readdirSync(backup).length === 0) fs.rmdirSync(backup);
+      try {
+        if (fs.existsSync(backup) && fs.readdirSync(backup).length === 0) fs.rmdirSync(backup);
+      } catch {
+        // 回执已提交成功，空备份目录清理失败不触发回滚
+      }
     },
   };
 }
@@ -117,11 +121,11 @@ export async function publishAudioMixOutputs(opts: PublishAudioMixOptions): Prom
       } else {
         brandbumper.deleteBumperReceipt(realRoot, targetRel);
       }
-      tx.cleanup();
     } catch (err) {
       staged?.rollback();
       tx?.rollback();
       throw err;
     }
+    tx?.cleanup();
   });
 }
