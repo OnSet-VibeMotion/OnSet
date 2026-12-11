@@ -153,6 +153,8 @@ onset story episode record-recap --episode 1 --title "雾夜灯塔" --recap "守
 # Diagnostics export (redacted ZIP with system summary, desktop/setup logs, and optional project diagnostics)
 onset logs export --output ./onset-diagnostics.zip --project . --json
 onset logs export --no-project --json
+# Deterministic shot pattern catalog (67 offline blueprints + Disney 12 rules)
+onset patterns list --categories --json && onset patterns search "tool call" --ratio 16:9 --json && onset patterns show ai-tool-call-loop --json
 ```
 
 > **Desktop Studio boundary**: Inside a Desktop-managed session (`ONSET_STUDIO_INBOX` set), `onset gate confirm/reset` and `onset scene run-all --skip-pilot-gate` are intentionally blocked so agents cannot bypass user confirmation (`studio_confirm` / UI button).

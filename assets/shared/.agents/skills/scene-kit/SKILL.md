@@ -172,3 +172,11 @@ subs.events({global: true}); // 导出全片帧，仅加一次 start_frame
 - 第 0 帧必须已经是完整画面：`attach` 会立即画出第 0 帧，但入场动画写成「第 0 帧透明」的话照样是空封面。
 
 `scene-kit.js` 自身通过 `onset` 的确定性源码扫描；你在镜头里写的代码同样会被扫。
+
+## 选型前置：镜头模式库与 Disney 12 法则
+
+从零编写新镜头前，先查询片场内置的 67 种离线确定性镜头模式（全部原生接入 `window.ONSET_SCENE` 与 `SceneKit`）：
+
+- 命令行直接检索：`onset patterns search "<意图>" --ratio 16:9` / `onset patterns show <id>` / `onset patterns list --categories`。
+- 桌面端 MCP 会话按需检索：`tool_search({"query": "patterns"})` 后经 `tool_call` 调用 `patterns_search` / `patterns_show`。
+- 节奏与手感定量标准（微反馈 150–250ms、呈现 350–550ms、主转场 600–900ms、阅读停留 >= 800ms 及 12 项原则映射）参见同级技能 `motion-kit/references/disney-12-principles.md`。

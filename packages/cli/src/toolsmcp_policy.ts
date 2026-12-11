@@ -150,7 +150,11 @@ export const ToolCategories: readonly ToolCategorySpec[] = [
     keywords: ['拼接', '导出', '导入', '归档', '成片', '拆分', '分集', '多集', 'concat', 'export', 'split'],
   },
   { id: 'film_style', label: '整片风格', keywords: ['风格', '整片风格', '画风', '参考图', 'style'] },
-  { id: 'motion_effect', label: '动效目录', keywords: ['动效', '动画', '转场', '特效', 'motion'] },
+  {
+    id: 'motion_effect',
+    label: '动效与镜头模式库',
+    keywords: ['动效', '动画', '转场', '特效', '镜头模式', '模式', 'motion', 'pattern', 'shot'],
+  },
   { id: 'asset', label: '素材采集与图库', keywords: ['素材', '采集', '网页', '截图', 'logo', '图库', 'asset'] },
   { id: 'media', label: 'AI 生成与媒体质检', keywords: ['生图', '生视频', '多模态', '质检', '帧检', 'media'] },
   { id: 'sfx', label: '音效', keywords: ['音效', 'freesound', '声音素材', 'sfx'] },
@@ -200,7 +204,7 @@ export function toolCategory(name: string, external?: boolean): ToolCategorySpec
     return categoryById.get('delivery')!;
   }
   if (name.startsWith('film_style_')) return categoryById.get('film_style')!;
-  if (name.startsWith('motion_effect_')) return categoryById.get('motion_effect')!;
+  if (name.startsWith('motion_effect_') || name.startsWith('patterns_')) return categoryById.get('motion_effect')!;
   if (name.startsWith('asset_') || name.startsWith('assets_')) return categoryById.get('asset')!;
   if (name.startsWith('media_')) return categoryById.get('media')!;
   if (name.startsWith('sfx_')) return categoryById.get('sfx')!;
@@ -312,6 +316,9 @@ export const instantOps: ReadonlySet<string> = new Set([
   'film_style_refs',
   'motion_effect_list',
   'motion_effect_show',
+  'patterns_search',
+  'patterns_show',
+  'patterns_list',
   'studio_show',
   'studio_step',
   'studio_confirm',
