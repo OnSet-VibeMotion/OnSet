@@ -126,6 +126,8 @@ const onsetVerbs: Record<string, string> = {
   voice_list: '查看音色',
   voice_save: '存音色',
   sfx_search: '检索音效',
+  sfx_get: '获取音效',
+  sfx_inspect: '分析音效',
   sfx_download: '下载音效',
   brand_kit_list: '查看品牌包',
   brand_kit_get: '读取品牌包',

@@ -1,7 +1,7 @@
 {
   "speech/vertical-3x4": {
-    "sha256": "7a800544435ff96b6a60438468f7583f95e9c0e4a98782bd52c0aadb40f8105c",
-    "bytes": 116887,
+    "sha256": "1b96c2cf8afaedc6b9e87173a44e0d481d03fdd479c26bb997cafd417f486c2e",
+    "bytes": 117892,
     "stages": [
       "第一阶段：盘点输入和制作规格",
       "第二阶段：整理口播稿和开场",
@@ -41,8 +41,8 @@
     "stages": []
   },
   "story/landscape-16x9": {
-    "sha256": "21a1414b4c4fb923932def922a9bda8c30ef09aa303ee8b8aad573383705f884",
-    "bytes": 126422,
+    "sha256": "24b270efe1cc8d8d5254d84168eeb49648a71df1345879b0a0d56d40ecd712be",
+    "bytes": 127427,
     "stages": [
       "第一阶段：盘点输入和制作规格",
       "第二阶段：建立故事设定集与剧情大纲",

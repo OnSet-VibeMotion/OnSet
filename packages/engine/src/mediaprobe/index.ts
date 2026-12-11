@@ -173,6 +173,26 @@ export {
   mixProgram,
   parseEbur128TruePeak,
 } from './mix';
+export type {
+  InspectSfxAudioOptions,
+  NormalizeSfxAudioOptions,
+  NormalizeSfxAudioResult,
+  PcmAcousticSummary,
+  SfxAcousticProfile,
+  SfxSilenceRecommendation,
+  SfxTailCharacter,
+  SfxTailEnergyProfile,
+  SfxTailSegment,
+} from './sfx_audio';
+export {
+  analyzeInterleavedPcm16,
+  computeRecommendedSfxGain,
+  DefaultSfxSilenceThresholdDB,
+  DefaultSfxTargetLUFS,
+  DefaultSfxTruePeakMaxDB,
+  inspectSfxAudio,
+  normalizeSfxAudio,
+} from './sfx_audio';
 export type { VerifyOptions } from './toolchain';
 export { newToolchain, Toolchain } from './toolchain';
 export { patchVoice } from './voicepatch';

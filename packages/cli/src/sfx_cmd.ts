@@ -7,8 +7,10 @@
 import * as baseassets from '@onset/engine/baseassets';
 import * as freesound from '@onset/engine/freesound';
 import { formatFixed } from '@onset/engine/gofmt';
+import * as sfx from '@onset/engine/sfx';
 import { currentEnvironment } from './cli';
 import './foley_cmd';
+import './sfx_manage_cmd';
 import { defineGroup } from './ops/cli';
 import { bool, num, projectRoot, str, strs } from './ops/common';
 import { defineOp, isParamProvided, ParamError } from './ops/op';
@@ -22,9 +24,9 @@ defineGroup({
 
 defineGroup({
   path: ['sfx'],
-  summary: 'Freesound 音效检索、下载与安全增益分析',
+  summary: 'CC0 实录音效检索、缓存规范化、声学质检与离线程序化拟音',
   description:
-    '通过纯 TypeScript 调用 Freesound API v2 检索并下载音效到 assets/sfx/，自动计算经真峰值防削波夹取的安全增益。',
+    '提供离线优先的程序化拟音音床合成（render-events）与可选的 CC0/CC-BY 实录音效检索（search）、缓存下载与 -14 LUFS 规范化（get）、FFmpeg 声学质检（inspect）及旧版 Freesound 下载（download）。',
 });
 
 const ValidSortValues = new Set<freesound.FreesoundSort>([
@@ -84,24 +86,32 @@ defineOp({
 defineOp({
   name: 'sfx_search',
   cli: ['sfx', 'search'],
-  summary: '通过 Freesound API v2 检索音效（支持时长范围与 CC0/CC-BY 许可过滤）',
+  summary: '检索 CC0/CC-BY 实录音效（支持中英文动效词表映射与本地索引缓存）',
   description:
-    '使用环境变量 FREESOUND_API_KEY 调用 Freesound API v2 检索音效，支持按关键词、最小时长/最大时长与许可证（如 CC0、CC-BY、CC0,CC-BY）过滤。返回音效 ID、时长、作者、许可证与预览地址，供 sfx_download 下载。',
+    '检索实录音效并严格过滤许可证（默认 cc0 公有领域，可选 by 或 cc0,by，严禁静默返回非商用或未知许可音频）。自动将中文/英文动效动作词（如「卡片飞入」「纸张翻页」「镜头推近」「键盘敲击」「开关点击」）映射为声学英文检索词与推荐时长区间；已配置 FREESOUND_API_KEY 时走官方 Freesound API v2，未配置时回退公开检索，并将结果持久化到跨项目缓存索引供 sfx_get 获取。',
   examples: [
-    'sfx_search({"query": "whoosh transition", "max_duration": 2, "license": "CC0", "limit": 5})',
-    'sfx_search({"query": "ui click", "min_duration": 0.1, "max_duration": 1.5, "license": "CC0,CC-BY"})',
+    'sfx_search({"query": "纸张翻页", "license": "cc0", "limit": 8, "max_duration": 5})',
+    'sfx_search({"query": "whoosh transition", "min_duration": 0.2, "max_duration": 2, "license": "by"})',
   ],
   params: {
     query: {
       type: 'string',
-      description: '检索关键词（建议英文描述，如 "whoosh transition"）',
+      description: '检索关键词（支持中文动效描述如「纸张翻页」「卡片飞入」或英文声学词）',
       required: true,
       positional: 0,
     },
+    license: {
+      type: 'string',
+      description: '许可证过滤（默认 cc0；可选 cc0 / by / cc0,by，严格拒绝非商用或未知许可）',
+      default: sfx.DefaultSfxLicense,
+    },
+    limit: {
+      type: 'integer',
+      description: '返回条数上限（默认 8，最大 50）',
+      default: sfx.DefaultSfxLimit,
+    },
     min_duration: { type: 'number', description: '可选：最小时长（秒）' },
     max_duration: { type: 'number', description: '可选：最大时长（秒）' },
-    license: { type: 'string', description: '可选：许可证过滤（CC0 / CC-BY / CC-BY-NC / CC0,CC-BY / any）' },
-    limit: { type: 'integer', description: '返回条数上限（默认 10，最大 50）', default: freesound.DefaultSearchLimit },
     page: { type: 'integer', description: '分页页码（从 1 起）', default: 1 },
     sort: {
       type: 'string',
@@ -118,22 +128,28 @@ defineOp({
     }
     const minDuration = isParamProvided(p, 'min_duration') ? num(p.min_duration) : undefined;
     const maxDuration = isParamProvided(p, 'max_duration') ? num(p.max_duration) : undefined;
-    const res = await freesound.searchSounds({
+    const res = await sfx.searchSfx({
       query,
+      license: str(p.license).trim() || sfx.DefaultSfxLicense,
       minDuration,
       maxDuration,
-      license: str(p.license).trim() || undefined,
-      limit: num(p.limit) || freesound.DefaultSearchLimit,
+      limit: num(p.limit) || sfx.DefaultSfxLimit,
       page: num(p.page) || 1,
-      sort: sortRaw as freesound.FreesoundSort,
+      sort: sortRaw as sfx.SfxSort,
       env: currentEnvironment(),
       signal,
     });
-    out.write(`Freesound 检索「${res.query}」命中 ${res.count} 条（本次返回 ${res.results.length} 条）：\n`);
+    const mapNote = res.resolved_query !== res.query ? ` → 声学词「${res.resolved_query}」` : '';
+    out.write(
+      `音效检索「${res.query}」${mapNote}（${res.provider}/${res.mode}，许可 ${res.license}）命中 ${res.count} 条（返回 ${res.results.length} 条）：\n`,
+    );
     for (const item of res.results) {
       out.write(
-        `  - #${item.id} ${item.name}（${formatFixed(item.duration, 2)}s，${item.license_short}，作者 ${item.username}）\n`,
+        `  - ${item.id} ${item.name}（${formatFixed(item.duration_seconds, 2)}s，${item.license_short}，作者 ${item.author}）\n`,
       );
+    }
+    if (res.cache_index_path) {
+      out.write(`索引缓存：${res.cache_index_path}\n`);
     }
     return { data: res };
   },
