@@ -89,7 +89,8 @@ onset media frame-qc production/silent-master.mp4 --scenes scenes/ --out product
 onset scene run scenes/<scene-id> --json   # repair any flagged scene, then re-concat
 
 # 6. Conditional SFX & audio mix -> outputs production/audio/candidate.mp4
-# Run sfx render-events ONLY if scenes define sfx-events.json or ambience is configured; otherwise skip and pass an empty cue sheet to audio mix
+# Offline-first default: procedural Foley via `sfx render-events` (when sfx-events.json or ambience is configured);
+# optional online CC0 real-world SFX: `onset sfx search "<cue>" --license cc0 --json` -> `onset sfx get <id> --out assets/sfx --normalize --json` (inspect via `onset sfx inspect <file> --json`)
 onset sfx render-events --json
 onset audio mix --json
 
