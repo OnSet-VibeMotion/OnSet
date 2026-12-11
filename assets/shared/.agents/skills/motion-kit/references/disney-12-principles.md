@@ -20,7 +20,7 @@ Convert seconds exclusively via `SceneKit.frameOf(sec)`.
 ### 1. Squash & Stretch（挤压与拉伸）
 - **Rule**: Preserve visual area `sx * sy ≈ 1.0` (`±0.01`).
 - **Range**: Subtle `1.04–1.12` for UI cards/chips/badges; expressive `1.15–1.25` for playful mascots or impact stamps. Resolve back to `(1, 1)` within `140–260 ms` before reading holds.
-- **API**: `squashStretch(velocity, { impact, maxDeform })` in `game-feel.js`.
+- **API**: `squashStretch(velocity, { impact, maxStretch })` in `game-feel.js` (`maxStretch` is the final scale ratio, e.g. `{ maxStretch: 1.12 }` for UI cards or `{ maxStretch: 1.25 }` for playful characters).
 - **Avoid**: Stretching dense body text containers past `1.12` or scaling only one axis.
 
 ### 2. Anticipation（预备动作）

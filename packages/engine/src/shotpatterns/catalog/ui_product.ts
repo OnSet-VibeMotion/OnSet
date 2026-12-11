@@ -260,12 +260,12 @@ export const UI_PRODUCT_PATTERNS: readonly ShotPattern[] = [
     scaffoldSnippet: buildDeterministicSnippet({
       patternId: 'ui-browser-walkthrough',
       stageMarkup:
-        '<div id="vp" style="position:absolute;border-radius:16px;border:2px solid;overflow:hidden;"><div id="inner" style="width:100%;height:100%;"></div></div>',
+        '<div id="vp" style="position:absolute;border-radius:16px;border:2px solid;overflow:hidden;"><div id="inner" style="width:100%;height:100%;padding:24px;box-sizing:border-box;"><div id="urlBar" style="height:36px;border-radius:10px;padding:6px 14px;font:600 16px/24px monospace;margin-bottom:20px;">onset.local/workspace</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:18px;"><div id="blkA" style="height:150px;border-radius:12px;padding:16px;font:700 22px sans-serif;">Overview Panel</div><div id="blkB" style="height:150px;border-radius:12px;padding:16px;font:700 22px sans-serif;">Spotlight Feature</div></div></div></div>',
       motionImport: "import { VirtualCamera, blendCameras, applyToDOM } from './camera-rig.js';",
       initCode:
-        "const vp = document.getElementById('vp'); Object.assign(vp.style, { left: `${safe.left + 20}px`, top: `${safe.top + 36}px`, width: `${safe.width - 40}px`, height: `${safe.height - 72}px`, borderColor: look.accent, background: look.surface }); const inner = document.getElementById('inner'); const camA = new VirtualCamera({ position: [0, 0, 1], zoom: 1 }); const camB = new VirtualCamera({ position: [120, -60, 1], zoom: 1.45 });",
+        "const vp = document.getElementById('vp'); Object.assign(vp.style, { left: `${safe.left + 20}px`, top: `${safe.top + 36}px`, width: `${safe.width - 40}px`, height: `${safe.height - 72}px`, borderColor: look.accent, background: look.surface }); const inner = document.getElementById('inner'); Object.assign(document.getElementById('urlBar').style, { background: look.background, color: look.ink }); Object.assign(document.getElementById('blkA').style, { background: look.background, color: look.ink }); Object.assign(document.getElementById('blkB').style, { background: look.accent, color: look.background }); const camA = new VirtualCamera({ position: [0, 0, 1], zoom: 1 }); const camB = new VirtualCamera({ position: [-80, 20, 1], zoom: 1.35 }); const camC = new VirtualCamera({ position: [120, -20, 1], zoom: 1.5 });",
       renderCode:
-        "const cam = blendCameras(camA, camB, K.ease('smoothInOut', K.progress(frame, 12, Math.max(24, S.frames - 18)))); applyToDOM(inner, cam);",
+        "const mid = Math.round(S.frames * 0.45); const cam = clamped < mid ? blendCameras(camA, camB, K.ease('smoothInOut', K.progress(clamped, 6, mid))) : blendCameras(camB, camC, K.ease('smoothInOut', K.progress(clamped, mid, Math.max(mid + 10, S.frames - 12)))); applyToDOM(inner, cam);",
     }),
   },
   {
@@ -290,12 +290,12 @@ export const UI_PRODUCT_PATTERNS: readonly ShotPattern[] = [
     scaffoldSnippet: buildDeterministicSnippet({
       patternId: 'ui-toggle-state-micro',
       stageMarkup:
-        '<svg id="stage" width="100%" height="100%"><rect id="pill" width="180" height="84" rx="42"/><circle id="knob" r="32"/></svg>',
+        '<svg id="stage" width="100%" height="100%"><rect id="pill" width="180" height="84" rx="42"/><ellipse id="knob" rx="32" ry="32"/></svg>',
       motionImport: "import { squashStretch } from './game-feel.js';",
       initCode:
         "const cx = safe.left + safe.width / 2; const cy = safe.top + safe.height / 2; const pill = document.getElementById('pill'); pill.setAttribute('x', cx - 90); pill.setAttribute('y', cy - 42); const knob = document.getElementById('knob'); knob.setAttribute('cy', cy); knob.setAttribute('fill', look.ink);",
       renderCode:
-        "const s = K.spring(frame, 14, { duration: 0.38, bounce: 0.22 }); const u = K.clamp(s, 0, 1.06); knob.setAttribute('cx', K.lerp(cx - 46, cx + 46, u).toFixed(1)); pill.setAttribute('fill', u > 0.5 ? look.accent : look.surface); const sq = squashStretch(Math.abs(1 - Math.min(1, u)) * 520); knob.setAttribute('rx', (32 * sq.sx).toFixed(1));",
+        "const s = K.spring(clamped, 14, { duration: 0.38, bounce: 0.22 }); const u = K.clamp(s, 0, 1.06); knob.setAttribute('cx', K.lerp(cx - 46, cx + 46, u).toFixed(1)); pill.setAttribute('fill', u > 0.5 ? look.accent : look.surface); const sq = squashStretch(Math.abs(1 - Math.min(1, u)) * 520, { maxStretch: 1.12 }); knob.setAttribute('rx', (32 * sq.sx).toFixed(1)); knob.setAttribute('ry', (32 * sq.sy).toFixed(1));",
     }),
   },
 ];

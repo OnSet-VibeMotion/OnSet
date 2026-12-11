@@ -60,7 +60,7 @@ export const DATA_FINANCE_PATTERNS: readonly ShotPattern[] = [
       initCode:
         "const series = [{ a: 30, b: 92 }, { a: 62, b: 78 }, { a: 45, b: 64 }, { a: 20, b: 51 }]; const g = document.getElementById('bars'); const bars = series.map((_, i) => { const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect'); r.setAttribute('x', String(safe.left + 40)); r.setAttribute('height', '42'); r.setAttribute('rx', '8'); r.setAttribute('fill', i === 0 ? look.accent : look.surface); g.appendChild(r); return r; });",
       renderCode:
-        "const u = K.ease('smoothInOut', t); const vals = series.map((s, i) => ({ i, v: K.lerp(s.a, s.b, u) })); const ranked = [...vals].sort((x, y) => y.v - x.v); ranked.forEach((item, rank) => { const el = bars[item.i]; el.setAttribute('y', String(safe.top + 80 + rank * 68)); el.setAttribute('width', ((safe.width - 120) * (item.v / 100)).toFixed(1)); });",
+        "const u = K.ease('smoothInOut', t); const vals = series.map((s, i) => ({ i, v: K.lerp(s.a, s.b, u) })); const ranked = [...vals].sort((x, y) => y.v - x.v); ranked.forEach((item) => { let smoothRank = 0; for (const other of vals) { if (other.i !== item.i) smoothRank += 0.5 * (1 + Math.tanh((other.v - item.v) / 6)); } const el = bars[item.i]; el.setAttribute('y', (safe.top + 80 + smoothRank * 68).toFixed(1)); el.setAttribute('width', ((safe.width - 120) * (item.v / 100)).toFixed(1)); });",
     }),
   },
   {
@@ -182,7 +182,7 @@ export const DATA_FINANCE_PATTERNS: readonly ShotPattern[] = [
       patternId: 'data-scatter-cluster',
       stageMarkup: '<canvas id="cv" style="position:absolute;inset:0;width:100%;height:100%;"></canvas>',
       initCode:
-        "const cv = document.getElementById('cv'); cv.width = S.width; cv.height = S.height; const ctx = cv.getContext('2d'); const rand = K.rng('scatter-cluster-1'); const pts = Array.from({ length: 28 }, (_, i) => ({ x: safe.left + (i < 14 ? 0.25 : 0.72) * safe.width + (rand() - 0.5) * safe.width * 0.24, y: safe.top + (i < 14 ? 0.65 : 0.34) * safe.height + (rand() - 0.5) * safe.height * 0.24, c: i < 14 ? 0 : 1 }));",
+        "const cv = document.getElementById('cv'); cv.width = S.width_px; cv.height = S.height_px; const ctx = cv.getContext('2d'); const rand = K.rng('scatter-cluster-1'); const pts = Array.from({ length: 28 }, (_, i) => ({ x: safe.left + (i < 14 ? 0.25 : 0.72) * safe.width + (rand() - 0.5) * safe.width * 0.24, y: safe.top + (i < 14 ? 0.65 : 0.34) * safe.height + (rand() - 0.5) * safe.height * 0.24, c: i < 14 ? 0 : 1 }));",
       renderCode:
         "ctx.clearRect(0, 0, cv.width, cv.height); pts.forEach((pt, i) => { const r = 8 * K.ease('snappyOut', K.progress(frame, i, i + 12)); ctx.beginPath(); ctx.arc(pt.x, pt.y, Math.max(0.1, r), 0, Math.PI * 2); ctx.fillStyle = pt.c ? look.accent : (look.accent_2 || '#F59E0B'); ctx.fill(); });",
     }),
@@ -238,7 +238,7 @@ export const DATA_FINANCE_PATTERNS: readonly ShotPattern[] = [
       patternId: 'data-heatmap-matrix',
       stageMarkup: '<canvas id="cv" style="position:absolute;inset:0;width:100%;height:100%;"></canvas>',
       initCode:
-        "const cv = document.getElementById('cv'); cv.width = S.width; cv.height = S.height; const ctx = cv.getContext('2d'); const rows = 5; const cols = 7; const rand = K.rng('heatmap-v1'); const grid = Array.from({ length: rows * cols }, () => 0.15 + rand() * 0.85);",
+        "const cv = document.getElementById('cv'); cv.width = S.width_px; cv.height = S.height_px; const ctx = cv.getContext('2d'); const rows = 5; const cols = 7; const rand = K.rng('heatmap-v1'); const grid = Array.from({ length: rows * cols }, () => 0.15 + rand() * 0.85);",
       renderCode:
         "ctx.clearRect(0, 0, cv.width, cv.height); const cw = (safe.width - 80) / cols; const ch = (safe.height - 120) / rows; for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const p = K.ease('snappyOut', K.progress(frame, (r + c) * 2, (r + c) * 2 + 12)); ctx.globalAlpha = grid[r * cols + c] * p; ctx.fillStyle = look.accent; ctx.fillRect(safe.left + 40 + c * cw + 4, safe.top + 60 + r * ch + 4, cw - 8, ch - 8); } ctx.globalAlpha = 1;",
     }),
@@ -266,7 +266,7 @@ export const DATA_FINANCE_PATTERNS: readonly ShotPattern[] = [
       patternId: 'data-candlestick-milestone',
       stageMarkup: '<canvas id="cv" style="position:absolute;inset:0;width:100%;height:100%;"></canvas>',
       initCode:
-        "const cv = document.getElementById('cv'); cv.width = S.width; cv.height = S.height; const ctx = cv.getContext('2d'); const bars = [[42,48,39,51],[48,44,41,50],[44,54,42,57],[54,62,52,66],[62,59,56,64],[59,74,58,78]];",
+        "const cv = document.getElementById('cv'); cv.width = S.width_px; cv.height = S.height_px; const ctx = cv.getContext('2d'); const bars = [[42,48,39,51],[48,44,41,50],[44,54,42,57],[54,62,52,66],[62,59,56,64],[59,74,58,78]];",
       renderCode:
         "ctx.clearRect(0, 0, cv.width, cv.height); const step = (safe.width - 80) / bars.length; const toY = (v) => safe.bottom - 70 - (v / 90) * (safe.height - 140); bars.forEach(([o, c, l, h], i) => { const p = K.ease('snappyOut', K.progress(frame, i * 4, i * 4 + 12)); const x = safe.left + 40 + (i + 0.5) * step; const up = c >= o; ctx.strokeStyle = ctx.fillStyle = up ? '#22C55E' : '#EF4444'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, toY(l)); ctx.lineTo(x, K.lerp(toY(l), toY(h), p)); ctx.stroke(); const top = toY(Math.max(o, c)); const bh = Math.max(4, Math.abs(toY(o) - toY(c)) * p); ctx.fillRect(x - step * 0.25, top, step * 0.5, bh); });",
     }),

@@ -65,7 +65,7 @@ defineOp({
     const query = str(p.query).trim();
     const category = str(p.category).trim();
     const ratio = validateOptionalRatio(str(p.ratio));
-    const limit = num(p.limit) || 8;
+    const limit = num(p.limit);
     if (limit < 1 || limit > 100) {
       throw new ParamError('limit 必须在 1 到 100 之间');
     }
@@ -160,7 +160,14 @@ Disney 12 动效原则定量映射、motionTokens（缓动/交错/预备/落定/
     out.write(
       `版式规范：safeZones=[${pattern.layoutSpec.safeZones.join(', ')}], focal=${pattern.layoutSpec.focalAnchor}, density="${pattern.layoutSpec.maxTextDensity}"\n`,
     );
-    out.write(`Disney 原则：${principles.map((d) => `#${d.number} ${d.title.zh}(${d.id})`).join('、')}\n`);
+    out.write(`Disney 原则（${principles.length} 项定量映射）：\n`);
+    for (const d of principles) {
+      out.write(`  - #${d.number} ${d.title.zh} / ${d.title.en} (${d.id})\n`);
+      for (const rule of d.quantitativeRules) {
+        out.write(`    · 规则：${rule}\n`);
+      }
+      out.write(`    · 实现：${d.onsetImplementation}\n`);
+    }
     out.write('离线确定性骨架：\n');
     out.write(pattern.scaffoldSnippet + '\n');
 

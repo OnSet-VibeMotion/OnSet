@@ -79,7 +79,7 @@ export const SCIENCE_MATH_PATTERNS: readonly ShotPattern[] = [
       patternId: 'sci-wave-interference',
       stageMarkup: '<canvas id="cv" style="position:absolute;inset:0;width:100%;height:100%;"></canvas>',
       initCode:
-        "const cv = document.getElementById('cv'); cv.width = S.width; cv.height = S.height; const ctx = cv.getContext('2d');",
+        "const cv = document.getElementById('cv'); cv.width = S.width_px; cv.height = S.height_px; const ctx = cv.getContext('2d');",
       renderCode:
         'ctx.clearRect(0, 0, cv.width, cv.height); const cy = safe.top + safe.height / 2; const amp = safe.height * 0.14; const phase = t * Math.PI * 2; ctx.strokeStyle = look.accent; ctx.lineWidth = 3.5; ctx.beginPath(); for (let i = 0; i <= 120; i++) { const u = i / 120; const x = safe.left + 30 + u * (safe.width - 60); const y = cy - (Math.sin(u * Math.PI * 4) + Math.sin(u * Math.PI * 4 + phase)) * amp * 0.6; i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); } ctx.stroke();',
     }),
@@ -118,7 +118,7 @@ export const SCIENCE_MATH_PATTERNS: readonly ShotPattern[] = [
       patternId: 'sci-coordinate-tangent-area',
       stageMarkup: '<canvas id="cv" style="position:absolute;inset:0;width:100%;height:100%;"></canvas>',
       initCode:
-        "const cv = document.getElementById('cv'); cv.width = S.width; cv.height = S.height; const ctx = cv.getContext('2d'); const f = (u) => 0.15 + 0.7 * u * u; const df = (u) => 1.4 * u;",
+        "const cv = document.getElementById('cv'); cv.width = S.width_px; cv.height = S.height_px; const ctx = cv.getContext('2d'); const f = (u) => 0.15 + 0.7 * u * u; const df = (u) => 1.4 * u;",
       renderCode:
         "ctx.clearRect(0, 0, cv.width, cv.height); const x0 = safe.left + 50; const w = safe.width - 100; const y0 = safe.bottom - 70; const h = safe.height - 140; const curU = K.lerp(0.12, 0.92, K.ease('smoothInOut', t)); ctx.fillStyle = 'rgba(56,189,248,0.22)'; ctx.beginPath(); ctx.moveTo(x0, y0); for (let i = 0; i <= 60; i++) { const u = curU * (i / 60); ctx.lineTo(x0 + u * w, y0 - f(u) * h); } ctx.lineTo(x0 + curU * w, y0); ctx.closePath(); ctx.fill(); const px = x0 + curU * w; const py = y0 - f(curU) * h; const slope = df(curU); ctx.strokeStyle = look.accent_2 || '#F59E0B'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(px - 60, py + slope * 60 * (h / w)); ctx.lineTo(px + 60, py - slope * 60 * (h / w)); ctx.stroke();",
     }),
@@ -187,7 +187,7 @@ export const SCIENCE_MATH_PATTERNS: readonly ShotPattern[] = [
       stageMarkup: '<canvas id="cv" style="position:absolute;inset:0;width:100%;height:100%;"></canvas>',
       motionImport: "import { curlField } from './proc-layout.js';",
       initCode:
-        "const cv = document.getElementById('cv'); cv.width = S.width; cv.height = S.height; const ctx = cv.getContext('2d'); const rand = K.rng('flow-field-7'); const seeds = Array.from({ length: 48 }, () => ({ x: safe.left + rand() * safe.width, y: safe.top + rand() * safe.height }));",
+        "const cv = document.getElementById('cv'); cv.width = S.width_px; cv.height = S.height_px; const ctx = cv.getContext('2d'); const rand = K.rng('flow-field-7'); const seeds = Array.from({ length: 48 }, () => ({ x: safe.left + rand() * safe.width, y: safe.top + rand() * safe.height }));",
       renderCode:
         'ctx.clearRect(0, 0, cv.width, cv.height); ctx.fillStyle = look.accent; seeds.forEach((pt) => { const v = curlField(pt.x * 0.004, pt.y * 0.004, 17); const x = pt.x + v.vx * t * 140; const y = pt.y + v.vy * t * 140; ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.fill(); });',
     }),

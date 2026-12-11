@@ -60,7 +60,7 @@ export const STORYTELLING_TRANSITION_PATTERNS: readonly ShotPattern[] = [
       initCode:
         "const a = document.getElementById('paneA'); const b = document.getElementById('paneB'); const rib = document.getElementById('ribbon'); a.style.background = look.background; b.style.background = look.surface; rib.style.background = look.accent;",
       renderCode:
-        "const u = K.ease('smoothInOut', K.progress(frame, 4, Math.min(S.frames - 2, 22))); a.style.transform = `translateX(${(-u * S.width).toFixed(1)}px)`; b.style.transform = `translateX(${((1 - u) * S.width).toFixed(1)}px)`; rib.style.left = `${K.lerp(S.width + 40, -140, u).toFixed(1)}px`;",
+        "const u = K.ease('smoothInOut', K.progress(clamped, 4, Math.min(S.frames - 2, 22))); a.style.transform = `translateX(${(-u * S.width_px).toFixed(1)}px)`; b.style.transform = `translateX(${((1 - u) * S.width_px).toFixed(1)}px)`; rib.style.left = `${K.lerp(S.width_px + 40, -140, u).toFixed(1)}px`;",
     }),
   },
   {

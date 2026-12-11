@@ -38,12 +38,12 @@ export const AI_AGENT_PATTERNS: readonly ShotPattern[] = [
     scaffoldSnippet: buildDeterministicSnippet({
       patternId: 'ai-tool-call-loop',
       stageMarkup:
-        '<svg id="stage" width="100%" height="100%" aria-label="tool-call-loop"><circle id="ring" fill="none" stroke-width="3"/><circle id="pulse" r="10"/></svg>',
+        '<svg id="stage" width="100%" height="100%" aria-label="tool-call-loop"><circle id="ring" fill="none" stroke-width="3"/><g id="pulseWrap"><circle id="pulse" cx="0" cy="0" r="10"/></g></svg>',
       motionImport: "import { squashStretch } from './game-feel.js';",
       initCode:
-        "const svg = document.getElementById('stage'); const ring = document.getElementById('ring'); const pulse = document.getElementById('pulse'); const cx = safe.left + safe.width / 2; const cy = safe.top + safe.height / 2; const r = Math.min(safe.width, safe.height) * 0.28; ring.setAttribute('cx', cx); ring.setAttribute('cy', cy); ring.setAttribute('r', r); ring.setAttribute('stroke', look.accent);",
+        "const ring = document.getElementById('ring'); const pulseWrap = document.getElementById('pulseWrap'); const pulse = document.getElementById('pulse'); const cx = safe.left + safe.width / 2; const cy = safe.top + safe.height / 2; const r = Math.min(safe.width, safe.height) * 0.28; ring.setAttribute('cx', cx); ring.setAttribute('cy', cy); ring.setAttribute('r', r); ring.setAttribute('stroke', look.accent);",
       renderCode:
-        "const phase = K.ease('smoothInOut', (t * 2) % 1); const angle = phase * Math.PI * 2 - Math.PI / 2; pulse.setAttribute('cx', (cx + Math.cos(angle) * r).toFixed(2)); pulse.setAttribute('cy', (cy + Math.sin(angle) * r).toFixed(2)); const sq = squashStretch(320 * Math.sin(phase * Math.PI)); pulse.setAttribute('fill', look.accent_2 || look.accent); pulse.style.transform = `scale(${sq.sx.toFixed(3)}, ${sq.sy.toFixed(3)})`;",
+        "const phase = K.ease('smoothInOut', (t * 2) % 1); const angle = phase * Math.PI * 2 - Math.PI / 2; pulseWrap.setAttribute('transform', `translate(${(cx + Math.cos(angle) * r).toFixed(2)}, ${(cy + Math.sin(angle) * r).toFixed(2)})`); const sq = squashStretch(320 * Math.sin(phase * Math.PI), { maxStretch: 1.12 }); pulse.setAttribute('fill', look.accent_2 || look.accent); pulse.setAttribute('transform', `scale(${sq.sx.toFixed(3)}, ${sq.sy.toFixed(3)})`);",
     }),
   },
   {
@@ -212,11 +212,12 @@ export const AI_AGENT_PATTERNS: readonly ShotPattern[] = [
     renderTech: 'dom-svg',
     scaffoldSnippet: buildDeterministicSnippet({
       patternId: 'ai-prompt-diff-transform',
-      stageMarkup: '<div id="panel" style="position:absolute;font:500 22px/1.6 monospace;"></div>',
+      stageMarkup:
+        '<div id="panel" style="position:absolute;font:500 22px/1.6 monospace;"><div id="promptBar" style="padding:10px 16px;border-radius:10px;margin-bottom:14px;font:700 22px sans-serif;">Prompt: Memoize slowCalc</div></div>',
       initCode:
-        "const lines = ['- const v = slowCalc(x);', '+ const v = cachedCalc(x);', '+ assertDeterministic(v);']; const panel = document.getElementById('panel'); Object.assign(panel.style, { left: `${safe.left + 32}px`, top: `${safe.top + 110}px`, width: `${safe.width - 64}px` }); const rows = lines.map((txt) => { const d = document.createElement('div'); d.textContent = txt; d.style.padding = '8px 14px'; d.style.borderRadius = '8px'; d.style.marginBottom = '8px'; d.style.background = txt.startsWith('+') ? 'rgba(34,197,94,0.2)' : 'rgba(239,68,68,0.2)'; d.style.color = look.ink; panel.appendChild(d); return d; });",
+        "const lines = ['- const v = slowCalc(x);', '+ const v = cachedCalc(x);', '+ assertDeterministic(v);']; const panel = document.getElementById('panel'); Object.assign(panel.style, { left: `${safe.left + 32}px`, top: `${safe.top + 88}px`, width: `${safe.width - 64}px` }); Object.assign(document.getElementById('promptBar').style, { background: look.surface, color: look.ink, borderLeft: `4px solid ${look.accent}` }); const rows = lines.map((txt) => { const d = document.createElement('div'); d.textContent = txt; d.style.padding = '8px 14px'; d.style.borderRadius = '8px'; d.style.marginBottom = '8px'; d.style.background = txt.startsWith('+') ? 'rgba(34,197,94,0.2)' : 'rgba(239,68,68,0.2)'; d.style.color = look.ink; panel.appendChild(d); return d; });",
       renderCode:
-        "rows.forEach((row, i) => { const p = K.ease('snappyOut', K.progress(frame, 6 + i * 5, 22 + i * 5)); row.style.opacity = p.toFixed(3); row.style.transform = `translateX(${((1 - p) * 28).toFixed(1)}px)`; });",
+        "rows.forEach((row, i) => { const p = i === 0 ? 1 : K.ease('snappyOut', K.progress(clamped, 4 + i * 5, 20 + i * 5)); row.style.opacity = p.toFixed(3); row.style.transform = `translateX(${((1 - p) * 28).toFixed(1)}px)`; });",
     }),
   },
   {
@@ -254,7 +255,7 @@ export const AI_AGENT_PATTERNS: readonly ShotPattern[] = [
       initCode:
         "const nodes = [{ x: 0.5, y: 0.18, win: true }, { x: 0.28, y: 0.52, win: false }, { x: 0.72, y: 0.52, win: true }, { x: 0.72, y: 0.84, win: true }]; const g = document.getElementById('nodes'); const els = nodes.map((n) => { const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle'); c.setAttribute('cx', String(safe.left + safe.width * n.x)); c.setAttribute('cy', String(safe.top + safe.height * n.y)); c.setAttribute('r', '18'); g.appendChild(c); return c; });",
       renderCode:
-        "nodes.forEach((n, i) => { const grow = K.ease('snappyOut', K.progress(frame, i * 6, i * 6 + 16)); const prune = !n.win ? K.lerp(1, 0.25, K.progress(frame, 30, 48)) : 1; els[i].setAttribute('r', (18 * grow).toFixed(1)); els[i].setAttribute('fill', n.win ? look.accent : look.surface); els[i].setAttribute('opacity', prune.toFixed(2)); });",
+        "nodes.forEach((n, i) => { const grow = i === 0 ? 1 : K.ease('snappyOut', K.progress(clamped, i * 6, i * 6 + 16)); const prune = !n.win ? K.lerp(1, 0.25, K.progress(clamped, 30, 48)) : 1; els[i].setAttribute('r', (18 * grow).toFixed(1)); els[i].setAttribute('fill', n.win ? look.accent : look.surface); els[i].setAttribute('opacity', prune.toFixed(2)); });",
     }),
   },
   {

@@ -3,10 +3,13 @@
  * OnSet's Shot Pattern Catalog.
  *
  * Every emitted snippet:
- * - Reads canvas geometry, fps, frames, safe areas, and look palette from `window.ONSET_SCENE` via `SceneKit`.
+ * - Reads canvas geometry (`width_px`, `height_px`), `fps`, `frames`, safe areas, and `look` palette
+ *   from `window.ONSET_SCENE` via `SceneKit`.
  * - Is 100% deterministic `render(frame)` with zero `Math.random()`, zero wall-clock APIs,
  *   zero `requestAnimationFrame` / `setInterval`, zero `repeat: -1`, and zero remote fonts/URLs.
- * - Uses only local offline scripts (`onset-scene.js`, `scene-kit.js`, and optional `motion-kit` ESM imports).
+ * - Wires host seek paths cleanly: binds `SceneKit.attach(tl, render)` + `window.__timelines` when GSAP
+ *   is present, registers a deterministic fallback timeline on `window.__timelines`, and listens to
+ *   `hf-seek` events so arbitrary out-of-order frame seeks always advance `render(frame)`.
  */
 
 export interface SnippetSpec {
@@ -35,13 +38,32 @@ export function buildDeterministicSnippet(spec: SnippetSpec): string {
     `  const S = K.scene();`,
     `  const safe = K.safeRect('main_content');`,
     `  const look = S.look || { background: '#0F172A', surface: '#1E293B', ink: '#F8FAFC', accent: '#38BDF8', accent_2: '#F59E0B' };`,
+    `  const maxFrame = Math.max(0, S.frames - 1);`,
     `  ${spec.initCode}`,
     `  function render(frame) {`,
-    `    const t = K.progress(frame, 0, Math.max(1, S.frames - 1));`,
+    `    const clamped = K.clamp(Math.round(frame), 0, maxFrame);`,
+    `    const t = K.progress(clamped, 0, Math.max(1, maxFrame));`,
     `    ${spec.renderCode}`,
     `  }`,
-    `  window.__onsetPatternRender = render;`,
-    `  render(0);`,
+    `  const seekSec = (sec) => render(K.frameOf(Number(sec) || 0));`,
+    `  window.__timelines = window.__timelines || {};`,
+    `  if (window.gsap && typeof window.gsap.timeline === 'function') {`,
+    `    const tl = window.gsap.timeline({ paused: true });`,
+    `    K.attach(tl, render);`,
+    `    window.__timelines[${JSON.stringify(spec.patternId)}] = tl;`,
+    `  } else {`,
+    `    let curSec = 0;`,
+    `    window.__timelines[${JSON.stringify(spec.patternId)}] = {`,
+    `      pause(sec) { if (sec !== undefined) { curSec = Number(sec) || 0; seekSec(curSec); } },`,
+    `      seek(sec) { curSec = Number(sec) || 0; seekSec(curSec); },`,
+    `      time(sec) { if (sec !== undefined) { curSec = Number(sec) || 0; seekSec(curSec); } return curSec; },`,
+    `    };`,
+    `    render(0);`,
+    `  }`,
+    `  window.addEventListener('hf-seek', (e) => {`,
+    `    const d = (e && e.detail) || {};`,
+    `    render(Number.isFinite(d.frame) ? d.frame : K.frameOf(Number(d.time) || 0));`,
+    `  });`,
     `</script>`,
   ].join('\n');
 }

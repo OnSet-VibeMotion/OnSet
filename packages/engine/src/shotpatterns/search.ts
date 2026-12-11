@@ -61,23 +61,23 @@ for (const group of SYNONYM_GROUPS) {
   }
 }
 
-const RATIO_ALIASES: Record<string, ShotAspectRatio> = {
-  '16:9': '16:9',
-  '16x9': '16:9',
-  'landscape-16x9': '16:9',
-  landscape: '16:9',
-  '9:16': '9:16',
-  '9x16': '9:16',
-  'vertical-9x16': '9:16',
-  vertical: '9:16',
-  '1:1': '1:1',
-  '1x1': '1:1',
-  'square-1x1': '1:1',
-  square: '1:1',
-  '3:4': '3:4',
-  '3x4': '3:4',
-  'vertical-3x4': '3:4',
-};
+const RATIO_ALIASES = new Map<string, ShotAspectRatio>([
+  ['16:9', '16:9'],
+  ['16x9', '16:9'],
+  ['landscape-16x9', '16:9'],
+  ['landscape', '16:9'],
+  ['9:16', '9:16'],
+  ['9x16', '9:16'],
+  ['vertical-9x16', '9:16'],
+  ['vertical', '9:16'],
+  ['1:1', '1:1'],
+  ['1x1', '1:1'],
+  ['square-1x1', '1:1'],
+  ['square', '1:1'],
+  ['3:4', '3:4'],
+  ['3x4', '3:4'],
+  ['vertical-3x4', '3:4'],
+]);
 
 const PATTERN_BY_ID = new Map<string, ShotPattern>(SHOT_PATTERNS.map((p) => [p.id.toLowerCase(), p]));
 
@@ -85,7 +85,7 @@ const PATTERN_BY_ID = new Map<string, ShotPattern>(SHOT_PATTERNS.map((p) => [p.i
 export function normalizeRatio(raw: string): ShotAspectRatio | null {
   const key = raw.trim().toLowerCase();
   if (!key) return null;
-  return RATIO_ALIASES[key] ?? null;
+  return RATIO_ALIASES.get(key) ?? null;
 }
 
 /** Resolve a category filter (exact ID or Chinese/English substring) to matching category IDs. */

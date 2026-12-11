@@ -79,6 +79,12 @@ describe('shotpatterns catalog integrity', () => {
       const code = p.scaffoldSnippet;
       expect(code, `${p.id} must use window.SceneKit / onset-scene.js`).toContain('onset-scene.js');
       expect(code, `${p.id} must reference scene-kit.js`).toContain('scene-kit.js');
+      expect(code, `${p.id} must wire host seek paths`).toContain('window.__timelines');
+      expect(code, `${p.id} must listen to hf-seek`).toContain("addEventListener('hf-seek'");
+      expect(code, `${p.id} must attach GSAP timeline when present`).toContain('K.attach(tl, render)');
+      expect(code, `${p.id} must use width_px/height_px instead of S.width/S.height`).not.toMatch(
+        /\bS\.(?:width|height)\b/,
+      );
       expect(code, `${p.id} must not use Math.random()`).not.toMatch(/Math\.random\s*\(/);
       expect(code, `${p.id} must not use wall clock`).not.toMatch(/\b(?:Date\.now|performance\.now|new\s+Date)\s*\(/);
       expect(code, `${p.id} must not use rAF or setInterval`).not.toMatch(
@@ -171,6 +177,9 @@ describe('bilingual intent search & filtering', () => {
     expect(normalizeRatio('vertical-3x4')).toBe('3:4');
     expect(normalizeRatio('square-1x1')).toBe('1:1');
     expect(normalizeRatio('invalid')).toBeNull();
+    expect(normalizeRatio('constructor')).toBeNull();
+    expect(normalizeRatio('__proto__')).toBeNull();
+    expect(normalizeRatio('toString')).toBeNull();
 
     const verticalHits = searchShotPatterns('对比', { ratio: '9:16', limit: 12 });
     expect(verticalHits.length).toBeGreaterThan(0);

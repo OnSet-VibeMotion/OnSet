@@ -52,7 +52,7 @@ export const DISNEY_PRINCIPLES: readonly DisneyPrincipleRule[] = [
       'Always resolve back to (1.0, 1.0) within settleMs (140–260ms) before the reading hold begins.',
     ],
     onsetImplementation:
-      'Use `squashStretch(velocity, { impact, maxDeform })` from `motion-kit/game-feel.js` driven purely by deterministic frame velocity or impact curve.',
+      'Use `squashStretch(velocity, { impact, maxStretch })` from `motion-kit/game-feel.js` (`maxStretch` is the final scale ratio, e.g. `{ maxStretch: 1.12 }` for UI cards or `{ maxStretch: 1.25 }` for characters) driven purely by deterministic frame velocity or impact curve.',
     motionKitApis: ['game-feel.js:squashStretch', 'game-feel.js:springWithVelocity'],
     antiPatterns: [
       'Scaling only X or Y without compensating the perpendicular axis (breaks perceived volume).',

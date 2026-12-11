@@ -116,7 +116,7 @@ export const ALGORITHMS_SYSTEMS_PATTERNS: readonly ShotPattern[] = [
       initCode:
         "const xs = [0.2, 0.5, 0.8].map((u) => safe.left + u * safe.width); const cy = safe.top + safe.height / 2; const g = document.getElementById('states'); const boxes = xs.map((x) => { const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect'); r.setAttribute('x', x - 52); r.setAttribute('y', cy - 28); r.setAttribute('width', '104'); r.setAttribute('height', '56'); r.setAttribute('rx', '14'); g.appendChild(r); return r; }); const tok = document.getElementById('token'); tok.setAttribute('fill', look.accent_2 || look.ink);",
       renderCode:
-        "const seg = t < 0.5 ? 0 : 1; const local = K.ease('smoothInOut', (t * 2) % 1); const x = K.lerp(xs[seg], xs[seg + 1], local); const y = cy - Math.sin(local * Math.PI) * 58; tok.setAttribute('cx', x.toFixed(1)); tok.setAttribute('cy', y.toFixed(1)); boxes.forEach((b, i) => b.setAttribute('fill', i === (local > 0.85 ? seg + 1 : seg) ? look.accent : look.surface));",
+        "const seg = t < 0.5 ? 0 : 1; const local = K.ease('smoothInOut', K.clamp(t * 2 - seg, 0, 1)); const x = K.lerp(xs[seg], xs[seg + 1], local); const y = cy - Math.sin(local * Math.PI) * 58; tok.setAttribute('cx', x.toFixed(1)); tok.setAttribute('cy', y.toFixed(1)); boxes.forEach((b, i) => b.setAttribute('fill', i === (local > 0.85 ? seg + 1 : seg) ? look.accent : look.surface));",
     }),
   },
   {
@@ -193,7 +193,7 @@ export const ALGORITHMS_SYSTEMS_PATTERNS: readonly ShotPattern[] = [
       initCode:
         "const names = ['UI / Surface', 'CLI & MCP Ops', 'TypeScript Engine', 'Offline Runtime']; const host = document.getElementById('layers'); Object.assign(host.style, { left: `${safe.left + 44}px`, top: `${safe.top + 70}px`, width: `${safe.width - 88}px` }); const slabs = names.map((nm, i) => { const d = document.createElement('div'); d.textContent = nm; Object.assign(d.style, { padding: '18px 24px', marginBottom: '16px', borderRadius: '14px', background: i === 2 ? look.accent : look.surface, color: look.ink, font: '700 24px sans-serif' }); host.appendChild(d); return d; });",
       renderCode:
-        "slabs.forEach((el, i) => { const idx = slabs.length - 1 - i; const p = K.ease('drawerOut', K.progress(frame, idx * 6, idx * 6 + 18)); el.style.opacity = p.toFixed(3); el.style.transform = `translateY(${((1 - p) * 34).toFixed(1)}px)`; });",
+        "slabs.forEach((el, i) => { const idx = slabs.length - 1 - i; const p = idx === 0 ? 1 : K.ease('drawerOut', K.progress(clamped, idx * 6, idx * 6 + 18)); el.style.opacity = p.toFixed(3); el.style.transform = `translateY(${((1 - p) * 34).toFixed(1)}px)`; });",
     }),
   },
   {

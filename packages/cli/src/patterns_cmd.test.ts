@@ -58,6 +58,8 @@ describe('onset patterns CLI & MCP budget compliance', () => {
     expect(human.code, human.stderr).toBe(0);
     expect(human.stdout).toContain('data-kpi-counter-hero');
     expect(human.stdout).toContain('Disney 原则');
+    expect(human.stdout).toContain('· 规则：');
+    expect(human.stdout).toContain('· 实现：');
     expect(human.stdout).toContain('onset-scene.js');
 
     const jsonRes = await runCli(['patterns', 'show', 'data-kpi-counter-hero', '--json']);
@@ -87,6 +89,10 @@ describe('onset patterns CLI & MCP budget compliance', () => {
     const badRatio = await runCli(['patterns', 'search', 'kpi', '--ratio', '21:9']);
     expect(badRatio.code).toBe(1);
     expect(badRatio.stderr).toContain('不支持');
+
+    const zeroLimit = await runCli(['patterns', 'search', 'kpi', '--limit', '0']);
+    expect(zeroLimit.code).toBe(1);
+    expect(zeroLimit.stderr).toContain('limit');
   });
 
   it('keeps compact MCP eager schema budget at +0 B while remaining discoverable via tool_search', () => {
