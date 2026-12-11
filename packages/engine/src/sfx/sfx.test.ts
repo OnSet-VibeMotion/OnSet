@@ -13,6 +13,7 @@ import {
   FreesoundApiKeyEnv,
   getSfx,
   getSfxProvider,
+  getSfxProviderByPrefix,
   inspectSfxFile,
   isLicenseAllowedForDownload,
   isLicenseAllowedForSearch,
@@ -36,6 +37,7 @@ import {
   searchSfx,
   sfxCreditsPath,
   upsertSearchItemsInCache,
+  withSfxResponse,
 } from './index';
 
 const hasFfmpeg =
@@ -218,11 +220,24 @@ describe('sfx license hygiene, ID validation, taxonomy, and proxy resolution', (
     expect(resolveProxyUrl('https://localhost/test', env)).toBe('');
 
     expect(listSfxProviders()).toContain('freesound');
-    expect(getSfxProvider('fs').id).toBe('freesound');
+    expect(getSfxProvider('freesound').id).toBe('freesound');
+    expect(getSfxProviderByPrefix('fs').id).toBe('freesound');
     expect(() => getSfxProvider('unknown-source')).toThrow(/未知音效提供方/);
+    expect(() => getSfxProviderByPrefix('zz')).toThrow(/未知音效 ID 前缀/);
 
+    // 前缀与另一提供方 ID 同名时，getSfxProviderByPrefix 必须严格按前缀路由，且拒绝重复前缀
     registerSfxProvider({
-      id: 'custom-cc0',
+      id: 'cc',
+      prefix: 'pa',
+      async search() {
+        return { mode: 'api', count: 0, results: [] };
+      },
+      async fetchItem() {
+        throw new Error('not implemented');
+      },
+    });
+    registerSfxProvider({
+      id: 'other-cc0',
       prefix: 'cc',
       async search() {
         return { mode: 'api', count: 0, results: [] };
@@ -231,7 +246,20 @@ describe('sfx license hygiene, ID validation, taxonomy, and proxy resolution', (
         throw new Error('not implemented');
       },
     });
-    expect(getSfxProvider('cc').id).toBe('custom-cc0');
+    expect(getSfxProvider('cc').id).toBe('cc');
+    expect(getSfxProviderByPrefix('cc').id).toBe('other-cc0');
+    expect(() =>
+      registerSfxProvider({
+        id: 'dup-prefix-provider',
+        prefix: 'cc',
+        async search() {
+          return { mode: 'api', count: 0, results: [] };
+        },
+        async fetchItem() {
+          throw new Error('not implemented');
+        },
+      }),
+    ).toThrow(/已被提供方/);
   });
 });
 
@@ -341,19 +369,72 @@ describe('Freesound dual-mode search (API v2 + public HTML parser) and cache ind
     expect(byRes.results.map((r) => r.id)).toEqual(['fs:1002']);
     expect(byRes.results[0].attribution_required).toBe(true);
 
-    // 单页解析同样能提取 og:audio 与许可证
+    // 单页解析严格从主音效专用许可区（rel="license"）提取，绝不被描述里的参考 CC0 链接欺骗
     const singleHtml = `<html><head>
       <meta property="og:title" content="Rain Ambience by rainmaker" />
       <meta property="og:audio" content="https://cdn.freesound.org/previews/5/5050_hq.mp3" />
     </head><body>
       <a href="/people/rainmaker/sounds/5050/">Rain Ambience</a>
-      <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a>
+      <a rel="license" href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a>
     </body></html>`;
     const single = parseFreesoundPublicSoundPage(singleHtml, '5050');
     expect(single.id).toBe('fs:5050');
     expect(single.license_short).toBe('CC0');
     expect(single.author).toBe('rainmaker');
     expect(single.preview_url).toBe('https://cdn.freesound.org/previews/5/5050_hq.mp3');
+
+    // 回归：文件名含 "CC0" 但无独立许可字段，或同卡许可冲突，一律判 Unknown；详情页描述里夹带参考 CC0 链接不得覆盖主许可
+    const spoofedSearchHtml = `
+      <div class="bw-search__result">
+        <div class="bw-player" data-sound-id="2001" data-title="My CC0 Pack (actually BY)" data-duration="1.0"
+             data-mp3="https://cdn.freesound.org/previews/2/2001_hq.mp3" data-username="spoofer"></div>
+        <a href="/people/spoofer/sounds/2001/">My CC0 Pack (actually BY)</a>
+      </div>
+      <div class="bw-search__result">
+        <div class="bw-player" data-sound-id="2002" data-title="Conflicting License" data-duration="1.0"
+             data-mp3="https://cdn.freesound.org/previews/2/2002_hq.mp3" data-username="conflicter"></div>
+        <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a>
+        <a href="https://creativecommons.org/licenses/by/4.0/">CC-BY</a>
+      </div>
+      <div class="bw-search__result">
+        <div class="bw-player" data-sound-id="2003" data-title="Title Attr CC0" data-duration="0.8"
+             data-mp3="https://cdn.freesound.org/previews/2/2003_hq.mp3" data-username="realcc0"></div>
+        <span title="License: Creative Commons 0"></span>
+      </div>`;
+    const spoofed = parseFreesoundPublicSearchHtml(spoofedSearchHtml);
+    expect(spoofed.map((i) => [i.id, i.license_short])).toEqual([
+      ['fs:2001', 'Unknown'],
+      ['fs:2002', 'Unknown'],
+      ['fs:2003', 'CC0'],
+    ]);
+
+    const detailWithRefLink = `<html><head>
+      <meta property="og:title" content="Main NC Sound by artist" />
+      <meta property="og:audio" content="https://cdn.freesound.org/previews/5/5051_hq.mp3" />
+    </head><body>
+      <div class="description">Inspired by <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 sample</a></div>
+      <div id="sound_license"><a rel="license" href="https://creativecommons.org/licenses/by-nc/4.0/">BY-NC</a></div>
+    </body></html>`;
+    expect(parseFreesoundPublicSoundPage(detailWithRefLink, '5051').license_short).toBe('CC-BY-NC');
+  });
+
+  it('keeps timeout and abort active until response body consumption finishes', async () => {
+    const stalledFetch: FetchLike = async () => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array([1, 2, 3]));
+          // 故意不 close，模拟服务端发送响应头与首包后卡死
+        },
+      });
+      return new Response(stream, { status: 200 });
+    };
+    await expect(
+      withSfxResponse(
+        'https://freesound.org/test',
+        { fetch: stalledFetch, timeoutMs: 120, context: '卡死正文测试' },
+        async (res) => await res.text(),
+      ),
+    ).rejects.toMatchObject({ name: 'SfxNetworkError', code: 'timeout' });
   });
 
   it('surfaces clear offline and rate-limit errors without crashing builds', async () => {
@@ -459,6 +540,21 @@ describe('sfx get: caching, strict license guard, credits ledger, and path safet
     const creditsB = readSfxCredits(outDirB);
     expect(creditsB.entries.map((e) => e.id)).toEqual(['fs:3001', 'fs:3002']);
     expect(creditsB.entries[1].attribution_required).toBe(true);
+
+    // 回归：批次后续条目失败时，先前已交付到目标目录的 CC-BY 音频仍已写入 sfx-credits.json
+    const outDirPartial = makeTempDir('onset-sfx-partial-');
+    await expect(
+      getSfx({
+        ids: ['fs:3002', 'fs:bad-id'],
+        outDir: outDirPartial,
+        license: 'by',
+        cacheDir,
+        fetch: offlineFetch,
+      }),
+    ).rejects.toThrow();
+    const partialCredits = readSfxCredits(outDirPartial);
+    expect(partialCredits.entries.map((e) => e.id)).toEqual(['fs:3002']);
+    expect(partialCredits.entries[0].attribution_required).toBe(true);
   });
 
   it('rejects symlink output dirs, traversal names, and oversized audio streams', async () => {
@@ -607,6 +703,35 @@ describe('pure PCM acoustic helpers and real FFmpeg inspection + -14 LUFS normal
       });
       expect(reused.items[0].from_cache).toBe(true);
       expect(fs.existsSync(reused.items[0].file_path)).toBe(true);
+
+      // 回归：不同 targetLufs 配置必须按完整配置隔离缓存文件，绝不互相污染或错误复用
+      const outCustom = makeTempDir('onset-sfx-ffmpeg-custom-');
+      const customLufs = await getSfx({
+        ids: ['fs:5001'],
+        outDir: outCustom,
+        normalize: true,
+        targetLufs: -24,
+        cacheDir,
+        toolchain: tc,
+        fetch: async () => {
+          throw new Error('must reuse raw cache');
+        },
+      });
+      const outDefault = makeTempDir('onset-sfx-ffmpeg-default-');
+      const defaultLufs = await getSfx({
+        ids: ['fs:5001'],
+        outDir: outDefault,
+        normalize: true,
+        cacheDir,
+        toolchain: tc,
+        fetch: async () => {
+          throw new Error('must reuse raw cache');
+        },
+      });
+      expect(customLufs.items[0].cache_file).not.toBe(defaultLufs.items[0].cache_file);
+      expect(defaultLufs.items[0].acoustic!.integrated_lufs!).toBeGreaterThan(
+        customLufs.items[0].acoustic!.integrated_lufs! + 3,
+      );
     },
   );
 });

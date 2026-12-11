@@ -1,7 +1,9 @@
 /**
  * Freesound 公开搜索页与单条音效页 HTML 元数据解析器：
- * 严格限定单张卡片窗口并正向核验许可证（CC0 / CC-BY / CC-BY-NC / Sampling+），
- * 无法确认许可证的卡片一律标为 Unknown 并由上层丢弃，绝不猜测 CC0。
+ * - 搜索卡片仅从独立的许可证字段（license 链接、title="License: ..." 或专用许可图标类）确认许可，
+ *   绝不扫描文件名（data-title）或自由正文；字段缺失或存在冲突时一律返回 Unknown；
+ * - 单条详情页仅从主音效专用许可区（rel="license" 或主许可容器）读取许可，
+ *   绝不用描述正文中的参考链接或全页首个 CC 链接替代。
  */
 import {
   canonicalSfxId,
@@ -30,31 +32,109 @@ function readAttr(tag: string, name: string): string {
   return m ? decodeHtmlEntities((m[1] ?? m[2] ?? '').trim()) : '';
 }
 
-function detectLicenseInHtml(snippet: string): { url: string; short: SfxLicenseShort } {
-  const urlMatch = /https?:\/\/creativecommons\.org\/[^\s"'<>]+/i.exec(snippet);
-  if (urlMatch) {
-    const url = urlMatch[0];
-    return { url, short: normalizeLicenseShort(url) };
+interface LicenseCandidate {
+  url: string;
+  short: SfxLicenseShort;
+}
+
+function classifyLicenseSignal(raw: string): LicenseCandidate | null {
+  const short = normalizeLicenseShort(raw);
+  if (short === 'Unknown') return null;
+  const trimmed = raw.trim();
+  const url = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : short === 'CC0'
+      ? 'https://creativecommons.org/publicdomain/zero/1.0/'
+      : short === 'CC-BY'
+        ? 'https://creativecommons.org/licenses/by/4.0/'
+        : short === 'CC-BY-NC'
+          ? 'https://creativecommons.org/licenses/by-nc/4.0/'
+          : 'https://creativecommons.org/licenses/sampling+/1.0/';
+  return { url, short };
+}
+
+function resolveUniqueCandidate(candidates: readonly LicenseCandidate[]): LicenseCandidate {
+  if (candidates.length === 0) return { url: '', short: 'Unknown' };
+  const distinct = new Map<SfxLicenseShort, LicenseCandidate>();
+  for (const c of candidates) {
+    if (!distinct.has(c.short)) distinct.set(c.short, c);
   }
-  const lower = snippet.toLowerCase();
-  if (lower.includes('by-nc') || lower.includes('noncommercial') || lower.includes('cc-nc')) {
-    return { url: 'https://creativecommons.org/licenses/by-nc/4.0/', short: 'CC-BY-NC' };
+  // 同一区块出现多个相互冲突的许可证信号时一律按 Unknown 保守拒绝。
+  if (distinct.size !== 1) return { url: '', short: 'Unknown' };
+  return [...distinct.values()][0]!;
+}
+
+/**
+ * 仅从当前搜索卡片的独立许可证字段提取许可（不扫描 data-title、描述或普通文本）：
+ * 1) `title="License: ..."` / `data-license="..."` 属性；
+ * 2) `<a ... href="https://creativecommons.org/...">` 独立许可链接；
+ * 3) Freesound 专用许可图标类 `bw-icon-cc-zero` / `bw-icon-cc-by` / `bw-icon-cc-nc` / `bw-icon-cc-sampling`。
+ */
+function detectCardLicense(snippet: string): LicenseCandidate {
+  const candidates: LicenseCandidate[] = [];
+
+  for (const m of snippet.matchAll(/\btitle\s*=\s*(?:"License:\s*([^"]+)"|'License:\s*([^']+)')/gi)) {
+    const val = decodeHtmlEntities((m[1] ?? m[2] ?? '').trim());
+    const hit = classifyLicenseSignal(val);
+    if (hit) candidates.push(hit);
   }
-  if (lower.includes('sampling+')) {
-    return { url: 'https://creativecommons.org/licenses/sampling+/1.0/', short: 'Sampling+' };
+
+  for (const m of snippet.matchAll(/\bdata-license\s*=\s*(?:"([^"]+)"|'([^']+)')/gi)) {
+    const val = decodeHtmlEntities((m[1] ?? m[2] ?? '').trim());
+    const hit = classifyLicenseSignal(val);
+    if (hit) candidates.push(hit);
   }
-  if (
-    lower.includes('cc-zero') ||
-    lower.includes('cc0') ||
-    lower.includes('creative commons 0') ||
-    lower.includes('publicdomain/zero')
-  ) {
-    return { url: 'https://creativecommons.org/publicdomain/zero/1.0/', short: 'CC0' };
+
+  for (const m of snippet.matchAll(
+    /<a\b[^>]*\bhref\s*=\s*["'](https?:\/\/creativecommons\.org\/[^"'<>]+)["'][^>]*>/gi,
+  )) {
+    const hit = classifyLicenseSignal(decodeHtmlEntities(m[1]));
+    if (hit) candidates.push(hit);
   }
-  if (lower.includes('cc-by') || lower.includes('attribution')) {
-    return { url: 'https://creativecommons.org/licenses/by/4.0/', short: 'CC-BY' };
+
+  for (const m of snippet.matchAll(/\bclass\s*=\s*["'][^"']*\b(bw-icon-cc-(?:zero|by|nc|sampling))\b[^"']*["']/gi)) {
+    const cls = m[1].toLowerCase();
+    if (cls === 'bw-icon-cc-nc')
+      candidates.push({ url: 'https://creativecommons.org/licenses/by-nc/4.0/', short: 'CC-BY-NC' });
+    else if (cls === 'bw-icon-cc-zero')
+      candidates.push({ url: 'https://creativecommons.org/publicdomain/zero/1.0/', short: 'CC0' });
+    else if (cls === 'bw-icon-cc-by')
+      candidates.push({ url: 'https://creativecommons.org/licenses/by/4.0/', short: 'CC-BY' });
+    else if (cls === 'bw-icon-cc-sampling')
+      candidates.push({ url: 'https://creativecommons.org/licenses/sampling+/1.0/', short: 'Sampling+' });
   }
-  return { url: '', short: 'Unknown' };
+
+  return resolveUniqueCandidate(candidates);
+}
+
+/**
+ * 仅从单条音效详情页的主音效许可区提取许可（绝不扫描描述正文或全页首个 CC 链接）：
+ * 支持 Freesound 的 `rel="license"` 主许可锚点，或专用 `#sound_license` / `.bw-sound-page__license` 容器。
+ */
+function detectDetailPageLicense(html: string): LicenseCandidate {
+  const candidates: LicenseCandidate[] = [];
+
+  for (const m of html.matchAll(/<a\b[^>]*>/gi)) {
+    const anchor = m[0];
+    if (!/\brel\s*=\s*["'][^"']*\blicense\b[^"']*["']/i.test(anchor)) continue;
+    const href = readAttr(anchor, 'href');
+    if (!/^https?:\/\/creativecommons\.org\//i.test(href)) continue;
+    const hit = classifyLicenseSignal(href);
+    if (hit) candidates.push(hit);
+  }
+  if (candidates.length > 0) return resolveUniqueCandidate(candidates);
+
+  const containerPatterns = [
+    /<[^>]+id\s*=\s*["']sound_license["'][^>]*>[\s\S]{0,1200}?<\/(?:div|section|p|span)>/gi,
+    /<[^>]+class\s*=\s*["'][^"']*\bbw-sound-page__license\b[^"']*["'][^>]*>[\s\S]{0,1200}?<\/(?:div|section|p|span)>/gi,
+  ];
+  for (const re of containerPatterns) {
+    for (const m of html.matchAll(re)) {
+      const hit = detectCardLicense(m[0]);
+      if (hit.short !== 'Unknown') candidates.push(hit);
+    }
+  }
+  return resolveUniqueCandidate(candidates);
 }
 
 function parseDurationSeconds(raw: string): number {
@@ -84,7 +164,6 @@ export function parseFreesoundPublicSearchHtml(html: string, publicBaseUrl = Fre
     const prevEnd = i > 0 ? (matches[i - 1].index ?? 0) + matches[i - 1][0].length : 0;
     const rawNextIdx =
       i + 1 < matches.length ? (matches[i + 1].index ?? html.length) : Math.min(html.length, startIdx + 4000);
-    // 严格把窗口限定在当前卡片内，防止向前或向后跨卡片错读上一条/下一条音效的许可证。
     const nextCardMarker = html.indexOf('bw-search__result', startIdx + tag.length);
     const nextIdx = nextCardMarker > startIdx && nextCardMarker < rawNextIdx ? nextCardMarker : rawNextIdx;
     const forwardWindow = html.slice(startIdx, Math.min(nextIdx, startIdx + 3500));
@@ -126,8 +205,8 @@ export function parseFreesoundPublicSearchHtml(html: string, publicBaseUrl = Fre
         : '') ||
       `sound-${providerId}`;
     const duration = parseDurationSeconds(readAttr(tag, 'data-duration'));
-    const forwardLicense = detectLicenseInHtml(forwardWindow);
-    const licenseInfo = forwardLicense.short !== 'Unknown' ? forwardLicense : detectLicenseInHtml(cardWindow);
+    const forwardLicense = detectCardLicense(forwardWindow);
+    const licenseInfo = forwardLicense.short !== 'Unknown' ? forwardLicense : detectCardLicense(cardWindow);
     const sourceUrl = soundLink
       ? `${base}${soundLink[1]}`
       : `${base}/people/${encodeURIComponent(author)}/sounds/${providerId}/`;
@@ -156,15 +235,16 @@ export function parseFreesoundPublicSearchHtml(html: string, publicBaseUrl = Fre
   return items;
 }
 
-/** 解析 Freesound 单条公开音效页（/s/<id>/）的预览音频、作者、时长与许可证元数据。 */
+/**
+ * 解析 Freesound 单条公开音效页（/s/<id>/）的预览音频、作者、时长与主音效许可证元数据。
+ * 许可证严格取自详情页主音效专用许可区（rel="license" / #sound_license / .bw-sound-page__license）。
+ */
 export function parseFreesoundPublicSoundPage(
   html: string,
   providerId: string,
   publicBaseUrl = FreesoundPublicBaseUrl,
 ): SfxItem {
   const fromCard = parseFreesoundPublicSearchHtml(html, publicBaseUrl).find((it) => it.provider_id === providerId);
-  if (fromCard && fromCard.license_short !== 'Unknown') return fromCard;
-
   const base = publicBaseUrl.replace(/\/+$/, '');
   const ogAudio =
     /<meta[^>]+property="og:audio"[^>]+content="([^"]+)"/i.exec(html)?.[1] ??
@@ -192,7 +272,7 @@ export function parseFreesoundPublicSoundPage(
       : soundLink
         ? decodeURIComponent(soundLink[2])
         : 'unknown';
-  const licenseInfo = detectLicenseInHtml(html);
+  const licenseInfo = detectDetailPageLicense(html);
   const sourceUrl = soundLink ? `${base}${soundLink[1]}` : `${base}/s/${providerId}/`;
 
   return {

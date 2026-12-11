@@ -2,6 +2,7 @@
  * CC0 实录音效高层服务：串联声学词表解析、双模式检索、严格许可证过滤、本地缓存复用、
  * FFmpeg 声学质检/规范化（经 mediaprobe）与 sfx-credits.json 归属账本。
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from '../fsutil';
@@ -9,7 +10,6 @@ import {
   DefaultSfxSilenceThresholdDB,
   DefaultSfxTargetLUFS,
   DefaultSfxTruePeakMaxDB,
-  type InspectSfxAudioOptions,
   inspectSfxAudio,
   newToolchain,
   normalizeSfxAudio,
@@ -23,20 +23,16 @@ import {
   readSfxCacheIndex,
   resolveSfxCacheDir,
   sha256OfBuffer,
-  upsertSearchItemsInCache,
   writeCacheAttribution,
   writeSfxCacheIndex,
 } from './cache';
-import { assertSafeOutDir, resolveSafeOutFile, safeSfxSlug, upsertSfxCredits } from './credits';
-import { performSfxFetch, readResponseBytesWithLimit } from './network';
-import { getSfxProvider } from './providers';
-import { resolveAcousticQuery } from './taxonomy';
+import { assertSafeOutDir, resolveSafeOutFile, safeSfxSlug, sfxCreditsPath, upsertSfxCredits } from './credits';
+import { readResponseBytesWithLimit, withSfxResponse } from './network';
+import { getSfxProviderByPrefix } from './providers';
 import {
   DefaultSfxDownloadTimeoutMs,
-  DefaultSfxLimit,
   DefaultSfxMaxBytes,
   isLicenseAllowedForDownload,
-  MaxSfxLimit,
   parseCanonicalSfxId,
   parseLicenseFilter,
   type SfxCreditEntry,
@@ -46,9 +42,9 @@ import {
   type SfxItem,
   SfxLicenseError,
   SfxNetworkError,
-  type SfxSearchOptions,
-  type SfxSearchResult,
 } from './types';
+
+export { type InspectSfxFileOptions, inspectSfxFile, searchSfx } from './search_inspect';
 
 function tryCreateToolchain(toolchain?: Toolchain, env?: Record<string, string | undefined>): Toolchain | null {
   if (toolchain) return toolchain;
@@ -61,60 +57,6 @@ function tryCreateToolchain(toolchain?: Toolchain, env?: Record<string, string |
   } catch {
     return null;
   }
-}
-
-/** 检索 CC0/CC-BY 实录音效并写入本地跨项目缓存索引。 */
-export async function searchSfx(opts: SfxSearchOptions): Promise<SfxSearchResult> {
-  const rawQuery = opts.query.trim();
-  if (!rawQuery) throw new Error('检索关键词 query 不能为空');
-
-  const license = parseLicenseFilter(opts.license);
-  const resolved = resolveAcousticQuery(rawQuery);
-  const minDuration = opts.minDuration ?? resolved.matched?.recommended_min_duration;
-  const maxDuration = opts.maxDuration ?? resolved.matched?.recommended_max_duration;
-  const limit = Math.max(1, Math.min(MaxSfxLimit, Math.floor(opts.limit ?? DefaultSfxLimit)));
-  const page = Math.max(1, Math.floor(opts.page ?? 1));
-  const sort = opts.sort ?? 'score';
-
-  const provider = getSfxProvider(opts.provider ?? 'freesound');
-  const response = await provider.search({
-    query: resolved.search_query,
-    license,
-    minDuration,
-    maxDuration,
-    limit,
-    page,
-    sort,
-    apiKey: opts.apiKey,
-    baseUrl: opts.baseUrl,
-    publicBaseUrl: opts.publicBaseUrl,
-    env: opts.env,
-    fetch: opts.fetch,
-    timeoutMs: opts.timeoutMs,
-    signal: opts.signal,
-  });
-
-  const cacheDir = resolveSfxCacheDir({ cacheDir: opts.cacheDir, env: opts.env });
-  let cacheIndexFile: string | undefined;
-  if (response.results.length > 0) {
-    cacheIndexFile = upsertSearchItemsInCache(cacheDir, response.results);
-  }
-
-  return {
-    query: rawQuery,
-    resolved_query: resolved.search_query,
-    ...(resolved.matched ? { taxonomy_match: resolved.matched } : {}),
-    provider: provider.id,
-    mode: response.mode,
-    license,
-    ...(minDuration !== undefined ? { min_duration: minDuration } : {}),
-    ...(maxDuration !== undefined ? { max_duration: maxDuration } : {}),
-    page,
-    limit,
-    count: response.count,
-    results: response.results,
-    ...(cacheIndexFile ? { cache_index_path: cacheIndexFile } : {}),
-  };
 }
 
 function extFromUrl(rawUrl: string): string {
@@ -135,10 +77,40 @@ function assertItemLicense(item: SfxItem, licensePolicy: ReturnType<typeof parse
   }
 }
 
+function buildProcessedCacheSpec(opts: {
+  normalize: boolean;
+  trimSilence: boolean;
+  targetLufs: number;
+  ceilingDb: number;
+  silenceThresholdDb: number;
+}): { specKey: string; fileName: string; isDefault: boolean } {
+  const isDefault =
+    opts.silenceThresholdDb === DefaultSfxSilenceThresholdDB &&
+    opts.targetLufs === DefaultSfxTargetLUFS &&
+    opts.ceilingDb === DefaultSfxTruePeakMaxDB;
+  const specKey = [
+    `norm=${opts.normalize ? 1 : 0}`,
+    `trim=${opts.trimSilence ? 1 : 0}`,
+    `lufs=${opts.targetLufs}`,
+    `tp=${opts.ceilingDb}`,
+    `sil=${opts.silenceThresholdDb}`,
+  ].join('|');
+  if (isDefault) {
+    const fileName = opts.normalize
+      ? opts.trimSilence
+        ? 'normalized-48k-trimmed.wav'
+        : 'normalized-48k.wav'
+      : 'trimmed-48k.wav';
+    return { specKey, fileName, isDefault: true };
+  }
+  const digest = crypto.createHash('sha256').update(specKey).digest('hex').slice(0, 12);
+  return { specKey, fileName: `processed-48k-${digest}.wav`, isDefault: false };
+}
+
 /**
  * 获取一条或多条音效：优先命中本地缓存，否则拉取预览音频、严格校验许可证、
  * 写缓存归属 attribution.json、可选执行 FFmpeg 静音裁剪与 -14 LUFS 48kHz 立体声 WAV 规范化，
- * 并在目标目录写出音频与 sfx-credits.json。
+ * 并逐条原子写出目标音频与 sfx-credits.json（即使批次后续条目失败也不会遗留无账本音频）。
  */
 export async function getSfx(opts: SfxGetOptions): Promise<SfxGetResult> {
   if (!opts.ids || opts.ids.length === 0) {
@@ -154,10 +126,13 @@ export async function getSfx(opts: SfxGetOptions): Promise<SfxGetResult> {
   const targetLufs = opts.targetLufs ?? DefaultSfxTargetLUFS;
   const ceilingDb = opts.ceilingDb ?? DefaultSfxTruePeakMaxDB;
   const maxBytes = opts.maxBytes ?? DefaultSfxMaxBytes;
-  const isDefaultProcessSpec =
-    silenceThresholdDb === DefaultSfxSilenceThresholdDB &&
-    targetLufs === DefaultSfxTargetLUFS &&
-    ceilingDb === DefaultSfxTruePeakMaxDB;
+  const processSpec = buildProcessedCacheSpec({
+    normalize: shouldNormalize,
+    trimSilence: shouldTrim,
+    targetLufs,
+    ceilingDb,
+    silenceThresholdDb,
+  });
 
   const tc = tryCreateToolchain(opts.toolchain, opts.env);
   if (needsFfmpegProcessing && !tc) {
@@ -166,7 +141,7 @@ export async function getSfx(opts: SfxGetOptions): Promise<SfxGetResult> {
 
   const index = readSfxCacheIndex(cacheDir);
   const fetchedItems: SfxFetchedItem[] = [];
-  const creditEntries: SfxCreditEntry[] = [];
+  let creditsPath = sfxCreditsPath(outDir);
 
   for (const rawId of opts.ids) {
     const parsed = parseCanonicalSfxId(rawId);
@@ -174,7 +149,7 @@ export async function getSfx(opts: SfxGetOptions): Promise<SfxGetResult> {
     let item = cachedEntry?.item;
 
     if (!item) {
-      const provider = getSfxProvider(parsed.provider);
+      const provider = getSfxProviderByPrefix(parsed.prefix);
       item = await provider.fetchItem({
         providerId: parsed.provider_id,
         apiKey: opts.apiKey,
@@ -207,20 +182,25 @@ export async function getSfx(opts: SfxGetOptions): Promise<SfxGetResult> {
       if (!item.preview_url) {
         throw new SfxNetworkError(`音效 ${item.id} 缺少可下载的预览音频地址`, 'http');
       }
-      const res = await performSfxFetch(item.preview_url, {
-        fetch: opts.fetch,
-        env: opts.env,
-        timeoutMs: opts.timeoutMs ?? DefaultSfxDownloadTimeoutMs,
-        signal: opts.signal,
-        context: `下载音效 ${item.id}`,
-      });
-      if (res.status === 429) {
-        throw new SfxNetworkError(`下载音效 ${item.id} 触发速率限制（HTTP 429），请稍后重试。`, 'rate_limit');
-      }
-      if (!res.ok) {
-        throw new SfxNetworkError(`下载音效 ${item.id} 失败（HTTP ${res.status} ${res.statusText}）`, 'http');
-      }
-      rawBytes = await readResponseBytesWithLimit(res, item.id, maxBytes);
+      rawBytes = await withSfxResponse(
+        item.preview_url,
+        {
+          fetch: opts.fetch,
+          env: opts.env,
+          timeoutMs: opts.timeoutMs ?? DefaultSfxDownloadTimeoutMs,
+          signal: opts.signal,
+          context: `下载音效 ${item.id}`,
+        },
+        async (res, reqSignal) => {
+          if (res.status === 429) {
+            throw new SfxNetworkError(`下载音效 ${item.id} 触发速率限制（HTTP 429），请稍后重试。`, 'rate_limit');
+          }
+          if (!res.ok) {
+            throw new SfxNetworkError(`下载音效 ${item.id} 失败（HTTP ${res.status} ${res.statusText}）`, 'http');
+          }
+          return await readResponseBytesWithLimit(res, item.id, maxBytes, reqSignal);
+        },
+      );
       const ext = detectAudioExt(rawBytes, extFromUrl(item.preview_url));
       rawAbsPath = path.join(itemCacheDir, `raw${ext}`);
       if (fs.existsSync(rawAbsPath) && fs.lstatSync(rawAbsPath).isSymbolicLink()) {
@@ -240,18 +220,16 @@ export async function getSfx(opts: SfxGetOptions): Promise<SfxGetResult> {
     let acoustic: SfxAcousticProfile | undefined = cachedEntry?.acoustic;
     let normalizedRel = cachedEntry?.normalized_file;
     let trimmedNormalizedRel = cachedEntry?.trimmed_normalized_file;
+    const processedFiles: Record<string, string> = { ...(cachedEntry?.processed_files ?? {}) };
 
     if (needsFfmpegProcessing && tc) {
-      const processedName = shouldNormalize
-        ? shouldTrim
-          ? 'normalized-48k-trimmed.wav'
-          : 'normalized-48k.wav'
-        : 'trimmed-48k.wav';
-      const processedAbs = path.join(itemCacheDir, processedName);
+      const processedAbs = path.join(itemCacheDir, processSpec.fileName);
       if (fs.existsSync(processedAbs) && fs.lstatSync(processedAbs).isSymbolicLink()) {
         throw new Error(`音效缓存文件不允许是符号链接：${processedAbs}`);
       }
-      const canReuseProcessed = fromCache && isDefaultProcessSpec && isSafeFileInside(cacheDir, processedAbs);
+      const recordedRel = processedFiles[processSpec.specKey];
+      const expectedRel = path.relative(cacheDir, processedAbs).split(path.sep).join('/');
+      const canReuseProcessed = fromCache && recordedRel === expectedRel && isSafeFileInside(cacheDir, processedAbs);
 
       if (canReuseProcessed) {
         deliveredSourceAbs = processedAbs;
@@ -274,10 +252,10 @@ export async function getSfx(opts: SfxGetOptions): Promise<SfxGetResult> {
         acoustic = result.after;
       }
 
-      if (shouldNormalize && isDefaultProcessSpec) {
-        const relProc = path.relative(cacheDir, processedAbs).split(path.sep).join('/');
-        if (shouldTrim) trimmedNormalizedRel = relProc;
-        else normalizedRel = relProc;
+      processedFiles[processSpec.specKey] = expectedRel;
+      if (shouldNormalize && processSpec.isDefault) {
+        if (shouldTrim) trimmedNormalizedRel = expectedRel;
+        else normalizedRel = expectedRel;
       }
     } else if (tc) {
       try {
@@ -300,12 +278,37 @@ export async function getSfx(opts: SfxGetOptions): Promise<SfxGetResult> {
       raw_file: rawRel,
       ...(normalizedRel ? { normalized_file: normalizedRel } : {}),
       ...(trimmedNormalizedRel ? { trimmed_normalized_file: trimmedNormalizedRel } : {}),
+      ...(Object.keys(processedFiles).length > 0 ? { processed_files: processedFiles } : {}),
       attribution_file: attribution.relPath,
       sha256: rawSha,
       ...(acoustic ? { acoustic } : {}),
       updated_at: now,
     };
     index.entries[item.id] = cachedEntry;
+
+    const creditEntry: SfxCreditEntry = {
+      id: item.id,
+      provider: item.provider,
+      name: item.name,
+      file: outFileName,
+      license: item.license,
+      license_short: item.license_short,
+      author: item.author,
+      source_url: item.source_url,
+      attribution: item.attribution,
+      attribution_required: item.attribution_required,
+      normalized: shouldNormalize,
+      trimmed_silence: trimmed,
+      sha256: deliveredSha,
+      duration_seconds: acoustic?.duration_seconds ?? item.duration_seconds,
+      integrated_lufs: acoustic?.integrated_lufs ?? null,
+      true_peak_dbtp: acoustic?.true_peak_dbtp ?? null,
+      fetched_at: now,
+    };
+
+    // 逐条原子提交缓存索引与目标归属账本，确保批次后续失败时已交付文件不缺失归属记录。
+    writeSfxCacheIndex(cacheDir, index);
+    creditsPath = upsertSfxCredits(outDir, [creditEntry]);
 
     fetchedItems.push({
       id: item.id,
@@ -326,30 +329,7 @@ export async function getSfx(opts: SfxGetOptions): Promise<SfxGetResult> {
       sha256: deliveredSha,
       ...(acoustic ? { acoustic } : {}),
     });
-
-    creditEntries.push({
-      id: item.id,
-      provider: item.provider,
-      name: item.name,
-      file: outFileName,
-      license: item.license,
-      license_short: item.license_short,
-      author: item.author,
-      source_url: item.source_url,
-      attribution: item.attribution,
-      attribution_required: item.attribution_required,
-      normalized: shouldNormalize,
-      trimmed_silence: trimmed,
-      sha256: deliveredSha,
-      duration_seconds: acoustic?.duration_seconds ?? item.duration_seconds,
-      integrated_lufs: acoustic?.integrated_lufs ?? null,
-      true_peak_dbtp: acoustic?.true_peak_dbtp ?? null,
-      fetched_at: now,
-    });
   }
-
-  writeSfxCacheIndex(cacheDir, index);
-  const creditsPath = upsertSfxCredits(outDir, creditEntries);
 
   return {
     out_dir: outDir,
@@ -357,29 +337,4 @@ export async function getSfx(opts: SfxGetOptions): Promise<SfxGetResult> {
     license_policy: licensePolicy,
     items: fetchedItems,
   };
-}
-
-export interface InspectSfxFileOptions extends InspectSfxAudioOptions {
-  toolchain?: Toolchain;
-  env?: Record<string, string | undefined>;
-}
-
-/** 经 mediaprobe 全面分析本地音频文件（时长、峰值、积分响度、首尾静音与尾音衰减曲线）。 */
-export function inspectSfxFile(filePath: string, opts: InspectSfxFileOptions = {}): SfxAcousticProfile {
-  const trimmed = filePath.trim();
-  if (!trimmed) throw new Error('文件路径不能为空');
-  const resolved = path.resolve(trimmed);
-  if (!fs.existsSync(resolved)) throw new Error(`音频文件不存在：${resolved}`);
-  if (!fs.statSync(resolved).isFile()) throw new Error(`目标路径不是普通文件：${resolved}`);
-
-  const cleanEnv: Record<string, string> = {};
-  for (const [k, v] of Object.entries(opts.env ?? process.env)) {
-    if (v !== undefined) cleanEnv[k] = v;
-  }
-  const tc = opts.toolchain ?? newToolchain(cleanEnv);
-  return inspectSfxAudio(tc, resolved, {
-    silenceThresholdDb: opts.silenceThresholdDb,
-    targetLufs: opts.targetLufs,
-    ceilingDb: opts.ceilingDb,
-  });
 }

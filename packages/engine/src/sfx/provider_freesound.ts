@@ -9,7 +9,7 @@ import {
   parseFreesoundPublicSearchHtml,
   parseFreesoundPublicSoundPage,
 } from './freesound_public';
-import { performSfxFetch } from './network';
+import { withSfxResponse } from './network';
 import {
   canonicalSfxId,
   DefaultSfxSearchTimeoutMs,
@@ -201,16 +201,21 @@ export const freesoundProvider: SfxProvider = {
         filter,
         sort: req.sort,
       });
-      const res = await performSfxFetch(`${base}/search/text/?${params.toString()}`, {
-        fetch: req.fetch,
-        env: req.env,
-        headers: { Authorization: `Token ${apiKey}`, Accept: 'application/json' },
-        timeoutMs,
-        signal: req.signal,
-        context: 'Freesound API 音效检索',
-      });
-      if (!res.ok) handleHttpFailure(res, 'Freesound API 音效检索');
-      const raw = (await res.json()) as { count?: unknown; results?: unknown };
+      const raw = await withSfxResponse(
+        `${base}/search/text/?${params.toString()}`,
+        {
+          fetch: req.fetch,
+          env: req.env,
+          headers: { Authorization: `Token ${apiKey}`, Accept: 'application/json' },
+          timeoutMs,
+          signal: req.signal,
+          context: 'Freesound API 音效检索',
+        },
+        async (res) => {
+          if (!res.ok) handleHttpFailure(res, 'Freesound API 音效检索');
+          return (await res.json()) as { count?: unknown; results?: unknown };
+        },
+      );
       const parsed = Array.isArray(raw?.results)
         ? raw.results.map((r) => normalizeApiItem(r as RawApiSound)).filter((v): v is SfxItem => v !== null)
         : [];
@@ -226,16 +231,21 @@ export const freesoundProvider: SfxProvider = {
       s: mapPublicSort(req.sort),
       page: String(req.page),
     });
-    const res = await performSfxFetch(`${publicBase}/search/?${params.toString()}`, {
-      fetch: req.fetch,
-      env: req.env,
-      headers: { Accept: 'text/html,application/xhtml+xml', 'User-Agent': PublicUserAgent },
-      timeoutMs,
-      signal: req.signal,
-      context: 'Freesound 公开音效检索',
-    });
-    if (!res.ok) handleHttpFailure(res, 'Freesound 公开音效检索');
-    const html = await res.text();
+    const html = await withSfxResponse(
+      `${publicBase}/search/?${params.toString()}`,
+      {
+        fetch: req.fetch,
+        env: req.env,
+        headers: { Accept: 'text/html,application/xhtml+xml', 'User-Agent': PublicUserAgent },
+        timeoutMs,
+        signal: req.signal,
+        context: 'Freesound 公开音效检索',
+      },
+      async (res) => {
+        if (!res.ok) handleHttpFailure(res, 'Freesound 公开音效检索');
+        return await res.text();
+      },
+    );
     const parsed = parseFreesoundPublicSearchHtml(html, publicBase);
     const compliant = filterCompliantItems(parsed, req.license, req.minDuration, req.maxDuration).slice(0, req.limit);
     return { mode: 'public', count: compliant.length, results: compliant };
@@ -247,30 +257,42 @@ export const freesoundProvider: SfxProvider = {
     if (apiKey) {
       const base = (req.baseUrl ?? FreesoundApiBaseUrl).replace(/\/+$/, '');
       const params = new URLSearchParams({ fields: ApiSearchFields });
-      const res = await performSfxFetch(`${base}/sounds/${req.providerId}/?${params.toString()}`, {
-        fetch: req.fetch,
-        env: req.env,
-        headers: { Authorization: `Token ${apiKey}`, Accept: 'application/json' },
-        timeoutMs,
-        signal: req.signal,
-        context: `Freesound API 获取音效 #${req.providerId}`,
-      });
-      if (!res.ok) handleHttpFailure(res, `Freesound API 获取音效 #${req.providerId}`);
-      const item = normalizeApiItem((await res.json()) as RawApiSound);
+      const raw = await withSfxResponse(
+        `${base}/sounds/${req.providerId}/?${params.toString()}`,
+        {
+          fetch: req.fetch,
+          env: req.env,
+          headers: { Authorization: `Token ${apiKey}`, Accept: 'application/json' },
+          timeoutMs,
+          signal: req.signal,
+          context: `Freesound API 获取音效 #${req.providerId}`,
+        },
+        async (res) => {
+          if (!res.ok) handleHttpFailure(res, `Freesound API 获取音效 #${req.providerId}`);
+          return (await res.json()) as RawApiSound;
+        },
+      );
+      const item = normalizeApiItem(raw);
       if (!item) throw new SfxNetworkError(`Freesound API 返回了无效的音效数据（#${req.providerId}）`, 'parse');
       return item;
     }
 
     const publicBase = (req.publicBaseUrl ?? FreesoundPublicBaseUrl).replace(/\/+$/, '');
-    const res = await performSfxFetch(`${publicBase}/s/${req.providerId}/`, {
-      fetch: req.fetch,
-      env: req.env,
-      headers: { Accept: 'text/html,application/xhtml+xml', 'User-Agent': PublicUserAgent },
-      timeoutMs,
-      signal: req.signal,
-      context: `Freesound 公开页面获取音效 #${req.providerId}`,
-    });
-    if (!res.ok) handleHttpFailure(res, `Freesound 公开页面获取音效 #${req.providerId}`);
-    return parseFreesoundPublicSoundPage(await res.text(), req.providerId, publicBase);
+    const html = await withSfxResponse(
+      `${publicBase}/s/${req.providerId}/`,
+      {
+        fetch: req.fetch,
+        env: req.env,
+        headers: { Accept: 'text/html,application/xhtml+xml', 'User-Agent': PublicUserAgent },
+        timeoutMs,
+        signal: req.signal,
+        context: `Freesound 公开页面获取音效 #${req.providerId}`,
+      },
+      async (res) => {
+        if (!res.ok) handleHttpFailure(res, `Freesound 公开页面获取音效 #${req.providerId}`);
+        return await res.text();
+      },
+    );
+    return parseFreesoundPublicSoundPage(html, req.providerId, publicBase);
   },
 };

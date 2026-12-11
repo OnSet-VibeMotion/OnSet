@@ -20,7 +20,7 @@ export {
   sfxCreditsPath,
   upsertSfxCredits,
 } from './credits';
-export { type PerformFetchOptions, performSfxFetch, readResponseBytesWithLimit, resolveProxyUrl } from './network';
+export { type PerformFetchOptions, readResponseBytesWithLimit, resolveProxyUrl, withSfxResponse } from './network';
 export {
   buildFreesoundFilter,
   FreesoundApiBaseUrl,
@@ -29,7 +29,7 @@ export {
   parseFreesoundPublicSearchHtml,
   parseFreesoundPublicSoundPage,
 } from './provider_freesound';
-export { getSfxProvider, listSfxProviders, registerSfxProvider } from './providers';
+export { getSfxProvider, getSfxProviderByPrefix, listSfxProviders, registerSfxProvider } from './providers';
 export { getSfx, type InspectSfxFileOptions, inspectSfxFile, searchSfx } from './service';
 export {
   type AcousticCueEntry,

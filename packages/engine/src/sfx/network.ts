@@ -1,7 +1,8 @@
 /**
  * 纯 Node HTTP/HTTPS 网络请求层：
  * - 零第三方依赖，支持可注入 fetch（100% 离线单测）；
- * - 支持超时、AbortSignal 取消、流式体积上限与代理环境变量（HTTPS_PROXY / HTTP_PROXY / ALL_PROXY / NO_PROXY）；
+ * - 超时与取消信号贯穿整个请求 + 响应正文读取生命周期（正文读完/失败/丢弃后才清理计时器与监听）；
+ * - 支持代理环境变量（HTTPS_PROXY / HTTP_PROXY / ALL_PROXY / NO_PROXY）与硬字节流式上限；
  * - 离线、超时、限流时输出清晰的中文提示并引导回退到片场内置离线程序化拟音（sfx_render_events）。
  */
 import http from 'node:http';
@@ -136,13 +137,7 @@ function requestViaHttpProxy(
       const reqHeaders: Record<string, string> = { ...headers, host: target.host };
       if (proxyAuth) reqHeaders['proxy-authorization'] = proxyAuth;
       const req = (proxy.protocol === 'https:' ? https : http).request(
-        {
-          host: proxy.hostname,
-          port: proxyPort,
-          method: 'GET',
-          path: target.toString(),
-          headers: reqHeaders,
-        },
+        { host: proxy.hostname, port: proxyPort, method: 'GET', path: target.toString(), headers: reqHeaders },
         handleIncoming,
       );
       req.on('error', (err) => done(() => reject(err)));
@@ -223,8 +218,63 @@ export interface PerformFetchOptions {
   context: string;
 }
 
-/** 执行带超时、取消、重定向与代理支持的 GET 请求。 */
-export async function performSfxFetch(rawUrl: string, opts: PerformFetchOptions): Promise<Response> {
+async function fetchWithRedirects(rawUrl: string, opts: PerformFetchOptions, signal: AbortSignal): Promise<Response> {
+  let currentUrl = assertAllowedUrl(rawUrl).toString();
+  const hdrs = normalizeHeaders(opts.headers);
+  if (opts.fetch) {
+    return await opts.fetch(currentUrl, { method: 'GET', headers: hdrs, signal });
+  }
+  for (let hop = 0; hop <= MaxRedirects; hop++) {
+    const target = assertAllowedUrl(currentUrl);
+    const proxyUrl = resolveProxyUrl(currentUrl, opts.env ?? process.env);
+    const res = proxyUrl
+      ? await requestViaHttpProxy(target, proxyUrl, hdrs, signal)
+      : await globalThis.fetch(currentUrl, { method: 'GET', headers: hdrs, redirect: 'manual', signal });
+
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location || hop === MaxRedirects) return res;
+      await res.body?.cancel().catch(() => {});
+      const nextUrl = new URL(location, currentUrl);
+      if (nextUrl.origin !== target.origin) {
+        delete hdrs.authorization;
+        delete hdrs.Authorization;
+      }
+      currentUrl = nextUrl.toString();
+      continue;
+    }
+    return res;
+  }
+  throw new SfxNetworkError(`${opts.context}重定向次数过多`, 'http');
+}
+
+function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
+/**
+ * 在同一超时与取消作用域内发起 GET 请求并完成响应体读取：
+ * 响应体未读取完成、失败或取消前，始终保留计时器与 abort 监听，防止慢速/卡死响应体逃逸超时控制。
+ */
+export async function withSfxResponse<T>(
+  rawUrl: string,
+  opts: PerformFetchOptions,
+  consume: (res: Response, signal: AbortSignal) => Promise<T>,
+): Promise<T> {
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(
@@ -241,42 +291,12 @@ export async function performSfxFetch(rawUrl: string, opts: PerformFetchOptions)
     else opts.signal.addEventListener('abort', forwardAbort, { once: true });
   }
 
+  let response: Response | undefined;
   try {
-    let currentUrl = assertAllowedUrl(rawUrl).toString();
-    const hdrs = normalizeHeaders(opts.headers);
-
-    if (opts.fetch) {
-      return await opts.fetch(currentUrl, { method: 'GET', headers: hdrs, signal: controller.signal });
-    }
-
-    for (let hop = 0; hop <= MaxRedirects; hop++) {
-      const target = assertAllowedUrl(currentUrl);
-      const proxyUrl = resolveProxyUrl(currentUrl, opts.env ?? process.env);
-      const res = proxyUrl
-        ? await requestViaHttpProxy(target, proxyUrl, hdrs, controller.signal)
-        : await globalThis.fetch(currentUrl, {
-            method: 'GET',
-            headers: hdrs,
-            redirect: 'manual',
-            signal: controller.signal,
-          });
-
-      if (res.status >= 300 && res.status < 400) {
-        const location = res.headers.get('location');
-        if (!location || hop === MaxRedirects) return res;
-        await res.body?.cancel().catch(() => {});
-        const nextUrl = new URL(location, currentUrl);
-        if (nextUrl.origin !== target.origin) {
-          delete hdrs.authorization;
-          delete hdrs.Authorization;
-        }
-        currentUrl = nextUrl.toString();
-        continue;
-      }
-      return res;
-    }
-    throw new SfxNetworkError(`${opts.context}重定向次数过多`, 'http');
+    response = await raceWithSignal(fetchWithRedirects(rawUrl, opts, controller.signal), controller.signal);
+    return await raceWithSignal(consume(response, controller.signal), controller.signal);
   } catch (err) {
+    await response?.body?.cancel().catch(() => {});
     if (opts.signal?.aborted) throw err;
     throw classifyNetworkError(err, opts.context, timedOut);
   } finally {
@@ -285,8 +305,13 @@ export async function performSfxFetch(rawUrl: string, opts: PerformFetchOptions)
   }
 }
 
-/** 按硬字节上限流式读取响应体，防止超大响应撑爆内存。 */
-export async function readResponseBytesWithLimit(res: Response, label: string, maxBytes: number): Promise<Buffer> {
+/** 按硬字节上限流式读取响应体，并在超时/取消时立即中止读取，防止超大或卡死响应撑爆内存。 */
+export async function readResponseBytesWithLimit(
+  res: Response,
+  label: string,
+  maxBytes: number,
+  signal?: AbortSignal,
+): Promise<Buffer> {
   const contentLenRaw = res.headers?.get?.('content-length');
   if (contentLenRaw) {
     const contentLen = Number(contentLenRaw);
@@ -299,9 +324,14 @@ export async function readResponseBytesWithLimit(res: Response, label: string, m
     const reader = res.body.getReader();
     const chunks: Uint8Array[] = [];
     let total = 0;
+    const onAbort = () => {
+      void reader.cancel().catch(() => {});
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
     try {
       for (;;) {
-        const { done, value } = await reader.read();
+        if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+        const { done, value } = await (signal ? raceWithSignal(reader.read(), signal) : reader.read());
         if (done) break;
         if (!value || value.byteLength === 0) continue;
         total += value.byteLength;
@@ -312,6 +342,7 @@ export async function readResponseBytesWithLimit(res: Response, label: string, m
         chunks.push(value);
       }
     } finally {
+      signal?.removeEventListener('abort', onAbort);
       reader.releaseLock();
     }
     const buf = Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength)));
