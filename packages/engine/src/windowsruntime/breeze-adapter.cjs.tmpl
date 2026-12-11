@@ -1,48 +1,354 @@
-// Windows Breeze TTS 2: audio.cpp 0.9.4 + Q8_0 GGUF; accepts the existing voice workflow arguments.
+// Native Breeze TTS 2 adapter (Windows CUDA & Linux CUDA/CPU): audio.cpp 0.9.4 + Q8_0 GGUF.
 const fs = require('node:fs');
+const http = require('node:http');
+const net = require('node:net');
+const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const home = path.dirname(path.dirname(__filename));
+
+const home = process.env.ONSET_BREEZE_HOME || path.dirname(path.dirname(__filename));
+const isWin = process.platform === 'win32';
 const values = {};
 const flags = new Set(['--join_audio']);
-const allowed = new Set(['--model', '--text', '--text_file', '--text-file', '--voice', '--instruct', '--instruction', '--cfg_scale', '--ref_audio', '--ref_text', '--reference_audio', '--reference_text', '--output_path', '--file_prefix', '--audio_format', '--output', '--max_tokens', '--temperature']);
-try {
+const allowed = new Set([
+  '--model',
+  '--text',
+  '--text_file',
+  '--text-file',
+  '--voice',
+  '--instruct',
+  '--instruction',
+  '--cfg_scale',
+  '--ref_audio',
+  '--ref_text',
+  '--reference_audio',
+  '--reference_text',
+  '--output_path',
+  '--file_prefix',
+  '--audio_format',
+  '--output',
+  '--max_tokens',
+  '--temperature',
+  '--backend',
+]);
+
+function resolveBackend(flagValue) {
+  if (isWin) return 'cuda';
+  const raw = (flagValue || process.env.ONSET_BREEZE_BACKEND || '').trim().toLowerCase();
+  if (raw === 'cuda' || raw === 'cpu') return raw;
+  if (raw !== '' && raw !== 'auto') throw Error('Unsupported ONSET_BREEZE_BACKEND: ' + raw + ' (use auto, cuda, or cpu)');
+  try {
+    const marker = JSON.parse(fs.readFileSync(path.join(home, 'tools', 'breeze', 'install.json'), 'utf8'));
+    if (marker.backend === 'cuda' || marker.backend === 'cpu') return marker.backend;
+  } catch {
+    // Fall back to checking installed runtime directories.
+  }
+  const base = path.join(home, 'tools', 'audio-cpp');
+  if (fs.existsSync(path.join(base, 'v0.9.4-cuda'))) return 'cuda';
+  if (fs.existsSync(path.join(base, 'v0.9.4-cpu'))) return 'cpu';
+  return 'cpu';
+}
+
+function resolveBinaryDir(backend) {
+  const base = path.join(home, 'tools', 'audio-cpp');
+  if (isWin) return path.join(base, 'v0.9.4');
+  const perBackend = path.join(base, 'v0.9.4-' + backend);
+  if (fs.existsSync(perBackend)) return perBackend;
+  return path.join(base, 'v0.9.4');
+}
+
+function childEnvFor(binaryDir) {
+  if (isWin) return { ...process.env, PATH: binaryDir + path.delimiter + (process.env.PATH || process.env.Path || '') };
+  const currentLd = process.env.LD_LIBRARY_PATH || '';
+  return { ...process.env, LD_LIBRARY_PATH: currentLd ? binaryDir + ':' + currentLd : binaryDir };
+}
+
+function pickFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      srv.close((err) => (err ? reject(err) : resolve(port)));
+    });
+  });
+}
+
+function httpRequest(options, body, timeoutMs = 0) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const done = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      fn(val);
+    };
+    const req = http.request(options, (res) => {
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('error', (err) => done(reject, err));
+      res.on('end', () => done(resolve, { status: res.statusCode || 0, body: Buffer.concat(chunks) }));
+    });
+    if (timeoutMs > 0) {
+      req.setTimeout(timeoutMs, () => {
+        const err = Error('HTTP request timed out after ' + timeoutMs + 'ms');
+        req.destroy(err);
+        done(reject, err);
+      });
+    } else {
+      req.setTimeout(0);
+    }
+    req.once('error', (err) => done(reject, err));
+    if (body) req.write(body);
+    req.end();
+  });
+}
+
+function stopChild(child) {
+  return new Promise((resolve) => {
+    if (!child || child.exitCode !== null || child.signalCode !== null) return resolve();
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(killer);
+      resolve();
+    };
+    child.once('exit', finish);
+    const killer = setTimeout(() => {
+      try {
+        child.kill('SIGKILL');
+      } catch {}
+      finish();
+    }, 1500);
+    try {
+      child.kill('SIGTERM');
+    } catch {
+      finish();
+    }
+  });
+}
+
+async function runViaServer({ serverBin, binaryDir, backend, model, text, ref, transcript, instruction, values: opts, output }) {
+  const port = await pickFreePort();
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-breeze-srv-'));
+  const configPath = path.join(workDir, 'server.json');
+  const config = {
+    host: '127.0.0.1',
+    port,
+    backend,
+    device: 0,
+    lazy_load: true,
+    max_loaded_models: 1,
+    ui: false,
+    ui_management: false,
+    models: [
+      {
+        id: 'breeze',
+        family: 'breeze_tts',
+        path: path.resolve(model),
+        task: ref ? 'clon' : 'tts',
+        mode: 'offline',
+      },
+    ],
+  };
+  fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+  const child = spawn(
+    serverBin,
+    ['--config', configPath, '--no-ui', '--host', '127.0.0.1', '--port', String(port), '--backend', backend],
+    { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'], env: childEnvFor(binaryDir) },
+  );
+  let stderrTail = '';
+  let exited = false;
+  let exitInfo = '';
+  child.stderr.on('data', (chunk) => {
+    const str = chunk.toString('utf8');
+    stderrTail = (stderrTail + str).slice(-4000);
+    process.stderr.write(chunk);
+  });
+  child.once('error', (err) => {
+    exited = true;
+    exitInfo = err.message;
+  });
+  child.once('exit', (code, signal) => {
+    exited = true;
+    exitInfo = signal ? 'signal ' + signal : 'exit code ' + code;
+  });
+  const onSignal = (sig) => {
+    try {
+      child.kill(sig);
+    } catch {}
+    process.exit(128);
+  };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
+
+  try {
+    const deadline = Date.now() + 30000;
+    let healthy = false;
+    while (Date.now() < deadline) {
+      if (exited) throw Error('audiocpp_server exited before ready (' + exitInfo + '): ' + stderrTail.trim());
+      try {
+        const remainingMs = Math.max(100, Math.min(2000, deadline - Date.now()));
+        const res = await httpRequest({ hostname: '127.0.0.1', port, path: '/health', method: 'GET' }, undefined, remainingMs);
+        if (res.status === 200) {
+          healthy = true;
+          break;
+        }
+      } catch {
+        // Server not listening yet or timed out before ready.
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    if (!healthy) throw Error('audiocpp_server failed to start within 30s: ' + stderrTail.trim());
+
+    const reqOptions = {};
+    if (instruction) reqOptions.instruct = instruction;
+    for (const [key, native] of [
+      ['--cfg_scale', 'guidance_scale'],
+      ['--max_tokens', 'max_tokens'],
+      ['--temperature', 'temperature'],
+    ]) {
+      if (opts[key]) reqOptions[native] = opts[key];
+    }
+    const payload = {
+      model: 'breeze',
+      input: text,
+      ...(ref ? { voice_ref: path.resolve(ref), reference_text: transcript } : {}),
+      ...(Object.keys(reqOptions).length > 0 ? { options: reqOptions } : {}),
+    };
+    const encoded = Buffer.from(JSON.stringify(payload), 'utf8');
+    const speech = await httpRequest(
+      {
+        hostname: '127.0.0.1',
+        port,
+        path: '/v1/audio/speech',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Content-Length': encoded.length },
+      },
+      encoded,
+    );
+    if (speech.status !== 200) {
+      const detail = speech.body.toString('utf8').slice(0, 1000).trim();
+      throw Error('audiocpp_server synthesis failed (HTTP ' + speech.status + '): ' + (detail || stderrTail.trim()));
+    }
+    if (
+      speech.body.length < 44 ||
+      speech.body.subarray(0, 4).toString('ascii') !== 'RIFF' ||
+      speech.body.subarray(8, 12).toString('ascii') !== 'WAVE'
+    ) {
+      throw Error('audiocpp_server returned invalid WAV payload');
+    }
+    const tmpOut = output + '.tmp.' + process.pid;
+    try {
+      fs.writeFileSync(tmpOut, speech.body);
+      fs.renameSync(tmpOut, output);
+    } catch (err) {
+      try {
+        fs.rmSync(tmpOut, { force: true });
+      } catch {}
+      throw err;
+    }
+  } finally {
+    process.removeListener('SIGINT', onSignal);
+    process.removeListener('SIGTERM', onSignal);
+    await stopChild(child);
+    try {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    } catch {}
+  }
+}
+
+async function main() {
   const argv = process.argv.slice(2);
   if (argv.includes('--help') || argv.includes('-h')) {
-    console.log('breeze-tts --text "文字" --instruct "声音描述" --output_path DIR --file_prefix take [--ref_audio WAV --ref_text "准确参考稿"] [--cfg_scale 4]');
-  } else {
-    for (let index = 0; index < argv.length; index++) {
-      const key = argv[index];
-      if (flags.has(key)) continue;
-      if (!allowed.has(key) || index + 1 >= argv.length) throw Error('Unsupported or incomplete Breeze option: ' + key);
-      values[key] = argv[++index];
-    }
-    const textFile = values['--text_file'] || values['--text-file'];
-    const text = textFile ? fs.readFileSync(textFile, 'utf8').trim() : values['--text'];
-    if (!text || !text.trim()) throw Error('Breeze requires --text or --text_file');
-    if (values['--audio_format'] && values['--audio_format'] !== 'wav') throw Error('Windows Breeze writes WAV; use the media tool to convert it');
-    const defaultModel = path.join(home, 'models', 'Breeze-TTS-2-GGUF', 'breeze-tts-2-q8_0.gguf');
-    let model = values['--model'] || defaultModel;
-    if (fs.existsSync(model) && fs.statSync(model).isDirectory()) model = path.join(model, 'breeze-tts-2-q8_0.gguf');
-    if (!model.endsWith('.gguf') || !fs.existsSync(model)) throw Error('Windows Breeze requires the installed Q8_0 GGUF model');
-    const ref = values['--ref_audio'] || values['--reference_audio'];
-    const transcript = values['--ref_text'] || values['--reference_text'];
-    if (ref && !transcript) throw Error('Voice cloning requires the exact reference transcript');
-    const output = values['--output'] || path.join(values['--output_path'] || '.', (values['--file_prefix'] || 'audio') + '.wav');
-    if (fs.existsSync(output)) throw Error('Output already exists; preserve the approved audio and choose a new output filename: ' + output);
-    fs.mkdirSync(path.dirname(path.resolve(output)), { recursive: true });
-    const args = ['--task', ref ? 'clon' : 'tts', '--family', 'breeze_tts', '--model', model, '--backend', 'cuda', '--metrics', '--text', text, '--out', output];
-    if (ref) args.push('--voice-ref', ref, '--reference-text', transcript);
-    const instruction = values['--instruct'] || values['--instruction'];
-    if (instruction) args.push('--request-option', 'instruct=' + instruction);
-    for (const [key, native] of [['--cfg_scale', 'guidance_scale'], ['--max_tokens', 'max_tokens'], ['--temperature', 'temperature']]) if (values[key]) args.push('--request-option', native + '=' + values[key]);
-    const binaryDir = path.join(home, 'tools', 'audio-cpp', 'v0.9.4');
-    console.error('[onset-breeze] backend=cuda; Breeze TTS 2 Q8_0; audio.cpp 0.9.4');
-    const child = spawn(path.join(binaryDir, 'audiocpp_cli.exe'), args, { windowsHide: true, stdio: 'inherit', env: { ...process.env, PATH: binaryDir + path.delimiter + (process.env.PATH || process.env.Path || '') } });
-    child.once('error', error => { console.error(error.message); process.exitCode = 1; });
-    child.once('exit', code => { process.exitCode = code === null ? 1 : code; });
+    console.log(
+      'breeze-tts --text "文字" --instruct "声音描述" --output_path DIR --file_prefix take [--ref_audio WAV --ref_text "准确参考稿"] [--cfg_scale 4]',
+    );
+    return;
   }
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
+  for (let index = 0; index < argv.length; index++) {
+    const key = argv[index];
+    if (flags.has(key)) continue;
+    if (!allowed.has(key) || index + 1 >= argv.length) throw Error('Unsupported or incomplete Breeze option: ' + key);
+    values[key] = argv[++index];
+  }
+  const textFile = values['--text_file'] || values['--text-file'];
+  const text = textFile ? fs.readFileSync(textFile, 'utf8').trim() : values['--text'];
+  if (!text || !text.trim()) throw Error('Breeze requires --text or --text_file');
+  if (values['--audio_format'] && values['--audio_format'] !== 'wav') {
+    throw Error('Native Breeze writes WAV; use the media tool to convert it');
+  }
+  const defaultModel = path.join(home, 'models', 'Breeze-TTS-2-GGUF', 'breeze-tts-2-q8_0.gguf');
+  let model = values['--model'] || defaultModel;
+  if (fs.existsSync(model) && fs.statSync(model).isDirectory()) model = path.join(model, 'breeze-tts-2-q8_0.gguf');
+  if (!model.endsWith('.gguf') || !fs.existsSync(model)) {
+    throw Error('Native Breeze requires the installed Q8_0 GGUF model');
+  }
+  const ref = values['--ref_audio'] || values['--reference_audio'];
+  const transcript = values['--ref_text'] || values['--reference_text'];
+  if (ref && !transcript) throw Error('Voice cloning requires the exact reference transcript');
+  const output =
+    values['--output'] || path.join(values['--output_path'] || '.', (values['--file_prefix'] || 'audio') + '.wav');
+  if (fs.existsSync(output)) {
+    throw Error('Output already exists; preserve the approved audio and choose a new output filename: ' + output);
+  }
+  fs.mkdirSync(path.dirname(path.resolve(output)), { recursive: true });
+
+  const backend = resolveBackend(values['--backend']);
+  const binaryDir = resolveBinaryDir(backend);
+  const instruction = values['--instruct'] || values['--instruction'];
+  console.error('[onset-breeze] backend=' + backend + '; Breeze TTS 2 Q8_0; audio.cpp 0.9.4');
+
+  const cliBin = path.join(binaryDir, isWin ? 'audiocpp_cli.exe' : 'audiocpp_cli');
+  if (isWin || fs.existsSync(cliBin)) {
+    const args = [
+      '--task',
+      ref ? 'clon' : 'tts',
+      '--family',
+      'breeze_tts',
+      '--model',
+      model,
+      '--backend',
+      backend,
+      '--metrics',
+      '--text',
+      text,
+      '--out',
+      output,
+    ];
+    if (ref) args.push('--voice-ref', ref, '--reference-text', transcript);
+    if (instruction) args.push('--request-option', 'instruct=' + instruction);
+    for (const [key, native] of [
+      ['--cfg_scale', 'guidance_scale'],
+      ['--max_tokens', 'max_tokens'],
+      ['--temperature', 'temperature'],
+    ]) {
+      if (values[key]) args.push('--request-option', native + '=' + values[key]);
+    }
+    await new Promise((resolve) => {
+      const child = spawn(cliBin, args, { windowsHide: true, stdio: 'inherit', env: childEnvFor(binaryDir) });
+      child.once('error', (error) => {
+        console.error(error.message);
+        process.exitCode = 1;
+        resolve();
+      });
+      child.once('exit', (code) => {
+        process.exitCode = code === null ? 1 : code;
+        resolve();
+      });
+    });
+    return;
+  }
+
+  const serverBin = path.join(binaryDir, 'audiocpp_server');
+  if (!fs.existsSync(serverBin)) {
+    throw Error('Native Breeze runtime binary missing in ' + binaryDir);
+  }
+  await runViaServer({ serverBin, binaryDir, backend, model, text, ref, transcript, instruction, values, output });
 }
+
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+});

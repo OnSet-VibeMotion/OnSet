@@ -9,7 +9,8 @@ import { VoicesTab } from './Voices';
 // 录我的声音：麦克风、录音机、电平与解码都换成假的（jsdom 里没有）。录音转成参考音频（ffmpeg）在
 // 后端，由引擎的音色测试管；这里看页面怎么录、怎么回放跟读、交给 /api/voice-record 的是什么。
 
-const sampleText = '大家好，欢迎来到今天的节目。这一期我们聊一个看起来简单、其实很多人都想错了的问题：为什么坚持，往往比开始更难？';
+const sampleText =
+  '大家好，欢迎来到今天的节目。这一期我们聊一个看起来简单、其实很多人都想错了的问题：为什么坚持，往往比开始更难？';
 const takeURL = '/blob/take';
 
 class FakeRecorder {
@@ -49,7 +50,13 @@ class FakeOfflineAudioContext {
   decodeAudioData() {
     const rate = 8000;
     const samples = Float32Array.from({ length: rate * 5 }, (_, i) => Math.sin(i / 3) * 0.5);
-    return Promise.resolve({ numberOfChannels: 1, length: samples.length, sampleRate: rate, duration: 5, getChannelData: () => samples });
+    return Promise.resolve({
+      numberOfChannels: 1,
+      length: samples.length,
+      sampleRate: rate,
+      duration: 5,
+      getChannelData: () => samples,
+    });
   }
 }
 
@@ -57,21 +64,27 @@ let stopped = 0;
 beforeEach(() => {
   stopped = 0;
   const track = { stop: () => stopped++ };
-  vi.stubGlobal('navigator', Object.assign(Object.create(navigator), {
-    mediaDevices: { getUserMedia: vi.fn(async () => ({ getTracks: () => [track] }) as unknown as MediaStream) },
-  }));
+  vi.stubGlobal(
+    'navigator',
+    Object.assign(Object.create(navigator), {
+      mediaDevices: { getUserMedia: vi.fn(async () => ({ getTracks: () => [track] }) as unknown as MediaStream) },
+    }),
+  );
   vi.stubGlobal('MediaRecorder', FakeRecorder);
   vi.stubGlobal('AudioContext', FakeAudioContext);
   vi.stubGlobal('OfflineAudioContext', FakeOfflineAudioContext);
   // 波形按容器宽度画柱子：jsdom 不排版，直接报一个宽度。
-  vi.stubGlobal('ResizeObserver', class {
-    constructor(private readonly callback: ResizeObserverCallback) {}
-    observe() {
-      this.callback([{ contentRect: { width: 320 } } as ResizeObserverEntry], this as unknown as ResizeObserver);
-    }
-    unobserve() {}
-    disconnect() {}
-  });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe() {
+        this.callback([{ contentRect: { width: 320 } } as ResizeObserverEntry], this as unknown as ResizeObserver);
+      }
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   URL.createObjectURL = () => takeURL;
   URL.revokeObjectURL = () => {};
 });
@@ -91,7 +104,15 @@ test('records my own voice from the microphone into the shared library', async (
     // 存好后列表里的声音也画波形：读它的参考音频。
     [`/api/voices/${encodeURIComponent('我的声音')}/reference.wav`]: { audio: 'wav' },
     'POST /api/voice-record': () => {
-      const saved: VoiceEntry = { name: '我的声音', text: sampleText, source: 'recorded', instruction: '', duration_seconds: 4.2, created: '2026-11-17T00:00:00Z', is_default: true };
+      const saved: VoiceEntry = {
+        name: '我的声音',
+        text: sampleText,
+        source: 'recorded',
+        instruction: '',
+        duration_seconds: 4.2,
+        created: '2026-11-17T00:00:00Z',
+        is_default: true,
+      };
       library.voices = [saved];
       library.default = saved.name;
       return saved;
@@ -107,12 +128,18 @@ test('records my own voice from the microphone into the shared library', async (
   });
   expect(tab.querySelector('.voices-empty')!.textContent).toContain('录一段自己的声音');
   // 默认就是「录我的声音」：页面给出要念的那段字。
-  expect(within(tab).getByRole('tab', { name: /录我的声音/ }).getAttribute('aria-selected')).toBe('true');
+  expect(
+    within(tab)
+      .getByRole('tab', { name: /录我的声音/ })
+      .getAttribute('aria-selected'),
+  ).toBe('true');
   expect(tab.querySelector('.voices-sample')!.textContent).toContain('大家好');
 
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
   await user.click(within(tab).getByRole('button', { name: '开始录音' }));
-  expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledWith({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } });
+  expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledWith({
+    audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true },
+  });
   // 录的时候有实时电平：电平按分析器的响度画柱子。
   act(() => vi.advanceTimersByTime(4200));
   const live = tab.querySelectorAll('.voices-live .voice-bars rect');
@@ -129,7 +156,11 @@ test('records my own voice from the microphone into the shared library', async (
   await waitFor(() => expect(take.querySelector('.voice-clock')!.textContent).toMatch(/^0:0\d\.\d$/));
   const audio = tab.querySelector('audio')!;
   let position = 0;
-  Object.defineProperty(audio, 'currentTime', { configurable: true, get: () => position, set: (v: number) => (position = v) });
+  Object.defineProperty(audio, 'currentTime', {
+    configurable: true,
+    get: () => position,
+    set: (v: number) => (position = v),
+  });
   await user.click(within(take).getByTitle('回放'));
   expect(audio.getAttribute('src')).toBe(takeURL);
   position = 1.2;
@@ -160,4 +191,34 @@ test('records my own voice from the microphone into the shared library', async (
   expect(file.name).toBe('take.webm');
   expect(await file.text()).toBe('麦克风录音');
   expect(backend.unmatched).toEqual([]);
+});
+
+test('shows Linux CUDA/CPU copy rather than Apple Silicon-only message in DesignVoice on Linux', async () => {
+  const prevOnset = window.onset;
+  window.onset = { ...(prevOnset ?? {}), platform: 'linux' } as typeof window.onset;
+  try {
+    const library: VoiceLibrary = {
+      dir: '/home/u/.local/share/onset/voices',
+      default: '',
+      voices: [],
+      sample_text: sampleText,
+      design: { ready: false, supported: true, problem: '', install_id: 'voice:breeze' },
+    };
+    mockApi({ '/api/voices': () => library });
+    const user = userEvent.setup();
+    render(<VoicesTab version={1} />);
+    const tab = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('.voices-tab');
+      if (!el) throw new Error('音色页还没读出来');
+      return el;
+    });
+    await user.click(within(tab).getByRole('tab', { name: /按描述设计/ }));
+    const body = tab.querySelector('.voices-way-body')!.textContent ?? '';
+    expect(body).toContain('Breeze TTS 2');
+    expect(body).toContain('CUDA');
+    expect(body).toContain('CPU');
+    expect(body).not.toContain('只能在 Apple Silicon');
+  } finally {
+    window.onset = prevOnset;
+  }
 });

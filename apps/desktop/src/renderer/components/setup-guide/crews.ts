@@ -72,7 +72,9 @@ export function laterCrews(items: PrereqStatus[]): Crew[] {
       desc:
         window.onset?.platform === 'win32'
           ? '在音色页按描述做一个新声音 · Windows CUDA Q8_0 · 约 6.2 GB'
-          : '在音色页按描述做一个新声音 · 约 4.6 GB',
+          : window.onset?.platform === 'linux'
+            ? '在音色页按描述做一个新声音 · Linux CUDA / CPU Q8_0 · 约 5.1–6.1 GB'
+            : '在音色页按描述做一个新声音 · 约 4.6 GB',
       items: design,
     });
   }

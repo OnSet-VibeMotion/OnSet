@@ -33,10 +33,50 @@ export interface TTSProvider {
  *
  * 这三家暂不收录。
  *
- * breeze（Breeze TTS 2）与 mlx 是同一个 mlx-audio 命令，换了模型：它的权重与生成的音频受
+ * breeze（Breeze TTS 2）在 Apple Silicon 上走 mlx-audio，在 Windows x64（CUDA）与 Linux x64（CUDA / CPU）上走
+ * audio.cpp 原生运行时（Q8_0 GGUF）：它的权重与生成的音频受
  * BreezeBlue Research and Non-Commercial License 约束，商用要 RESONIA, Inc. 书面授权
- * （推理代码的 Apache 2.0 不覆盖模型与产出）。许可只写在 README 里，界面与提示词不另行提示；缺省值仍是 minimax。
+ * （推理代码的 Apache 2.0 不覆盖模型与产出）。许可只写在 README 里，界面与提示词不另行提示；非 Apple Silicon 缺省值仍是 minimax。
  */
+export function breezeTTSProvider(platform: NodeJS.Platform = process.platform): TTSProvider {
+  if (platform === 'win32') {
+    return {
+      id: 'breeze',
+      name: 'Breeze TTS 2（Windows CUDA，Q8_0）',
+      timestamps: 'none',
+      command: 'breeze-tts',
+      install: {
+        kind: 'native-breeze' as const,
+        version: '0.9.4',
+        bins: ['breeze-tts'],
+        platforms: ['win32/x64', 'linux/x64'],
+      },
+    };
+  }
+  if (platform === 'linux') {
+    return {
+      id: 'breeze',
+      name: 'Breeze TTS 2（Linux 本机，CUDA / CPU，Q8_0）',
+      timestamps: 'none',
+      command: 'breeze-tts',
+      install: {
+        kind: 'native-breeze' as const,
+        version: '0.9.4',
+        bins: ['breeze-tts'],
+        platforms: ['win32/x64', 'linux/x64'],
+      },
+    };
+  }
+  return {
+    id: 'breeze',
+    name: 'Breeze TTS 2（mlx-audio，仅 Apple Silicon）',
+    timestamps: 'none',
+    command: 'mlx_audio.tts.generate',
+    install: mlxAudio(['mlx_audio.tts.generate']),
+    model: BreezeTTS2,
+  };
+}
+
 export const TTSProviders: readonly TTSProvider[] = [
   {
     id: 'minimax',
@@ -81,20 +121,7 @@ export const TTSProviders: readonly TTSProvider[] = [
     install: mlxAudio(['mlx_audio.tts.generate']),
     model: QwenCustomVoice,
   },
-  {
-    id: 'breeze',
-    name:
-      process.platform === 'win32'
-        ? 'Breeze TTS 2（Windows CUDA，Q8_0）'
-        : 'Breeze TTS 2（mlx-audio，仅 Apple Silicon）',
-    timestamps: 'none',
-    command: process.platform === 'win32' ? 'breeze-tts' : 'mlx_audio.tts.generate',
-    install:
-      process.platform === 'win32'
-        ? { kind: 'native-breeze' as const, version: '0.9.4', bins: ['breeze-tts'], platforms: ['win32/x64'] }
-        : mlxAudio(['mlx_audio.tts.generate']),
-    model: process.platform === 'win32' ? undefined : BreezeTTS2,
-  },
+  breezeTTSProvider(),
 ];
 
 /** mlx-audio：语音合成与 Qwen3 强制对齐是同一个包；依赖里有预发布版本，要放行。0.6.5 起修复 Qwen3 编解码器误将码字 0 当作 padding 截断 Breeze 段尾的缺陷。 */
@@ -220,7 +247,7 @@ export function resolveAligner(value: string, goos: string, goarch: string): str
 
 /**
  * 内置的默认配音：Apple Silicon 上用本机的 Breeze TTS 2（离线、不花钱，能从音色库克隆同一个声音），
- * 其余平台 Breeze 跑不了（只有 MLX 版），用 MiniMax。goos / goarch 的写法同 resolveAligner。
+ * 其余平台默认用 MiniMax（Windows x64 / Linux x64 可在设置中切到本机 Breeze TTS 2）。goos / goarch 的写法同 resolveAligner。
  * 只是没人设过时的缺省：全局设置或项目里写了就用写的。
  */
 export function defaultTTSProvider(goos: string = process.platform, goarch: string = process.arch): string {

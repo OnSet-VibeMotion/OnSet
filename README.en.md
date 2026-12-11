@@ -101,7 +101,7 @@ Voice options:
 - Edge read-aloud: no credentials, good for previews.
 - ElevenLabs and Tencent Cloud.
 - MLX: local and offline, Apple Silicon only.
-- Breeze TTS 2: local and offline, Apple Silicon only. The model and the speech it generates are for research and non-commercial use only; commercial use needs written authorization from RESONIA, Inc.
+- Breeze TTS 2: local and offline on Apple Silicon (mlx-audio), Windows x64 (NVIDIA CUDA), and Linux x64 (automatic NVIDIA CUDA detection with automatic CPU fallback; override with `ONSET_BREEZE_BACKEND=auto|cuda|cpu`). The model and the speech it generates are for research and non-commercial use only; commercial use needs written authorization from RESONIA, Inc.
 
 Credentials always go through each tool's own login. The project `.env` may not store an API key, token, secret, or password.
 
