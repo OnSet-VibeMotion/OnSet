@@ -128,12 +128,20 @@ function inspectArtifacts(root: string): Record<string, unknown> {
     }
   }
   const isStory = check('story.yaml') || check('production/story/story-bible.json');
+  const isLaunch = check('launch.yaml') || check('production/launch/launch-brief.json');
   return {
     frame_md: check('frame.md'),
     ...(isStory
       ? {
           story_bible: check('production/story/story-bible.json'),
           story_outline: check('production/story/outline.json'),
+        }
+      : {}),
+    ...(isLaunch
+      ? {
+          launch_brief: check('production/launch/launch-brief.json'),
+          launch_storyboard: check('production/launch/storyboard.json'),
+          launch_cues: check('production/launch/cues.json'),
         }
       : {}),
     script_final: check('production/script-final.md'),

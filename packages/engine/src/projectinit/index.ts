@@ -126,10 +126,13 @@ export function validate(opts: Options): void {
   };
   const ex = chosen.excludes;
   if (ex && ((ex.plugins ?? []).some(pluginUsed) || (ex.flows ?? []).some(markerThere))) throw new Error(ex.message);
-  // 目标目录里已有别的片型的标记文件：那个片型不许的叙事模式同样不许。
+  // 目标目录里已有别的片型的标记文件：那个片型不许的叙事模式或互斥流程同样不许。
   for (const other of flows) {
     if (other.id === chosen.id || !other.excludes || !markerThere(other.id)) continue;
-    if (mode.owner !== '' && (other.excludes.plugins ?? []).includes(mode.owner))
+    if (
+      (mode.owner !== '' && (other.excludes.plugins ?? []).includes(mode.owner)) ||
+      (other.excludes.flows ?? []).includes(chosen.id)
+    )
       throw new Error(other.excludes.message);
   }
 }

@@ -150,6 +150,10 @@ onset story outline set --outline-json @outline.json --json
 onset story episode list --before-episode 2 --json
 onset story episode record-recap --episode 1 --title "雾夜灯塔" --recap "守塔人发现逆行怀表" --cliffhanger "地下室响起第二声雾笛" --json
 
+# Launch track (15–30s Product Hypercut, 16:9 or 9:16, EN/ZH, music+SFX or short VO)
+onset init promo --delivery launch --canvas landscape-16x9 --skip-hyperframes --json
+onset launch brief set --project-root promo --brief-json @launch-brief.json --check-files --json && onset launch storyboard set --project-root promo --storyboard-json @storyboard.json --json && onset launch cues scenes/ --project-root promo --json
+
 # Diagnostics export (redacted ZIP with system summary, desktop/setup logs, and optional project diagnostics)
 onset logs export --output ./onset-diagnostics.zip --project . --json
 onset logs export --no-project --json

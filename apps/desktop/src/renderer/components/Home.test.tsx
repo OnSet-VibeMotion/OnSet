@@ -301,3 +301,74 @@ test('home renders story and story-cast templates and creates a story project', 
     narration: 'solo',
   });
 }, 15000);
+
+test('home renders launch and launch-vertical templates and creates a launch project', async () => {
+  const launchStyles: StylesResponse = {
+    canvases: [
+      { id: 'landscape-16x9', label: '16:9 横屏', width: 1920, height: 1080, orientation: 'landscape' },
+      { id: 'vertical-9x16', label: '9:16 竖屏', width: 1080, height: 1920, orientation: 'portrait' },
+    ],
+    default_canvas: 'landscape-16x9',
+    modes: [
+      { id: 'speech', label: '口播讲解', hint: '配音 + 动画，最常用', delivery: 'speech', narration: 'solo' },
+      {
+        id: 'launch',
+        label: '产品发布 / Launch',
+        hint: '15–30 秒产品发布与品牌快切宣传片（16:9 横屏）',
+        delivery: 'launch',
+        narration: 'solo',
+        canvas: 'landscape-16x9',
+        example: '基于官网链接与真实产品截图，制作一条 24 秒 16:9 的产品发布快切宣传片',
+      },
+      {
+        id: 'launch-vertical',
+        label: '竖屏发布 / Launch 9:16',
+        hint: '15–30 秒竖屏产品发布快切（抖音 / Reels / Shorts）',
+        delivery: 'launch',
+        narration: 'solo',
+        canvas: 'vertical-9x16',
+        example: '把这款 App 的核心亮点做成 20 秒 9:16 竖屏发布宣传片',
+      },
+    ],
+  };
+  const backend = mockApi({
+    '/api/styles': launchStyles,
+    '/api/series': { dir: '', series: [] },
+    '/api/setup': { ready: true, items: [], command: '' },
+    '/api/skills': { status: { installed: true, installing: false } },
+    'POST /api/projects/name': { name: 'Acme发布片', naming: 'n3' },
+    'POST /api/projects/create': (req: MockRequest) => ({
+      project: { id: 'p-launch', name: (req.body as { name: string }).name, path: '/home/u/片场/Acme发布片' },
+    }),
+    'POST /api/production/start': { session_id: 's-launch' },
+  });
+  const onStarted = vi.fn(async () => {});
+  const user = userEvent.setup();
+  render(
+    <Home
+      projects={[]}
+      summaries={{}}
+      defaultParent="/home/u/片场"
+      currentId=""
+      agents={agents}
+      onOpen={async () => {}}
+      onRemove={async () => {}}
+      onBrowse={() => {}}
+      onStarted={onStarted}
+    />,
+  );
+
+  const launchTpl = await screen.findByRole('button', { name: /产品发布 \/ Launch/ });
+  expect(screen.getByRole('button', { name: /竖屏发布 \/ Launch 9:16/ })).toBeTruthy();
+  await user.click(launchTpl);
+  await user.type(document.querySelector<HTMLTextAreaElement>('#home-prompt')!, '制作 24 秒 Acme 产品发布片');
+  await user.click(document.querySelector<HTMLButtonElement>('#home-send')!);
+  await waitFor(() => expect(onStarted).toHaveBeenCalledWith('p-launch', 's-launch'), { timeout: 8000 });
+
+  const create = backend.calls.find((c) => c.path === '/api/projects/create')!;
+  expect(create.body).toMatchObject({
+    canvas: 'landscape-16x9',
+    delivery: 'launch',
+    narration: 'solo',
+  });
+}, 15000);

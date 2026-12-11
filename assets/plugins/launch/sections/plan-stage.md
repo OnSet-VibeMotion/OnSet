@@ -1,0 +1,36 @@
+## {{STAGE:launch-plan}}：五幕快切分镜与可选短口播
+
+依据已确认的 `production/launch/launch-brief.json` 与 `production/treatment.md`，设计 15–30 秒的 **Product Hypercut 五幕快切分镜**，单镜时长紧扣 **1.5–3.5 秒** 的高能切换节奏。
+
+### 1. 五幕产品发布叙事弧线（15–30 秒）
+
+1. **`hook`（0–3s，开场钩子）**：1 个高张力动态大字或强反差视觉奇观，第 0 帧即成片级构图，绝不慢热、绝不铺垫废话。
+2. **`contrast`（3–7s，痛点与反差）**：用直观的视觉压缩、混乱窗口/阻塞链路或耗时对比呈现旧方式痛点，严禁写成文字条列。
+3. **`reveal`（7–19s，真实产品 UI 揭示与实时交互演示）**：全片核心段落（占 40%–50% 时长），分 3–5 个紧凑镜头展示真实产品界面、核心操作路径、命令面板/输入响应、实时状态切换与输出结果，全部基于 `launch-brief.json` 核实的真实截图与功能。
+4. **`proof`（19–25s，证据与速度蒙太奇）**：1.5–2.5 秒/镜的快切能力巡礼或真实数据/场景验证，每一项主张均严格对应 `launch-brief.json` 的 `value_props`，严禁新增未经核实的数字。
+5. **`cta`（25–30s，品牌定版与行动号召）**：呈现官方真实 Logo 锁版（Brand Lockup）、精炼标语与清晰网址/行动指引，结尾留足 0.8–1.2 秒可读定格。
+
+### 2. 声音形态分支（二选一，按 `launch-brief.json` 的 `audio_mode`）
+
+- **纯音乐 + 节奏音效无旁白模式（`music_sfx`，默认推荐）**：
+  - 全片无需口播稿、无需 TTS、无需强制对齐；信息全部由动态大字（Kinetic Typography）、真实 UI 交互画面与节奏音乐/精准拟音传达。
+  - 每个镜头在 `storyboard.json` 中写明精炼 `headline`（1–6 词或 ≤ 16 字，绝不强迫写长段口播）与精确的 `sfx_cues`（`at_seconds` + `kind`：`whoosh` / `click` / `impact` / `riser` / `chime` / `type`）。
+- **精炼短口播模式（`voiceover`，可选）**：
+  - 仅在用户明确需要配音旁白时启用。先写极精炼的 15–30 秒短口播稿到 `production/script-final.md`（中文约 45–90 字，英文约 35–70 词；节奏留出呼吸与转场空档，四位数年份与专有名词按读法标注 `<显示|朗读>` 与受保护短语 `@{id}...@{/id}`）。
+  - 经 `voice_synthesize()` 配音、经 `align_text()` + `align_run({"publish": true})` + `align_build()` 重建毫秒字幕与 `production/phrase-timeline.json`、再运行 `timing_report()` 核对总帧数，并将各镜对应的 `voiceover` 写入分镜表；同时写出 `production/scene-plan.json` 供 `scene_cues()` 推出精确帧区间。
+
+### 3. 镜头动效选型
+
+需要特定动态图形、运镜或画内转场手法时，在分镜镜头中填写 `motion_effects`（单镜最多 3 条，守住「一拍一个焦点」，避免视觉过载）。高频精选速查：
+
+{{MOTION_MENU}}
+
+### 4. 保存并校验五幕快切分镜
+
+调用 `launch_storyboard_set({"storyboard_json": "<JSON>"})` 原子落盘 `production/launch/storyboard.json` 并自动生成可读的 `production/launch/storyboard.md`。校验会核对：
+
+- 总时长落在 15–30 秒且与各镜之和一致；
+- 镜头 `id` 唯一安全、五幕结构完整、单镜节奏尽量落在 1.5–3.5 秒；
+- `asset_ids` 全部引用 `launch-brief.json` 中已核实的素材 ID；
+- `sfx_cues` 落点均在对应镜头时长范围内；
+- 无 PPT 列表化长文案。

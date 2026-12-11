@@ -501,6 +501,12 @@
     "gate-bible": [
       "production/story/story-bible.json",
       "production/story/outline.json"
+    ],
+    "gate-brief": [
+      "production/launch/launch-brief.json"
+    ],
+    "gate-launch-storyboard": [
+      "production/launch/storyboard.json"
     ]
   },
   "stationOwners": [
