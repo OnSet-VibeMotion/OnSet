@@ -192,7 +192,9 @@ function InstallBreeze({ design, onReady }: { design: VoiceLibrary['design']; on
       <p>
         {window.onset?.platform === 'win32'
           ? '按描述设计使用本机 Breeze TTS 2 Q8_0，通过 NVIDIA CUDA 生成；模型与运行资源约 6.2 GB。'
-          : '按描述设计要用本机的 Breeze TTS 2：不联网生成，只能在 Apple Silicon 的 Mac 上运行，模型约 4.6 GB。'}
+          : window.onset?.platform === 'linux'
+            ? '按描述设计使用本机 Breeze TTS 2 Q8_0，自动探测 NVIDIA CUDA（无 GPU 时自动回退 CPU）；模型与运行资源约 5.1–6.1 GB。'
+            : '按描述设计要用本机的 Breeze TTS 2：不联网生成，模型约 4.6 GB。'}
       </p>
       {progress?.running ? (
         <div className="voices-progress">

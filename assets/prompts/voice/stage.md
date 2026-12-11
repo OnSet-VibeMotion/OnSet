@@ -10,7 +10,7 @@
 | `elevenlabs` | ElevenLabs | 服务音色 ID；返回可交给 `align_build()` 的字级 `alignment` 文件 |
 | `tencent` | 腾讯云语音合成 | 数字 VoiceType；OnSet 自动按请求上限分段、转换和拼接，需强制对齐 |
 | `mlx` | 本机 MLX | Apple Silicon；预置音色；需强制对齐 |
-| `breeze` | 本机 Breeze TTS 2 | 使用音色库名字；Apple Silicon 或已准备 CUDA 的 Windows；需强制对齐 |
+| `breeze` | 本机 Breeze TTS 2 | 使用音色库名字；Apple Silicon、Windows x64（CUDA）或 Linux x64（CUDA / CPU）；需强制对齐 |
 | `x:<插件>` | 第三方插件 | 使用本说明末尾「第三方站」登记的配音工具 |
 
 配音与对齐工具都是前置资源，由客户端工具准备页安装。配音的模型与运行环境由 OnSet 检查并选择本地版本；缺失时回工具准备页处理，不在制作途中下载、安装或升级。配音服务凭据只保存在服务自己的用户级配置或系统钥匙串，不写进项目、文稿、工具参数或日志。未登录时请用户完成对应服务的登录后继续，不让 AI 收集密钥或拼登录命令。

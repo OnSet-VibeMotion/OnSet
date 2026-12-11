@@ -11,6 +11,7 @@ import { BreezeTTS2, TTSProviders } from '../config/providers';
 import { modelDir, modelReady, toolStatus } from '../toolinstall';
 import { findOptional } from '../toolpath';
 import { windowsBreezeStatus } from '../windowsruntime/breeze';
+import { linuxBreezeStatus } from '../windowsruntime/breeze-linux';
 import { runVoice } from './runner';
 
 /**
@@ -28,7 +29,7 @@ const tool = TTSProviders.find((p) => p.id === 'breeze')!;
 /** 这台机器能不能用描述设计音色，不能的话原因是什么。 */
 export interface DesignStatus {
   ready: boolean;
-  /** Apple Silicon 使用 MLX；Windows x64 使用单独安装并验证的 CUDA 运行时。 */
+  /** Apple Silicon 使用 MLX；Windows x64 使用 CUDA 运行时；Linux x64 使用自动探测 CUDA / CPU 回退运行时。 */
   supported: boolean;
   problem: string;
 }
@@ -46,11 +47,22 @@ export function designStatus(
       problem: status.ok ? '' : '还没准备好 Windows Breeze CUDA 运行时与 Q8 模型，请在工具准备页安装并完成合成自检',
     };
   }
+  if (platform === 'linux' && arch === 'x64') {
+    const status = linuxBreezeStatus(env, platform, arch);
+    return {
+      ready: status.ok,
+      supported: true,
+      problem: status.ok
+        ? ''
+        : '还没准备好 Linux Breeze 运行时与 Q8 模型（自动探测 CUDA，无 GPU 时自动回退 CPU），请在工具准备页安装并完成合成自检',
+    };
+  }
   if (platform !== 'darwin' || arch !== 'arm64') {
     return {
       ready: false,
       supported: false,
-      problem: '按描述设计音色要用本机的 Breeze TTS 2，只能在 Apple Silicon 的 Mac 上运行',
+      problem:
+        '按描述设计音色要用本机的 Breeze TTS 2，目前支持 Apple Silicon Mac、Windows x64（NVIDIA CUDA）和 Linux x64（CUDA / CPU）',
     };
   }
   if (!toolStatus(TTSProviders.find((p) => p.id === 'mlx')!.install, env).ok || !modelReady(BreezeTTS2, env)) {
@@ -140,8 +152,9 @@ export async function design(root: string, opts: DesignOptions): Promise<Draft> 
   const id = 'd-' + crypto.randomBytes(6).toString('hex');
   const work = fs.mkdtempSync(path.join(dir, '.work-'));
   try {
+    const isNativeBreeze = tool.install.kind === 'native-breeze';
     const args = [
-      ...(process.platform === 'win32' ? [] : ['--model', modelDir(BreezeTTS2, opts.env)]),
+      ...(isNativeBreeze ? [] : ['--model', modelDir(BreezeTTS2, opts.env)]),
       '--text',
       text,
       '--voice',
@@ -152,7 +165,7 @@ export async function design(root: string, opts: DesignOptions): Promise<Draft> 
       '4',
       '--temperature',
       '0.9',
-      ...(process.platform === 'win32' ? [] : ['--top_p', '1.0', '--repetition_penalty', '1.0']),
+      ...(isNativeBreeze ? [] : ['--top_p', '1.0', '--repetition_penalty', '1.0']),
       '--output_path',
       work,
       '--file_prefix',

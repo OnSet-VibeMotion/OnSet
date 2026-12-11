@@ -56,7 +56,7 @@ Ask **at most once** before starting, and **only for fields the user did not spe
 1. **Topic / source material**（主题、文稿、参考素材路径）
 2. **Canvas**（画幅：`vertical-3x4` / `landscape-16x9` / `vertical-9x16`）
 3. **Visual style**（视觉风格：先用 `onset film-style list --compact --limit 20 --json` 选出候选）
-4. **Voice**（音色：先用 `onset voice catalog --json` 查看可用音色；Breeze 使用音色库名称，其余服务使用返回的音色 ID）
+4. **Voice**（音色：先用 `onset voice catalog --json` 查看可用音色；Breeze 使用音色库名称，支持 Apple Silicon、Windows x64 CUDA 与 Linux x64（自动探测 CUDA 并自动回退 CPU，可用 `ONSET_BREEZE_BACKEND=auto|cuda|cpu` 覆盖），其余服务使用返回的音色 ID）
 
 ### Steps 1–7: Autonomous Closed-Loop Execution（后续全自动一条龙闭环）
 

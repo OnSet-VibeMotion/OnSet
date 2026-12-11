@@ -7,7 +7,15 @@
 //
 // 每个文件都钉了版本与 sha256（来自上游 release 的 digest），下载后核对，对不上就丢掉：上游被替换、
 // 镜像被篡改都会被拦下，所以也可以放心走镜像（ONSET_GITHUB_MIRROR）。
-export { binaryFileName, extractBinariesFromZip, extractGzipBinary, type ZipBinaryTarget } from './archive';
+export {
+  binaryFileName,
+  type ExtractTarGzOptions,
+  extractBinariesFromZip,
+  extractGzipBinary,
+  extractTarGzSafe,
+  sanitizeTarPath,
+  type ZipBinaryTarget,
+} from './archive';
 export {
   ensureFFmpeg,
   ensureUV,

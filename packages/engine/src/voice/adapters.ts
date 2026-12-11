@@ -150,9 +150,10 @@ export async function generateTake(
     case 'mlx':
     case 'breeze': {
       const spokenText = provider.id === 'breeze' ? normalizeBreezeText(text) : text;
+      const isNativeBreeze = provider.id === 'breeze' && provider.install.kind === 'native-breeze';
       if (provider.model) args.push('--model', modelDir(provider.model, env));
       else if (provider.id === 'mlx') throw new MissingError('MLX 配音模型');
-      if (provider.id === 'breeze' && process.platform === 'win32') {
+      if (isNativeBreeze) {
         const textFile = spokenText === text ? path.join(dir, 'text.txt') : path.join(dir, 'spoken.txt');
         if (spokenText !== text) fs.writeFileSync(textFile, spokenText);
         args.push('--text_file', textFile);
@@ -176,7 +177,7 @@ export async function generateTake(
         // 显式透传 Breeze generation_config.json 的官方采样参数，防止 mlx_audio CLI 默认的
         // repetition_penalty=1.1 / temperature=0.7 / top_p=0.9 覆盖并抬高提前 EOS 概率。
         args.push('--temperature', '0.9', '--max_tokens', String(breezeMaxTokens(spokenText)));
-        if (process.platform !== 'win32') args.push('--top_p', '1.0', '--repetition_penalty', '1.0');
+        if (!isNativeBreeze) args.push('--top_p', '1.0', '--repetition_penalty', '1.0');
       }
       if (opts.instruction) args.push('--instruct', opts.instruction, ...(reference ? ['--cfg_scale', '4'] : []));
       break;

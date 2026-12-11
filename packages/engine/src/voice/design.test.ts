@@ -3,13 +3,23 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { envMap } from '../envutil';
-import { design, designStatus, get, getDraft, save, SampleText } from './index';
+import { design, designStatus, get, getDraft, SampleText, save } from './index';
 
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'onset-voice-design-'));
 
 describe('voice design', () => {
-  it('is only possible on Apple Silicon, and says Breeze is missing on an empty machine', () => {
-    expect(designStatus({ HOME: tempDir() }, 'linux', 'x64')).toMatchObject({ ready: false, supported: false });
+  it('supports Apple Silicon, Windows x64, and Linux x64, and rejects unsupported architectures', () => {
+    expect(designStatus({ HOME: tempDir() }, 'linux', 'arm64')).toMatchObject({ ready: false, supported: false });
+    expect(designStatus({ HOME: tempDir() }, 'darwin', 'x64')).toMatchObject({ ready: false, supported: false });
+    const linuxEmpty = designStatus(
+      { HOME: tempDir(), PATH: '/usr/bin:/bin', ONSET_BIN_DIR: tempDir() },
+      'linux',
+      'x64',
+    );
+    expect(linuxEmpty).toMatchObject({ ready: false, supported: true });
+    expect(linuxEmpty.problem).toContain('Breeze');
+    const winEmpty = designStatus({ HOME: tempDir(), ONSET_WINDOWS_RESOURCES_DIR: tempDir() }, 'win32', 'x64');
+    expect(winEmpty).toMatchObject({ ready: false, supported: true });
     const empty = designStatus({ HOME: tempDir(), PATH: '/usr/bin:/bin', ONSET_BIN_DIR: tempDir() }, 'darwin', 'arm64');
     expect(empty).toMatchObject({ ready: false, supported: true });
     expect(empty.problem).toContain('Breeze');
@@ -24,7 +34,8 @@ describe('voice design', () => {
 
   it('refuses draft ids that could reach outside the drafts folder', () => {
     const root = tempDir();
-    for (const id of ['../library', 'd-xyz', '', 'd-0123456789ab/../../x']) expect(() => getDraft(root, id)).toThrow('没有这段试听');
+    for (const id of ['../library', 'd-xyz', '', 'd-0123456789ab/../../x'])
+      expect(() => getDraft(root, id)).toThrow('没有这段试听');
   });
 
   it('asks for a description before running anything', async () => {
@@ -41,7 +52,14 @@ describe.skipIf(process.env.ONSET_TEST_BREEZE !== '1')('RealBreeze voice design'
     const draft = await design(root, { instruction: '三十多岁的男性，声音沉稳清晰，语气平静、真诚', env });
     expect(fs.statSync(draft.audio).size).toBeGreaterThan(10000);
     expect(getDraft(root, draft.id).text).toBe(SampleText);
-    const saved = await save(root, { name: '设计的声音', audio: draft.audio, text: draft.text, source: 'designed', instruction: draft.instruction, env });
+    const saved = await save(root, {
+      name: '设计的声音',
+      audio: draft.audio,
+      text: draft.text,
+      source: 'designed',
+      instruction: draft.instruction,
+      env,
+    });
     expect(get(root, '设计的声音').duration_seconds).toBe(saved.duration_seconds);
   }, 300_000);
 });

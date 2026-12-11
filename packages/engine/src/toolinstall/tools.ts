@@ -1,5 +1,5 @@
 /**
- * 命令行工具安装：npm 包、uv tool、uv venv 与 Windows 原生 Breeze。
+ * 命令行工具安装：npm 包、uv tool、uv venv 与跨平台原生 Breeze（Windows x64 / Linux x64）。
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,7 +7,7 @@ import { windowsPythonScript } from '../envutil';
 import { marshal } from '../gojson';
 import { type Writer, watchSize } from '../hyperframes';
 import { binDir, dataDir, findOptional, npmCommand, withNode } from '../toolpath';
-import { ensureWindowsBreeze, windowsBreezeStatus } from '../windowsruntime/breeze';
+import { ensureNativeBreeze, nativeBreezeStatus } from '../windowsruntime/breeze-linux';
 import { ensureUV } from './binaries';
 import { GitHubMirrorEnv, type InstallOptions, mirrored, platformKey, requireBinDir, runCommandIn } from './download';
 import { compareToolVersions, uvToolInstalledVersion } from './uv_version';
@@ -38,17 +38,26 @@ export function toolBins(spec: ToolSpec): string[] {
   return spec.kind === 'uv-venv' ? [spec.bin] : spec.bins;
 }
 
-/** 这台机器能不能装：mlx-audio 只有 Apple Silicon。 */
-export function toolSupported(spec: ToolSpec): boolean {
+/** 这台机器能不能装：mlx-audio 仅 Apple Silicon，native-breeze 支持 Windows x64 与 Linux x64。 */
+export function toolSupported(
+  spec: ToolSpec,
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): boolean {
   const platforms = spec.kind === 'npm' ? undefined : spec.platforms;
-  return !platforms || platforms.includes(platformKey());
+  return !platforms || platforms.includes(`${platform}/${arch}`);
 }
 
 /** 工具的命令都能找到且 uv-tool 版本满足下限（onset 装的或用户自己装的）。 */
-export function toolStatus(spec: ToolSpec, env: Record<string, string | undefined>): { ok: boolean; where: string } {
-  if (spec.kind === 'native-breeze') return windowsBreezeStatus(env);
-  const found = toolBins(spec).map((bin) => findOptional(bin, env));
-  if (!found.every((f) => f !== '')) return { ok: false, where: binDir(env) };
+export function toolStatus(
+  spec: ToolSpec,
+  env: Record<string, string | undefined>,
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): { ok: boolean; where: string } {
+  if (spec.kind === 'native-breeze') return nativeBreezeStatus(env, platform, arch);
+  const found = toolBins(spec).map((bin) => findOptional(bin, env, platform));
+  if (!found.every((f) => f !== '')) return { ok: false, where: binDir(env, platform) };
   if (spec.kind === 'uv-tool') {
     for (const file of found) {
       const installed = uvToolInstalledVersion(spec, file, env);
@@ -74,7 +83,7 @@ export async function ensureTool(spec: ToolSpec, opts: InstallOptions): Promise<
   const data = dataDir(opts.env);
   switch (spec.kind) {
     case 'native-breeze':
-      return ensureWindowsBreeze(opts);
+      return ensureNativeBreeze(opts);
     case 'npm':
       await installNpmTool(spec, path.join(data, 'tools', 'npm'), bin, opts);
       break;

@@ -7,6 +7,8 @@ import zlib from 'node:zlib';
 import { atomicWrite } from '../fsutil';
 import { DefaultZipLimits, readZip, type ZipLimits } from '../projectzip';
 
+export { type ExtractTarGzOptions, extractTarGzSafe, sanitizeTarPath } from './tar';
+
 export interface ZipBinaryTarget {
   /** 目标文件名（不含目录，如 ffmpeg.exe / uv.exe）。 */
   name: string;

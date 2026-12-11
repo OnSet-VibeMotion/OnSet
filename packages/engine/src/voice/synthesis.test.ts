@@ -93,9 +93,13 @@ describe('managed speech synthesis', () => {
     expect(args[args.indexOf('--temperature') + 1]).toBe('0.9');
     expect(args).toContain('--max_tokens');
     expect(Number(args[args.indexOf('--max_tokens') + 1])).toBeGreaterThanOrEqual(1500);
-    if (process.platform !== 'win32') {
+    if (process.platform === 'darwin') {
       expect(args[args.indexOf('--top_p') + 1]).toBe('1.0');
       expect(args[args.indexOf('--repetition_penalty') + 1]).toBe('1.0');
+    } else {
+      expect(args).toContain('--text_file');
+      expect(args).not.toContain('--top_p');
+      expect(args).not.toContain('--repetition_penalty');
     }
     expect(args).not.toContain('mlx-community/Breeze-TTS-2-mlx-8bit');
   });
