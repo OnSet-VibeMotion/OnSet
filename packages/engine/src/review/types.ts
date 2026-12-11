@@ -1,6 +1,7 @@
 import { atomicWrite } from '../fsutil';
 import { marshalIndent } from '../gojson';
 import {
+  type BlinkMapSummary,
   type ContactSheetOptions,
   type ContactSheetResult,
   type CutMotionContinuity,
@@ -91,6 +92,8 @@ export interface Options {
   frameQCPath?: string;
   /** 可选：显式指定已生成的 film-metrics.json 路径；省略时若 outDir 下存在 film-metrics.json 会自动透出视觉指标摘要。 */
   filmMetricsPath?: string;
+  /** 可选：显式指定已生成的 blink-map.json 路径；省略时若 outDir 下存在 blink-map.json 会自动透出频闪探针摘要。 */
+  blinkMapPath?: string;
 }
 
 /** Tile 是联系表里的一格。position 是 start / middle / end / sample（交界条带里是 before / after）。scene_id 为空时不写出。 */
@@ -146,6 +149,8 @@ export interface Report {
   film_metrics?: FilmMetricsSummary;
   /** 可选：内部切点前后 2 帧运动连续性详情。 */
   cut_continuity?: CutMotionContinuity[];
+  /** 可选：由 blink-map.json 透出的帧间频闪/闪白探针摘要。 */
+  blink_map?: BlinkMapSummary;
 }
 
 /** ReportSchemaVersion 是 Report 的结构版本。 */
@@ -206,6 +211,7 @@ export function reportToJSON(r: Report): unknown {
     frame_qc: r.frame_qc,
     film_metrics: r.film_metrics,
     cut_continuity: r.cut_continuity && r.cut_continuity.length > 0 ? r.cut_continuity : undefined,
+    blink_map: r.blink_map,
   };
 }
 

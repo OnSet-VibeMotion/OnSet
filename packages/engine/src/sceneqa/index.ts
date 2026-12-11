@@ -9,6 +9,7 @@ import { type ContactSheetTileInput, meanAbsoluteDifference, writeLabeledContact
 import { launchCDPBrowser, resolveServedFile, type StaticSceneServer, startSceneStaticServer } from './cdp_client';
 import {
   buildQAProbeReport,
+  evaluateBlinkSamples,
   evaluateFrameSample,
   evaluateRuntimeErrors,
   evaluateStaticFrames,
@@ -27,19 +28,7 @@ import type {
 } from './types';
 
 export { launchCDPBrowser, PipeCDPTransport, resolveServedFile, startSceneStaticServer } from './cdp_client';
-export {
-  buildQAProbeReport,
-  evaluateBlankFrame,
-  evaluateFrameSample,
-  evaluateHeroFrustum,
-  evaluateRuntimeErrors,
-  evaluateSafeAreaOverflow,
-  evaluateStaticFrames,
-  evaluateTextOverlaps,
-  formatQAIssue,
-  projectBoxToClip,
-  type SafeAreaEvalOptions,
-} from './evaluate';
+export * from './evaluate';
 export { type DecodedPngFrame, decodePngFrame, decodePngGrayStats } from './png_stats';
 export { buildFrameProbeScript, buildWaitReadyScript, initProbeScript, waitReadyScript } from './probe_browser_script';
 export * from './types';
@@ -285,6 +274,7 @@ export async function probeScene(options: QAProbeOptions): Promise<QAProbeReport
       const allIssues: QAProbeIssue[] = [];
       const allStats: QAFrameStats[] = [];
       const capturedTiles: ContactSheetTileInput[] = [];
+      const blinkSamples: Array<{ frame: number; rgb: Uint8Array; width: number; height: number }> = [];
       let prevPng: DecodedPngFrame | null = null;
       const adjacentDiffs: number[] = [];
       const diffFrames: number[] = [];
@@ -338,6 +328,8 @@ export async function probeScene(options: QAProbeOptions): Promise<QAProbeReport
             }
             const decoded = decodePngFrame(pngBuf, atSeconds);
             screenshotStats = decoded.stats;
+            if (options.checkBlink)
+              blinkSamples.push({ frame, rgb: decoded.rgb, width: decoded.width, height: decoded.height });
             if (prevPng && prevPng.width === decoded.width && prevPng.height === decoded.height) {
               adjacentDiffs.push(meanAbsoluteDifference(prevPng.rgb, decoded.rgb));
             }
@@ -357,6 +349,8 @@ export async function probeScene(options: QAProbeOptions): Promise<QAProbeReport
         allowStatic: declaredStatic,
       });
       if (staticIssue) allIssues.push(staticIssue);
+      const blinkEval = options.checkBlink ? evaluateBlinkSamples(blinkSamples, fps) : null;
+      if (blinkEval) allIssues.push(...blinkEval.warnings);
 
       await sendCdp(transport, ac.signal, 'Target.closeTarget', { targetId }).catch(() => {});
       ac.signal.throwIfAborted();
@@ -365,6 +359,7 @@ export async function probeScene(options: QAProbeOptions): Promise<QAProbeReport
         allIssues.push(...evaluateRuntimeErrors(tailFrame, cdpErrors.splice(0)));
       }
       const report = buildQAProbeReport(sceneDir, entry, frames, Date.now() - startedAt, allIssues, allStats);
+      if (blinkEval?.summary) report.blink_map = blinkEval.summary;
       if (options.contactSheetPath && capturedTiles.length > 0) {
         const s = writeLabeledContactSheet(options.contactSheetPath, capturedTiles, {
           columns: options.contactSheetColumns,

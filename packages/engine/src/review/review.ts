@@ -6,7 +6,7 @@
 // 一帧、交界处闪一帧黑。这些要等成片发布后才被观众发现。
 import path from 'node:path';
 import { formatFixed } from '../gofmt';
-import { isBlank, type Media, readFilmMetricsForVideo, readFrameQCForVideo } from '../mediaprobe';
+import { isBlank, type Media, readBlinkMapForVideo, readFilmMetricsForVideo, readFrameQCForVideo } from '../mediaprobe';
 import { writeSeams, writeSheets } from './sheets';
 import {
   type Cut,
@@ -129,6 +129,22 @@ export function run(p: Prober, options: Options): Report {
       if ((fm.summary.abrupt_cut_count ?? 0) > 0) {
         report.hints.push(
           `视觉指标检测到 ${fm.summary.abrupt_cut_count} 处切点前后 2 帧运动速率突兀断裂，建议结合 seam 条带与 scene_seams 检查`,
+        );
+      }
+    }
+  }
+  const blinkPath = options.blinkMapPath || (opts.outDir ? path.join(opts.outDir, 'blink-map.json') : '');
+  if (blinkPath) {
+    const blink = readBlinkMapForVideo(blinkPath, opts.video);
+    if (blink.stale) {
+      report.hints.push(
+        `频闪报告 ${path.basename(blinkPath)} 与当前视频 SHA-256 不一致，已忽略旧摘要，请重新运行 media_blink_map 扫描`,
+      );
+    } else if (blink.summary) {
+      report.blink_map = blink.summary;
+      if (!blink.summary.passed) {
+        report.hints.push(
+          `频闪探针检测到 ${blink.summary.flickerFramesCount} 个闪烁/突变帧（flickerScore=${formatFixed(blink.summary.flickerScore, 1)}，maxDelta=${formatFixed(blink.summary.maxDelta, 1)}），详情见 ${path.basename(blinkPath)}`,
         );
       }
     }

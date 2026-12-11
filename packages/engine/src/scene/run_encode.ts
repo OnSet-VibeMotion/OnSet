@@ -9,6 +9,7 @@ import { timestamp } from './attempt';
 import { acquireSceneLease } from './lease';
 import { removeLive, writeLive } from './live';
 import { fingerprint, refreshRecordOutput, writeRecord } from './record';
+import { type EncodeScenePreviewResult, encodeScenePreview } from './run_preview';
 import { verifyOutput, type Writer } from './run_verify';
 import { sandboxAvailable, sandboxed, sandboxProfile } from './sandbox';
 import { contained, findProjectRoot, outputPath, type Scene } from './scene';
@@ -76,9 +77,15 @@ export function sandboxReadDirs(
   ];
 }
 
+export interface EncodeSceneOptions {
+  /** 开启半分辨率 ultrafast 快速预览模式（写入专属预览路径，绝不覆盖正式高清产物或缓存）。 */
+  preview?: boolean;
+}
+
 /**
  * 零模型直接出片：不启动 AI 渲染器，直接用固定版本 HyperFrames CLI 把镜头目录里现有的 index.html
  * 重新编码成 MP4，通过产物规格与确定性校验后原子替换正式产物，并刷新渲染记录。
+ * 传入 `{ preview: true }` 时走半分辨率 ultrafast 预览路径，绝不触碰正式产物与 `.onset-render.json`。
  */
 export async function encodeScene(
   s: Scene,
@@ -88,8 +95,12 @@ export async function encodeScene(
   userOutput: Writer,
   tolerance: number,
   signal?: AbortSignal,
-): Promise<void> {
+  options?: EncodeSceneOptions,
+): Promise<EncodeScenePreviewResult | void> {
   if (!Number.isFinite(tolerance) || tolerance < 0) throw new Error('tolerance 必须是有限且非负的数字');
+  if (options?.preview) {
+    return encodeScenePreview(s, cfg, unsafe, baseEnv, userOutput, signal);
+  }
   const release = acquireSceneLease(s.directory, s.id);
   try {
     signal?.throwIfAborted();

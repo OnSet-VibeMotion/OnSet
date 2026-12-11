@@ -58,6 +58,9 @@ export const motionKitCameraRigFile = 'camera-rig.js';
 export const motionKitProcLayoutFile = 'proc-layout.js';
 export const motionKitLibraryFiles = [motionKitGameFeelFile, motionKitCameraRigFile, motionKitProcLayoutFile] as const;
 
+/** 9 个离线确定性原子视觉特效库（showcase-fx）技能目录名。 */
+export const ShowcaseFxSkillName = 'showcase-fx';
+
 /**
  * SkillSource 说明技能是怎么进到用户项目里的。
  *

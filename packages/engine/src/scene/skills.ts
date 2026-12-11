@@ -27,6 +27,7 @@ import {
   projectCandidates,
   rendererSkillDirs,
   SceneKitSkillName,
+  ShowcaseFxSkillName,
   type SkillDescriptor,
   SkillManifestFile,
   SkillsDirEnv,
@@ -39,8 +40,10 @@ import {
   hyperFramesCLIPrompt,
   hyperFramesPrompt,
   matchesMotionKitText,
+  matchesShowcaseFxText,
   motionKitPrompt,
   sceneKitPrompt,
+  showcaseFxPrompt,
 } from './skills_prompts';
 import type { Handoff } from './timing_types';
 
@@ -62,6 +65,7 @@ export {
   PluginSkillPrefix,
   rendererSkillDirs,
   SceneKitSkillName,
+  ShowcaseFxSkillName,
   type SkillDescriptor,
   SkillManifestFile,
   type SkillSource,
@@ -85,10 +89,13 @@ export {
   hyperFramesCommand,
   hyperFramesPrompt,
   matchesMotionKitText,
+  matchesShowcaseFxText,
   motionKitKeywordPattern,
   motionKitPrompt,
   optionalSkillTail,
   sceneKitPrompt,
+  showcaseFxKeywordPattern,
+  showcaseFxPrompt,
   skillPromptSections,
 } from './skills_prompts';
 export {
@@ -115,6 +122,23 @@ function sceneDirUsesMotionKit(sceneDir: string, motionEffects?: readonly string
 
 function sceneUsesMotionKit(s: import('./scene').Scene): boolean {
   return sceneDirUsesMotionKit(s.directory, s.motion_effects);
+}
+
+/** 判断镜头目录是否按需启用 showcase-fx：避免未使用的老镜头触发解析/资源挂载/指纹变更。 */
+function sceneDirUsesShowcaseFx(sceneDir: string, motionEffects?: readonly string[]): boolean {
+  if (motionEffects?.some((item) => matchesShowcaseFxText(item))) return true;
+  if (!sceneDir) return false;
+  try {
+    const promptFile = path.join(sceneDir, 'prompt.md');
+    if (fs.lstatSync(promptFile).isFile()) return matchesShowcaseFxText(fs.readFileSync(promptFile, 'utf8'));
+  } catch {
+    // 无 prompt.md 时视为不启用 showcase-fx。
+  }
+  return false;
+}
+
+function sceneUsesShowcaseFx(s: import('./scene').Scene): boolean {
+  return sceneDirUsesShowcaseFx(s.directory, s.motion_effects);
 }
 
 /**
@@ -150,6 +174,13 @@ export const registeredSkills: readonly SkillDescriptor[] = [
     requiredFiles: [SkillManifestFile, ...motionKitLibraryFiles],
     renderInput: sceneUsesMotionKit,
     promptSection: motionKitPrompt,
+  },
+  {
+    name: ShowcaseFxSkillName,
+    source: SourceEmbedded,
+    requiredFiles: [SkillManifestFile],
+    renderInput: sceneUsesShowcaseFx,
+    promptSection: showcaseFxPrompt,
   },
 ];
 
@@ -236,8 +267,9 @@ export function resolveAllSkills(
 ): Record<string, string> {
   const result: Record<string, string> = {};
   for (const desc of allSkills()) {
-    // motion-kit 按需解析：未启用它的镜头既不要求旧版显式技能目录提供该技能，也不会经 resourceFiles 挂载其运行库或扩大读目录范围。
+    // motion-kit 与 showcase-fx 按需解析：未启用它们的镜头既不要求旧版显式技能目录提供该技能，也不会经 resourceFiles 挂载其运行库或扩大读目录范围。
     if (desc.name === MotionKitSkillName && !sceneDirUsesMotionKit(sceneDir, film?.motion_effects)) continue;
+    if (desc.name === ShowcaseFxSkillName && !sceneDirUsesShowcaseFx(sceneDir, film?.motion_effects)) continue;
     const dir = resolveSkill(renderer, sceneDir, environ, desc);
     if (dir !== '') result[desc.name] = dir;
   }

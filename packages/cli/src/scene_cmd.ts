@@ -30,7 +30,7 @@ import './inputs_cmd';
 import './media';
 import './review_cmd';
 import './scene_cues';
-import './scene_encode';
+import { runScenePreviewData } from './scene_encode';
 import './scene_prepare';
 import './scene_repair';
 
@@ -94,12 +94,22 @@ defineOp({
     scene: { type: 'string', description: '镜头目录', required: true, positional: 0 },
     duration_tolerance: durationTolerance,
     fresh: { type: 'boolean', description: '不接着上一次中断的地方做，从头渲染' },
+    preview: {
+      type: 'boolean',
+      description:
+        '半分辨率 ultrafast 快速预览模式（仅输出到 .onset/preview/<产物>.preview.mp4，不覆盖正式高清产物与缓存）',
+      default: false,
+      cliOnly: true,
+    },
   },
   run: async (p, { out, err, signal, unsafe }) => {
     const tolerance = num(p.duration_tolerance);
     validateTolerance(tolerance);
     const cfg = config.load('.', null);
     let s = scene.load(str(p.scene));
+    if (bool(p.preview)) {
+      return { data: await runScenePreviewData(s, cfg, unsafe, out, signal) };
+    }
     // 分镜审核硬闸门：桌面/编排会话里分镜未经用户确认时，连单镜试渲染（smoke test）也不放行。
     assertSingleSceneGates(s.directory, currentEnvironment());
     const budget = schedule.renderBudget(os.availableParallelism(), schedule.systemMemory(), os.freemem(), 1, 1);

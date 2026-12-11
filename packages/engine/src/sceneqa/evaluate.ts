@@ -1,6 +1,14 @@
 // QA 探针规则判定与阈值过滤（纯函数，无浏览器/IO 副作用）。
+
 import { formatFixed } from '../gofmt';
-import { type FrameStats, isBlank, isDark } from '../mediaprobe';
+import {
+  analyzeBlinkFrames,
+  type BlinkMapSummary,
+  type FrameStats,
+  isBlank,
+  isDark,
+  summarizeBlinkMap,
+} from '../mediaprobe';
 import { evaluateHeroFrustum } from './frustum';
 import {
   type QAFrameStats,
@@ -301,6 +309,30 @@ export function buildQAProbeReport(
     warnings,
     frame_stats: frameStats,
   };
+}
+
+/** 可选：基于连续截屏 RGB 帧执行轻量 blink_map 频闪诊断（只产 warn，不改变既有阻断阈值）。 */
+export function evaluateBlinkSamples(
+  frames: readonly { frame: number; rgb: Uint8Array; width: number; height: number }[],
+  fps: number,
+): { summary: BlinkMapSummary | null; warnings: QAProbeIssue[] } {
+  if (frames.length < 3) return { summary: null, warnings: [] };
+  const first = frames[0]!;
+  if (frames.some((f) => f.width !== first.width || f.height !== first.height)) return { summary: null, warnings: [] };
+  const report = analyzeBlinkFrames(
+    frames.map((f) => f.rgb),
+    first.width,
+    first.height,
+    { fps },
+  );
+  const warnings: QAProbeIssue[] = report.events.map((ev) => ({
+    code: 'qa.flicker',
+    severity: 'warn',
+    frame: frames[ev.peak_frame]?.frame ?? ev.peak_frame,
+    message: ev.message,
+    metric: { peak_delta: ev.peak_delta, flicker_score: report.flickerScore, kind: ev.kind },
+  }));
+  return { summary: summarizeBlinkMap(report), warnings };
 }
 
 function truncateText(text: string): string {

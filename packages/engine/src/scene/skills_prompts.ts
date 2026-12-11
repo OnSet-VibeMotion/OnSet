@@ -13,6 +13,7 @@ import {
   motionKitGameFeelFile,
   motionKitProcLayoutFile,
   SceneKitSkillName,
+  ShowcaseFxSkillName,
   type SkillDescriptor,
   SkillManifestFile,
   sceneKitLibraryFile,
@@ -29,6 +30,7 @@ const optionalV6Skills: ReadonlySet<string> = new Set([
   'text-to-lottie',
   'algorithmic-art',
   MotionKitSkillName,
+  ShowcaseFxSkillName,
 ]);
 
 /** 任务书/动效说明命中 motion-kit 的关键词（同时用于 optionalSkillTail 与 renderInput 指纹过滤）。 */
@@ -37,6 +39,14 @@ export const motionKitKeywordPattern =
 
 export function matchesMotionKitText(text: string): boolean {
   return motionKitKeywordPattern.test(text.toLowerCase());
+}
+
+/** 任务书/动效说明命中 showcase-fx 的关键词（同时用于 optionalSkillTail、按需资源挂载与指纹过滤）。 */
+export const showcaseFxKeywordPattern =
+  /\bshowcase[- ]?fx\b|\bfisheye[- ]?focus\b|\bterminal[- ]?typer\b|\bcandlestick[- ]?chart\b|\bglobe[- ]?arcs(?:[- ]?3d)?\b|\bvinyl[- ]?player\b|\bspotlight[- ]?reveal\b|\bcolorize[- ]?swirl\b|\bdolly[- ]?zoom(?:[- ]?3d)?\b|\bphoto[- ]?ticker(?:[- ]?3d)?\b|鱼眼聚焦|终端打字|k线图|蜡烛图|地球航线|黑胶唱片|聚光灯揭示|丁达尔旋涡|希区柯克变焦|照片墙/;
+
+export function matchesShowcaseFxText(text: string): boolean {
+  return showcaseFxKeywordPattern.test(text.toLowerCase());
 }
 
 export function skillPromptSections(
@@ -51,8 +61,8 @@ export function skillPromptSections(
 ): string {
   let sections = '';
   for (const desc of skills) {
-    // motion-kit 仅在单镜动态尾段按需注入，避免改写 v1–v5 老项目与未用它的镜头的提示词和指纹。
-    if (desc.name === MotionKitSkillName) continue;
+    // motion-kit 与 showcase-fx 仅在单镜动态尾段按需注入，避免改写 v1–v5 老项目与未用它们的镜头的提示词和指纹。
+    if (desc.name === MotionKitSkillName || desc.name === ShowcaseFxSkillName) continue;
     if (v6 && optionalV6Skills.has(desc.name)) continue;
     const dir = resolved[desc.name] ?? '';
     if (directorBrief && desc.name === HyperFramesSkillName) sections += hyperFramesPrompt(dir, true, v9);
@@ -82,6 +92,7 @@ export function optionalSkillTail(
   if (/\blottie\b/.test(lower)) wanted.add('text-to-lottie');
   if (/\balgorithmic[- ]?art\b|生成式艺术|算法艺术|oklab/.test(lower)) wanted.add('algorithmic-art');
   if (matchesMotionKitText(lower)) wanted.add(MotionKitSkillName);
+  if (matchesShowcaseFxText(lower)) wanted.add(ShowcaseFxSkillName);
   if (wanted.size === 0) return '';
   let out = '';
   for (const desc of skills) {
@@ -294,5 +305,20 @@ export function motionKitPrompt(skillsDir: string): string {
     '`camera-rig.js`（`VirtualCamera`/`catmullRomSpline`/`dollyTrack`/`blendCameras`/`composerFrame`/`applyToDOM`/`applyToCanvas2D`/`applyToThree`）、' +
     '`proc-layout.js`（`poissonDisc`/`forceRelax`/`createBoids`/`boidsAtFrame`/`lSystem`/`noise2D`/`fbm2D`/`curlField`）。\n' +
     '- 所有接口均保证任意乱序 `hf-seek` 逐浮点位确定性；`composerFrame` 与 `poissonDisc` 原生读取 `ONSET_SCENE.safe_area.main_content` 避让字幕。\n'
+  );
+}
+
+/** 9 个离线确定性原子视觉特效库（showcase-fx）的按需提示词片段。 */
+export function showcaseFxPrompt(skillsDir: string): string {
+  const reference =
+    skillsDir !== ''
+      ? `- 本镜头涉及离线原子视觉特效，优先使用 ${ShowcaseFxSkillName} 共享 ESM 库（技能目录：${path.join(skillsDir, ShowcaseFxSkillName)}，完整参数与示例见其中的 ${SkillManifestFile}）。\n` +
+        '- 引擎已将特效模块挂载到 `./vendor/showcase-fx/`（3D 组件自动配套 `./vendor/three/three.module.js`，零外网 CDN）：\n'
+      : `- 本镜头涉及离线原子视觉特效，优先使用 ${ShowcaseFxSkillName} 共享 ESM 库（用法与模块挂载路径以 ${ShowcaseFxSkillName} 技能的 ${SkillManifestFile} 为准）：\n`;
+  return (
+    '离线原子视觉特效库（按需）：\n' +
+    reference +
+    '  `fisheye-focus.js`、`terminal-typer.js`、`candlestick-chart.js`、`globe-arcs-3d.js`、`vinyl-player.js`、`spotlight-reveal.js`、`colorize-swirl.js`、`dolly-zoom-3d.js`、`photo-ticker-3d.js`。\n' +
+    '- 全部组件暴露 `createX(container, config)` 与纯时间求值 `render(t)`，原生适配 16:9 与 9:16。\n'
   );
 }
