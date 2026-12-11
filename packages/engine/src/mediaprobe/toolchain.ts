@@ -32,6 +32,14 @@ import {
   type Report,
 } from './mediaprobe';
 import { combined, commandError, firstLine, type Ran, run, runAsync } from './run';
+import {
+  type InspectSfxAudioOptions,
+  inspectSfxAudio,
+  type NormalizeSfxAudioOptions,
+  type NormalizeSfxAudioResult,
+  normalizeSfxAudio,
+  type SfxAcousticProfile,
+} from './sfx_audio';
 import { muxSong, prepareAlignment } from './song';
 import { type VerifyOptions, verifyMedia, verifySeekPoints } from './verify';
 
@@ -248,6 +256,19 @@ export class Toolchain {
 
   measureEbur128WavBuffer(wav: Buffer): EbuR128Loudness {
     return measureEbur128WavBuffer(this, wav);
+  }
+
+  /** 见 sfx_audio.ts。 */
+  inspectSfxAudio(file: string, opts?: InspectSfxAudioOptions): SfxAcousticProfile {
+    return inspectSfxAudio(this, file, opts);
+  }
+
+  normalizeSfxAudio(
+    inputFile: string,
+    outputWav: string,
+    opts?: NormalizeSfxAudioOptions,
+  ): Promise<NormalizeSfxAudioResult> {
+    return normalizeSfxAudio(this, inputFile, outputWav, opts);
   }
 
   /** 见 beat.ts。 */
