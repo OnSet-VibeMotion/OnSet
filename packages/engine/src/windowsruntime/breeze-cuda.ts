@@ -41,7 +41,7 @@ export function parseBreezeBackend(env: Record<string, string | undefined>): Bre
 
 /**
  * 探测 Linux 本机 NVIDIA GPU 与驱动就绪度：
- * 1. 检查 /dev/nvidiactl 设备节点（容器无 GPU 透传或无驱动时快速返回不可用）；
+ * 1. 检查 /dev/nvidiactl 或 WSL2 /dev/dxg 设备节点（无 GPU 透传时快速返回不可用）；
  * 2. 运行 nvidia-smi 查询 GPU 名称与驱动版本，确认驱动主版本 >= 525（支持 CUDA 12）。
  */
 export function detectLinuxCuda(
@@ -52,8 +52,8 @@ export function detectLinuxCuda(
   const findBin = probe.lookPath ?? lookPath;
   const exec = probe.spawnSync ?? spawnSync;
 
-  if (!exists('/dev/nvidiactl')) {
-    return { available: false, reason: '未检测到 NVIDIA 设备节点 /dev/nvidiactl' };
+  if (!exists('/dev/nvidiactl') && !exists('/dev/dxg')) {
+    return { available: false, reason: '未检测到 NVIDIA 设备节点（/dev/nvidiactl 或 /dev/dxg）' };
   }
 
   let nvidiaSmi = '';

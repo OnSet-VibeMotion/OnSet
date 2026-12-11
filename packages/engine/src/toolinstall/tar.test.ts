@@ -96,4 +96,70 @@ describe('extractTarGzSafe', () => {
     }
     expect(fs.existsSync(path.join(root, 'escape.txt'))).toBe(false);
   });
+
+  it('parses PAX headers by UTF-8 byte length with multibyte paths and adjacent records', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-tar-pax-'));
+    onTestFinished(() => fs.rmSync(root, { recursive: true, force: true }));
+    const paxRecord = (k: string, v: string) => {
+      const tail = Buffer.from(` ${k}=${v}\n`, 'utf8');
+      let len = tail.length + 1;
+      while (Buffer.byteLength(String(len), 'ascii') + tail.length !== len) {
+        len = Buffer.byteLength(String(len), 'ascii') + tail.length;
+      }
+      return Buffer.concat([Buffer.from(String(len), 'ascii'), tail]);
+    };
+    const paxPayload = Buffer.concat([
+      paxRecord('comment', '前置多字节注释'),
+      paxRecord('path', '中文/文件.txt'),
+      paxRecord('mtime', '1730815380.123'),
+    ]);
+    const archive = path.join(root, 'pax.tar.gz');
+    fs.writeFileSync(
+      archive,
+      makeTarGz([
+        { name: 'PaxHeaders/f', content: paxPayload, type: 'x' },
+        { name: 'placeholder.txt', content: 'pax-content', mode: 0o644 },
+      ]),
+    );
+    const out = path.join(root, 'out');
+    const extracted = await extractTarGzSafe(archive, out);
+    expect(extracted).toEqual(['中文/文件.txt']);
+    expect(fs.readFileSync(path.join(out, '中文', '文件.txt'), 'utf8')).toBe('pax-content');
+  });
+
+  it('rejects missing archives, directory/file collisions (0-byte and non-empty), and truncated headers/padding', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-tar-err-'));
+    onTestFinished(() => fs.rmSync(root, { recursive: true, force: true }));
+
+    // 1. 不存在的归档必须干净 reject，不触发未捕获流错误。
+    await expect(extractTarGzSafe(path.join(root, 'nope.tar.gz'), path.join(root, 'out1'))).rejects.toThrow();
+
+    // 2. 同名目录后跟零长度或非空普通文件（EISDIR）必须 reject。
+    for (const [label, body] of [
+      ['zero-eisdir', ''],
+      ['nonempty-eisdir', 'data'],
+    ] as const) {
+      const archive = path.join(root, `${label}.tar.gz`);
+      fs.writeFileSync(
+        archive,
+        makeTarGz([
+          { name: 'collide', type: '5', mode: 0o755 },
+          { name: 'collide', type: '0', content: body, mode: 0o644 },
+        ]),
+      );
+      await expect(extractTarGzSafe(archive, path.join(root, label)), label).rejects.toThrow();
+    }
+
+    // 3. 截断的 100 字节 tar 头或截断的 padding 必须 reject。
+    const truncHeader = path.join(root, 'trunc-header.tar.gz');
+    fs.writeFileSync(truncHeader, zlib.gzipSync(tarHeader('a.txt', 5).subarray(0, 100)));
+    await expect(extractTarGzSafe(truncHeader, path.join(root, 'out-th'))).rejects.toThrow('截断');
+
+    const truncPad = path.join(root, 'trunc-pad.tar.gz');
+    fs.writeFileSync(
+      truncPad,
+      zlib.gzipSync(Buffer.concat([tarHeader('a.txt', 5), Buffer.from('hello'), Buffer.alloc(10)])),
+    );
+    await expect(extractTarGzSafe(truncPad, path.join(root, 'out-tp'))).rejects.toThrow('截断');
+  });
 });

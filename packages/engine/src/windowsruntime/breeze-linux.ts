@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite, removeTree } from '../fsutil';
-import { marshalIndent } from '../gojson';
+import { marshal, marshalIndent } from '../gojson';
 import { lockFile } from '../hyperframes/cli';
 import { abortReason, start } from '../procgroup';
 import { type Asset, download, type InstallOptions, sha256File } from '../toolinstall/download';
@@ -200,7 +200,7 @@ export async function ensureLinuxBreeze(opts: InstallOptions, hooks: LinuxBreeze
     if (linuxBreezeStatus(opts.env, platform, arch).ok) return paths.bin;
     const plan = selectLinuxBreezeBackend(opts.env, hooks.cudaProbe);
     opts.output?.write(
-      `[breeze] linux_plan requested=${plan.requested} selected=${plan.selected} cuda=${plan.cuda ? JSON.stringify(plan.cuda) : 'forced'}\n`,
+      `[breeze] linux_plan requested=${plan.requested} selected=${plan.selected} cuda=${plan.cuda ? marshal(plan.cuda) : 'forced'}\n`,
     );
 
     const initialRuntimeBytes =
@@ -231,19 +231,19 @@ export async function ensureLinuxBreeze(opts: InstallOptions, hooks: LinuxBreeze
       hooks.runSelfCheck ? hooks.runSelfCheck(backend, paths, opts) : runLinuxSelfCheck(backend, paths, opts);
 
     let activeBackend: BreezeBackend = plan.selected;
-    let runtime = await prepareRt(activeBackend, BreezeModelBytes, totalBytes, stagePrefix);
-    writeLinuxBreezeAdapter(opts.env);
-
-    opts.progress?.({ stage: `实测 Linux Breeze ${activeBackend.toUpperCase()} 合成`, percent: 95 });
+    let runtime: { runtimeDir: string; bytes: number };
     let testOutput: string;
     try {
+      runtime = await prepareRt(activeBackend, BreezeModelBytes, totalBytes, stagePrefix);
+      writeLinuxBreezeAdapter(opts.env);
+      opts.progress?.({ stage: `实测 Linux Breeze ${activeBackend.toUpperCase()} 合成`, percent: 95 });
       testOutput = await selfCheck(activeBackend);
     } catch (err) {
       if (opts.signal?.aborted) throw abortReason(opts.signal);
       if (plan.requested === 'auto' && activeBackend === 'cuda') {
         opts.output?.write(`[breeze] cuda_fallback reason=${(err as Error).message}\n`);
         opts.progress?.({
-          stage: 'CUDA 合成自检失败，自动回退到 Linux CPU（cpu-portable）',
+          stage: 'CUDA 准备或自检失败，自动回退到 Linux CPU（cpu-portable）',
           percent: 95,
           indeterminate: true,
         });
@@ -254,6 +254,7 @@ export async function ensureLinuxBreeze(opts: InstallOptions, hooks: LinuxBreeze
           BreezeModelBytes + LinuxBreezeCpuBinAsset.size,
           '下载并校验 Linux Breeze CPU 运行时（回退）',
         );
+        writeLinuxBreezeAdapter(opts.env);
         opts.progress?.({ stage: '实测 Linux Breeze CPU 合成', percent: 97 });
         testOutput = await selfCheck('cpu');
       } else if (plan.requested === 'cuda') {

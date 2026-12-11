@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BreezeTTS2, defaultTTSProvider, QwenForcedAligner } from '../config/providers';
+import { marshalIndent } from '../gojson';
 import { BreezeModelBytes, BreezeModelSHA256 } from '../windowsruntime/breeze';
 import {
   BreezeLinuxVersion,
@@ -187,14 +188,14 @@ describe('prereqs', () => {
       );
       fs.writeFileSync(
         p.marker,
-        JSON.stringify({
+        marshalIndent({
           runtime_version: BreezeLinuxVersion,
           model_sha256: BreezeModelSHA256,
           model_mtime_ms: 999,
           synthesis_verified: true,
           backend: 'cpu',
           runtime_files: runtimeFiles,
-        }),
+        }) + '\n',
       );
       const realStat = fs.statSync;
       const spy = vi

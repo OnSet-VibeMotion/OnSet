@@ -73,17 +73,21 @@ function parseHeader(block: Buffer): TarHeader {
   return { name, size, mode, type };
 }
 
+/** 按 UTF-8 字节长度解析 PAX 扩展头（格式：`<byteLen> <key>=<value>\n`）。 */
 function parsePaxPath(data: Buffer): string | undefined {
-  const text = data.toString('utf8');
   let offset = 0;
-  while (offset < text.length) {
-    const space = text.indexOf(' ', offset);
+  while (offset < data.length) {
+    const space = data.indexOf(0x20, offset);
     if (space < 0) break;
-    const len = Number.parseInt(text.slice(offset, space), 10);
-    if (!Number.isFinite(len) || len <= 0) break;
-    const record = text.slice(space + 1, offset + len).replace(/\n$/, '');
-    const eq = record.indexOf('=');
-    if (eq > 0 && record.slice(0, eq) === 'path') return record.slice(eq + 1);
+    const len = Number.parseInt(data.subarray(offset, space).toString('ascii'), 10);
+    if (!Number.isFinite(len) || len <= space - offset + 1 || offset + len > data.length) break;
+    let end = offset + len;
+    if (end > space + 1 && data[end - 1] === 0x0a) end--;
+    const record = data.subarray(space + 1, end);
+    const eq = record.indexOf(0x3d);
+    if (eq > 0 && record.subarray(0, eq).toString('ascii') === 'path') {
+      return record.subarray(eq + 1).toString('utf8');
+    }
     offset += len;
   }
   return undefined;
@@ -124,6 +128,7 @@ export async function extractTarGzSafe(
   const extracted: string[] = [];
   const gunzip = zlib.createGunzip();
   const input = fs.createReadStream(archivePath);
+  input.once('error', (err) => gunzip.destroy(err));
   input.pipe(gunzip);
 
   const onAbort = () => {
@@ -140,19 +145,46 @@ export async function extractTarGzSafe(
   let currentMode = 0o644;
   let currentFile = '';
   let currentStream: fs.WriteStream | null = null;
+  let streamError: Error | null = null;
   let metaKind: '' | 'L' | 'x' = '';
   let metaChunks: Buffer[] = [];
   let nextName: string | undefined;
   let zeroBlocks = 0;
 
+  const openOutputStream = (target: string, mode: number): fs.WriteStream => {
+    currentMode = mode;
+    currentFile = target;
+    streamError = null;
+    const stream = fs.createWriteStream(target, { mode: (mode & 0o111) !== 0 ? 0o755 : 0o644 });
+    stream.on('error', (err) => {
+      if (!streamError) streamError = err;
+      gunzip.destroy(err);
+    });
+    return stream;
+  };
+
   const closeCurrentStream = async (): Promise<void> => {
     const stream = currentStream;
     currentStream = null;
     if (!stream) return;
+    if (streamError) throw streamError;
     await new Promise<void>((resolve, reject) => {
-      stream.once('error', reject);
-      stream.end(() => resolve());
+      let settled = false;
+      const done = (err?: Error | null) => {
+        if (settled) return;
+        settled = true;
+        stream.removeListener('error', onErr);
+        stream.removeListener('finish', onFinish);
+        if (err) reject(err);
+        else resolve();
+      };
+      const onErr = (err: Error) => done(err);
+      const onFinish = () => done(streamError);
+      stream.once('error', onErr);
+      stream.once('finish', onFinish);
+      stream.end();
     });
+    if (streamError) throw streamError;
     if (process.platform !== 'win32' && currentFile) {
       fs.chmodSync(currentFile, (currentMode & 0o111) !== 0 ? 0o755 : 0o644);
     }
@@ -162,10 +194,12 @@ export async function extractTarGzSafe(
   try {
     for await (const rawChunk of gunzip) {
       options.signal?.throwIfAborted();
+      if (streamError) throw streamError;
       const chunk = rawChunk as Buffer;
       buf = buf.length === 0 ? chunk : Buffer.concat([buf, chunk]);
 
       while (buf.length > 0 && state !== 'done') {
+        if (streamError) throw streamError;
         if (state === 'header') {
           if (buf.length < 512) break;
           const block = buf.subarray(0, 512);
@@ -215,9 +249,7 @@ export async function extractTarGzSafe(
           if (keep) {
             const target = path.join(root, ...rel.split('/'));
             fs.mkdirSync(path.dirname(target), { recursive: true });
-            currentMode = header.mode;
-            currentFile = target;
-            currentStream = fs.createWriteStream(target, { mode: (header.mode & 0o111) !== 0 ? 0o755 : 0o644 });
+            currentStream = openOutputStream(target, header.mode);
             extracted.push(rel);
           }
           remaining = header.size;
@@ -235,10 +267,21 @@ export async function extractTarGzSafe(
           if (metaKind) {
             metaChunks.push(Buffer.from(slice));
           } else if (currentStream) {
+            if (streamError) throw streamError;
             if (!currentStream.write(slice)) {
+              const stream = currentStream;
               await new Promise<void>((resolve, reject) => {
-                currentStream!.once('drain', resolve);
-                currentStream!.once('error', reject);
+                if (streamError) return reject(streamError);
+                const onDrain = () => {
+                  stream.removeListener('error', onErr);
+                  resolve();
+                };
+                const onErr = (err: Error) => {
+                  stream.removeListener('drain', onDrain);
+                  reject(err);
+                };
+                stream.once('drain', onDrain);
+                stream.once('error', onErr);
               });
             }
           }
@@ -261,7 +304,8 @@ export async function extractTarGzSafe(
         }
       }
     }
-    if (state === 'body' || remaining > 0) {
+    if (streamError) throw streamError;
+    if (state === 'body' || remaining > 0 || state === 'pad' || padding > 0 || (state === 'header' && buf.length > 0)) {
       throw new Error('tar.gz 归档被截断，解压不完整');
     }
     return extracted;
@@ -270,7 +314,13 @@ export async function extractTarGzSafe(
       currentStream.destroy();
       currentStream = null;
     }
-    if (currentFile) fs.rmSync(currentFile, { force: true });
+    if (currentFile) {
+      try {
+        if (fs.lstatSync(currentFile).isFile()) fs.rmSync(currentFile, { force: true });
+      } catch {
+        // 清理失败不掩盖原错误。
+      }
+    }
     throw err;
   } finally {
     options.signal?.removeEventListener('abort', onAbort);

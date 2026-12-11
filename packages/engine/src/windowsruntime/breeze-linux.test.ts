@@ -91,15 +91,27 @@ describe('providers platform resolution for Breeze TTS 2', () => {
     expect(defaultTTSProvider('win32', 'x64')).toBe('minimax');
   });
 
-  it('forwards ONSET_BREEZE_BACKEND through childEnvironment when set', () => {
+  it('forwards ONSET_BREEZE_BACKEND and derives ONSET_BREEZE_HOME from XDG_DATA_HOME in safe mode', () => {
     const cfg = newConfig({ orchestrator: 'claude', renderer: 'claude', ttsProvider: 'breeze' });
-    const env = childEnvironment(cfg, { HOME: '/tmp/h', PATH: '/usr/bin', [BreezeBackendEnv]: 'cpu' }, false);
+    const env = childEnvironment(
+      cfg,
+      { HOME: '/tmp/h', XDG_DATA_HOME: '/tmp/xdg', PATH: '/usr/bin', [BreezeBackendEnv]: 'cpu' },
+      false,
+    );
     expect(env[BreezeBackendEnv]).toBe('cpu');
+    expect(env.ONSET_BREEZE_HOME).toBe(path.join('/tmp/xdg', 'onset'));
+    // 显式 ONSET_BREEZE_HOME 优先保留。
+    const explicit = childEnvironment(
+      cfg,
+      { HOME: '/tmp/h', XDG_DATA_HOME: '/tmp/xdg', ONSET_BREEZE_HOME: '/custom/breeze', PATH: '/usr/bin' },
+      false,
+    );
+    expect(explicit.ONSET_BREEZE_HOME).toBe('/custom/breeze');
   });
 });
 
 describe('Linux CUDA auto-detection and backend selection', () => {
-  it('detects NVIDIA GPU when /dev/nvidiactl and nvidia-smi report driver >= 525', () => {
+  it('detects NVIDIA GPU when /dev/nvidiactl or WSL2 /dev/dxg and nvidia-smi report driver >= 525', () => {
     const res = detectLinuxCuda(
       { PATH: '/usr/bin' },
       {
@@ -109,6 +121,16 @@ describe('Linux CUDA auto-detection and backend selection', () => {
       },
     );
     expect(res).toEqual({ available: true, gpuName: 'NVIDIA GeForce RTX 4090', driverVersion: '570.86.16' });
+
+    const wsl = detectLinuxCuda(
+      { PATH: '/usr/bin' },
+      {
+        existsSync: (f) => f === '/dev/dxg',
+        lookPath: () => '/usr/bin/nvidia-smi',
+        spawnSync: () => ({ status: 0, stdout: 'NVIDIA GeForce RTX 4070, 560.70\n', stderr: '', error: undefined }),
+      },
+    );
+    expect(wsl).toEqual({ available: true, gpuName: 'NVIDIA GeForce RTX 4070', driverVersion: '560.70' });
   });
 
   it('falls back to unavailable when /dev/nvidiactl is absent, nvidia-smi fails, or driver is too old', () => {
@@ -298,6 +320,31 @@ describe('Linux native-breeze status, marker validation, and model URL', () => {
       ),
     ).rejects.toThrow(/ONSET_BREEZE_BACKEND=cpu/);
     expect(forcedTried).toEqual(['cuda']);
+
+    // 3. auto 模式下 CUDA 运行时下载/校验/解压阶段失败时，同样自动回退到 CPU。
+    const rtFailHome = makeTempHome();
+    const rtBackends: string[] = [];
+    await ensureLinuxBreeze(
+      { env: { ONSET_BREEZE_HOME: rtFailHome } },
+      {
+        platform: 'linux',
+        arch: 'x64',
+        cudaProbe: cudaAvailableProbe,
+        prepareModel: async (p) => {
+          fs.mkdirSync(path.dirname(p.model), { recursive: true });
+          fs.writeFileSync(p.model, 'model');
+        },
+        prepareRuntime: async (backend, p) => {
+          rtBackends.push(backend);
+          if (backend === 'cuda') throw new Error('cudart download failed');
+          return makeRuntimeStub(backend, p);
+        },
+        runSelfCheck: async () => path.join(rtFailHome, 'audition-cpu-rtfallback.wav'),
+      },
+    );
+    expect(rtBackends).toEqual(['cuda', 'cpu']);
+    const rtMarker = JSON.parse(fs.readFileSync(linuxBreezePaths({ ONSET_BREEZE_HOME: rtFailHome }).marker, 'utf8'));
+    expect(rtMarker).toMatchObject({ backend: 'cpu', synthesis_verified: true });
   });
 });
 

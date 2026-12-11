@@ -28,11 +28,13 @@ const ttsNames: Record<string, string> = {
   tencent: '腾讯云',
   mlx: '本机 MLX（Qwen3-TTS）',
   breeze:
-    process.platform === 'win32'
+    process.platform === 'win32' && process.arch === 'x64'
       ? 'Breeze TTS 2（本机 CUDA）'
-      : process.platform === 'linux'
+      : process.platform === 'linux' && process.arch === 'x64'
         ? 'Breeze TTS 2（本机 CUDA / CPU）'
-        : 'Breeze TTS 2（本机）',
+        : process.platform === 'darwin' && process.arch === 'arm64'
+          ? 'Breeze TTS 2（本机）'
+          : 'Breeze TTS 2（当前平台暂不支持）',
 };
 const alignNames: Record<string, string> = { mlx: '本机 MLX', funasr: 'FunASR' };
 

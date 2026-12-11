@@ -75,15 +75,30 @@ function pickFreePort() {
   });
 }
 
-function httpRequest(options, body) {
+function httpRequest(options, body, timeoutMs = 0) {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const done = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      fn(val);
+    };
     const req = http.request(options, (res) => {
       const chunks = [];
       res.on('data', (chunk) => chunks.push(chunk));
-      res.on('end', () => resolve({ status: res.statusCode || 0, body: Buffer.concat(chunks) }));
+      res.on('error', (err) => done(reject, err));
+      res.on('end', () => done(resolve, { status: res.statusCode || 0, body: Buffer.concat(chunks) }));
     });
-    req.setTimeout(0);
-    req.once('error', reject);
+    if (timeoutMs > 0) {
+      req.setTimeout(timeoutMs, () => {
+        const err = Error('HTTP request timed out after ' + timeoutMs + 'ms');
+        req.destroy(err);
+        done(reject, err);
+      });
+    } else {
+      req.setTimeout(0);
+    }
+    req.once('error', (err) => done(reject, err));
     if (body) req.write(body);
     req.end();
   });
@@ -174,13 +189,14 @@ async function runViaServer({ serverBin, binaryDir, backend, model, text, ref, t
     while (Date.now() < deadline) {
       if (exited) throw Error('audiocpp_server exited before ready (' + exitInfo + '): ' + stderrTail.trim());
       try {
-        const res = await httpRequest({ hostname: '127.0.0.1', port, path: '/health', method: 'GET' });
+        const remainingMs = Math.max(100, Math.min(2000, deadline - Date.now()));
+        const res = await httpRequest({ hostname: '127.0.0.1', port, path: '/health', method: 'GET' }, undefined, remainingMs);
         if (res.status === 200) {
           healthy = true;
           break;
         }
       } catch {
-        // Server not listening yet.
+        // Server not listening yet or timed out before ready.
       }
       await new Promise((r) => setTimeout(r, 100));
     }
