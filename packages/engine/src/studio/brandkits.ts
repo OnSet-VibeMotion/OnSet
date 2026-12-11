@@ -3,6 +3,7 @@
  *
  * 与音色库相同，品牌包存于用户级目录，跨项目共用；应用到当前项目时经 production/brand-kit.json 落盘。
  */
+import path from 'node:path';
 import * as brandkit from '../brandkit';
 import { envMap } from '../envutil';
 import { DecodeError, decodeJSON, fieldString, goMap, methodNotAllowed, writeError, writeJSON } from './http';
@@ -12,9 +13,13 @@ function kitsDir(): string {
   return brandkit.defaultBrandKitsDir(envMap());
 }
 
-function kitResponse(kit: brandkit.BrandKit): Record<string, unknown> {
+function kitResponse(kit: brandkit.BrandKit, dir: string): Record<string, unknown> {
   return goMap({
     ...kit,
+    logos: kit.logos.map((logo) => ({
+      ...logo,
+      abs_path: path.join(dir, kit.id, ...logo.file.split('/')),
+    })),
     effective_style: brandkit.effectiveBrandStyle(kit),
   });
 }
@@ -28,7 +33,7 @@ export async function brandKitsAPI(s: Server, request: Request, rest: string): P
       const kits = brandkit.listBrandKits(dir);
       const root = s.projectRoot();
       const applied = root ? brandkit.readProjectBrandKit(root) : null;
-      return writeJSON(200, goMap({ dir, kits: kits.map(kitResponse), applied }));
+      return writeJSON(200, goMap({ dir, kits: kits.map((kit) => kitResponse(kit, dir)), applied }));
     }
     if (request.method !== 'POST') return methodNotAllowed('GET, POST');
     let body: Record<string, unknown>;
@@ -51,7 +56,7 @@ export async function brandKitsAPI(s: Server, request: Request, rest: string): P
         rules: Array.isArray(body.rules) ? body.rules.filter((x): x is string => typeof x === 'string') : undefined,
         expected_updated_at: fieldString(body, 'expected_updated_at') || undefined,
       });
-      return writeJSON(201, kitResponse(saved));
+      return writeJSON(201, kitResponse(saved, dir));
     } catch (err) {
       const msg = (err as Error).message;
       return writeError(msg.startsWith('BRAND_KIT_CHANGED') ? 409 : 400, 'brand_kit_error', msg);
@@ -72,7 +77,7 @@ export async function brandKitsAPI(s: Server, request: Request, rest: string): P
         kitId: fieldString(body, 'kit_id') || undefined,
         expectedUpdatedAt: fieldString(body, 'expected_updated_at') || undefined,
       });
-      return writeJSON(200, kitResponse(kit));
+      return writeJSON(200, kitResponse(kit, dir));
     } catch (err) {
       const msg = (err as Error).message;
       return writeError(msg.startsWith('BRAND_KIT_CHANGED') ? 409 : 400, 'brand_kit_extract_failed', msg);
@@ -109,7 +114,7 @@ export async function brandKitsAPI(s: Server, request: Request, rest: string): P
   if (request.method === 'GET') {
     const kit = brandkit.getBrandKit(dir, id);
     if (!kit) return writeError(404, 'not_found', `找不到品牌包：${id}`);
-    return writeJSON(200, kitResponse(kit));
+    return writeJSON(200, kitResponse(kit, dir));
   }
   if (request.method === 'DELETE') {
     try {

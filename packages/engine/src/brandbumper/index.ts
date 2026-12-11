@@ -9,6 +9,35 @@ export {
   stageProjectBumperCleanSourceUnlocked,
 } from './clean_source';
 export {
+  checkMotionContinuity,
+  type FinalFrameContractOptions,
+  type FinalFrameContractReport,
+  type MotionContinuityOptions,
+  type MotionContinuityReport,
+  type MotionFrameMetric,
+  verifyFinalFrameContract,
+} from './contract';
+export {
+  type CustomBrandAsset,
+  type LoadBrandLogoOptions,
+  loadBrandLogoFile,
+  MaxBrandLogoBytes,
+  resolveCustomBrandAsset,
+  SupportedBrandLogoExts,
+} from './logo_analyze';
+export {
+  type AccentAnalysis,
+  DefaultBrandAccent,
+  parseCssColor,
+  perceivedLuminance,
+  type RgbSample,
+  rgbToHex,
+  rgbToHsl,
+  selectDominantAccentColor,
+} from './logo_color';
+export { inspectRasterLogo, type RasterLogoInfo } from './logo_raster';
+export { MaxSvgTextBytes, type SanitizedBrandSvg, type SvgSemanticPart, sanitizeBrandSvg } from './logo_svg';
+export {
   type ApplyProjectBumpersOptions,
   applyProjectBrandBumpers,
   resolveContainedVideoTarget,
@@ -27,7 +56,12 @@ export {
   writeBumperReceipt,
   writeReceiptStore,
 } from './receipt';
-export { type EnsureBumperOptions, ensureBrandBumper, resolveBumperBrowser } from './render';
+export {
+  type EnsureBumperOptions,
+  ensureBrandBumper,
+  type NormalizedBumperSpec,
+  resolveBumperBrowser,
+} from './render';
 export {
   type StitchBumpersOptions,
   type StitchBumpersResult,
@@ -35,6 +69,7 @@ export {
   stitchVideoWithBumpers,
 } from './stitch';
 export { buildBumperHtml, formatAspectHudLabel } from './template';
+export { buildCustomBumperHtml } from './template_custom';
 export {
   BumperCacheDirEnv,
   type BumperCacheEntry,
@@ -51,4 +86,5 @@ export {
   BumperVersion,
   bumperDurationSeconds,
   bumperFrameCount,
+  CustomBumperVersion,
 } from './types';

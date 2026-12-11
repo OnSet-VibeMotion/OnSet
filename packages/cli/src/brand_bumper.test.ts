@@ -19,8 +19,16 @@ describe('brand bumper CLI & MCP integration', () => {
     const concatTool = tools.find((t) => t.name === 'concat')!;
     expect(concatTool.inputSchema.properties).toHaveProperty('brand_intro', { type: 'boolean' });
     expect(concatTool.inputSchema.properties).toHaveProperty('brand_outro', { type: 'boolean' });
+    // 自定义品牌 CLI 参数在 concat 上标记为 cliOnly，保持 MCP 顶层 schema 严格 +0 B。
+    expect(concatTool.inputSchema.properties).not.toHaveProperty('brand_logo');
+    expect(concatTool.inputSchema.properties).not.toHaveProperty('brand_title');
+    expect(concatTool.inputSchema.properties).not.toHaveProperty('brand_tagline');
+    expect(concatTool.inputSchema.properties).not.toHaveProperty('brand_accent');
     const applyOp = allOps().find((o) => o.name === 'brand_bumper_apply')!;
     expect(opScopes(applyOp)).toEqual(['cli']);
+    expect(Object.keys(applyOp.params)).toEqual(
+      expect.arrayContaining(['brand_logo', 'brand_title', 'brand_tagline', 'brand_accent']),
+    );
   });
 
   it('supports config set/get for BRAND_INTRO and BRAND_OUTRO independently', async () => {
@@ -596,4 +604,137 @@ describe('brand bumper CLI & MCP integration', () => {
       );
     },
   );
+
+  it('supports config set for custom brand identity keys and CLI flags on brand-bumper apply', async () => {
+    const root = tempDir();
+    const settingsFile = path.join(tempDir(), 'settings.conf');
+    const prevSettings = process.env[SettingsFileEnv];
+    const prevCacheDir = process.env[brandbumper.BumperCacheDirEnv];
+    const cacheDir = tempDir();
+    process.env[SettingsFileEnv] = settingsFile;
+    process.env[brandbumper.BumperCacheDirEnv] = cacheDir;
+    fs.writeFileSync(path.join(root, 'onset.conf'), 'ORCHESTRATOR=codex\nRENDERER=claude\n');
+    const logoFile = path.join(root, 'logo.svg');
+    fs.writeFileSync(logoFile, '<svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="46" fill="#22c55e"/></svg>');
+    try {
+      let out = new Buffer();
+      expect(await run(['config', 'set', 'BRAND_LOGO_PATH', 'logo.svg', '--project-root', root], out)).toBe(0);
+      out = new Buffer();
+      expect(await run(['config', 'set', 'BRAND_TITLE', 'Acme Studio', '--project-root', root], out)).toBe(0);
+      out = new Buffer();
+      expect(await run(['config', 'set', 'BRAND_TAGLINE', 'acme.dev', '--project-root', root], out)).toBe(0);
+      out = new Buffer();
+      expect(await run(['config', 'set', 'BRAND_ACCENT_COLOR', '#22c55e', '--project-root', root], out)).toBe(0);
+      const conf = fs.readFileSync(path.join(root, 'onset.conf'), 'utf8');
+      expect(conf).toContain('BRAND_LOGO_PATH=logo.svg');
+      expect(conf).toContain('BRAND_TITLE=Acme Studio');
+      expect(conf).toContain('BRAND_TAGLINE=acme.dev');
+      expect(conf).toContain('BRAND_ACCENT_COLOR=#22c55e');
+
+      // Validate CLI flag wiring for brand-bumper apply (hits pre-rendered custom cache with FFmpeg when available)
+      if (hasFfmpeg) {
+        const toolchain = newToolchain(process.env as Record<string, string>);
+        const finalVideo = path.join(root, 'final.mp4');
+        const makeVid = spawnSync(
+          'ffmpeg',
+          [
+            '-y',
+            '-f',
+            'lavfi',
+            '-i',
+            'color=c=0x202020:s=320x180:r=24:d=0.5',
+            '-f',
+            'lavfi',
+            '-i',
+            'anullsrc=r=48000:cl=stereo',
+            '-t',
+            '0.5',
+            '-c:v',
+            'libx264',
+            '-pix_fmt',
+            'yuv420p',
+            '-c:a',
+            'aac',
+            '-ar',
+            '48000',
+            '-ac',
+            '2',
+            finalVideo,
+          ],
+          { encoding: 'utf8' },
+        );
+        expect(makeVid.status, makeVid.stderr).toBe(0);
+
+        const pngPath = path.join(tempDir(), 'stub.png');
+        const pr = spawnSync(
+          'ffmpeg',
+          ['-y', '-f', 'lavfi', '-i', 'color=c=0x1e1810:s=320x180:d=0.1', '-frames:v', '1', pngPath],
+          { encoding: 'utf8' },
+        );
+        expect(pr.status, pr.stderr).toBe(0);
+        const stubPng = fs.readFileSync(pngPath);
+
+        const customAsset = brandbumper.loadBrandLogoFile(logoFile, {
+          projectRoot: root,
+          title: 'CLI Brand',
+          tagline: 'cli.studio',
+          accentColor: '#38bdf8',
+        });
+        await brandbumper.ensureBrandBumper({
+          spec: { kind: 'intro', widthPx: 320, heightPx: 180, fps: 24, audio: true, customBrand: customAsset },
+          env: { ...(process.env as Record<string, string>), [brandbumper.BumperCacheDirEnv]: cacheDir },
+          toolchain,
+          renderFrames: async (_spec, totalFrames, writePng) => {
+            for (let i = 0; i < totalFrames; i++) await writePng(stubPng);
+          },
+        });
+
+        out = new Buffer();
+        const errBuf = new Buffer();
+        const code = await run(
+          [
+            'brand-bumper',
+            'apply',
+            '--project-root',
+            root,
+            '--video',
+            'final.mp4',
+            '--brand-intro',
+            '--no-brand-outro',
+            '--brand-logo',
+            logoFile,
+            '--brand-title',
+            'CLI Brand',
+            '--brand-tagline',
+            'cli.studio',
+            '--brand-accent',
+            '#38bdf8',
+            '--json',
+          ],
+          out,
+          errBuf,
+        );
+        expect(code, errBuf.text + out.text).toBe(0);
+        const envelope = JSON.parse(out.text) as {
+          ok: boolean;
+          data: {
+            brand_source: string;
+            brand_intro: boolean;
+            brand_outro: boolean;
+            cache_hits: { intro?: boolean };
+          };
+        };
+        expect(envelope.ok).toBe(true);
+        expect(envelope.data.brand_source).toBe('custom');
+        expect(envelope.data.brand_intro).toBe(true);
+        expect(envelope.data.brand_outro).toBe(false);
+        expect(envelope.data.cache_hits.intro).toBe(true);
+      }
+    } finally {
+      if (prevSettings === undefined) delete process.env[SettingsFileEnv];
+      else process.env[SettingsFileEnv] = prevSettings;
+      if (prevCacheDir === undefined) delete process.env[brandbumper.BumperCacheDirEnv];
+      else process.env[brandbumper.BumperCacheDirEnv] = prevCacheDir;
+    }
+  });
 });

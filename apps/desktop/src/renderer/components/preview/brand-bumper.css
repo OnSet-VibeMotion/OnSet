@@ -38,6 +38,95 @@
   color: var(--muted);
 }
 
+.brand-bumper-card .bb-source {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 2px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--well);
+}
+
+.brand-bumper-card .bb-source button {
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: 11px var(--sans);
+  padding: 5px 6px;
+  cursor: pointer;
+}
+
+.brand-bumper-card .bb-source button.on {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+
+.brand-bumper-card .bb-custom {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.brand-bumper-card .bb-custom-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.brand-bumper-card .bb-custom input {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--well);
+  color: var(--text);
+  font: 11px var(--sans);
+}
+
+.brand-bumper-card .bb-custom-row input {
+  flex: 1;
+  min-width: 110px;
+  font-family: var(--mono);
+}
+
+.brand-bumper-card .bb-custom-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.brand-bumper-card .bb-mini {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+.brand-bumper-card .bb-kit-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.brand-bumper-card .bb-custom-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.brand-bumper-card .bb-err {
+  margin: 0;
+  font-size: 11px;
+  color: var(--bad);
+}
+
 .brand-bumper-card .bb-toggles {
   display: flex;
   flex-direction: column;

@@ -173,6 +173,30 @@ function describe(key: config.GlobalKey): {
           { value: 'on', label: '开启（焦点取景 · ~2.45s）' },
         ],
       };
+    case 'BRAND_LOGO_PATH':
+      return {
+        label: '自定义品牌 Logo 文件',
+        hint: '本地 .svg / .png / .jpg / .webp 品牌标识路径；留空（或写 onset）使用片场官方标识',
+        options: [],
+      };
+    case 'BRAND_TITLE':
+      return {
+        label: '自定义品牌名称',
+        hint: '片头与片尾落版展示的品牌名称（留空时仅展示自定义 Logo 徽标，官方标识默认显示「片场 · OnSet」）',
+        options: [],
+      };
+    case 'BRAND_TAGLINE':
+      return {
+        label: '自定义品牌副标题 / 网址',
+        hint: '片尾落版副标题或官网地址（可选）',
+        options: [],
+      };
+    case 'BRAND_ACCENT_COLOR':
+      return {
+        label: '自定义品牌强调色',
+        hint: '十六进制强调色（如 #38bdf8）；留空时自动从自定义 Logo 确定性提取主色',
+        options: [],
+      };
   }
 }
 

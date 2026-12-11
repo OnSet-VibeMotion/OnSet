@@ -34,6 +34,8 @@ declare global {
       showApplicationMenu?: (position: { x: number; y: number }) => void;
       /** Windows 系统文件夹选择器；取消不改变当前位置。 */
       selectDirectory?: (defaultPath?: string) => Promise<string | null>;
+      /** 自定义品牌 Logo 文件选择器（.svg/.png/.webp/.jpg）。 */
+      selectBrandLogo?: (defaultPath?: string) => Promise<string | null>;
       /** 原生菜单的动作：new / home / open（带路径）/ step（第几步）。返回取消订阅。 */
       onMenu?: (callback: (action: MenuAction) => void) => () => void;
       setBadge?: (count: number) => void;

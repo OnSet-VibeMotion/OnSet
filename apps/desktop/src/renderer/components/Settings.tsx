@@ -8,6 +8,7 @@ import { Icon, type IconName } from './Icon';
 import type { RunAction } from './Preview';
 import { SkinPicker } from './Skins';
 import { PluginSettings } from './Stations';
+import { BrandBumperSettings } from './settings/BrandBumperSettings';
 import { MachineSettings } from './settings/MachineSettings';
 import { SettingRowItem } from './settings/SettingRowControls';
 import { UpdatePanel, useUpdateState } from './Updates';
@@ -148,8 +149,9 @@ export function Settings({
     }
   };
   const overrides = data.rows.filter((r) => r.project !== '');
-  // 不在任何一块里的项（以后新加的）放进最后一块「其他」，不会悄悄不见。
-  const grouped = new Set(groups.flatMap((g) => g.keys));
+  // 不在任何一块里的项（以后新加的）放进最后一块「其他」，不会悄悄不见；自定义品牌身份由 brand 块专属卡片承接。
+  const brandIdentityKeys = new Set(['BRAND_LOGO_PATH', 'BRAND_TITLE', 'BRAND_TAGLINE', 'BRAND_ACCENT_COLOR']);
+  const grouped = new Set([...groups.flatMap((g) => g.keys), ...brandIdentityKeys]);
   const others = data.rows.filter((r) => !grouped.has(r.key));
   const shown: Group[] = others.length
     ? [...groups, { id: 'other', title: '其他', icon: 'more', blurb: '', keys: others.map((r) => r.key) }]
@@ -269,6 +271,7 @@ export function Settings({
                 }}
               />
             )}
+            {g.id === 'brand' && <BrandBumperSettings data={data} onSaved={() => void reload()} />}
             {g.id === 'look' && <SkinPicker version={version} />}
             {g.id === 'network' && <UpdatePanel state={update} />}
             {g.id === 'network' && <MachineSettings rows={data.machine ?? []} onSaved={() => void reload()} />}

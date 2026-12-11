@@ -17,6 +17,7 @@ import {
   isGlobalKey,
   ModelToolKey,
   settingsFile,
+  validateSetting,
   validModel,
 } from './global';
 import {
@@ -40,6 +41,17 @@ import {
   newConfig,
 } from './types';
 
+export {
+  type BrandBumperOverrides,
+  type BrandIdentityOverrides,
+  BrandLogoOnSetSentinel,
+  hasCustomBrandIdentity,
+  normalizeBrandHexColor,
+  type ResolvedBrandBumpers,
+  type ResolvedBrandIdentity,
+  resolveBrandBumpers,
+  resolveBrandIdentity,
+} from './brand';
 export { childEnvironment } from './childenv';
 export {
   type Config,
@@ -207,6 +219,19 @@ export function load(root: string, environ?: Record<string, string> | null): Con
     throw new Error(`无效的 BRAND_OUTRO: ${brandOutro}（可选：on off）`);
   }
   cfg.brandOutro = brandOutro === 'on';
+  for (const [key, field] of [
+    ['BRAND_LOGO_PATH', 'brandLogoPath'],
+    ['BRAND_TITLE', 'brandTitle'],
+    ['BRAND_TAGLINE', 'brandTagline'],
+    ['BRAND_ACCENT_COLOR', 'brandAccentColor'],
+  ] as const) {
+    const val = resolve(key, '').trim();
+    if (val !== '') {
+      const problem = validateSetting(key, val);
+      if (problem !== '') throw new Error(problem);
+    }
+    cfg[field] = val;
+  }
   if (!ValidTools.has(cfg.orchestrator)) {
     throw new Error(`无效的 ORCHESTRATOR: ${cfg.orchestrator}（可选：${[...ValidTools].join(' ')}）`);
   }
@@ -315,63 +340,4 @@ export function describeSettings(root: string, environ?: Record<string, string> 
       project: conf[key] ?? '',
     };
   });
-}
-
-export interface BrandBumperOverrides {
-  brandIntro?: boolean;
-  brandOutro?: boolean;
-}
-
-export interface ResolvedBrandBumpers {
-  brandIntro: boolean;
-  brandOutro: boolean;
-  introSource: 'explicit' | SettingRow['source'];
-  outroSource: 'explicit' | SettingRow['source'];
-}
-
-function parseOnOff(key: 'BRAND_INTRO' | 'BRAND_OUTRO', raw: string): boolean {
-  const lower = raw.trim().toLowerCase();
-  if (lower === 'on' || lower === 'true' || lower === '1') return true;
-  if (lower === 'off' || lower === 'false' || lower === '0' || lower === '') return false;
-  throw new Error(`无效的 ${key}: ${raw}（可选：on off）`);
-}
-
-/**
- * 解析品牌片头/片尾开关。优先级：
- * 显式 CLI/调用参数 > 环境变量 > 项目 .env > 项目 onset.conf > 全局设置 > 默认 false。
- * 脱离项目使用时（root 为空或不含 onset.conf）仍正确遵循显式参数 > 环境变量 > 全局设置 > false。
- */
-export function resolveBrandBumpers(
-  root: string,
-  environ?: Record<string, string> | null,
-  overrides: BrandBumperOverrides = {},
-): ResolvedBrandBumpers {
-  const env = environ ?? envMap();
-  const file = settingsFile(env);
-  const global = file === '' ? {} : parseConfFile(file);
-  const dotenv = root === '' ? {} : parseConfFile(path.join(root, '.env'));
-  const conf = root === '' ? {} : parseConfFile(path.join(root, 'onset.conf'));
-  const pick = (
-    key: 'BRAND_INTRO' | 'BRAND_OUTRO',
-    explicit: boolean | undefined,
-  ): { enabled: boolean; source: 'explicit' | SettingRow['source'] } => {
-    if (explicit !== undefined) return { enabled: explicit, source: 'explicit' };
-    const layers: [SettingRow['source'], string | undefined][] = [
-      ['env', env[key]],
-      ['dotenv', dotenv[key]],
-      ['project', conf[key]],
-      ['global', global[key]],
-    ];
-    const hit = layers.find(([, v]) => v && v.trim() !== '');
-    if (!hit) return { enabled: false, source: 'default' };
-    return { enabled: parseOnOff(key, hit[1]!), source: hit[0] };
-  };
-  const intro = pick('BRAND_INTRO', overrides.brandIntro);
-  const outro = pick('BRAND_OUTRO', overrides.brandOutro);
-  return {
-    brandIntro: intro.enabled,
-    brandOutro: outro.enabled,
-    introSource: intro.source,
-    outroSource: outro.source,
-  };
 }

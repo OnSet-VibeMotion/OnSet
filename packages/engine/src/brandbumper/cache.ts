@@ -23,6 +23,7 @@ import {
   BumperVersion,
   bumperDurationSeconds,
   bumperFrameCount,
+  CustomBumperVersion,
 } from './types';
 
 /** 共享缓存目录：ONSET_BRAND_BUMPER_CACHE_DIR 优先，其次 `<dataDir>/cache/brand-bumpers`。 */
@@ -36,19 +37,40 @@ export function bumperCacheDir(env: Record<string, string | undefined>): string 
 /** 计算给定规格的内容寻址 SHA-256 缓存键（跨平台、逐字节稳定）。 */
 export function bumperCacheKey(spec: BumperSpec): string {
   const withAudio = spec.audio !== false;
-  const canonical = marshal({
-    audio: withAudio,
-    channels: withAudio ? BumperChannels : 0,
-    codec: BumperCodec,
-    fps: spec.fps,
-    height: spec.heightPx,
-    kind: spec.kind,
-    pixel_format: BumperPixelFormat,
-    sample_rate: withAudio ? BumperSampleRate : 0,
-    scheme: BumperScheme,
-    version: BumperVersion,
-    width: spec.widthPx,
-  });
+  const custom = spec.customBrand;
+  const canonical = custom
+    ? marshal({
+        audio: withAudio,
+        brand_accent: custom.accentExplicit ? custom.accentColor : '',
+        brand_logo_kind: custom.logoKind,
+        brand_logo_sha256: custom.logoSha256,
+        brand_tagline: custom.tagline,
+        brand_title: custom.title,
+        channels: withAudio ? BumperChannels : 0,
+        codec: BumperCodec,
+        custom_version: CustomBumperVersion,
+        fps: spec.fps,
+        height: spec.heightPx,
+        kind: spec.kind,
+        pixel_format: BumperPixelFormat,
+        sample_rate: withAudio ? BumperSampleRate : 0,
+        scheme: BumperScheme,
+        version: BumperVersion,
+        width: spec.widthPx,
+      })
+    : marshal({
+        audio: withAudio,
+        channels: withAudio ? BumperChannels : 0,
+        codec: BumperCodec,
+        fps: spec.fps,
+        height: spec.heightPx,
+        kind: spec.kind,
+        pixel_format: BumperPixelFormat,
+        sample_rate: withAudio ? BumperSampleRate : 0,
+        scheme: BumperScheme,
+        version: BumperVersion,
+        width: spec.widthPx,
+      });
   return crypto.createHash('sha256').update(canonical).digest('hex');
 }
 
@@ -56,7 +78,8 @@ export function bumperCacheKey(spec: BumperSpec): string {
 export function bumperCachePath(env: Record<string, string | undefined>, spec: BumperSpec): string {
   const key = bumperCacheKey(spec);
   const withAudio = spec.audio !== false;
-  const tag = `${spec.kind}-${spec.widthPx}x${spec.heightPx}-${spec.fps}fps-${withAudio ? 'av' : 'silent'}-${key.slice(0, 16)}.mp4`;
+  const prefix = spec.customBrand ? 'custom-' : '';
+  const tag = `${prefix}${spec.kind}-${spec.widthPx}x${spec.heightPx}-${spec.fps}fps-${withAudio ? 'av' : 'silent'}-${key.slice(0, 16)}.mp4`;
   return path.join(bumperCacheDir(env), tag);
 }
 

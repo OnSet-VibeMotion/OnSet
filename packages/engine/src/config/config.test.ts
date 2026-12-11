@@ -11,6 +11,7 @@ import {
   newConfig,
   parseConfFile,
   resolveBrandBumpers,
+  resolveBrandIdentity,
 } from './config';
 import { GlobalDefaults, SettingsFileEnv, writeGlobal } from './global';
 import { defaultTTSProvider } from './providers';
@@ -344,5 +345,80 @@ describe('config', () => {
     expect(() => writeGlobal(env, { BRAND_INTRO: 'yes' }, parseConfFile)).toThrow('BRAND_INTRO');
     expect(() => load(root, { ...env, BRAND_OUTRO: 'maybe' })).toThrow('BRAND_OUTRO');
     expect(() => resolveBrandBumpers(root, { ...env, BRAND_INTRO: 'maybe' })).toThrow('BRAND_INTRO');
+  });
+
+  it('resolves BRAND_LOGO_PATH, BRAND_TITLE, BRAND_TAGLINE, BRAND_ACCENT_COLOR with 5-layer precedence and onset sentinel', () => {
+    const root = tempDir();
+    const file = path.join(tempDir(), 'settings.conf');
+    const env = { [SettingsFileEnv]: file };
+
+    expect(resolveBrandIdentity(root, env)).toMatchObject({
+      logoMode: 'onset',
+      logoPath: '',
+      title: '',
+      tagline: '',
+      accentColor: '',
+      logoSource: 'default',
+    });
+
+    writeGlobal(
+      env,
+      {
+        BRAND_LOGO_PATH: '/global/acme.svg',
+        BRAND_TITLE: 'Acme Global',
+        BRAND_TAGLINE: 'acme.global',
+        BRAND_ACCENT_COLOR: '#F60',
+      },
+      parseConfFile,
+    );
+    expect(resolveBrandIdentity(root, env)).toMatchObject({
+      logoMode: 'custom',
+      logoPath: '/global/acme.svg',
+      title: 'Acme Global',
+      tagline: 'acme.global',
+      accentColor: '#ff6600',
+      logoSource: 'global',
+      accentSource: 'global',
+    });
+
+    fs.writeFileSync(
+      path.join(root, 'onset.conf'),
+      'BRAND_LOGO_PATH=onset\nBRAND_TITLE=Project Title\nBRAND_ACCENT_COLOR=#38bdf8\n',
+    );
+    expect(resolveBrandIdentity(root, env)).toMatchObject({
+      logoMode: 'onset',
+      logoPath: '',
+      title: 'Project Title',
+      tagline: 'acme.global',
+      accentColor: '#38bdf8',
+      logoSource: 'project',
+      titleSource: 'project',
+      taglineSource: 'global',
+    });
+
+    expect(resolveBrandIdentity(root, { ...env, BRAND_LOGO_PATH: '/env/logo.png' })).toMatchObject({
+      logoMode: 'custom',
+      logoPath: '/env/logo.png',
+      logoSource: 'env',
+    });
+    expect(
+      resolveBrandIdentity(
+        root,
+        { ...env, BRAND_LOGO_PATH: '/env/logo.png', BRAND_TITLE: 'Env Title' },
+        { logoPath: '/cli/logo.webp', title: 'CLI Title', tagline: 'cli.dev' },
+      ),
+    ).toMatchObject({
+      logoMode: 'custom',
+      logoPath: '/cli/logo.webp',
+      title: 'CLI Title',
+      tagline: 'cli.dev',
+      logoSource: 'explicit',
+      titleSource: 'explicit',
+      taglineSource: 'explicit',
+    });
+
+    expect(() => writeGlobal(env, { BRAND_LOGO_PATH: '/bad/logo.exe' }, parseConfFile)).toThrow('BRAND_LOGO_PATH');
+    expect(() => writeGlobal(env, { BRAND_ACCENT_COLOR: 'red' }, parseConfFile)).toThrow('BRAND_ACCENT_COLOR');
+    expect(() => resolveBrandIdentity(root, { ...env, BRAND_TITLE: 'bad\nline' })).toThrow('BRAND_TITLE');
   });
 });

@@ -36,6 +36,10 @@ export const GlobalKeys = [
   'AUTO_APPROVE',
   'BRAND_INTRO',
   'BRAND_OUTRO',
+  'BRAND_LOGO_PATH',
+  'BRAND_TITLE',
+  'BRAND_TAGLINE',
+  'BRAND_ACCENT_COLOR',
 ] as const;
 export type GlobalKey = (typeof GlobalKeys)[number];
 
@@ -113,6 +117,11 @@ export const GlobalDefaults: Record<GlobalKey, string> = {
   // 成片品牌标识（方案 C · 焦点取景）：默认双关，开启后在成片/拼接阶段零重渲拼接片头或片尾 Logo。
   BRAND_INTRO: 'off',
   BRAND_OUTRO: 'off',
+  // 自定义品牌标识：留空（或写 onset）使用片场官方标识；可指向本地 .svg/.png/.jpg/.webp Logo 文件。
+  BRAND_LOGO_PATH: '',
+  BRAND_TITLE: '',
+  BRAND_TAGLINE: '',
+  BRAND_ACCENT_COLOR: '',
 };
 
 /**
@@ -188,6 +197,28 @@ export function validateSetting(key: string, value: string): string {
     case 'BRAND_INTRO':
     case 'BRAND_OUTRO':
       return value === 'on' || value === 'off' ? '' : `${key} 只能是 on 或 off`;
+    case 'BRAND_LOGO_PATH': {
+      if (/[\r\n\0]/.test(value) || value.length > 1024) {
+        return 'BRAND_LOGO_PATH 路径不能含换行或控制字符，且长度不超过 1024';
+      }
+      if (value.toLowerCase() === 'onset') return '';
+      const ext = path.extname(value).toLowerCase();
+      return ['.svg', '.png', '.jpg', '.jpeg', '.webp'].includes(ext)
+        ? ''
+        : `BRAND_LOGO_PATH 仅支持 .svg / .png / .jpg / .webp 文件（或写 onset 恢复片场官方标识），收到：${value}`;
+    }
+    case 'BRAND_TITLE':
+      return !/[\r\n\0]/.test(value) && value.length <= 64
+        ? ''
+        : 'BRAND_TITLE 不能含换行或控制字符，且长度不超过 64 个字符';
+    case 'BRAND_TAGLINE':
+      return !/[\r\n\0]/.test(value) && value.length <= 96
+        ? ''
+        : 'BRAND_TAGLINE 不能含换行或控制字符，且长度不超过 96 个字符';
+    case 'BRAND_ACCENT_COLOR':
+      return /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(value)
+        ? ''
+        : `BRAND_ACCENT_COLOR 必须是十六进制颜色（如 #e5a948 或 #fa0），收到：${value}`;
   }
 }
 

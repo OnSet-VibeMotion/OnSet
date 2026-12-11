@@ -111,10 +111,19 @@ export function childEnvironment(
   else if (source.XDG_DATA_HOME && !unsafe) out.ONSET_STATIONS_DIR = path.join(dataDir(source), 'stations');
   // 全局设置同理：子进程（编排工具调用的 onset、渲染）按同一份全局设置解析项目配置。
   if (config.settingsFile !== '') out[SettingsFileEnv] = config.settingsFile;
-  // 非凭据配置：品牌片头片尾开关与 Linux Breeze 后端/根目录覆盖需要传给子进程，确保编排调用一致。
+  // 非凭据配置：品牌片头片尾开关、自定义品牌标识与 Linux Breeze 后端/根目录覆盖需要传给子进程，确保编排调用一致。
   // 与 ONSET_STATIONS_DIR 同理：仅设置 XDG_DATA_HOME（未设 ONSET_BREEZE_HOME / ONSET_BIN_DIR）时，
   // 白名单不含 XDG_DATA_HOME，必须显式写入由父进程推导出的 Breeze 根目录。
-  for (const key of ['BRAND_INTRO', 'BRAND_OUTRO', 'ONSET_BRAND_BUMPER_CACHE_DIR', 'ONSET_BREEZE_BACKEND'])
+  for (const key of [
+    'BRAND_INTRO',
+    'BRAND_OUTRO',
+    'BRAND_LOGO_PATH',
+    'BRAND_TITLE',
+    'BRAND_TAGLINE',
+    'BRAND_ACCENT_COLOR',
+    'ONSET_BRAND_BUMPER_CACHE_DIR',
+    'ONSET_BREEZE_BACKEND',
+  ])
     if (source[key]) out[key] = source[key]!;
   if (source.ONSET_BREEZE_HOME) out.ONSET_BREEZE_HOME = source.ONSET_BREEZE_HOME;
   else if (source.XDG_DATA_HOME && !unsafe && !source.ONSET_BIN_DIR) out.ONSET_BREEZE_HOME = dataDir(source);
