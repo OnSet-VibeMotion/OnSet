@@ -11,7 +11,7 @@
 批量并发渲染与返修：
 
 - **纯音乐 + 音效无旁白模式（`music_sfx`）**：先运行 `launch_cues({"scenes": "scenes/", "check": true})` 核对全部镜头帧数无漂移，再调用一次 `scene_run_all({"scenes": "scenes/", "report_json": "production/run-report.json"})` 统一并发调度。
-- **精炼短口播模式（`voiceover`）**：调用一次 `scene_run_all({"scenes": "scenes/", "srt": "transcription.srt", "strict_coverage": true, "report_json": "production/run-report.json"})` 统一并发调度。
+- **精炼短口播模式（`voiceover`）**：调用一次 `scene_run_all({"scenes": "scenes/", "srt": "transcription-production.srt", "strict_coverage": true, "report_json": "production/run-report.json"})` 统一并发调度。
 - 多个镜头渲染或返修 2 个及以上镜头时，一律使用单次 `scene_run_all`（返修指定镜头传 `only_scenes` 与 `force: true`），禁止拆成多次 `scene_run()` 逐个派发；调用 `job_wait` 等待时省略 `wait_seconds`。
 - 产物校验会自动执行画幅/帧率/总帧数/无音轨检查与静态确定性扫描：禁止 `Math.random()`、读时钟、`requestAnimationFrame`、`setInterval`、远程字体与在线 CDN、`@font-face` 缺失或 `font-display: swap`。若命中失败，先用 `scene_lint({"scene": "<镜头目录>"})` 定位问题，写入 `prompt.md` 后派发渲染器修复。
 - 以 `report_json` 落盘报告判断每镜状态（`succeeded` / `skipped` / `stale` / `failed`），不依赖终端文字汇总。

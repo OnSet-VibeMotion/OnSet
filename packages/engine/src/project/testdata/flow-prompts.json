@@ -61,8 +61,8 @@
     ]
   },
   "launch/landscape-16x9": {
-    "sha256": "ba568995d7f66a48527daa525afe2a671687f1b5ba500b048e992aedb6400ab5",
-    "bytes": 63759,
+    "sha256": "26837a926de01be4c2b262a9ec22dd1bd53cad1a371616e446837d24860657dc",
+    "bytes": 65720,
     "stages": [
       "第一阶段：盘点输入和制作规格",
       "第二阶段：品牌事实核查与素材审计",

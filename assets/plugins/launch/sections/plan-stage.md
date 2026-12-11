@@ -2,13 +2,15 @@
 
 依据已确认的 `production/launch/launch-brief.json` 与 `production/treatment.md`，设计 15–30 秒的 **Product Hypercut 五幕快切分镜**，单镜时长紧扣 **1.5–3.5 秒** 的高能切换节奏。
 
-### 1. 五幕产品发布叙事弧线（15–30 秒）
+### 1. 五幕产品发布叙事弧线（按简报目标时长 15–30 秒等比缩放）
 
-1. **`hook`（0–3s，开场钩子）**：1 个高张力动态大字或强反差视觉奇观，第 0 帧即成片级构图，绝不慢热、绝不铺垫废话。
-2. **`contrast`（3–7s，痛点与反差）**：用直观的视觉压缩、混乱窗口/阻塞链路或耗时对比呈现旧方式痛点，严禁写成文字条列。
-3. **`reveal`（7–19s，真实产品 UI 揭示与实时交互演示）**：全片核心段落（占 40%–50% 时长），分 3–5 个紧凑镜头展示真实产品界面、核心操作路径、命令面板/输入响应、实时状态切换与输出结果，全部基于 `launch-brief.json` 核实的真实截图与功能。
-4. **`proof`（19–25s，证据与速度蒙太奇）**：1.5–2.5 秒/镜的快切能力巡礼或真实数据/场景验证，每一项主张均严格对应 `launch-brief.json` 的 `value_props`，严禁新增未经核实的数字。
-5. **`cta`（25–30s，品牌定版与行动号召）**：呈现官方真实 Logo 锁版（Brand Lockup）、精炼标语与清晰网址/行动指引，结尾留足 0.8–1.2 秒可读定格。
+以下时间点为 **30 秒片长示例**；实际制作须严格按 `launch-brief.json` 的目标 `duration_seconds`（15–30 秒）按比例缩放各幕时长，确保五幕完整落入目标片长内且片尾留足 CTA 定格：
+
+1. **`hook`（约 10%–12%，30s 示例 0–3s，开场钩子）**：1 个高张力动态大字或强反差视觉奇观，第 0 帧即成片级构图，绝不慢热、绝不铺垫废话。
+2. **`contrast`（约 13%–15%，30s 示例 3–7s，痛点与反差）**：用直观的视觉压缩、混乱窗口/阻塞链路或耗时对比呈现旧方式痛点，严禁写成文字条列。
+3. **`reveal`（约 40%–45%，30s 示例 7–19s，真实产品 UI 揭示与实时交互演示）**：全片核心段落，分 3–5 个紧凑镜头展示真实产品界面、核心操作路径、命令面板/输入响应、实时状态切换与输出结果，全部基于 `launch-brief.json` 核实的真实截图与功能。
+4. **`proof`（约 18%–20%，30s 示例 19–25s，证据与速度蒙太奇）**：1.5–2.5 秒/镜的快切能力巡礼或真实数据/场景验证，每一项主张均严格对应 `launch-brief.json` 的 `value_props`，严禁新增未经核实的数字。
+5. **`cta`（约 13%–17%，30s 示例 25–30s，品牌定版与行动号召）**：呈现官方真实 Logo 锁版（Brand Lockup）、精炼标语与清晰网址/行动指引，在目标片长终点前留足 0.8–1.2 秒可读定格。
 
 ### 2. 声音形态分支（二选一，按 `launch-brief.json` 的 `audio_mode`）
 
@@ -17,7 +19,7 @@
   - 每个镜头在 `storyboard.json` 中写明精炼 `headline`（1–6 词或 ≤ 16 字，绝不强迫写长段口播）与精确的 `sfx_cues`（`at_seconds` + `kind`：`whoosh` / `click` / `impact` / `riser` / `chime` / `type`）。
 - **精炼短口播模式（`voiceover`，可选）**：
   - 仅在用户明确需要配音旁白时启用。先写极精炼的 15–30 秒短口播稿到 `production/script-final.md`（中文约 45–90 字，英文约 35–70 词；节奏留出呼吸与转场空档，四位数年份与专有名词按读法标注 `<显示|朗读>` 与受保护短语 `@{id}...@{/id}`）。
-  - 经 `voice_synthesize()` 配音、经 `align_text()` + `align_run({"publish": true})` + `align_build()` 重建毫秒字幕与 `production/phrase-timeline.json`、再运行 `timing_report()` 核对总帧数，并将各镜对应的 `voiceover` 写入分镜表；同时写出 `production/scene-plan.json` 供 `scene_cues()` 推出精确帧区间。
+  - 经 `voice_synthesize()` 配音，经 `align_text()` + `align_run({"publish": true})` 输出 `production/audio/voice.srt`；随后由 `production/audio/voice.srt` 生成根目录定稿字幕 `transcription-production.srt`（经 `align_build()` 写入 `transcription-production.srt` 与 `production/phrase-timeline.json` 并完成核对），再运行 `timing_report()` 核对总帧数，并将各镜对应的 `voiceover` 写入分镜表；同时写出 `production/scene-plan.json` 供 `scene_cues()` 推出精确帧区间。
 
 ### 3. 镜头动效选型
 

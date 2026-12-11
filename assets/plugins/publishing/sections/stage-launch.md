@@ -19,7 +19,7 @@
 1. 封面沿用本片已核实的品牌色板、官方 Logo 与最具代表性的产品 UI 画面，标题使用已确认的产品名与核心标语，不新增未核实的宣传指标。
 2. 文件命名为 `covers/<平台>-<宽>x<高>.png`，例如 `covers/douyin-1440x1080.png`、`covers/bilibili-1920x1200.png`。源文件放在 `covers/src/<同名>/index.html`，各自是一个 `data-duration` 为 1 秒的 HyperFrames 合成。字体、Logo 与截图复制进各自目录、用目录内路径引用，不得用 `../` 引用目录外的文件。
 3. 每种比例分别构图，不要把一张缩放成另一张：横版通常文字与 Logo 在左、产品界面主体在右，竖版通常标题在上、产品界面在中、行动钩子在下。标题与主体都不得出画，文字不得压在主体上。
-4. 每张先跑 `hyperframes({"subcommand": "check", "args": ["covers/src/<目录>"]})` 直到通过，再用 `hyperframes({"subcommand": "snapshot", "args": ["covers/src/<目录>", "--at", "0.5"]})` 出图，复制为上面的文件名，打开看一遍。
+4. 每张先跑 `hyperframes({"subcommand": "check", "args": ["covers/src/<目录>"]})` 直到通过，再用 `hyperframes({"subcommand": "snapshot", "args": ["covers/src/<目录>", "--at", "0.5", "-o", "covers/<平台>-<宽>x<高>.png"]})` 直接输出到封面目标路径（通过 `-o` 写到 `covers/` 下可保留完整画布原始尺寸，避免被缩小到宽 960 导致短边不足 1080 被 `validate_publish()` 拒绝），打开看一遍。
 5. 在 `publish.md` 的 `cover.images` 里逐张登记 `{platform, ratio, path, width_px, height_px}`，`cover.source_type` 写 `designed_image`；「封面文字」章节写出封面标题并列出每张图的路径。`validate_publish()` 会按上表核对尺寸、比例与齐全度。
 
 ### 发布配置
@@ -33,6 +33,6 @@
 - 读取 `production/approval.json` 的 `expected_delivery.sha256`，并在存在时校验 `delivery_verification.actual_sha256`，与 `publish.md` 和实际成片哈希保持一致。
 - 当前合同值必须从活动的 `production/launch/cues.json`、`production/launch/storyboard.json`（短口播模式结合 `timing-report.json`）与 `approval.json` 推导，不硬编码旧帧数或旧哈希。
 - 将耳机、手机外放、封面预览、版权确认四项人工检查写入 `manual_checks`；机器检查不能代替人工检查。
-- 按合同计算且只使用 `draft`、`pending_manual_checks`、`blocked`、`ready`。
+- 按合同计算且只使用 `draft`、`pending_manual_checks`、`blocked`、`ready`。没有成片或非人工字段/证据缺失时用 `draft`；替换、解码、哈希、规格、审批、失败检查或署名证据异常时用 `blocked`；只有非人工信息完整且仍有适用人工检查（耳机、手机外放、封面预览、版权确认）待执行时才用 `pending_manual_checks`；仅当全部非人工证据与适用人工检查均已确认通过时才设为 `ready`。
 - YAML 必须使用支持安全模式的 YAML 库序列化。先在同文件系统写临时文件，执行 `validate_publish({"file": "<临时文件>", "project_root": "."})`，通过后再原子重命名为 `publish.md`。
 - 不得用无效临时文档覆盖最后一个有效 `publish.md`。

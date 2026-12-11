@@ -7,7 +7,7 @@
 - **配乐（Music）**：选用授权明确、律动利落、能量曲线匹配 15–30 秒五幕推进的配乐；所有外部音乐与音效在 `production/audio/asset-ledger.json` 中记录本地文件名、来源 URL、作者、素材 ID、授权类型、下载时间、SHA-256 与署名信息。
 - **利落 UI 与转场音效（SFX）**：
   - 基础转场与质感音效可用 `assets_generate_base()` 一键生成零版权素材，或用 `sfx_search({"query": "<关键词>"})` / `sfx_download({"sound_id": <ID>})` 检索下载，参考 `safe_gain_db` 防削波。
-  - 若分镜产出 `scenes/<id>/sfx-events.json`（UI 点击、按键、转场扫风、低频重击或氛围底噪），混音前经 `tool_search` 找到并调用 `sfx_render_events()` 离线预混为 48kHz 立体声 `production/audio/foley-bed.wav`（真峰值 ≤ -1.5 dBTP），并以 `bed: true`、`start_frame: 0` 写入 `production/audio/cue-sheet.json`。
+  - 若分镜产出 `scenes/<id>/sfx-events.json`（UI 点击、按键、转场扫风、低频重击或氛围底噪），混音前经 `tool_search` 找到并调用 `sfx_render_events()` 离线预混为 48kHz 立体声 `production/audio/foley-bed.wav`（真峰值 ≤ -1.5 dBTP），并以 `bed: true`、`start_frame: 0` 写入 `production/audio/cue-sheet.json`（纯音乐模式下会自动读取 `production/launch/cues.json` 中的各镜帧区间与总帧数，短口播模式读取 `scene.json` 的 `timing` 块）。
 - **精确帧绑定**：编写 `production/audio/cue-sheet.json`（`{"schema": 1, "cues": [...]}`），每条 SFX 绑定 `production/launch/cues.json` 中的全局帧、或 `visible-event-inventory.json` 的 `event_id`、或 `phrase-timeline.json` 的 `phrase_id`，不允许 cue 越过成片终点。
 
 ### 2. 执行混音并输出候选成片

@@ -254,6 +254,20 @@ describe('launch CLI end-to-end scaffolding, brief audit, storyboard, cues, and 
     expect(cues.json.data.summary.total_frames).toBe(600);
     expect(scene.load(path.join(proj, 'scenes', 'scene-001')).duration_seconds).toBe(2.5);
 
+    // Pure-music launch shots (without scene.json timing block) work seamlessly with sfx render-events via launch/cues.json!
+    fs.writeFileSync(
+      path.join(proj, 'scenes', 'scene-001', 'sfx-events.json'),
+      JSON.stringify({
+        schema: 1,
+        events: [{ id: 'ev-hit', frame: 6, preset: 'ui-pop', gain_db: -6 }],
+      }),
+    );
+    const foleyRes = await runJson(['sfx', 'render-events', '--project-root', proj, '--json']);
+    expect(foleyRes.code, foleyRes.stderr || foleyRes.stdout).toBe(0);
+    expect(foleyRes.json.data.total_frames).toBe(600);
+    expect(foleyRes.json.data.rendered_event_count).toBe(1);
+    expect(fs.existsSync(path.join(proj, 'production', 'audio', 'foley-bed.wav'))).toBe(true);
+
     const launchStatus = await runJson(['launch', 'status', '--project-root', proj, '--json']);
     expect(launchStatus.code, launchStatus.stderr).toBe(0);
     expect(launchStatus.json.data.brief.ok).toBe(true);

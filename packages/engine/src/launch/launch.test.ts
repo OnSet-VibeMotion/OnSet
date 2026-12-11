@@ -415,4 +415,74 @@ describe('launch store, BrandKit prefill, silent-narration cues, and prompt brie
     fs.writeFileSync(s1File, JSON.stringify(s1, null, 2));
     expect(() => applyLaunchCues(root, 'scenes/', { check: true })).toThrow(/duration_seconds/);
   });
+
+  it('rejects non-lexicographical shot ordering and path-escaping transcript before writing files', () => {
+    const root = tempDir('onset-launch-sec-');
+    projectinit.create({ target: root, canvas: 'landscape-16x9', delivery: 'launch', narration: 'solo' });
+    const brief = saveLaunchBrief(root, sampleBrief()).brief;
+
+    // 1. Non-lexicographical shot IDs (z-hook before a-cta) must be rejected so cues.json matches concat order.
+    saveLaunchStoryboard(
+      root,
+      {
+        schema: 1,
+        title: 'Out of Order',
+        audio_mode: 'music_sfx',
+        language: 'en',
+        total_duration_seconds: 18,
+        shots: [
+          { id: 'z-hook', act: 'hook', duration_seconds: 9, headline: 'Hook', visual_direction: 'Hook shot' },
+          { id: 'a-cta', act: 'cta', duration_seconds: 9, headline: 'CTA', visual_direction: 'CTA shot' },
+        ],
+      },
+      brief,
+    );
+    for (const id of ['z-hook', 'a-cta']) {
+      const dir = path.join(root, 'scenes', id);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(
+        path.join(dir, 'scene.json'),
+        JSON.stringify({ id, duration_seconds: 1, output: 'out.mp4', transcript: 'transcription.srt', text: id }),
+      );
+    }
+    expect(() => applyLaunchCues(root, 'scenes/')).toThrow(/严格按字典序排列/);
+    expect(fs.existsSync(path.join(root, LaunchCuesFile))).toBe(false);
+
+    // 2. Escaping transcript path must be rejected before creating any empty file or parent dir outside sceneDir.
+    fs.rmSync(path.join(root, 'scenes'), { recursive: true, force: true });
+    saveLaunchStoryboard(
+      root,
+      {
+        schema: 1,
+        title: 'Escape Check',
+        audio_mode: 'music_sfx',
+        language: 'en',
+        total_duration_seconds: 18,
+        shots: [
+          { id: 'scene-001', act: 'hook', duration_seconds: 9, headline: 'Hook', visual_direction: 'Hook shot' },
+          { id: 'scene-002', act: 'cta', duration_seconds: 9, headline: 'CTA', visual_direction: 'CTA shot' },
+        ],
+      },
+      brief,
+    );
+    const outsideDir = path.join(root, 'outside-escape-dir');
+    const outsideFile = path.join(outsideDir, 'new.srt');
+    for (const id of ['scene-001', 'scene-002']) {
+      const dir = path.join(root, 'scenes', id);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(
+        path.join(dir, 'scene.json'),
+        JSON.stringify({
+          id,
+          duration_seconds: 1,
+          output: 'out.mp4',
+          transcript: id === 'scene-001' ? '../../outside-escape-dir/new.srt' : 'transcription.srt',
+          text: id,
+        }),
+      );
+    }
+    expect(() => applyLaunchCues(root, 'scenes/')).toThrow(/不得逃出镜头目录/);
+    expect(fs.existsSync(outsideFile)).toBe(false);
+    expect(fs.existsSync(outsideDir)).toBe(false);
+  });
 });

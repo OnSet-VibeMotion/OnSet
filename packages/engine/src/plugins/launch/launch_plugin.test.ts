@@ -15,6 +15,7 @@ import {
   storyboardGateFor,
 } from '../../studio/progress';
 import { discoverScenes } from '../../studio/scenes';
+import { readStoryboard } from '../../studio/storyboard';
 import { LaunchFlow } from './index';
 
 const temps: string[] = [];
@@ -175,5 +176,87 @@ describe('launch builtin plugin', () => {
     expect(composed).toContain('OrbitDB');
     expect(composed).toContain('#6366f1');
     expect(composed).toContain('OrbitDB Launch Film');
+
+    // Storyboard review page reads gate-bound Launch storyboard even after scenes are scaffolded & storyboard is edited.
+    const s1Dir = path.join(root, 'scenes', 'scene-001');
+    fs.mkdirSync(s1Dir, { recursive: true });
+    fs.writeFileSync(path.join(s1Dir, 'transcription.srt'), '');
+    fs.writeFileSync(
+      path.join(s1Dir, 'scene.json'),
+      JSON.stringify({
+        id: 'scene-001',
+        duration_seconds: 1,
+        output: 'out.mp4',
+        transcript: 'transcription.srt',
+        text: 'Stale Old Headline',
+      }),
+    );
+    fs.writeFileSync(path.join(s1Dir, 'prompt.md'), 'Stale old prompt body');
+
+    // Update storyboard.json after scene_prepare -> readStoryboard must show new headline, visual_direction & duration!
+    launch.saveLaunchStoryboard(
+      root,
+      {
+        schema: 1,
+        title: 'OrbitDB Launch Film v2',
+        audio_mode: 'music_sfx',
+        language: 'en',
+        total_duration_seconds: 18,
+        shots: [
+          {
+            id: 'scene-001',
+            act: 'hook',
+            duration_seconds: 2.5,
+            headline: 'Updated Hook Headline',
+            visual_direction: 'Updated kinetic glass reveal',
+            ui_demo: 'Cursor clicks sync toggle',
+          },
+          {
+            id: 'scene-002',
+            act: 'contrast',
+            duration_seconds: 3.5,
+            headline: 'Stop waiting.',
+            visual_direction: 'Spinner shatters',
+          },
+          {
+            id: 'scene-003',
+            act: 'reveal',
+            duration_seconds: 4,
+            headline: 'Meet OrbitDB.',
+            visual_direction: 'Live UI demo window',
+          },
+          {
+            id: 'scene-004',
+            act: 'proof',
+            duration_seconds: 4,
+            headline: 'Offline first.',
+            visual_direction: 'Dual-device sync flow',
+          },
+          {
+            id: 'scene-005',
+            act: 'cta',
+            duration_seconds: 4,
+            headline: 'Start free today',
+            visual_direction: 'Logo lockup',
+            asset_ids: ['logo'],
+          },
+        ],
+      },
+      savedBrief.brief,
+    );
+    const board = readStoryboard(root);
+    expect(board.source).toBe('launch');
+    expect(board.plan_path).toBe(launch.LaunchStoryboardFile);
+    expect(board.doc_path).toBe(launch.LaunchStoryboardMdFile);
+    expect(board.look?.accent).toBe('#6366f1');
+    expect(board.scenes[0]).toMatchObject({
+      id: 'scene-001',
+      summary: 'Updated Hook Headline',
+      text: 'Updated Hook Headline',
+      seconds: 2.5,
+      created: true,
+    });
+    expect(board.scenes[0].prompt?.content).toContain('Updated kinetic glass reveal');
+    expect(board.scenes[0].prompt?.content).toContain('Cursor clicks sync toggle');
   });
 });

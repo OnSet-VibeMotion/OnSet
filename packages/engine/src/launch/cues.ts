@@ -10,8 +10,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from '../fsutil';
 import { goRound } from '../gofmt';
-import { marshalIndent } from '../gojson';
-import { canvasOf, load as loadScene, sceneToJSON } from '../scene';
+import { compareBytes, marshalIndent } from '../gojson';
+import { canvasOf, contained, load as loadScene, sceneToJSON } from '../scene';
 import { readLaunchBrief, readLaunchStoryboard } from './store';
 import { LaunchCuesFile, type LaunchCuesSummary, type LaunchSceneCue, LaunchStoryboardFile } from './types';
 
@@ -49,6 +49,28 @@ export function launchCuesPath(root: string): string {
   return path.join(root, LaunchCuesFile);
 }
 
+/** 读取已生成的 production/launch/cues.json；不存在或格式不完整时返回 null。 */
+export function readLaunchCues(root: string): LaunchCuesSummary | null {
+  const file = launchCuesPath(root);
+  if (!fs.existsSync(file)) return null;
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<LaunchCuesSummary>;
+    if (
+      raw?.schema !== 1 ||
+      typeof raw.fps !== 'number' ||
+      raw.fps <= 0 ||
+      typeof raw.total_frames !== 'number' ||
+      raw.total_frames <= 0 ||
+      !Array.isArray(raw.scenes)
+    ) {
+      return null;
+    }
+    return raw as LaunchCuesSummary;
+  } catch {
+    return null;
+  }
+}
+
 /** 按 storyboard.json 计算全片精确帧表并写入/核对各镜头 scene.json。 */
 export function applyLaunchCues(
   root: string,
@@ -74,14 +96,20 @@ export function applyLaunchCues(
     throw new Error(`镜头目录不存在：${scenesRelOrAbs}`);
   }
 
+  // 与 schedule.plan / concat 保持完全一致的字典序，避免全局帧表与实际拼接顺序错位。
   const dirs = fs
     .readdirSync(scenesRoot, { withFileTypes: true })
     .filter((d) => d.isDirectory() && !d.name.startsWith('.'))
     .map((d) => d.name)
-    .sort();
+    .sort(compareBytes);
   const expectedIds = sb.shots.map((s) => s.id);
-  const expectedSorted = [...expectedIds].sort();
-  if (dirs.length !== expectedIds.length || dirs.some((d, i) => d !== expectedSorted[i])) {
+  const expectedSorted = [...expectedIds].sort(compareBytes);
+  if (expectedIds.some((id, i) => id !== expectedSorted[i])) {
+    throw new Error(
+      `storyboard.json 中的镜头编号必须严格按字典序排列（例如 scene-001、scene-002…），以与拼接顺序一致；当前顺序：${expectedIds.join('、')}`,
+    );
+  }
+  if (dirs.length !== expectedIds.length || dirs.some((d, i) => d !== expectedIds[i])) {
     throw new Error(
       `scenes 目录下的镜头（${dirs.join('、') || '空'}）与分镜表（${expectedIds.join('、')}）不一致；请先用 scene_prepare() 创建全部镜头`,
     );
@@ -105,13 +133,13 @@ export function applyLaunchCues(
       throw new Error(`镜头 ${shot.id} 缺少 scene.json`);
     }
 
-    // 在纯音乐+音效无旁白模式下，若镜头尚未带 transcription.srt，先确保空 SRT 存在以便 scene.load() 通过。
     const rawObj = JSON.parse(fs.readFileSync(sceneJsonFile, 'utf8')) as Record<string, unknown>;
     const transcriptRel =
       typeof rawObj.transcript === 'string' && rawObj.transcript.trim()
         ? rawObj.transcript.trim()
         : 'transcription.srt';
-    const transcriptFile = path.resolve(sceneDir, transcriptRel);
+    // 先校验 transcript 路径严格位于镜头目录内（阻止 ..、绝对路径及符号链接逃逸），再判断是否创建空字幕。
+    const transcriptFile = contained(sceneDir, transcriptRel, 'transcript');
     const missingEmptySrt = sb.audio_mode === 'music_sfx' && !fs.existsSync(transcriptFile);
 
     if (opts.check) {
