@@ -5,6 +5,7 @@
  * Pure zero-dependency scoring with exact ID/title matching, CJK phrase & bigram extraction,
  * English stem normalization, curated bilingual intent synonyms, and deterministic tie-breaking.
  */
+import { goTrimSpace } from '../gofmt';
 import { compareBytes } from '../gojson';
 import { SHOT_PATTERNS } from './catalog';
 import {
@@ -83,14 +84,14 @@ const PATTERN_BY_ID = new Map<string, ShotPattern>(SHOT_PATTERNS.map((p) => [p.i
 
 /** Normalize a ratio string or OnSet canvas preset ID (e.g. `landscape-16x9` -> `16:9`). */
 export function normalizeRatio(raw: string): ShotAspectRatio | null {
-  const key = raw.trim().toLowerCase();
+  const key = goTrimSpace(raw).toLowerCase();
   if (!key) return null;
   return RATIO_ALIASES.get(key) ?? null;
 }
 
 /** Resolve a category filter (exact ID or Chinese/English substring) to matching category IDs. */
 export function resolveCategoryFilter(raw: string): ShotPatternCategoryId[] {
-  const q = raw.trim().toLowerCase();
+  const q = goTrimSpace(raw).toLowerCase();
   if (!q) return [];
   const exact = SHOT_PATTERN_CATEGORIES.find((c) => c.id === q);
   if (exact) return [exact.id];
@@ -111,7 +112,7 @@ function stemAscii(word: string): string {
 
 /** Tokenize a mixed Chinese/English query into normalized search terms + CJK 2-grams. */
 function tokenizeQuery(raw: string): { direct: string[]; bigrams: string[] } {
-  const cleaned = raw.trim().toLowerCase();
+  const cleaned = goTrimSpace(raw).toLowerCase();
   if (!cleaned) return { direct: [], bigrams: [] };
 
   const direct = new Set<string>();
@@ -167,7 +168,7 @@ function scorePattern(
   bigrams: readonly string[],
   synonyms: readonly string[],
 ): { score: number; matchedTerms: string[] } {
-  const q = rawQuery.trim().toLowerCase();
+  const q = goTrimSpace(rawQuery).toLowerCase();
   const idLower = pattern.id.toLowerCase();
   const titleZh = pattern.title.zh.toLowerCase();
   const titleEn = pattern.title.en.toLowerCase();
@@ -240,13 +241,13 @@ function scorePattern(
 export function listShotPatterns(opts: Pick<ShotPatternSearchOptions, 'category' | 'ratio'> = {}): ShotPattern[] {
   let pool: readonly ShotPattern[] = SHOT_PATTERNS;
 
-  if (opts.category && opts.category.trim() !== '') {
+  if (opts.category && goTrimSpace(opts.category) !== '') {
     const allowedCats = new Set(resolveCategoryFilter(opts.category));
     if (allowedCats.size === 0) return [];
     pool = pool.filter((p) => allowedCats.has(p.category));
   }
 
-  if (opts.ratio && opts.ratio.trim() !== '') {
+  if (opts.ratio && goTrimSpace(opts.ratio) !== '') {
     const normRatio = normalizeRatio(opts.ratio);
     if (!normRatio) return [];
     pool = pool.filter((p) => p.supportedRatios.includes(normRatio));
@@ -262,7 +263,7 @@ export function listShotPatterns(opts: Pick<ShotPatternSearchOptions, 'category'
 export function searchShotPatterns(query: string, opts: ShotPatternSearchOptions = {}): ShotPatternSearchHit[] {
   const limit = Math.max(1, Math.min(MAX_LIMIT, opts.limit ?? DEFAULT_LIMIT));
   const pool = listShotPatterns({ category: opts.category, ratio: opts.ratio });
-  const trimmed = query.trim();
+  const trimmed = goTrimSpace(query);
 
   if (!trimmed) {
     return pool.slice(0, limit).map((pattern) => ({
@@ -291,7 +292,7 @@ export function searchShotPatterns(query: string, opts: ShotPatternSearchOptions
 
 /** Exact case-insensitive lookup of a single shot pattern by ID. */
 export function getShotPattern(id: string): ShotPattern | undefined {
-  return PATTERN_BY_ID.get(id.trim().toLowerCase());
+  return PATTERN_BY_ID.get(goTrimSpace(id).toLowerCase());
 }
 
 /** Return all 7 shot pattern categories with exact pattern counts. */

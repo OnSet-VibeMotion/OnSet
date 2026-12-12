@@ -189,7 +189,7 @@ export const SCIENCE_MATH_PATTERNS: readonly ShotPattern[] = [
       initCode:
         "const cv = document.getElementById('cv'); cv.width = S.width_px; cv.height = S.height_px; const ctx = cv.getContext('2d'); const rand = K.rng('flow-field-7'); const seeds = Array.from({ length: 48 }, () => ({ x: safe.left + rand() * safe.width, y: safe.top + rand() * safe.height }));",
       renderCode:
-        'ctx.clearRect(0, 0, cv.width, cv.height); ctx.fillStyle = look.accent; seeds.forEach((pt) => { const v = curlField(pt.x * 0.004, pt.y * 0.004, 17); const x = pt.x + v.vx * t * 140; const y = pt.y + v.vy * t * 140; ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.fill(); });',
+        'ctx.clearRect(0, 0, cv.width, cv.height); ctx.fillStyle = look.accent; seeds.forEach((pt) => { const v = curlField(pt.x * 0.004, pt.y * 0.004, { seed: 17 }); const x = pt.x + v.vx * t * 140; const y = pt.y + v.vy * t * 140; ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.fill(); });',
     }),
   },
   {
@@ -286,7 +286,7 @@ export const SCIENCE_MATH_PATTERNS: readonly ShotPattern[] = [
       initCode:
         "const steps = ['sx * sy = 1', 'sy = 1 / sx', 'sx = 1 + k * |v|']; const host = document.getElementById('eqs'); Object.assign(host.style, { left: `${safe.left + 24}px`, top: `${safe.top + safe.height * 0.24}px`, width: `${safe.width - 48}px`, color: look.ink }); const rows = steps.map((txt, i) => { const d = document.createElement('div'); d.textContent = txt; d.style.padding = '10px 18px'; d.style.borderRadius = '12px'; d.style.marginBottom = '14px'; if (i === steps.length - 1) d.style.border = `2px solid ${look.accent}`; host.appendChild(d); return d; });",
       renderCode:
-        "rows.forEach((el, i) => { const p = K.ease('snappyOut', K.progress(frame, i * 16, i * 16 + 16)); el.style.opacity = p.toFixed(3); el.style.transform = `translateY(${((1 - p) * 20).toFixed(1)}px)`; });",
+        "rows.forEach((el, i) => { const p = i === 0 ? 1 : K.ease('snappyOut', K.progress(clamped, i * 16, i * 16 + 16)); el.style.opacity = p.toFixed(3); el.style.transform = `translateY(${((1 - p) * 20).toFixed(1)}px)`; });",
     }),
   },
 ];

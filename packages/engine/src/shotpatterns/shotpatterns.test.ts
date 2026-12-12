@@ -176,6 +176,7 @@ describe('bilingual intent search & filtering', () => {
     expect(normalizeRatio('vertical-9x16')).toBe('9:16');
     expect(normalizeRatio('vertical-3x4')).toBe('3:4');
     expect(normalizeRatio('square-1x1')).toBe('1:1');
+    expect(normalizeRatio('\u008516:9\u0085')).toBe('16:9');
     expect(normalizeRatio('invalid')).toBeNull();
     expect(normalizeRatio('constructor')).toBeNull();
     expect(normalizeRatio('__proto__')).toBeNull();
@@ -196,8 +197,63 @@ describe('bilingual intent search & filtering', () => {
     expect(zhCatFiltered.every((p) => p.category === 'algorithms-systems')).toBe(true);
 
     expect(getShotPattern('AI-TOOL-CALL-LOOP')?.id).toBe('ai-tool-call-loop');
+    expect(getShotPattern('\u0085ai-tool-call-loop\u0085')?.id).toBe('ai-tool-call-loop');
     expect(getShotPattern('does-not-exist')).toBeUndefined();
     expect(SHOT_PATTERN_CATEGORIES).toHaveLength(7);
+  });
+
+  it('routes hf-seek through window.__timelines so saved text/opacity edits survive seeks while normal seeks still render', () => {
+    const pattern = getShotPattern('data-kpi-counter-hero')!;
+    const scriptMatch = pattern.scaffoldSnippet.match(/<script type="module">([\s\S]*?)<\/script>/);
+    expect(scriptMatch).not.toBeNull();
+    const moduleCode = scriptMatch![1];
+
+    const elements: Record<string, { style: Record<string, string>; textContent: string }> = {
+      kpi: { style: {}, textContent: '' },
+      val: { style: {}, textContent: '' },
+      lbl: { style: {}, textContent: 'Active Users' },
+    };
+    const listeners = new Map<string, Array<(e: unknown) => void>>();
+    const win: Record<string, unknown> = {
+      SceneKit: {
+        scene: () => ({ width_px: 1920, height_px: 1080, fps: 30, frames: 90 }),
+        safeRect: () => ({ left: 80, top: 80, right: 1840, bottom: 1000, width: 1760, height: 920 }),
+        clamp: (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v)),
+        progress: (f: number, a: number, b: number) => (b <= a ? 1 : Math.min(1, Math.max(0, (f - a) / (b - a)))),
+        ease: (_name: string, t: number) => t,
+        frameOf: (sec: number) => Math.round(sec * 30),
+      },
+      addEventListener: (ev: string, fn: (e: unknown) => void) => {
+        const list = listeners.get(ev) ?? [];
+        list.push(fn);
+        listeners.set(ev, list);
+      },
+    };
+    const doc = { getElementById: (id: string) => elements[id] };
+
+    new Function('window', 'document', moduleCode)(win, doc);
+    const dispatchSeek = (detail: { frame?: number; time?: number }) => {
+      for (const fn of listeners.get('hf-seek') ?? []) fn({ detail });
+    };
+
+    // Normal seek updates computed counter text cleanly.
+    dispatchSeek({ frame: 34 });
+    expect(elements.val.textContent).toBe('128,400');
+
+    // Wrap window.__timelines[id].seek just like scene/edits.ts replays saved text & opacity edits.
+    const timelines = win.__timelines as Record<string, { seek: (sec: number, sup?: boolean) => void }>;
+    const tl = timelines['data-kpi-counter-hero'];
+    const origSeek = tl.seek.bind(tl);
+    tl.seek = (sec: number, sup?: boolean) => {
+      origSeek(sec, sup);
+      elements.val.textContent = '42';
+      elements.val.style.opacity = '0.5';
+    };
+
+    // Subsequent hf-seek must keep saved text and opacity edits intact.
+    dispatchSeek({ time: 0.6 });
+    expect(elements.val.textContent).toBe('42');
+    expect(elements.val.style.opacity).toBe('0.5');
   });
 
   it('ships Disney 12 rules, shot-patterns guide, and MIT attribution in embedded motion-kit skill', () => {

@@ -173,7 +173,7 @@ subs.events({global: true}); // 导出全片帧，仅加一次 start_frame
 
 `scene-kit.js` 自身通过 `onset` 的确定性源码扫描；你在镜头里写的代码同样会被扫。
 
-## 选型前置：镜头模式库与 Disney 12 法则
+## 选型参考：镜头模式库与 Disney 12 法则
 
-- **编排阶段检索（编排端专用）**：起草分镜与 `prompt.md` 前，由编排端查询内置 67 种离线确定性镜头模式（独立 CLI 运行 `onset patterns search "<意图>" --ratio 16:9` / `onset patterns show <id>` / `onset patterns list --categories`；桌面端编排 MCP 经 `tool_search({"query": "patterns"})` + `tool_call` 调用 `patterns_search` / `patterns_show`），把选定模式与动效参数写进该镜头的 `prompt.md`。
+- **编排阶段按需参考（编排端适用）**：编排端需要参考现成离线镜头骨架时，可通过独立 CLI 运行 `onset patterns search "<意图>" --ratio 16:9` / `onset patterns show <id>` / `onset patterns list --categories`，或在桌面端编排 MCP 会话中经 `tool_search({"query": "patterns"})` + `tool_call` 调用 `patterns_search` / `patterns_show`，将选定模式与动效参数写进该镜头的 `prompt.md`。
 - **渲染阶段离线阅读（渲染器适用）**：渲染器沙箱不调用 `onset` CLI 或编排端 `tool_search`；渲染实现时直接按 `prompt.md` 中的模式规范落地，并查阅随项目下发的同级离线文档 `motion-kit/references/disney-12-principles.md`（微反馈 150–250ms、呈现 350–550ms、主转场 600–900ms、阅读停留 >= 800ms 及 12 项原则定量映射）与 `motion-kit/references/shot-patterns-guide.md`。

@@ -139,7 +139,7 @@ export const AI_AGENT_PATTERNS: readonly ShotPattern[] = [
       initCode:
         "const g = document.getElementById('chunks'); const scores = [0.94, 0.87, 0.42, 0.91]; const rects = scores.map((_, i) => { const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect'); r.setAttribute('x', String(safe.left + 40)); r.setAttribute('y', String(safe.top + 80 + i * 74)); r.setAttribute('height', '48'); r.setAttribute('rx', '10'); g.appendChild(r); return r; });",
       renderCode:
-        "scores.forEach((sc, i) => { const p = K.ease('snappyOut', K.progress(frame, i * 4, i * 4 + 18)); const hit = sc > 0.8; rects[i].setAttribute('width', ((safe.width - 120) * sc * p).toFixed(1)); rects[i].setAttribute('fill', hit ? look.accent : look.surface); rects[i].setAttribute('opacity', hit ? '1' : '0.45'); });",
+        "scores.forEach((sc, i) => { const p = i === 0 ? 1 : K.ease('snappyOut', K.progress(clamped, i * 4, i * 4 + 18)); const hit = sc > 0.8; rects[i].setAttribute('width', ((safe.width - 120) * sc * p).toFixed(1)); rects[i].setAttribute('fill', hit ? look.accent : look.surface); rects[i].setAttribute('opacity', hit ? '1' : '0.45'); });",
     }),
   },
   {

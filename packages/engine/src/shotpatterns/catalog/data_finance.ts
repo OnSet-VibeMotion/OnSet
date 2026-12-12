@@ -89,7 +89,7 @@ export const DATA_FINANCE_PATTERNS: readonly ShotPattern[] = [
       initCode:
         "const ptsA = [[0,0.8],[0.3,0.65],[0.65,0.42],[1,0.18]]; const ptsB = [[0,0.72],[0.3,0.68],[0.65,0.58],[1,0.52]]; const toD = (pts) => pts.map(([px, py], i) => `${i === 0 ? 'M' : 'L'}${(safe.left + 40 + px * (safe.width - 80)).toFixed(1)},${(safe.top + 60 + py * (safe.height - 140)).toFixed(1)}`).join(' '); const a = document.getElementById('lineA'); const b = document.getElementById('lineB'); a.setAttribute('d', toD(ptsA)); b.setAttribute('d', toD(ptsB)); a.setAttribute('stroke', look.accent); b.setAttribute('stroke', look.accent_2 || '#94A3B8'); const lenA = a.getTotalLength(); const lenB = b.getTotalLength();",
       renderCode:
-        "const p = K.ease('smoothInOut', K.progress(frame, 4, Math.max(20, S.frames - 20))); a.style.strokeDasharray = `${lenA}`; a.style.strokeDashoffset = `${(lenA * (1 - p)).toFixed(1)}`; b.style.strokeDasharray = `${lenB}`; b.style.strokeDashoffset = `${(lenB * (1 - p)).toFixed(1)}`;",
+        "const p = K.lerp(0.2, 1, K.ease('smoothInOut', K.progress(clamped, 4, Math.max(20, S.frames - 20)))); a.style.strokeDasharray = `${lenA}`; a.style.strokeDashoffset = `${(lenA * (1 - p)).toFixed(1)}`; b.style.strokeDasharray = `${lenB}`; b.style.strokeDashoffset = `${(lenB * (1 - p)).toFixed(1)}`;",
     }),
   },
   {
@@ -117,7 +117,7 @@ export const DATA_FINANCE_PATTERNS: readonly ShotPattern[] = [
       initCode:
         "const ratios = [1.0, 0.68, 0.41, 0.19]; const g = document.getElementById('tiers'); const cx = safe.left + safe.width / 2; const maxW = safe.width * 0.78; const els = ratios.map((_, i) => { const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect'); r.setAttribute('y', String(safe.top + 70 + i * 74)); r.setAttribute('height', '52'); r.setAttribute('rx', '10'); r.setAttribute('fill', i === 3 ? (look.accent_2 || look.accent) : look.accent); r.setAttribute('opacity', String(1 - i * 0.14)); g.appendChild(r); return r; });",
       renderCode:
-        "ratios.forEach((rv, i) => { const p = K.ease('snappyOut', K.progress(frame, i * 6, i * 6 + 18)); const w = maxW * rv * p; els[i].setAttribute('x', (cx - w / 2).toFixed(1)); els[i].setAttribute('width', w.toFixed(1)); });",
+        "ratios.forEach((rv, i) => { const p = i === 0 ? 1 : K.ease('snappyOut', K.progress(clamped, i * 6, i * 6 + 18)); const w = maxW * rv * p; els[i].setAttribute('x', (cx - w / 2).toFixed(1)); els[i].setAttribute('width', w.toFixed(1)); });",
     }),
   },
   {
@@ -212,7 +212,7 @@ export const DATA_FINANCE_PATTERNS: readonly ShotPattern[] = [
       initCode:
         "const steps = [50, 28, -16, 22, 84]; const g = document.getElementById('cols'); const cw = (safe.width - 100) / steps.length; const rects = steps.map((_, i) => { const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect'); r.setAttribute('x', String(safe.left + 50 + i * cw + 8)); r.setAttribute('width', String(cw - 16)); r.setAttribute('rx', '6'); g.appendChild(r); return r; });",
       renderCode:
-        "let acc = 0; const base = safe.bottom - 70; const scale = (safe.height - 160) / 100; steps.forEach((v, i) => { const p = K.ease('snappyOut', K.progress(frame, i * 6, i * 6 + 16)); const isTotal = i === steps.length - 1; const from = isTotal ? 0 : acc; const to = isTotal ? v : acc + v; const yTop = base - Math.max(from, to) * scale; const h = Math.abs(to - from) * scale * p; rects[i].setAttribute('y', (yTop + Math.abs(to - from) * scale * (1 - p)).toFixed(1)); rects[i].setAttribute('height', h.toFixed(1)); rects[i].setAttribute('fill', isTotal ? look.accent : v >= 0 ? '#22C55E' : '#EF4444'); if (!isTotal) acc = to; });",
+        "let acc = 0; const base = safe.bottom - 70; const scale = (safe.height - 160) / 100; steps.forEach((v, i) => { const p = i === 0 ? 1 : K.ease('snappyOut', K.progress(clamped, i * 6, i * 6 + 16)); const isTotal = i === steps.length - 1; const from = isTotal ? 0 : acc; const to = isTotal ? v : acc + v; const yTop = base - Math.max(from, to) * scale; const h = Math.abs(to - from) * scale * p; rects[i].setAttribute('y', (yTop + Math.abs(to - from) * scale * (1 - p)).toFixed(1)); rects[i].setAttribute('height', h.toFixed(1)); rects[i].setAttribute('fill', isTotal ? look.accent : v >= 0 ? '#22C55E' : '#EF4444'); if (!isTotal) acc = to; });",
     }),
   },
   {
@@ -240,7 +240,7 @@ export const DATA_FINANCE_PATTERNS: readonly ShotPattern[] = [
       initCode:
         "const cv = document.getElementById('cv'); cv.width = S.width_px; cv.height = S.height_px; const ctx = cv.getContext('2d'); const rows = 5; const cols = 7; const rand = K.rng('heatmap-v1'); const grid = Array.from({ length: rows * cols }, () => 0.15 + rand() * 0.85);",
       renderCode:
-        "ctx.clearRect(0, 0, cv.width, cv.height); const cw = (safe.width - 80) / cols; const ch = (safe.height - 120) / rows; for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const p = K.ease('snappyOut', K.progress(frame, (r + c) * 2, (r + c) * 2 + 12)); ctx.globalAlpha = grid[r * cols + c] * p; ctx.fillStyle = look.accent; ctx.fillRect(safe.left + 40 + c * cw + 4, safe.top + 60 + r * ch + 4, cw - 8, ch - 8); } ctx.globalAlpha = 1;",
+        "ctx.clearRect(0, 0, cv.width, cv.height); const cw = (safe.width - 80) / cols; const ch = (safe.height - 120) / rows; for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { const p = K.lerp(0.22, 1, K.ease('snappyOut', K.progress(clamped, (r + c) * 2, (r + c) * 2 + 12))); ctx.globalAlpha = grid[r * cols + c] * p; ctx.fillStyle = look.accent; ctx.fillRect(safe.left + 40 + c * cw + 4, safe.top + 60 + r * ch + 4, cw - 8, ch - 8); } ctx.globalAlpha = 1;",
     }),
   },
   {
