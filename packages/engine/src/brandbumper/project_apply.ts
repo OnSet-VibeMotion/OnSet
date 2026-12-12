@@ -9,6 +9,7 @@ import { newToolchain, probeBumperStreamLayout, type Toolchain } from '../mediap
 import { rejectSymlinkPath } from '../project';
 import { contained } from '../scene';
 import { cleanSourceNameFor, recoverPendingCommitUnlocked, resolveContainedCleanSource } from './clean_source';
+import type { CustomBrandAsset } from './logo_analyze';
 import {
   assertReceiptPathSafe,
   readReceiptStore,
@@ -63,6 +64,7 @@ export interface ApplyProjectBumpersOptions {
   targetRel: string;
   brandIntro: boolean;
   brandOutro: boolean;
+  customBrand?: CustomBrandAsset;
   env?: Record<string, string>;
   toolchain?: Toolchain;
   browserPath?: string;
@@ -140,6 +142,7 @@ export async function applyProjectBrandBumpers(opts: ApplyProjectBumpersOptions)
         dest: tmpOut,
         brandIntro: opts.brandIntro,
         brandOutro: opts.brandOutro,
+        ...(opts.customBrand ? { customBrand: opts.customBrand } : {}),
         env,
         toolchain,
         browserPath: opts.browserPath,

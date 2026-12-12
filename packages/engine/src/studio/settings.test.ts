@@ -77,6 +77,8 @@ describe('settings API', () => {
       { video: '../outside.mp4', brand_intro: true, persist: true },
       { video: 123, brand_intro: true, persist: true },
       { video: '.', brand_intro: true, persist: true },
+      { video: 'final.mp4', brand_logo: '/bad/script.js', persist: true, apply: false },
+      { video: 'final.mp4', brand_accent: 'not-hex', persist: true, apply: false },
     ]) {
       ({ status } = await studioRequest(
         f.s,
@@ -87,5 +89,22 @@ describe('settings API', () => {
       expect(status).toBe(400);
     }
     expect(fs.readFileSync(path.join(f.root, 'onset.conf'), 'utf8')).not.toContain('BRAND_INTRO=on');
+    expect(fs.readFileSync(path.join(f.root, 'onset.conf'), 'utf8')).not.toContain('BRAND_LOGO_PATH=');
+
+    // 全局设置页支持读写自定义品牌标识项（BRAND_LOGO_PATH / BRAND_TITLE / BRAND_TAGLINE / BRAND_ACCENT_COLOR）。
+    expect(row('BRAND_LOGO_PATH')).toMatchObject({ effective: '', default: '', source: 'default' });
+    ({ status } = await studioRequest(
+      f.s,
+      'POST',
+      '/api/settings/global',
+      JSON.stringify({ key: 'BRAND_LOGO_PATH', value: '/brands/acme.svg' }),
+    ));
+    expect(status).toBe(200);
+    ({ body } = await studioRequest(f.s, 'GET', '/api/settings'));
+    expect(row('BRAND_LOGO_PATH')).toMatchObject({
+      global: '/brands/acme.svg',
+      effective: '/brands/acme.svg',
+      source: 'global',
+    });
   });
 });

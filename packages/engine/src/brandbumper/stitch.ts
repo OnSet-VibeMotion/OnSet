@@ -15,6 +15,7 @@ import {
   stripBumperAudio,
   type Toolchain,
 } from '../mediaprobe';
+import type { CustomBrandAsset } from './logo_analyze';
 import { type EnsureBumperOptions, ensureBrandBumper } from './render';
 import { type BumperCacheEntry, BumperCodec, BumperPixelFormat, BumperSampleRate } from './types';
 
@@ -53,6 +54,8 @@ export interface StitchBumpersOptions {
   dest: string;
   brandIntro: boolean;
   brandOutro: boolean;
+  /** 可选自定义品牌素材（缺省走片场官方方案 C 标识）。 */
+  customBrand?: CustomBrandAsset;
   /** true 时强制只输出纯画面无音轨；默认 false（有声输出，保留或补齐 48kHz 立体声音轨）。 */
   silentOutput?: boolean;
   env?: Record<string, string>;
@@ -128,7 +131,14 @@ export async function stitchVideoWithBumpers(opts: StitchBumpersOptions): Promis
 
   if (opts.brandIntro) {
     introEntry = await ensureBrandBumper({
-      spec: { kind: 'intro', widthPx: layout.widthPx, heightPx: layout.heightPx, fps: layout.fps, audio: withAudio },
+      spec: {
+        kind: 'intro',
+        widthPx: layout.widthPx,
+        heightPx: layout.heightPx,
+        fps: layout.fps,
+        audio: withAudio,
+        ...(opts.customBrand ? { customBrand: opts.customBrand } : {}),
+      },
       env,
       toolchain,
       browserPath: opts.browserPath,
@@ -139,7 +149,14 @@ export async function stitchVideoWithBumpers(opts: StitchBumpersOptions): Promis
   }
   if (opts.brandOutro) {
     outroEntry = await ensureBrandBumper({
-      spec: { kind: 'outro', widthPx: layout.widthPx, heightPx: layout.heightPx, fps: layout.fps, audio: withAudio },
+      spec: {
+        kind: 'outro',
+        widthPx: layout.widthPx,
+        heightPx: layout.heightPx,
+        fps: layout.fps,
+        audio: withAudio,
+        ...(opts.customBrand ? { customBrand: opts.customBrand } : {}),
+      },
       env,
       toolchain,
       browserPath: opts.browserPath,

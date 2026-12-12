@@ -1,9 +1,12 @@
 import { goRound } from '../gofmt';
+import type { CustomBrandAsset } from './logo_analyze';
 
 export type BumperKind = 'intro' | 'outro';
 
 /** 方案 C（焦点取景 · Director's Cut）当前模板与合成器内容版本号；视觉或音效改动时递增即可自动失效旧缓存。 */
 export const BumperVersion = 'scheme-c-v1';
+/** 自定义品牌片头/片尾模板内容版本号；仅在使用自定义 Logo/标题/配色时写入缓存键。 */
+export const CustomBumperVersion = 'custom-v1';
 export const BumperScheme = 'C' as const;
 
 export const BumperSampleRate = 48_000;
@@ -41,6 +44,8 @@ export interface BumperSpec {
   fps: number;
   /** true：含 48kHz 立体声电影音效的完整 MP4；false：纯画面无音轨 MP4。 */
   audio?: boolean;
+  /** 可选自定义品牌素材（缺省时使用片场内置方案 C 标识，缓存键与画面 100% 向后兼容）。 */
+  customBrand?: CustomBrandAsset;
 }
 
 export interface BumperCacheEntry {

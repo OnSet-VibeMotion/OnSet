@@ -10,6 +10,7 @@ import * as project from '../project';
 import { decodeChoice, withDefaults } from './agents';
 import { decodeAttachments, writeStartError } from './api_sessions_events';
 import { isEnvFile } from './api_ui';
+import { buildProjectBrandBumperSteps } from './brand_bumper_api';
 import {
   DecodeError,
   decodeJSON,
@@ -246,57 +247,10 @@ export async function commandAPI(s: Server, request: Request, rest: string): Pro
       ];
       break;
     case 'project.brand_bumper': {
-      if (body.video !== undefined && typeof body.video !== 'string') {
-        return writeError(400, 'invalid_video', '目标视频路径必须是字符串');
-      }
-      const video = typeof body.video === 'string' ? body.video : '';
-      const persist = body.persist === true;
-      const resetToGlobal = body.reset_to_global === true;
-      const applyParams: Record<string, unknown> = { project_root: p.path };
-      if (video !== '') {
-        if (path.isAbsolute(video)) {
-          return writeError(400, 'invalid_video', '目标视频必须使用项目内相对路径');
-        }
-        try {
-          const resolved = containedPath(p.path, video);
-          const rel = path.relative(p.path, resolved).split(path.sep).join('/');
-          if (rel === '') {
-            return writeError(400, 'invalid_video', '目标视频不能是项目根目录');
-          }
-          applyParams.video = rel;
-        } catch (err) {
-          return writeError(400, 'invalid_video', (err as Error).message);
-        }
-      }
-      const stepsList: Array<{ name: string; params: Record<string, unknown> }> = [];
-      if (resetToGlobal) {
-        stepsList.push(
-          { name: 'config_set', params: { key: 'BRAND_INTRO', value: '', project_root: p.path } },
-          { name: 'config_set', params: { key: 'BRAND_OUTRO', value: '', project_root: p.path } },
-        );
-      } else {
-        if (typeof body.brand_intro === 'boolean') {
-          applyParams.brand_intro = body.brand_intro;
-          if (persist) {
-            stepsList.push({
-              name: 'config_set',
-              params: { key: 'BRAND_INTRO', value: body.brand_intro ? 'on' : 'off', project_root: p.path },
-            });
-          }
-        }
-        if (typeof body.brand_outro === 'boolean') {
-          applyParams.brand_outro = body.brand_outro;
-          if (persist) {
-            stepsList.push({
-              name: 'config_set',
-              params: { key: 'BRAND_OUTRO', value: body.brand_outro ? 'on' : 'off', project_root: p.path },
-            });
-          }
-        }
-      }
-      if (body.apply !== false) stepsList.push({ name: 'brand_bumper_apply', params: applyParams });
-      if (stepsList.length === 1) op = stepsList[0]!;
-      else pipeline = stepsList;
+      const built = buildProjectBrandBumperSteps(p.path, body);
+      if (built instanceof Response) return built;
+      if (built.length === 1) op = built[0]!;
+      else pipeline = built;
       break;
     }
   }

@@ -15,6 +15,7 @@ import * as plugin from '@onset/engine/plugin';
 import * as review from '@onset/engine/review';
 import * as scene from '@onset/engine/scene';
 import * as schedule from '@onset/engine/schedule';
+import { resolveOpCustomBrand } from './brand_bumper_cmd';
 import { currentEnvironment } from './cli';
 import { inProject, requireSilentMaster, SilentMaster } from './deliverables';
 import './media_frames';
@@ -179,6 +180,10 @@ dry_run 只打印分析结果，不写任何文件，用于拼接前确认。
       type: 'boolean',
       description: '片尾加入片场（OnSet）焦点取景品牌标识（不传则跟随项目/全局配置，默认关）',
     },
+    brand_logo: { type: 'string', cliOnly: true, description: '自定义品牌 Logo 路径（.svg/.png/.jpg/.webp）' },
+    brand_title: { type: 'string', cliOnly: true, description: '自定义品牌名称' },
+    brand_tagline: { type: 'string', cliOnly: true, description: '自定义品牌副标题或网址' },
+    brand_accent: { type: 'string', cliOnly: true, description: '自定义品牌强调色（#RRGGBB）' },
   },
   run: async (p, { out, signal }) => {
     const outPath = str(p.out);
@@ -308,11 +313,13 @@ dry_run 只打印分析结果，不写任何文件，用于拼接前确认。
       try {
         const scenesMaster = path.join(workDir, 'scenes-only.mp4');
         await runner.concat(paths, scenesMaster, signal);
+        const customBrand = resolveOpCustomBrand(p, rootDir, env);
         const stitched = await brandbumper.stitchVideoWithBumpers({
           mainVideo: scenesMaster,
           dest: outPath,
           brandIntro: bumpers.brandIntro,
           brandOutro: bumpers.brandOutro,
+          ...(customBrand ? { customBrand } : {}),
           silentOutput: isProjectSilentMaster,
           env,
           toolchain,

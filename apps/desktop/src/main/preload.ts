@@ -16,6 +16,10 @@ contextBridge.exposeInMainWorld('onset', {
   selectDirectory(defaultPath?: string): Promise<string | null> {
     return ipcRenderer.invoke('onset:select-directory', defaultPath);
   },
+  /** 系统品牌 Logo 文件选择器（.svg/.png/.webp/.jpg）；取消时返回 null。 */
+  selectBrandLogo(defaultPath?: string): Promise<string | null> {
+    return ipcRenderer.invoke('onset:select-brand-logo', defaultPath);
+  },
   onMenu(callback: (action: unknown) => void): () => void {
     const listener = (_event: unknown, action: unknown) => callback(action);
     ipcRenderer.on('onset:menu', listener);

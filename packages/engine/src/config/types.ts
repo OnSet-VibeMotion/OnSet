@@ -75,6 +75,14 @@ export interface Config {
   brandIntro: boolean;
   /** 成片片尾是否加入片场（OnSet）焦点取景品牌标识（BRAND_OUTRO，默认关）。 */
   brandOutro: boolean;
+  /** 自定义品牌 Logo 文件路径（BRAND_LOGO_PATH；留空或 onset 表示使用片场官方标识）。 */
+  brandLogoPath: string;
+  /** 自定义品牌名称（BRAND_TITLE；用于自定义片头/片尾落版标题）。 */
+  brandTitle: string;
+  /** 自定义品牌副标题/网址（BRAND_TAGLINE；用于自定义片尾落版）。 */
+  brandTagline: string;
+  /** 自定义品牌强调色（BRAND_ACCENT_COLOR，#RRGGBB；留空时自动从 Logo 确定性提取）。 */
+  brandAccentColor: string;
   /** 用户在 ORCHESTRATOR_ALLOW_COMMANDS 里补充放行的命令前缀，见 orchestratorAccess。 */
   extraCommands: string[];
 }
@@ -104,6 +112,10 @@ export function newConfig(fields: Partial<Omit<Config, 'memory'>> & { memory?: P
     autoApprove: false,
     brandIntro: false,
     brandOutro: false,
+    brandLogoPath: '',
+    brandTitle: '',
+    brandTagline: '',
+    brandAccentColor: '',
     extraCommands: [],
     ...fields,
     memory: { enabled: false, dir: '', snapshot: 0, recallBudget: 0, explore: 0, ...fields.memory },
