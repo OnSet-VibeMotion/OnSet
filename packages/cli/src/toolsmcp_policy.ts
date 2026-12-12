@@ -135,6 +135,24 @@ export const ToolCategories: readonly ToolCategorySpec[] = [
     ],
   },
   {
+    id: 'launch',
+    label: '产品发布与宣传片',
+    keywords: [
+      '产品发布',
+      '发布',
+      '宣传片',
+      '品牌片',
+      '快切',
+      '官网',
+      '产品演示',
+      'launch',
+      'promo',
+      'hypercut',
+      'brief',
+      'storyboard',
+    ],
+  },
+  {
     id: 'scene',
     label: '分镜与渲染',
     keywords: ['镜头', '分镜', '渲染', '抽帧', '接缝', '舞台', '机位', 'scene', 'stage'],
@@ -179,6 +197,7 @@ export function toolCategory(name: string, external?: boolean): ToolCategorySpec
   if (name.startsWith('beat_') || name === 'validate_beat') return categoryById.get('beat')!;
   if (name.startsWith('song_') || name === 'validate_song') return categoryById.get('song')!;
   if (name.startsWith('story_')) return categoryById.get('story')!;
+  if (name.startsWith('launch_')) return categoryById.get('launch')!;
   if (
     name.startsWith('scene_') ||
     name.startsWith('stage_') ||
@@ -241,11 +260,12 @@ export function allowedForProjectFlow(opName: string, root: string): boolean {
   if (!rec) return true;
   const id = rec.id;
   if (id === 'speech') {
-    // 保留 song_init（已有项目转歌曲讲解入口）、story_init（已有项目转讲故事入口）与 cast_*/dialogue_*（同一会话里 cast_new 后可立即使用）。
+    // 保留 song_init（已有项目转歌曲讲解入口）、story_init（已有项目转讲故事入口）、launch_init（已有项目转产品发布入口）与 cast_*/dialogue_*（同一会话里 cast_new 后可立即使用）。
     if (
       opName.startsWith('beat_') ||
       (opName.startsWith('song_') && opName !== 'song_init') ||
       (opName.startsWith('story_') && opName !== 'story_init') ||
+      (opName.startsWith('launch_') && opName !== 'launch_init') ||
       opName === 'validate_beat' ||
       opName === 'validate_song'
     )
@@ -256,8 +276,23 @@ export function allowedForProjectFlow(opName: string, root: string): boolean {
     if (
       opName.startsWith('beat_') ||
       opName.startsWith('song_') ||
+      opName.startsWith('launch_') ||
       opName === 'validate_beat' ||
       opName === 'validate_song'
+    )
+      return false;
+    return true;
+  }
+  if (id === 'launch') {
+    if (
+      opName.startsWith('beat_') ||
+      opName.startsWith('song_') ||
+      opName.startsWith('story_') ||
+      opName.startsWith('cast_') ||
+      opName.startsWith('dialogue_') ||
+      opName === 'validate_beat' ||
+      opName === 'validate_song' ||
+      opName === 'validate_cast'
     )
       return false;
     return true;
@@ -268,6 +303,7 @@ export function allowedForProjectFlow(opName: string, root: string): boolean {
       opName.startsWith('align_') ||
       opName.startsWith('song_') ||
       opName.startsWith('story_') ||
+      opName.startsWith('launch_') ||
       opName.startsWith('cast_') ||
       opName.startsWith('dialogue_') ||
       opName === 'validate_song' ||
@@ -284,6 +320,7 @@ export function allowedForProjectFlow(opName: string, root: string): boolean {
       opName.startsWith('voice_') ||
       opName.startsWith('align_') ||
       opName.startsWith('story_') ||
+      opName.startsWith('launch_') ||
       opName.startsWith('cast_') ||
       opName.startsWith('dialogue_') ||
       opName === 'validate_beat' ||
@@ -334,6 +371,14 @@ export const instantOps: ReadonlySet<string> = new Set([
   'story_outline_set',
   'story_episode_list',
   'story_episode_record_recap',
+  'launch_init',
+  'launch_status',
+  'launch_brief_show',
+  'launch_brief_set',
+  'launch_brief_validate',
+  'launch_storyboard_show',
+  'launch_storyboard_set',
+  'launch_cues',
 ]);
 
 /** 校验并归一化 hyperframes 参数：与渲染提示词禁令同一份。 */

@@ -156,8 +156,10 @@ export interface PromptCheck {
 }
 
 export interface StoryboardResponse {
-  /** 这一页的确认按钮记到的关卡（口播 gate-storyboard，卡点 gate-beat-storyboard）；路线上没有为 null。 */
+  /** 这一页的确认按钮记到的关卡（口播 gate-storyboard，卡点 gate-beat-storyboard，产品发布 gate-launch-storyboard）；路线上没有为 null。 */
   gate?: PageGate | null;
+  /** 产品发布分镜来源标记（读 production/launch/storyboard.json 时为 launch）。 */
+  source?: 'launch';
   plan_path: string;
   updated_at?: string;
   parse_error?: string;

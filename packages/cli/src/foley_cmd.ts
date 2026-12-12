@@ -23,6 +23,7 @@ import {
 import { atomicWrite } from '@onset/engine/fsutil';
 import { formatFixed } from '@onset/engine/gofmt';
 import { compareBytes, marshalIndent } from '@onset/engine/gojson';
+import { type LaunchCuesSummary, readLaunchCues } from '@onset/engine/launch';
 import { MixOutputs, newToolchain, type Toolchain } from '@onset/engine/mediaprobe';
 import { rejectSymlinkPath } from '@onset/engine/project';
 import { canvasOf, contained } from '@onset/engine/scene';
@@ -55,16 +56,27 @@ const ReservedMixOutputs = new Set<string>(
   [...MixOutputs, 'machine-qc.json'].map((name) => `production/audio/${name}`),
 );
 
-function readSceneTimingInfo(root: string, sceneDir: string, fallbackId: string, projectFps: number): SceneTimingInfo {
+function readSceneTimingInfo(
+  root: string,
+  sceneDir: string,
+  fallbackId: string,
+  projectFps: number,
+  launchCues: LaunchCuesSummary | null,
+): SceneTimingInfo {
   const sceneJsonPath = path.join(sceneDir, 'scene.json');
-  if (!fs.existsSync(sceneJsonPath)) {
-    throw new Error(`镜头目录缺少 scene.json：${sceneDir}`);
-  }
+  if (!fs.existsSync(sceneJsonPath)) throw new Error(`镜头目录缺少 scene.json：${sceneDir}`);
   rejectSymlinkPath(root, sceneJsonPath);
   const raw = asObject(JSON.parse(fs.readFileSync(sceneJsonPath, 'utf8')), `${fallbackId}/scene.json`);
   const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : fallbackId;
   if (!raw.timing || typeof raw.timing !== 'object' || Array.isArray(raw.timing)) {
-    throw new Error(`镜头 ${id} 的 scene.json 缺少 timing 块（请先运行 scene_cues）`);
+    const launchHit = launchCues?.scenes.find((s) => s.id === id);
+    if (launchCues && launchHit) {
+      if (launchCues.fps !== projectFps) {
+        throw new Error(`production/launch/cues.json 的 fps（${launchCues.fps}）与项目画幅（${projectFps}）不一致`);
+      }
+      return { id, startFrame: launchHit.start_frame, endFrameExclusive: launchHit.end_frame_exclusive };
+    }
+    throw new Error(`镜头 ${id} 的 scene.json 缺少 timing 块（请先运行 scene_cues 或 launch_cues）`);
   }
   const timing = raw.timing as Record<string, unknown>;
   if (typeof timing.fps !== 'number' || timing.fps !== projectFps) {
@@ -80,10 +92,9 @@ function resolveTotalFrames(
   fps: number,
   explicitFrames: number | undefined,
   maxSceneEnd: number,
+  launchCues: LaunchCuesSummary | null,
 ): number {
-  if (explicitFrames !== undefined) {
-    return expectFrame(explicitFrames, 'total_frames', 1);
-  }
+  if (explicitFrames !== undefined) return expectFrame(explicitFrames, 'total_frames', 1);
   const reportPath = path.join(root, 'production/timing-report.json');
   if (fs.existsSync(reportPath)) {
     rejectSymlinkPath(root, reportPath);
@@ -93,6 +104,7 @@ function resolveTotalFrames(
     }
     return expectFrame(report.total_frames, 'timing-report.total_frames', 1);
   }
+  if (launchCues && launchCues.fps === fps) return expectFrame(launchCues.total_frames, 'launch-cues.total_frames', 1);
   if (maxSceneEnd > 0) return maxSceneEnd;
   throw new ParamError('无法确定节目总帧数：请先生成 production/timing-report.json 或显式传入 total_frames');
 }
@@ -212,16 +224,13 @@ defineOp({
       ...(shouldUpdateCueSheet ? [{ name: 'cue_sheet', rel: cueSheetRef.rel }] : []),
     ];
     for (const target of writeTargets) {
-      if (ReservedMixOutputs.has(target.rel)) {
+      if (ReservedMixOutputs.has(target.rel))
         throw new ParamError(`${target.name} 不能覆盖 audio_mix 保留产物：${target.rel}`);
-      }
     }
     const seenPaths = new Map<string, string>();
     for (const target of writeTargets) {
       const prev = seenPaths.get(target.rel);
-      if (prev) {
-        throw new ParamError(`${prev} 与 ${target.name} 不能指向同一路径：${target.rel}`);
-      }
+      if (prev) throw new ParamError(`${prev} 与 ${target.name} 不能指向同一路径：${target.rel}`);
       seenPaths.set(target.rel, target.name);
     }
 
@@ -229,7 +238,6 @@ defineOp({
     if (!Number.isFinite(foleyGainDb) || foleyGainDb < -90 || foleyGainDb > 12) {
       throw new ParamError('foley_gain_db 必须在 -90 到 12 之间');
     }
-
     let projectAmbience: SfxAmbienceConfig | undefined;
     const ambPresetRaw = str(p.ambience).trim();
     if (ambPresetRaw) {
@@ -243,6 +251,7 @@ defineOp({
       projectAmbience = { preset: ambPresetRaw as AmbiencePresetId, gain_db: ambGain };
     }
 
+    const launchCues = readLaunchCues(root);
     const sceneInputs: SceneFoleyInput[] = [];
     let maxSceneEnd = 0;
     if (fs.existsSync(scenesRef.abs) && fs.statSync(scenesRef.abs).isDirectory()) {
@@ -260,7 +269,7 @@ defineOp({
         if (!hasEvents && !hasSceneJson) continue;
 
         if (hasSceneJson) {
-          const info = readSceneTimingInfo(root, sceneDir, entry.name, fps);
+          const info = readSceneTimingInfo(root, sceneDir, entry.name, fps, launchCues);
           if (info.endFrameExclusive > maxSceneEnd) maxSceneEnd = info.endFrameExclusive;
           if (!hasEvents) continue;
           rejectSymlinkPath(root, eventsFile);
@@ -293,12 +302,10 @@ defineOp({
       fps,
       isParamProvided(p, 'total_frames') ? num(p.total_frames) : undefined,
       maxSceneEnd,
+      launchCues,
     );
     const seed = isParamProvided(p, 'seed') ? num(p.seed) : undefined;
-    if (seed !== undefined && !Number.isSafeInteger(seed)) {
-      throw new ParamError('seed 必须是安全整数');
-    }
-
+    if (seed !== undefined && !Number.isSafeInteger(seed)) throw new ParamError('seed 必须是安全整数');
     const normalizeLoudness = bool(p.normalize_loudness);
     const targetLufs = isParamProvided(p, 'target_lufs') ? num(p.target_lufs) : DefaultFoleyTargetLUFS;
     if (!Number.isFinite(targetLufs) || targetLufs < -36 || targetLufs > -6) {
