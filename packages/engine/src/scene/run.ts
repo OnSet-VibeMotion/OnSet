@@ -54,7 +54,8 @@ import {
 } from './skills';
 import { transcriptTimingWarning } from './timing';
 
-export { encodeScene } from './run_encode';
+export { type EncodeSceneOptions, encodeScene } from './run_encode';
+export { type EncodeScenePreviewResult, encodeScenePreview, previewOutputPath } from './run_preview';
 export { recoverOutput } from './run_recover';
 export {
   designLog,

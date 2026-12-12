@@ -1,5 +1,7 @@
 // 游戏引擎级几何 / 视锥 / 黑帧 / 运行时异常 QA 探针的数据模型与常量。
 
+import type { BlinkMapSummary } from '../mediaprobe';
+
 /** 探针报告结构版本。 */
 export const QAProbeSchemaVersion = 1;
 
@@ -12,6 +14,7 @@ export type QAIssueCode =
   | 'qa.nan_transform'
   | 'qa.blank_frame'
   | 'qa.static_frame'
+  | 'qa.flicker'
   | 'qa.runtime_error';
 
 export type QASeverity = 'error' | 'warn';
@@ -67,6 +70,8 @@ export interface QAProbeReport {
   frame_stats: QAFrameStats[];
   /** 可选：单张带帧号与时间戳徽章的多帧联系表 PNG 信息。 */
   contact_sheet?: QAContactSheetSummary;
+  /** 可选：启用 checkBlink 时的帧间亮度/色度频闪诊断摘要。 */
+  blink_map?: BlinkMapSummary;
 }
 
 /** 浏览器内采集的可见文本叶子元素边界框。 */
@@ -177,6 +182,8 @@ export interface QAProbeOptions {
   allowStatic?: boolean;
   /** 显式开启严格广电安全区模式（顶部页眉越过安全边距亦按 error 阻断）。 */
   strictBroadcast?: boolean;
+  /** 可选：在采样帧序列上附加 blink_map 频闪诊断（仅作 warn，不破坏默认阈值）。 */
+  checkBlink?: boolean;
   /** 可选：将探针截取的多帧 PNG 拼为单张带徽章联系表并写到此路径。 */
   contactSheetPath?: string;
   /** 可选：联系表每格缩略图宽度（默认 480）。 */

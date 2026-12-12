@@ -29,6 +29,34 @@ export {
   locateEnergyPeakInStem,
   matchAudioTemplate,
 } from './av_backtest_signal';
+export type {
+  BlinkAnalyzerConfig,
+  BlinkEventKind,
+  BlinkMapEvent,
+  BlinkMapOptions,
+  BlinkMapReport,
+  BlinkMapSummary,
+} from './blink_map';
+export {
+  analyzeBlinkFrames,
+  analyzeBlinkMap,
+  BlinkMapAccumulator,
+  BlinkMapSchemaVersion,
+  DefaultBlackFlashLuma,
+  DefaultBlinkScanWidth,
+  DefaultChromaSpikeThreshold,
+  DefaultFailScoreThreshold,
+  DefaultFlickerStepThreshold,
+  DefaultFlickerWindowFrames,
+  DefaultMinAlternations,
+  DefaultReturnMadTolerance,
+  DefaultReturnTolerance,
+  DefaultSpikeDeltaThreshold,
+  DefaultWhiteFlashLuma,
+  readBlinkMapForVideo,
+  summarizeBlinkMap,
+  writeBlinkMapReportJSON,
+} from './blink_map';
 export type { BumperStreamLayout, ConcatBumperPartsOptions, EncodeBumperMp4Options, MediaChapter } from './bumper';
 export {
   addSilentAudioTrack,
@@ -173,6 +201,14 @@ export {
   mixProgram,
   parseEbur128TruePeak,
 } from './mix';
+export type { EncodePreviewMp4Options } from './preview_encode';
+export {
+  computePreviewDimensions,
+  DefaultPreviewCRF,
+  encodePreviewVideoFromPngPipe,
+  PreviewX264Preset,
+  transcodeHalfResPreview,
+} from './preview_encode';
 export type {
   InspectSfxAudioOptions,
   NormalizeSfxAudioOptions,

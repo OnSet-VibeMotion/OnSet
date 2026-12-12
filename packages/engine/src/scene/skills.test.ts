@@ -25,6 +25,7 @@ import {
   rendererAccess,
   resolveAllSkills,
   resolveSkill,
+  ShowcaseFxSkillName,
   type SkillDescriptor,
   SkillsDirEnv,
   SourceUpstream,
@@ -259,7 +260,11 @@ describe('skill prompts', () => {
     );
     const prompt = buildPrompt(load(dir), resolved);
     for (const desc of allSkills()) {
-      if (desc.name === SongExplainerSkillName || desc.name === MotionKitSkillName) {
+      if (
+        desc.name === SongExplainerSkillName ||
+        desc.name === MotionKitSkillName ||
+        desc.name === ShowcaseFxSkillName
+      ) {
         expect(prompt, `plain speech prompt should not include opt-in skill ${desc.name}`).not.toContain(desc.name);
         continue;
       }
@@ -274,7 +279,11 @@ describe('skill prompts', () => {
     );
     const prompt = buildPrompt(load(dir), null);
     for (const desc of allSkills()) {
-      if (desc.name === SongExplainerSkillName || desc.name === MotionKitSkillName) {
+      if (
+        desc.name === SongExplainerSkillName ||
+        desc.name === MotionKitSkillName ||
+        desc.name === ShowcaseFxSkillName
+      ) {
         expect(prompt, `plain speech prompt should not include opt-in skill ${desc.name}`).not.toContain(desc.name);
         continue;
       }
