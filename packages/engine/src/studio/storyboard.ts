@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as filmstyle from '../filmstyle';
 import * as flow from '../flow';
+import * as launch from '../launch';
 // 风格名来自风格来源，来源由内置插件登记；导入 plugin 包保证它们都登记了。
 import '../plugin';
 import * as scene from '../scene';
@@ -16,6 +17,7 @@ import { pageGate } from './progress';
 import { type PromptCheckView, promptCheckView } from './promptchecks';
 import { discoverScenes } from './scenes';
 import { localRFC3339 } from './script';
+import { fillLaunchStoryboard } from './storyboard_launch';
 import type { Server } from './studio';
 
 export const storyboardPlanPath = 'production/scene-plan.json';
@@ -82,7 +84,9 @@ export interface StoryboardScene {
 }
 
 export interface StoryboardResponse {
-  /** 读的是分镜计划（production/scene-plan.json）；为空时镜头来自项目里已有的镜头目录。 */
+  /** 产品发布分镜来源标记（读 production/launch/storyboard.json 时设为 launch）。 */
+  source?: 'launch';
+  /** 读的是分镜计划（production/scene-plan.json 或 production/launch/storyboard.json）；为空时镜头来自项目里已有的镜头目录。 */
   plan_path: string;
   updated_at?: string;
   parse_error?: string;
@@ -242,6 +246,7 @@ function fillFromDir(
   rendered: Map<string, boolean>,
   styles: StyleResolver | null,
   motions: MotionResolver | null,
+  launchDurations?: ReadonlyMap<string, number>,
 ) {
   const dir = insideProject(root, item.dir);
   if (!dir) return;
@@ -251,9 +256,12 @@ function fillFromDir(
     try {
       const v = JSON.parse(body) as Record<string, unknown>;
       if (typeof v.text === 'string' && v.text.trim() !== '') item.text = v.text.trim();
-      // 占位时长是 1；只有 cues 写过 timing 块的时长才是真的。
-      if (typeof v.duration_seconds === 'number' && v.timing && typeof v.timing === 'object')
+      // 占位时长是 1；cues 写过 timing 块或产品发布 cues.json 记下的时长才是真的。
+      if (typeof v.duration_seconds === 'number' && v.timing && typeof v.timing === 'object') {
         item.seconds = v.duration_seconds;
+      } else if (launchDurations?.has(item.id)) {
+        item.seconds = launchDurations.get(item.id);
+      }
       // 没有分镜计划时风格与动效只能看镜头自己写的；有计划时以计划为准（scene_cues 会照它写回）。
       if (styles && typeof v.film_style === 'string' && v.film_style !== '') {
         item.film_style = v.film_style;
@@ -285,6 +293,16 @@ export function readStoryboard(root: string): StoryboardResponse {
 
   const discovered = discoverScenes(root);
   const rendered = new Map(discovered.map((sc) => [path.resolve(sc.directory), sc.exists]));
+  const isLaunchFlow = flow.flowRecord(root)?.id === launch.LaunchFlow || launch.launchEnabled(root);
+
+  // 产品发布项目的 gate-launch-storyboard 绑定 production/launch/storyboard.json，审核页优先读取它。
+  if (
+    isLaunchFlow &&
+    fillLaunchStoryboard(root, out, { resolveStyle: styles.resolve, resolveMotions: motions.resolve, rendered }) &&
+    !out.parse_error
+  ) {
+    return out;
+  }
 
   const planFile = path.join(root, storyboardPlanPath);
   const planBody = readText(planFile);
@@ -340,10 +358,12 @@ export function readStoryboard(root: string): StoryboardResponse {
   }
 
   // 没有分镜计划（卡点项目、老项目）或计划写坏了：按项目里已有的镜头目录列出画面描述。
+  const launchCues = isLaunchFlow ? launch.readLaunchCues(root) : null;
+  const launchDurations = launchCues ? new Map(launchCues.scenes.map((s) => [s.id, s.duration_seconds])) : undefined;
   for (const sc of discovered) {
     const dir = path.relative(root, sc.directory).split(path.sep).join('/');
     const item: StoryboardScene = { id: sc.id, dir, style: styles.resolve(''), created: true, rendered: false };
-    fillFromDir(root, item, rendered, styles, motions);
+    fillFromDir(root, item, rendered, styles, motions, launchDurations);
     out.scenes.push(item);
   }
   return out;

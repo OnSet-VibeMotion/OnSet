@@ -132,6 +132,42 @@ export function TemplateArt({ id, canvas }: { id: string; canvas: string }) {
         </>
       );
       break;
+    case 'launch':
+    case 'launch-vertical': {
+      const vertical = id === 'launch-vertical';
+      scene = (
+        <>
+          <rect
+            x={x(0.08)}
+            y={y(0.1)}
+            width={fw * 0.84}
+            height={fh * (vertical ? 0.56 : 0.62)}
+            rx="3"
+            className="tpl-soft"
+          />
+          <circle cx={x(0.14)} cy={y(0.16)} r="1.4" className="tpl-accent" />
+          <circle cx={x(0.2)} cy={y(0.16)} r="1.4" className="tpl-dim" />
+          <circle cx={x(0.26)} cy={y(0.16)} r="1.4" className="tpl-dim" />
+          <rect x={x(0.14)} y={y(0.24)} width={fw * 0.48} height={fh * 0.08} rx="1.5" className="tpl-accent" />
+          <rect x={x(0.14)} y={y(0.36)} width={fw * 0.72} height={fh * 0.06} rx="1.5" className="tpl-ink" />
+          <rect x={x(0.14)} y={y(0.46)} width={fw * 0.34} height={fh * 0.14} rx="2" className="tpl-accent-soft" />
+          <rect x={x(0.52)} y={y(0.46)} width={fw * 0.34} height={fh * 0.14} rx="2" className="tpl-dim" />
+          <path
+            d={`M${x(0.62)} ${y(0.54)}L${x(0.67)} ${y(0.66)}L${x(0.69)} ${y(0.61)}L${x(0.75)} ${y(0.62)}Z`}
+            className="tpl-ink"
+          />
+          <rect
+            x={x(0.22)}
+            y={y(0.8)}
+            width={fw * 0.56}
+            height={fh * 0.09}
+            rx={fh * 0.045}
+            className="tpl-accent tpl-pill"
+          />
+        </>
+      );
+      break;
+    }
     case 'story':
     case 'story-cast': {
       const cast = id === 'story-cast';

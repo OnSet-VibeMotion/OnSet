@@ -64,7 +64,7 @@ export const publishing: BuiltinPlugin = {
           produces: [{ path: 'publish.md' }, { prefix: 'covers/' }],
         },
       ],
-      flows: ['speech', 'beat', 'story'],
+      flows: ['speech', 'beat', 'story', 'launch'],
       after: 'review',
       sections: [
         // 口播与卡点各接在自己那一版的段落后面（卡点那一版由卡点插件登记在 beat-common 站下）；卡点的「刷新发布配置」另有一版（合同值从网格与分镜计划推导）。
@@ -72,7 +72,7 @@ export const publishing: BuiltinPlugin = {
           id: 'config-lifecycle',
           file: 'sections/config-lifecycle.md',
           after: 'style/film-style-mix',
-          flows: ['speech', 'story'],
+          flows: ['speech', 'story', 'launch'],
         },
         {
           id: 'config-lifecycle-beat',
@@ -95,6 +95,14 @@ export const publishing: BuiltinPlugin = {
           stage: 'publish',
           title: '刷新发布配置',
           flows: ['beat'],
+        },
+        {
+          id: 'stage-launch',
+          file: 'sections/stage-launch.md',
+          after: 'launch-common/review',
+          stage: 'publish',
+          title: '刷新发布配置',
+          flows: ['launch'],
         },
         { id: 'deliverables', file: 'sections/deliverables.md', after: 'host/deliverables' },
       ],
