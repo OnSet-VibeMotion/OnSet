@@ -31,6 +31,7 @@ import { polishAPI } from './polish';
 import { progressAPI } from './progress';
 import { projectZipAPI } from './projectzip';
 import { promptChecksAPI } from './promptchecks';
+import { propagationAPI } from './propagation_api';
 import { renderCheckAPI } from './rendercheck';
 import { reviewCommentsAPI } from './reviewcomments';
 import { scriptAPI } from './script';
@@ -111,6 +112,7 @@ export function buildRouteTable(s: Server, host: ProjectAPIHost, health: () => R
     ['/api/memory', (r) => memoryAPI(s, r)],
     ['/api/memory/recall', (r) => memoryRecallAPI(s, r)],
     ['/api/memory/applications', (r) => memoryApplicationsAPI(s, r)],
+    ['/api/memory/propagation', (r) => propagationAPI(s, r)],
     ['/api/memory/exams/', (r, rest) => memoryExamAudioAPI(s, r, rest)],
     ['/api/memory/actions/', (r, rest) => memoryActionAPI(s, r, rest)],
     ['/api/auditions', (r) => auditionsAPI(s, r)],

@@ -1,7 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  ComponentExportDir,
+  ComponentMountDir,
+  ComponentReadme,
+  componentDir,
+  verifyComponentNames,
+} from './components';
 import { findProjectRoot, type Scene } from './scene';
-import { componentDir, ComponentExportDir, ComponentMountDir, ComponentReadme, verifyComponentNames } from './components';
 import { VerificationError } from './verification';
 
 export const ComponentPlanFile = 'production/component-plan.json';
@@ -20,9 +26,17 @@ export function parseComponentPlan(value: unknown, ids?: ReadonlySet<string>): C
     return typeof id === 'string' && /^[a-z0-9][a-z0-9_-]{0,99}$/i.test(id) && (!ids || ids.has(id));
   }
   for (const row of value) {
-    if (typeof row?.name !== 'string' || !validId(row.source_scene) || !Array.isArray(row.scenes) ||
-      row.scenes.length === 0 || !row.scenes.every(validId) || new Set(row.scenes).size !== row.scenes.length) {
-      throw new Error('shared_components 的每项须填组件名 name、有效的产出镜头 source_scene 和非空且不重复的使用镜头 scenes');
+    if (
+      typeof row?.name !== 'string' ||
+      !validId(row.source_scene) ||
+      !Array.isArray(row.scenes) ||
+      row.scenes.length === 0 ||
+      !row.scenes.every(validId) ||
+      new Set(row.scenes).size !== row.scenes.length
+    ) {
+      throw new Error(
+        'shared_components 的每项须填组件名 name、有效的产出镜头 source_scene 和非空且不重复的使用镜头 scenes',
+      );
     }
     const { name, source_scene, scenes } = row as ComponentAssignment;
     plan.push({ name, source_scene, scenes });
@@ -32,7 +46,7 @@ export function parseComponentPlan(value: unknown, ids?: ReadonlySet<string>): C
       deps.set(id, required);
     }
   }
-  verifyComponentNames(plan.map(row => row.name));
+  verifyComponentNames(plan.map((row) => row.name));
   const visited = new Set<string>();
   const visiting = new Set<string>();
   function visit(id: string) {
@@ -61,36 +75,53 @@ export function loadComponentPlan(root: string): ComponentAssignment[] {
 }
 
 /** Apply film assignments only to the project's canonical scene directories. */
-export function sceneComponentPlan(s: Pick<Scene, 'id' | 'directory' | 'components'>, root = findProjectRoot(s.directory)) {
-  const film = root && path.resolve(s.directory) === path.resolve(root, 'scenes', s.id) ? loadComponentPlan(root) : [];
-  const imports = film.filter(row => row.scenes.includes(s.id));
+export function sceneComponentPlan(
+  s: Pick<Scene, 'id' | 'directory' | 'components' | 'productionSource'>,
+  root = findProjectRoot(s.directory),
+) {
+  const film =
+    root && path.resolve(s.productionSource ?? s.directory) === path.resolve(root, 'scenes', s.id)
+      ? loadComponentPlan(root)
+      : [];
+  const imports = film.filter((row) => row.scenes.includes(s.id));
   return {
     imports,
-    exports: film.filter(row => row.source_scene === s.id),
-    names: [...new Set([...s.components, ...imports.map(row => row.name)])],
+    exports: film.filter((row) => row.source_scene === s.id),
+    names: [...new Set([...s.components, ...imports.map((row) => row.name)])],
   };
 }
 
-export function missingComponents(s: Scene, root = findProjectRoot(s.directory)): { name: string; source_scene: string }[] {
+export function missingComponents(
+  s: Scene,
+  root = findProjectRoot(s.directory),
+): { name: string; source_scene: string }[] {
   const { imports, names } = sceneComponentPlan(s, root);
-  return names.filter(name => !root || !fs.existsSync(path.join(componentDir(root, name), ComponentReadme)))
-    .map(name => ({ name, source_scene: imports.find(row => row.name === name)?.source_scene ?? '' }));
+  return names
+    .filter((name) => !root || !fs.existsSync(path.join(componentDir(root, name), ComponentReadme)))
+    .map((name) => ({ name, source_scene: imports.find((row) => row.name === name)?.source_scene ?? '' }));
 }
 
 export function componentExportSection(exports: readonly ComponentAssignment[]): string {
   if (!exports.length) return '';
-  return '\n本镜头负责产出整片共用组件：\n' + exports.map(({ name }) =>
-    `- 在 ${ComponentExportDir}/${name}/ 交付入口（JS 或 CSS）与 ${ComponentReadme}，说明如何引用及可传参数；本镜头从该目录直接引用组件。把文案、位置、尺寸和帧区间留给各镜头传参。\n`,
-  ).join('');
+  return (
+    '\n本镜头负责产出整片共用组件：\n' +
+    exports
+      .map(
+        ({ name }) =>
+          `- 在 ${ComponentExportDir}/${name}/ 交付入口（JS 或 CSS）与 ${ComponentReadme}，说明如何引用及可传参数；本镜头从该目录直接引用组件。把文案、位置、尺寸和帧区间留给各镜头传参。\n`,
+      )
+      .join('')
+  );
 }
 
 export function verifyComponentReferences(s: Scene, files: readonly string[]): void {
   const { imports, exports } = sceneComponentPlan(s);
   const required = [
-    ...imports.map(row => `${ComponentMountDir}/${row.name}/`),
-    ...exports.map(row => `${ComponentExportDir}/${row.name}/`),
+    ...imports.map((row) => `${ComponentMountDir}/${row.name}/`),
+    ...exports.map((row) => `${ComponentExportDir}/${row.name}/`),
   ];
-  const problems = required.filter(dir => !files.some(file => file.startsWith(dir)))
-    .map(dir => `合成入口必须实际引用共用组件 ${dir} 中的入口文件`);
+  const problems = required
+    .filter((dir) => !files.some((file) => file.startsWith(dir)))
+    .map((dir) => `合成入口必须实际引用共用组件 ${dir} 中的入口文件`);
   if (problems.length) throw new VerificationError(s.directory, problems);
 }

@@ -18,6 +18,8 @@ export {
   resetGate,
   storyboardGateFor,
 } from './progress';
+export { renderPropagation } from './propagation';
+export { reviewPropagation } from './propagation_review';
 export {
   type Attachment,
   attachmentText,

@@ -11,7 +11,11 @@ import { emptyLearning, exam, examCell, examProgress, lesson, memoryState } from
 // 数据全部来自 /api/memory（后端的拼装由 packages/engine/src/studio/memory.test.ts 钉着），这里只看页面怎么摆。
 
 function setup(state: MemoryState) {
-  const api = mockApi({ '/api/memory': state, '/api/learning': emptyLearning });
+  const api = mockApi({
+    '/api/memory': state,
+    '/api/learning': emptyLearning,
+    '/api/memory/propagation': { batches: [] },
+  });
   const run = vi.fn();
   const onOpen = vi.fn();
   const view = render(<EvidenceTab version={1} run={run} onOpen={onOpen} />);
@@ -19,7 +23,8 @@ function setup(state: MemoryState) {
 }
 
 const figures = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('.evidence-figures li')];
-const side = (container: HTMLElement, arm: 'control' | 'trial') => container.querySelector<HTMLElement>(`.evidence-side.${arm}`)!;
+const side = (container: HTMLElement, arm: 'control' | 'trial') =>
+  container.querySelector<HTMLElement>(`.evidence-side.${arm}`)!;
 
 afterEach(() => vi.useRealTimers());
 
@@ -36,8 +41,12 @@ describe('进化页', () => {
     // 两段画面都读得到：路径来自后端给的 preview_video。
     const control = side(container, 'control');
     const trial = side(container, 'trial');
-    expect(control.querySelector('video')!.getAttribute('src')).toMatch(/\/api\/memory\/exams\/exam-0001\/video\?.*arm=control/);
-    expect(trial.querySelector('video')!.getAttribute('src')).toMatch(/\/api\/memory\/exams\/exam-0001\/video\?.*arm=trial/);
+    expect(control.querySelector('video')!.getAttribute('src')).toMatch(
+      /\/api\/memory\/exams\/exam-0001\/video\?.*arm=control/,
+    );
+    expect(trial.querySelector('video')!.getAttribute('src')).toMatch(
+      /\/api\/memory\/exams\/exam-0001\/video\?.*arm=trial/,
+    );
     // 问题用大白话说，不露出校验器的编号。
     expect(control.textContent).toContain('查出 2 处问题');
     expect(control.textContent).toContain('文字停留太短，读不完 · 2 处');
@@ -55,7 +64,14 @@ describe('进化页', () => {
   it('人工验收过的考试显示「进化完成」，同时保留机器检查不完整的原始备注', async () => {
     const accepted = exam({
       cells: [examCell('control', false, { incomplete: true }), examCell('trial', true)],
-      verdict: { pass: false, invalid: false, needs_human: true, control_score: -2, trial_score: 10, reasons: ['检查依据不完整，原始备注保留'] },
+      verdict: {
+        pass: false,
+        invalid: false,
+        needs_human: true,
+        control_score: -2,
+        trial_score: 10,
+        reasons: ['检查依据不完整，原始备注保留'],
+      },
       applied: 'none',
       human_acceptance: {
         id: 'acceptance-1',
@@ -66,10 +82,22 @@ describe('进化页', () => {
         note: '用户认可该镜头的观看效果',
         user_statement: '我认为这个已经属于进化完成了',
       },
-      original_verdict: { pass: false, invalid: false, needs_human: true, control_score: -2, trial_score: 10, reasons: ['检查依据不完整，原始备注保留'] },
+      original_verdict: {
+        pass: false,
+        invalid: false,
+        needs_human: true,
+        control_score: -2,
+        trial_score: 10,
+        reasons: ['检查依据不完整，原始备注保留'],
+      },
     });
     // 之后又考了一场（没有人工验收）：进化页仍先摆出验收过的那一场。
-    const later: ExamResult = { ...accepted, id: 'exam-0002', human_acceptance: undefined, original_verdict: undefined };
+    const later: ExamResult = {
+      ...accepted,
+      id: 'exam-0002',
+      human_acceptance: undefined,
+      original_verdict: undefined,
+    };
     const { container } = setup(memoryState({ memories: [lesson()], exams: [accepted, later] }));
     await screen.findByText('同一个镜头，带与不带');
     const summary = container.querySelector('.evidence-figures')!.textContent;
@@ -95,7 +123,14 @@ describe('进化页', () => {
   it('两组都满分时照实说没有证明额外改善', async () => {
     const tie = exam({
       cells: [examCell('control', true), examCell('trial', true)],
-      verdict: { pass: false, invalid: false, needs_human: false, control_score: 10, trial_score: 10, reasons: ['总分没有提高：对照 10.0，试用 10.0'] },
+      verdict: {
+        pass: false,
+        invalid: false,
+        needs_human: false,
+        control_score: 10,
+        trial_score: 10,
+        reasons: ['总分没有提高：对照 10.0，试用 10.0'],
+      },
       applied: 'none',
     });
     const { container } = setup(memoryState({ memories: [lesson()], exams: [tie] }));
@@ -111,7 +146,14 @@ describe('进化页', () => {
       id: 'exam-0002',
       applied: 'none',
       cells: repeated.cells.map((c) => ({ ...c, invalid: true, error: '作答工具崩溃' })),
-      verdict: { pass: false, invalid: true, needs_human: false, control_score: 0, trial_score: 0, reasons: ['作答无效，不计成绩'] },
+      verdict: {
+        pass: false,
+        invalid: true,
+        needs_human: false,
+        control_score: 0,
+        trial_score: 0,
+        reasons: ['作答无效，不计成绩'],
+      },
     });
     const { container } = setup(memoryState({ memories: [lesson()], exams: [repeated, invalid] }));
     await screen.findByText('同一个镜头，带与不带');
@@ -128,13 +170,20 @@ describe('进化页', () => {
     it(`没留下或试用中的经验（${status}）有看得见的重考入口，点了只发考试请求、不改经验状态`, async () => {
       const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
       const { run } = setup(memoryState({ memories: [lesson({ status })], exams: [exam()] }));
-      const entry = within(await screen.findByRole('region', { name: '重考入口' })).getByRole('button', { name: '查看并重考' });
+      const entry = within(await screen.findByRole('region', { name: '重考入口' })).getByRole('button', {
+        name: '查看并重考',
+      });
       await userEvent.click(entry);
       // 入口把页面带到「本场经验与重考」那一节。
       const lessons = screen.getByRole('region', { name: '本场经验与重考' });
       expect(scroll.mock.contexts.includes(lessons)).toBe(true);
-      await userEvent.click(within(lessons).getByRole('button', { name: status === 'trial' ? '只考这条' : '重新考试' }));
-      expect(run).toHaveBeenCalledWith('/api/memory/actions/exam', { renderers: ['claude'], ...(status === 'trial' ? { trial: 'hold-readable' } : { name: 'hold-readable' }) });
+      await userEvent.click(
+        within(lessons).getByRole('button', { name: status === 'trial' ? '只考这条' : '重新考试' }),
+      );
+      expect(run).toHaveBeenCalledWith('/api/memory/actions/exam', {
+        renderers: ['claude'],
+        ...(status === 'trial' ? { trial: 'hold-readable' } : { name: 'hold-readable' }),
+      });
       scroll.mockRestore();
     });
   }
@@ -142,13 +191,22 @@ describe('进化页', () => {
   it('考试进行中的进度跟着刷新，考完换成考试结果，不用重开页面', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const progress = examProgress();
-    progress.cells[0] = { ...progress.cells[0], status: 'completed', result: examCell('control', true, { problems: 0 }) };
+    progress.cells[0] = {
+      ...progress.cells[0],
+      status: 'completed',
+      result: examCell('control', true, { problems: 0 }),
+    };
     progress.cells[1] = { ...progress.cells[1], status: 'running' };
-    const { api, container } = setup(memoryState({ memories: [lesson({ status: 'trial', verified_by: [] })], exam_progress: [progress] }));
+    const { api, container } = setup(
+      memoryState({ memories: [lesson({ status: 'trial', verified_by: [] })], exam_progress: [progress] }),
+    );
     const panel = await screen.findByRole('region', { name: '考试进度' });
     expect(panel.textContent).toContain('已完成 1 / 2 组');
     // 考完：后端不再给进行中的进度，给出考试结果。
-    api.set('/api/memory', memoryState({ memories: [lesson()], exams: [exam()], exam_progress: [{ ...progress, status: 'completed' }] }));
+    api.set(
+      '/api/memory',
+      memoryState({ memories: [lesson()], exams: [exam()], exam_progress: [{ ...progress, status: 'completed' }] }),
+    );
     await act(async () => {
       vi.advanceTimersByTime(2000);
     });

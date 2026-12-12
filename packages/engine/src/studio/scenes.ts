@@ -225,6 +225,14 @@ export function discoverScenes(root: string, platform: NodeJS.Platform = process
   return currentScenes(root, out, platform);
 }
 
+/** 有明确分镜计划时以计划为准。旧项目以正式 scenes/ 下的直接子目录为准。 */
+export function discoverFormalScenes(root: string): SceneSummary[] {
+  const scenes = discoverScenes(root);
+  if (plannedDirs(root).size) return scenes;
+  const canonical = sceneDirectoryKey(path.join(root, 'scenes'), process.platform);
+  return scenes.filter((sc) => sceneDirectoryKey(path.dirname(sc.directory), process.platform) === canonical);
+}
+
 /**
  * 同一个镜头 id 只留一份。重做分镜时编排工具常把旧的一套整体挪进 `production/v1/scenes/` 之类的地方留底，
  * 两套 id 相同：不去重的话镜头列表出现两组，按 id 找镜头的地方（镜头页、渲染、校验）又先碰到旧的那份。

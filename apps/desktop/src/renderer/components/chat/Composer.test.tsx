@@ -3,11 +3,12 @@
  * 输入框的 @ 与 / 补全（Chat.tsx 的输入框，补全规则在 chat/complete.ts）：@ 选中后留在文字里、发送时变成引用；
  * / 命令在界面里直接执行，不发给编排工具。原来在 e2e/content.spec.mjs。
  */
-import { describe, expect, test } from 'vitest';
+
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { createStudio, lastTurnRequest, turnStart, userText } from './studioHarness';
+import { describe, expect, test } from 'vitest';
 import type { MemoryState, RecallResponse, ScriptResponse } from '../../types';
+import { createStudio, lastTurnRequest, turnStart, userText } from './studioHarness';
 
 /** 还没有任何经历的记忆库（/api/memory）。 */
 const emptyMemory: MemoryState = {
@@ -38,9 +39,15 @@ describe('composer completions', () => {
     const studio = createStudio({
       routes: {
         // 「/script」打开口播稿页、「/show 记忆」打开记忆页：两页自己要读的接口。
-        '/api/script': { gate: null, path: 'production/script.md', content: '原稿', final: false } satisfies ScriptResponse,
+        '/api/script': {
+          gate: null,
+          path: 'production/script.md',
+          content: '原稿',
+          final: false,
+        } satisfies ScriptResponse,
         '/api/memory': emptyMemory,
         '/api/memory/recall': emptyRecall,
+        '/api/memory/propagation': { batches: [] },
       },
     });
     studio.render();
