@@ -22,6 +22,7 @@ describe('stations API', () => {
       ['beat', true],
       ['cast', true],
       ['huashu-styles', true],
+      ['launch', true],
       ['lemo-styles', true],
       ['mg-styles', true],
       ['papercraft-styles', true],

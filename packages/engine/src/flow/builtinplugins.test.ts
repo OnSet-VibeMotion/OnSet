@@ -46,6 +46,7 @@ describe('builtin plugins', () => {
       'beat',
       'cast',
       'huashu-styles',
+      'launch',
       'lemo-styles',
       'mg-styles',
       'papercraft-styles',

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { assetsBase } from '../assets';
 import { envMap } from '../envutil';
 import * as flow from '../flow';
+import * as launch from '../launch';
 import * as preset from '../preset';
 import { substituteCanvas } from '../preset/gen/gen';
 import * as series from '../series';
@@ -87,6 +88,10 @@ export function runPrompt(root: string, override: string, focus?: string): RunPr
   const storyBrief = story.storyPromptBrief(seriesRoot, root);
   if (storyBrief.text !== '') {
     full = `${full}\n\n---\n\n${storyBrief.text}`;
+  }
+  const launchBrief = launch.launchPromptBrief(root);
+  if (launchBrief.text !== '') {
+    full = `${full}\n\n---\n\n${launchBrief.text}`;
   }
   if (fs.existsSync(path.join(root, StagePlanFile))) {
     const guideFile = path.join(assetsBase(), 'assets', 'plugins', 'stage', 'sections', 'stage-guide.md');

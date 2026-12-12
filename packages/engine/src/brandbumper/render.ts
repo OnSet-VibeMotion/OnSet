@@ -18,7 +18,10 @@ import { synthesizeBumperAudio } from './audio';
 import { bumperCacheDir, bumperCacheKey, bumperCachePath, readBumperCache } from './cache';
 import { acquireBumperLock } from './receipt';
 import { buildBumperHtml } from './template';
+import { buildCustomBumperHtml } from './template_custom';
 import { type BumperCacheEntry, type BumperSpec, bumperDurationSeconds, bumperFrameCount } from './types';
+
+export type NormalizedBumperSpec = Omit<BumperSpec, 'audio'> & { audio: boolean };
 
 function fileExists(file: string): boolean {
   try {
@@ -81,7 +84,7 @@ export interface EnsureBumperOptions {
   signal?: AbortSignal;
   /** 测试注入用：绕过真实无头浏览器直接提供逐帧 PNG。 */
   renderFrames?: (
-    spec: Required<BumperSpec>,
+    spec: NormalizedBumperSpec,
     totalFrames: number,
     writePng: (png: Buffer) => Promise<void>,
     signal?: AbortSignal,
@@ -89,7 +92,7 @@ export interface EnsureBumperOptions {
 }
 
 async function captureFramesViaCDP(
-  spec: Required<BumperSpec>,
+  spec: NormalizedBumperSpec,
   totalFrames: number,
   env: Record<string, string>,
   browserPath: string | undefined,
@@ -100,12 +103,20 @@ async function captureFramesViaCDP(
   if (!browser) {
     throw new Error('未找到可用于离线渲染品牌片头/片尾的本地浏览器（请先完成工具准备或安装 Chrome/Chromium）');
   }
-  const html = buildBumperHtml({
-    kind: spec.kind,
-    widthPx: spec.widthPx,
-    heightPx: spec.heightPx,
-    fps: spec.fps,
-  });
+  const html = spec.customBrand
+    ? buildCustomBumperHtml({
+        kind: spec.kind,
+        widthPx: spec.widthPx,
+        heightPx: spec.heightPx,
+        fps: spec.fps,
+        brand: spec.customBrand,
+      })
+    : buildBumperHtml({
+        kind: spec.kind,
+        widthPx: spec.widthPx,
+        heightPx: spec.heightPx,
+        fps: spec.fps,
+      });
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-bumper-html-'));
   const htmlPath = path.join(tmpDir, 'bumper.html');
   atomicWrite(htmlPath, Buffer.from(html, 'utf8'), 0o644);
@@ -133,16 +144,59 @@ async function captureFramesViaCDP(
     );
     await transport.send('Page.navigate', { url: fileUrl }, sessionId);
 
-    // 轮询等待内联脚本挂载 window.__renderBumperFrame（纯本地文件通常 < 20ms）
-    for (let attempt = 0; attempt < 200; attempt++) {
+    // 轮询等待内联脚本挂载 window.__renderBumperFrame 且离线图像资源解码就绪（纯本地文件通常 < 30ms）
+    let readyOk = false;
+    for (let attempt = 0; attempt < 300; attempt++) {
       signal?.throwIfAborted();
       const ready = (await transport.send(
         'Runtime.evaluate',
-        { expression: 'typeof window.__renderBumperFrame === "function"', returnByValue: true },
+        {
+          expression:
+            'JSON.stringify({ fn: typeof window.__renderBumperFrame === "function", ready: window.__bumperReady !== false, err: window.__bumperError || "" })',
+          returnByValue: true,
+        },
         sessionId,
       )) as { result?: { value?: unknown } };
-      if (ready.result?.value === true) break;
+      if (typeof ready.result?.value === 'string') {
+        const parsed = JSON.parse(ready.result.value) as { fn: boolean; ready: boolean; err: string };
+        if (parsed.err) throw new Error(`自定义品牌标识初始化失败：${parsed.err}`);
+        if (parsed.fn && parsed.ready) {
+          readyOk = true;
+          break;
+        }
+      }
       await new Promise((r) => setTimeout(r, 15));
+    }
+    if (!readyOk) {
+      throw new Error('品牌标识渲染模板初始化超时');
+    }
+
+    // 自定义品牌标识执行 Final Frame Contract 实时验收（确认落版静止帧非空白且与静态目标一致）。
+    if (spec.customBrand) {
+      const check = (await transport.send(
+        'Runtime.evaluate',
+        {
+          expression: 'JSON.stringify(window.__verifyBumperContract ? window.__verifyBumperContract() : { ok: true })',
+          returnByValue: true,
+        },
+        sessionId,
+      )) as { result?: { value?: unknown }; exceptionDetails?: { text?: string } };
+      if (check.exceptionDetails) {
+        throw new Error(`自定义品牌终帧契约验收异常：${check.exceptionDetails.text ?? 'unknown error'}`);
+      }
+      if (typeof check.result?.value === 'string') {
+        const report = JSON.parse(check.result.value) as {
+          ok: boolean;
+          inkCoverage?: number;
+          pixelSimilarity?: number;
+          reason?: string;
+        };
+        if (!report.ok) {
+          throw new Error(
+            `自定义品牌终帧契约未通过（ink=${((report.inkCoverage ?? 0) * 100).toFixed(2)}%, similarity=${((report.pixelSimilarity ?? 0) * 100).toFixed(2)}%${report.reason ? `, reason=${report.reason}` : ''}）`,
+          );
+        }
+      }
     }
 
     const prefix = 'data:image/png;base64,';
@@ -175,12 +229,13 @@ async function captureFramesViaCDP(
  */
 export async function ensureBrandBumper(opts: EnsureBumperOptions): Promise<BumperCacheEntry> {
   const env = opts.env ?? envMap();
-  const normalized: Required<BumperSpec> = {
+  const normalized: NormalizedBumperSpec = {
     kind: opts.spec.kind,
     widthPx: Math.round(opts.spec.widthPx),
     heightPx: Math.round(opts.spec.heightPx),
     fps: opts.spec.fps,
     audio: opts.spec.audio !== false,
+    ...(opts.spec.customBrand ? { customBrand: opts.spec.customBrand } : {}),
   };
   if (normalized.widthPx < 2 || normalized.heightPx < 2) {
     throw new Error(`无效的品牌标识分辨率：${normalized.widthPx}x${normalized.heightPx}`);
@@ -194,7 +249,7 @@ export async function ensureBrandBumper(opts: EnsureBumperOptions): Promise<Bump
 
   const cacheDir = bumperCacheDir(env);
   fs.mkdirSync(cacheDir, { recursive: true });
-  const avSpec: Required<BumperSpec> = { ...normalized, audio: true };
+  const avSpec: NormalizedBumperSpec = { ...normalized, audio: true };
   const avKey = bumperCacheKey(avSpec);
   const avPath = bumperCachePath(env, avSpec);
   const targetPath = bumperCachePath(env, normalized);

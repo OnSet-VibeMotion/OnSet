@@ -78,6 +78,7 @@ describe('new projects compose the prompt of their own flow', () => {
     ['beat', 'vertical-9x16'],
     ['song', 'landscape-16x9'],
     ['story', 'landscape-16x9'],
+    ['launch', 'landscape-16x9'],
   ];
   const collect = () => {
     const out: Record<string, { sha256: string; bytes: number; stages: string[] }> = {};
@@ -596,7 +597,7 @@ describe('prompt content', () => {
         const full = runPrompt(root, '').prompt.toString('utf8');
         expect(full, `${label} full runPrompt`).not.toMatch(/\{\{[^}]+\}\}/);
         expect(full, `${label} full runPrompt`).not.toContain('{{MOTION_MENU}}');
-        if (delivery === 'speech' || delivery === 'beat') {
+        if (delivery === 'speech' || delivery === 'beat' || delivery === 'launch') {
           expect(full, `${label} motion menu`).toContain('文字与数据');
           expect(full, `${label} motion menu`).toContain('005 遮罩显现');
           expect(full, `${label} motion menu`).toContain('其余内置与插件动效可用 `motion_effect_list()` 检索');
@@ -609,7 +610,14 @@ describe('prompt content', () => {
           const initialFocused = runPrompt(root, '', firstStage).prompt.toString('utf8');
           expect(initialFocused, `${label} initial focus ${firstStage}`).not.toMatch(/\{\{[^}]+\}\}/);
         }
-        const planStage = delivery === 'speech' ? 'plan' : delivery === 'beat' ? 'beat-plan' : '';
+        const planStage =
+          delivery === 'speech'
+            ? 'plan'
+            : delivery === 'beat'
+              ? 'beat-plan'
+              : delivery === 'launch'
+                ? 'launch-plan'
+                : '';
         if (planStage) {
           const planFocused = composeProjectPrompt(root, planStage, true).text;
           expect(planFocused, `${label} ${planStage}`).not.toMatch(/\{\{[^}]+\}\}/);
@@ -748,6 +756,45 @@ describe('prompt content', () => {
       '规范化和拼接静音母版',
       '选择 BGM 和 SFX',
       '配音优先的声音混合',
+      '最终验收、试听与交付',
+      '刷新发布配置',
+      '项目收尾与归档',
+    ]);
+  });
+
+  it('carries brand audit gate, 5-act hypercut storyboard, real UI demo rules, and dual audio modes (launch)', () => {
+    const launchPromptText = composeFor('launch', 'landscape-16x9');
+    has(
+      launchPromptText,
+      [
+        'Product Hypercut',
+        '严格零 PPT 列表化',
+        'production/launch/launch-brief.json',
+        'launch_brief_set(',
+        'launch_brief_validate(',
+        'gate-brief',
+        'launch_storyboard_set(',
+        'launch_cues(',
+        'gate-launch-storyboard',
+        'music_sfx',
+        'voiceover',
+        '真实产品 UI 与交互演示构图规范',
+        'Cursor Choreography',
+        'Command Palette & Typing',
+        'motion-kit',
+        'scene-kit',
+        'Math.random()',
+      ],
+      '产品发布·品牌审计与五幕快切规则',
+    );
+    expect(stageTitles(launchPromptText).map((t) => t.slice(t.indexOf('：') + 1))).toEqual([
+      '盘点输入和制作规格',
+      '品牌事实核查与素材审计',
+      '五幕快切分镜与可选短口播',
+      '建立镜头目录、并发调度渲染工具',
+      '首帧封面和视觉验收',
+      '规范化和拼接静音母版',
+      '配乐、拟音与声音混合',
       '最终验收、试听与交付',
       '刷新发布配置',
       '项目收尾与归档',

@@ -12,7 +12,13 @@ import { Handoff, SceneCard, StyleOverview } from './storyboard/StoryboardParts'
 export { SceneBrief } from './storyboard/StoryboardParts';
 
 /** 分镜相关的文件：聊天与文件树点到它们时打开分镜页。 */
-export const storyboardFiles = ['production/scene-plan.json', 'production/scene-plan.md', 'production/treatment.md'];
+export const storyboardFiles = [
+  'production/scene-plan.json',
+  'production/scene-plan.md',
+  'production/launch/storyboard.json',
+  'production/launch/storyboard.md',
+  'production/treatment.md',
+];
 
 interface Props {
   version: number;

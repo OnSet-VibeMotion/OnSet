@@ -96,6 +96,8 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
       const allowCueClip = bool(p.allow_cue_clip);
       const env = envMap();
       const bumpers = config.resolveBrandBumpers(root, env);
+      const brandIdentity = bumpers.brandIntro || bumpers.brandOutro ? config.resolveBrandIdentity(root, env) : null;
+      const customBrand = brandIdentity ? brandbumper.resolveCustomBrandAsset(brandIdentity, root) : undefined;
       const signature = hash({
         recipe: 2,
         primaryMusic: !!primaryMusic,
@@ -109,6 +111,17 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
         sourceHashes,
         ...(bumpers.brandIntro ? { brandIntro: true } : {}),
         ...(bumpers.brandOutro ? { brandOutro: true } : {}),
+        ...(customBrand
+          ? {
+              customBrand: {
+                logoKind: customBrand.logoKind,
+                logoSha256: customBrand.logoSha256,
+                title: customBrand.title,
+                tagline: customBrand.tagline,
+                accent: customBrand.accentExplicit ? customBrand.accentColor : '',
+              },
+            }
+          : {}),
       });
       const receipt = path.join(audio, 'machine-qc.json');
       const data = {
@@ -183,6 +196,7 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
             dest: workBranded,
             brandIntro: bumpers.brandIntro,
             brandOutro: bumpers.brandOutro,
+            ...(customBrand ? { customBrand } : {}),
             env,
             toolchain,
             signal,
