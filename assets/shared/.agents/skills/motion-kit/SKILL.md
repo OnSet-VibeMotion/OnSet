@@ -114,3 +114,10 @@ function render(frame) {
   // 更新 InstancedMesh 并同步 window.__onsetQA = { camera: threeCamera, heroes: [{ id: 'hero', object: heroMesh }] }
 }
 ```
+
+## 镜头模式库与 Disney 12 动效法则
+
+编排阶段设计新镜头分镜前，先按意图查内置 67 种离线确定性镜头模式与定量动效规范，并将选定模式的 `id`、参数与关键骨架要求写入镜头 `prompt.md` 交给渲染器：
+
+- **编排端检索镜头模式**：独立 CLI 下运行 `onset patterns search "<意图>" --ratio 16:9`（支持中英文与 `9:16` / `3:4` / `1:1`）、`onset patterns show <id>` 与 `onset patterns list --categories`；桌面端编排 MCP 会话中经 `tool_search({"query": "patterns"})` + `tool_call` 按需调用（零顶层 schema 膨胀）。
+- **渲染端离线参考**：渲染器沙箱不提供 `onset` CLI 或 `tool_search`——直接读取编排在 `prompt.md` 中传入的模式规范，以及本技能目录随项目下发的离线文档 [`references/disney-12-principles.md`](./references/disney-12-principles.md)（挤压拉伸面积守恒、60–120ms 预备、40–90ms 交错、四档时间预算、弧线轨道与 `>= 800ms` 阅读停留）、[`references/shot-patterns-guide.md`](./references/shot-patterns-guide.md) 与 [`ATTRIBUTION.md`](./ATTRIBUTION.md)。

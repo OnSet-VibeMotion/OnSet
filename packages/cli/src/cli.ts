@@ -32,6 +32,7 @@ import './logs_cmd';
 import './media';
 import './mediagen_cmd';
 import './motion_cmd';
+import './patterns_cmd';
 import './phrase_frames';
 import './presenter_cmd';
 import './projectzip_cmd';
