@@ -29,6 +29,7 @@ import './font_cmd';
 import './frame_qc_cmd';
 import './hyperframes';
 import './jianying_cmd';
+import './layer_cmd';
 import './logs_cmd';
 import './media';
 import './mediagen_cmd';

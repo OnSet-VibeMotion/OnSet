@@ -34,6 +34,7 @@ const expectedModules = [
   'colorize-swirl.js',
   'dolly-zoom-3d.js',
   'photo-ticker-3d.js',
+  'layered-25d.js',
   'index.js',
 ];
 
@@ -89,6 +90,7 @@ describe('showcase-fx offline runtime, skill, and preview helpers', () => {
           import './vendor/showcase-fx/colorize-swirl.js';
           import './vendor/showcase-fx/dolly-zoom-3d.js';
           import './vendor/showcase-fx/photo-ticker-3d.js';
+          import './vendor/showcase-fx/layered-25d.js';
           import { SHOWCASE_FX_CATALOG } from './vendor/showcase-fx/index.js';
           void SHOWCASE_FX_CATALOG;
         </script>

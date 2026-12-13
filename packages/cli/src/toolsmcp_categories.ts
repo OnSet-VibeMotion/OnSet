@@ -74,7 +74,11 @@ export const ToolCategories: readonly ToolCategorySpec[] = [
     keywords: ['动效', '动画', '转场', '特效', '镜头模式', '模式', 'motion', 'pattern', 'shot'],
   },
   { id: 'asset', label: '素材采集与图库', keywords: ['素材', '采集', '网页', '截图', 'logo', '图库', 'asset'] },
-  { id: 'media', label: 'AI 生成与媒体质检', keywords: ['生图', '生视频', '多模态', '质检', '帧检', 'media'] },
+  {
+    id: 'media',
+    label: 'AI 生成与媒体质检',
+    keywords: ['生图', '生视频', '多模态', '质检', '帧检', '分层', '视差', '2.5d', 'layer', 'media'],
+  },
   { id: 'sfx', label: '音效', keywords: ['音效', 'freesound', '声音素材', 'sfx'] },
   { id: 'font', label: '字体', keywords: ['字体', '免费商用字体', 'font'] },
   { id: 'brand_kit', label: '品牌包', keywords: ['品牌包', '品牌', '配色', '视觉规范', 'brand'] },
@@ -125,7 +129,7 @@ export function toolCategory(name: string, external?: boolean): ToolCategorySpec
   if (name.startsWith('film_style_')) return categoryById.get('film_style')!;
   if (name.startsWith('motion_effect_') || name.startsWith('patterns_')) return categoryById.get('motion_effect')!;
   if (name.startsWith('asset_') || name.startsWith('assets_')) return categoryById.get('asset')!;
-  if (name.startsWith('media_')) return categoryById.get('media')!;
+  if (name.startsWith('media_') || name.startsWith('layer_')) return categoryById.get('media')!;
   if (name.startsWith('sfx_')) return categoryById.get('sfx')!;
   if (name.startsWith('font_')) return categoryById.get('font')!;
   if (name.startsWith('brand_kit_')) return categoryById.get('brand_kit')!;

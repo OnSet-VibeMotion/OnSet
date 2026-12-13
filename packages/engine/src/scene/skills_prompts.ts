@@ -43,7 +43,7 @@ export function matchesMotionKitText(text: string): boolean {
 
 /** 任务书/动效说明命中 showcase-fx 的关键词（同时用于 optionalSkillTail、按需资源挂载与指纹过滤）。 */
 export const showcaseFxKeywordPattern =
-  /\bshowcase[- ]?fx\b|\bfisheye[- ]?focus\b|\bterminal[- ]?typer\b|\bcandlestick[- ]?chart\b|\bglobe[- ]?arcs(?:[- ]?3d)?\b|\bvinyl[- ]?player\b|\bspotlight[- ]?reveal\b|\bcolorize[- ]?swirl\b|\bdolly[- ]?zoom(?:[- ]?3d)?\b|\bphoto[- ]?ticker(?:[- ]?3d)?\b|鱼眼聚焦|终端打字|k线图|蜡烛图|地球航线|黑胶唱片|聚光灯揭示|丁达尔旋涡|希区柯克变焦|照片墙/;
+  /\bshowcase[- ]?fx\b|\bfisheye[- ]?focus\b|\bterminal[- ]?typer\b|\bcandlestick[- ]?chart\b|\bglobe[- ]?arcs(?:[- ]?3d)?\b|\bvinyl[- ]?player\b|\bspotlight[- ]?reveal\b|\bcolorize[- ]?swirl\b|\bdolly[- ]?zoom(?:[- ]?3d)?\b|\bphoto[- ]?ticker(?:[- ]?3d)?\b|\blayered[- ]?25d\b|鱼眼聚焦|终端打字|k线图|蜡烛图|地球航线|黑胶唱片|聚光灯揭示|丁达尔旋涡|希区柯克变焦|照片墙|分层视差|单图分层|2\.5d视差/;
 
 export function matchesShowcaseFxText(text: string): boolean {
   return showcaseFxKeywordPattern.test(text.toLowerCase());
@@ -308,7 +308,7 @@ export function motionKitPrompt(skillsDir: string): string {
   );
 }
 
-/** 9 个离线确定性原子视觉特效库（showcase-fx）的按需提示词片段。 */
+/** 10 个离线确定性原子视觉特效库（showcase-fx）的按需提示词片段。 */
 export function showcaseFxPrompt(skillsDir: string): string {
   const reference =
     skillsDir !== ''
@@ -318,7 +318,7 @@ export function showcaseFxPrompt(skillsDir: string): string {
   return (
     '离线原子视觉特效库（按需）：\n' +
     reference +
-    '  `fisheye-focus.js`、`terminal-typer.js`、`candlestick-chart.js`、`globe-arcs-3d.js`、`vinyl-player.js`、`spotlight-reveal.js`、`colorize-swirl.js`、`dolly-zoom-3d.js`、`photo-ticker-3d.js`。\n' +
+    '  `fisheye-focus.js`、`terminal-typer.js`、`candlestick-chart.js`、`globe-arcs-3d.js`、`vinyl-player.js`、`spotlight-reveal.js`、`colorize-swirl.js`、`dolly-zoom-3d.js`、`photo-ticker-3d.js`、`layered-25d.js`。\n' +
     '- 全部组件暴露 `createX(container, config)` 与纯时间求值 `render(t)`，原生适配 16:9 与 9:16。\n'
   );
 }

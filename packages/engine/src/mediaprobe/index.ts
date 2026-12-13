@@ -29,6 +29,7 @@ export {
   locateEnergyPeakInStem,
   matchAudioTemplate,
 } from './av_backtest_signal';
+export { drawTileBadge, sanitizeBadgeText } from './bitmap_badge';
 export type {
   BlinkAnalyzerConfig,
   BlinkEventKind,
@@ -146,6 +147,12 @@ export {
 } from './frame_qc';
 export type { CropRect } from './image';
 export { cropImages, pngSize, shrinkPNG } from './image';
+export {
+  convertImageToPngRgba,
+  cropImageToPng,
+  encodeRgbImageToJpeg,
+  probeImageDimensions,
+} from './layer_media';
 export type { AudioLevels, EbuR128Loudness, ProgramLoudness } from './loudness';
 export {
   measureAudioLevels,
@@ -201,6 +208,8 @@ export {
   mixProgram,
   parseEbur128TruePeak,
 } from './mix';
+export type { RgbImage } from './png_codec';
+export { decodePngRgb, encodePngRgb, resizeRgb } from './png_codec';
 export type { EncodePreviewMp4Options } from './preview_encode';
 export {
   computePreviewDimensions,
@@ -209,6 +218,8 @@ export {
   PreviewX264Preset,
   transcodeHalfResPreview,
 } from './preview_encode';
+export type { AlphaBBox, PngAlphaReport, RgbaImage } from './rgba_image';
+export { analyzePngAlpha, analyzeRgbaAlpha, decodePngRgba, encodePngRgba, resizeRgba } from './rgba_image';
 export type {
   InspectSfxAudioOptions,
   NormalizeSfxAudioOptions,
