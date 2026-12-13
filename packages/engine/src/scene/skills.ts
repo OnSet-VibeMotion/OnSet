@@ -8,7 +8,9 @@ import * as filmstyle from '../filmstyle';
 import * as flow from '../flow';
 import { compareBytes } from '../gojson';
 import { pluginSkills } from '../plugin/registry';
+import { shotDesignUsesShowcaseFx } from '../shotdesign';
 import { motionEffectPluginSkills } from './motion_prompt';
+import { findProjectRoot } from './scene_paths';
 import {
   FilmStyleEnterKey,
   FilmStyleExitKey,
@@ -138,7 +140,9 @@ function sceneDirUsesShowcaseFx(sceneDir: string, motionEffects?: readonly strin
 }
 
 function sceneUsesShowcaseFx(s: import('./scene').Scene): boolean {
-  return sceneDirUsesShowcaseFx(s.directory, s.motion_effects);
+  if (sceneDirUsesShowcaseFx(s.directory, s.motion_effects)) return true;
+  const root = s.directory ? findProjectRoot(s.directory) : null;
+  return root ? shotDesignUsesShowcaseFx(root, s.id) : false;
 }
 
 /**

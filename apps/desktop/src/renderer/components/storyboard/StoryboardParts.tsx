@@ -5,6 +5,7 @@ import { Markdown } from '../chat/Markdown';
 import { PromptCheckPanel } from '../PromptCheck';
 import { ranges, roleHints, StyleThumb, sameStyle, sceneNo } from './helpers';
 import { MotionBadges } from './MotionBadges';
+import { ShotDesignRow } from './ShotDesignBadges';
 
 export type OnQuick = (text: string, attachments: Attachment[], draftOnly?: boolean) => void;
 
@@ -124,6 +125,7 @@ export function SceneCard(props: {
   offDefault: boolean;
   onScene: (id: string) => void;
   onRestyle: () => void;
+  onDesign: () => void;
   busy: string;
   onQuick: OnQuick;
   onChanged: () => void;
@@ -180,6 +182,7 @@ export function SceneCard(props: {
           </button>
         </div>
         <MotionBadges effects={scene.motion_effects} sceneLabel={`镜头 ${no}（${scene.id}）`} onQuick={props.onQuick} />
+        <ShotDesignRow design={scene.shot_design} sceneId={scene.id} onDesign={props.onDesign} />
         {scene.text && (
           <blockquote
             className="sb-text"

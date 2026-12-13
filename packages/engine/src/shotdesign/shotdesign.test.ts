@@ -1,0 +1,223 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import * as scene from '../scene';
+import {
+  brainstormShotDesigns,
+  clearSceneShotDesign,
+  formatShotDesignForPrompt,
+  mapShotDesignMotion,
+  readSceneShotDesign,
+  readShotDesigns,
+  recommendShotDesigns,
+  renderAsciiWireframe,
+  renderShotPreviewHtml,
+  SHOWCASE_FX_CATALOG,
+  ShotDesignsRelPath,
+  ShotDesignValidationError,
+  shotDesignNeedsThree,
+  shotDesignUsesShowcaseFx,
+  validateReferenceAsset,
+  validateShotDesign,
+  writeSceneShotDesign,
+} from './index';
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
+
+function makeProject(files: Record<string, string> = {}): string {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onset-shotdesign-')));
+  dirs.push(root);
+  for (const [rel, body] of Object.entries(files)) {
+    const full = path.join(root, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, body, 'utf8');
+  }
+  return root;
+}
+
+describe('shotdesign schema validation & atomic persistence', () => {
+  it('validates fields, rejects typos with Did-you-mean suggestions, and blocks path traversal', () => {
+    expect(SHOWCASE_FX_CATALOG).toHaveLength(10);
+
+    expect(() => validateShotDesign({ sceneId: 'scene-001', cameraMove: 'pushin' })).toThrow(/Did you mean "push-in"/);
+
+    expect(() => validateShotDesign({ sceneId: 'scene-001', pacingMood: 'hyper' })).toThrow(/Did you mean "hypercut"/);
+
+    expect(() =>
+      validateShotDesign({
+        sceneId: 'scene-001',
+        focusStart: { x: 0.7, y: 0.2, w: 0.5, h: 0.3 },
+      }),
+    ).toThrow(/超出画布范围/);
+
+    for (const evil of ['../secret.png', '/etc/passwd', 'assets/../../etc/hosts', 'C:\\Windows\\win.ini', 'a\0b.png']) {
+      expect(() => validateReferenceAsset(evil), evil).toThrow(ShotDesignValidationError);
+    }
+    expect(validateReferenceAsset('assets/ui/screen.png')).toBe('assets/ui/screen.png');
+  });
+
+  it('persists atomically to production/shot-designs.json and clears cleanly', () => {
+    const root = makeProject();
+    expect(readShotDesigns(root)).toEqual({ schema: 1, scenes: {} });
+    expect(readSceneShotDesign(root, 'scene-001')).toBeNull();
+
+    const saved = writeSceneShotDesign(root, {
+      sceneId: 'scene-001',
+      fxComponent: 'dolly-zoom-3d',
+      subject: 'scene-3d',
+      cameraMove: 'dolly-zoom',
+      pacingMood: 'cinematic-breath',
+      textDensity: 'minimal',
+      transitionIn: 'match-cut',
+      referenceAssets: ['assets/hero.png'],
+      notes: '突出前景产品卡片',
+    });
+
+    expect(saved.updatedAt).toBeTruthy();
+    expect(fs.existsSync(path.join(root, ShotDesignsRelPath))).toBe(true);
+    expect(readSceneShotDesign(root, 'scene-001')?.fxComponent).toBe('dolly-zoom-3d');
+    expect(shotDesignUsesShowcaseFx(root, 'scene-001')).toBe(true);
+    expect(shotDesignNeedsThree(root, 'scene-001')).toBe(true);
+
+    const cleared = clearSceneShotDesign(root, 'scene-001');
+    expect(cleared.removed).toBe(true);
+    expect(readSceneShotDesign(root, 'scene-001')).toBeNull();
+    expect(clearSceneShotDesign(root, 'scene-001').removed).toBe(false);
+  });
+});
+
+describe('narration-driven recommender & 3-option brainstormer', () => {
+  it('ranks relevant patterns and showcase-fx from scene narration with ASCII wireframes', () => {
+    const root = makeProject({
+      'frame.md': '---\ncanvas:\n  width_px: 1920\n  height_px: 1080\n  fps: 30\n---\n',
+      'production/scene-plan.json': JSON.stringify({
+        schema: 1,
+        scenes: [
+          {
+            id: 'scene-001',
+            dir: 'scenes/scene-001',
+            summary: '终端命令行实时部署与代码 Diff 对比',
+          },
+        ],
+      }),
+      'scenes/scene-001/scene.json': JSON.stringify({
+        id: 'scene-001',
+        text: '开发者在 CLI 终端输入一行命令，自动跑完构建与代码差异对比',
+      }),
+    });
+
+    const { context, recommendations } = recommendShotDesigns(root, 'scene-001', { top: 5 });
+    expect(context.ratio).toBe('16:9');
+    expect(recommendations.length).toBeGreaterThanOrEqual(3);
+    expect(
+      recommendations.some((r) => r.fxComponent === 'terminal-typer' || r.id.includes('code') || r.id.includes('cli')),
+    ).toBe(true);
+    for (const r of recommendations) {
+      expect(r.asciiPreview).toContain('┌');
+      expect(r.asciiPreview).toContain('└');
+      expect(r.cliCommand).toContain('onset shot design scene-001');
+      expect(r.rationale.zh.length).toBeGreaterThan(5);
+      expect(r.rationale.en.length).toBeGreaterThan(5);
+    }
+  });
+
+  it('brainstorms 3 maximally distinct ready-to-apply options', () => {
+    const root = makeProject({
+      'frame.md': '---\ncanvas:\n  width_px: 1080\n  height_px: 1920\n  fps: 30\n---\n',
+      'scenes/scene-002/scene.json': JSON.stringify({
+        id: 'scene-002',
+        text: '全球 CDN 节点路由加速对比，吞吐量提升 3 倍',
+      }),
+    });
+
+    const res = brainstormShotDesigns(root, 'scene-002');
+    expect(res.ratio).toBe('9:16');
+    expect(res.options).toHaveLength(3);
+    expect(res.options.map((o) => o.index)).toEqual([1, 2, 3]);
+    const keys = new Set(res.options.map((o) => o.design.patternId || o.design.fxComponent || o.design.subject));
+    expect(keys.size).toBe(3);
+    // Option 3 is always cinematic/FX metaphor
+    expect(res.options[2]!.design.fxComponent).toBeTruthy();
+  });
+});
+
+describe('Disney 12 motion mapping, prompt compilation & 0-token HTML preview', () => {
+  it('maps pacingMood + cameraMove to quantitative Disney 12 parameters', () => {
+    const crisp = mapShotDesignMotion({ sceneId: 's1', pacingMood: 'crisp-explainer', cameraMove: 'focus-zoom' });
+    const hyper = mapShotDesignMotion({ sceneId: 's1', pacingMood: 'hypercut', cameraMove: 'dolly-zoom' });
+    const breath = mapShotDesignMotion({ sceneId: 's1', pacingMood: 'cinematic-breath', cameraMove: 'orbit' });
+    const spring = mapShotDesignMotion({ sceneId: 's1', pacingMood: 'playful-spring', cameraMove: 'push-in' });
+
+    expect(hyper.staggerMs).toBeLessThan(crisp.staggerMs);
+    expect(crisp.holdFloorMs).toBeLessThan(breath.holdFloorMs);
+    expect(spring.overshoot).toBeGreaterThan(breath.overshoot);
+    expect(hyper.cameraGuide).toContain('d * tan(fov/2)');
+  });
+
+  it('compiles prompt section and injects into scene.buildPrompt only when saved', () => {
+    const root = makeProject({
+      'onset.conf': 'CANVAS=landscape-16x9\n',
+      'frame.md': '---\ncanvas:\n  width_px: 1920\n  height_px: 1080\n  fps: 30\n---\n',
+      'scenes/scene-001/scene.json': JSON.stringify({
+        id: 'scene-001',
+        duration_seconds: 4,
+        output: 'scene-001.mp4',
+        transcript: 'transcription.srt',
+        text: '测试口播',
+      }),
+      'scenes/scene-001/transcription.srt': '1\n00:00:00,000 --> 00:00:04,000\n测试口播\n',
+    });
+
+    const sc = scene.load(path.join(root, 'scenes', 'scene-001'));
+    const before = scene.buildPrompt(sc, null);
+    expect(before).not.toContain('镜头视觉设计契约');
+
+    const saved = writeSceneShotDesign(root, {
+      sceneId: 'scene-001',
+      fxComponent: 'fisheye-focus',
+      subject: 'ui-focus',
+      cameraMove: 'focus-zoom',
+      pacingMood: 'crisp-explainer',
+      textDensity: 'minimal',
+      focusStart: { x: 0.08, y: 0.1, w: 0.84, h: 0.8 },
+      focusEnd: { x: 0.2, y: 0.2, w: 0.45, h: 0.45 },
+      referenceAssets: ['assets/app-ui.png'],
+      notes: '突出左上角按钮',
+    });
+
+    const compiled = formatShotDesignForPrompt(saved);
+    expect(compiled).toContain('./vendor/showcase-fx/fisheye-focus.js');
+    expect(compiled).toContain('Disney 12 定量节奏参数');
+    expect(compiled).toContain('assets/app-ui.png');
+    expect(compiled).toContain('突出左上角按钮');
+
+    const after = scene.buildPrompt(sc, null);
+    expect(after).toContain('镜头视觉设计契约');
+    expect(after).toContain('fisheye-focus');
+  });
+
+  it('renders deterministic offline HTML wireframe preview with XSS escaping', () => {
+    const html = renderShotPreviewHtml(
+      {
+        sceneId: 'scene-001',
+        subject: 'split-compare',
+        cameraMove: 'dolly-zoom',
+        pacingMood: 'hypercut',
+        notes: '<script>alert(1)</script>',
+      },
+      { ratio: '9:16', title: 'Test <Title>' },
+    );
+    expect(html).toContain('<!doctype html>');
+    expect(html).toContain('viewBox="0 0 360 640"');
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).not.toContain('<script>alert(1)</script>');
+    expect(html).not.toMatch(/https?:\/\//);
+
+    const ascii = renderAsciiWireframe({ subject: 'data-chart' }, '16:9');
+    expect(ascii).toContain('G');
+  });
+});

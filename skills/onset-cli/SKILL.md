@@ -134,8 +134,9 @@ onset launch brief set --project-root promo --brief-json @launch-brief.json --ch
 
 # Diagnostics export (redacted ZIP with system summary, desktop/setup logs, and optional project diagnostics)
 onset logs export --output ./onset-diagnostics.zip --project . --json && onset logs export --no-project --json
-# Deterministic shot pattern catalog (67 offline blueprints + Disney 12 rules)
+# Deterministic shot pattern catalog (67 offline blueprints + Disney 12 rules) & structured visual shot design
 onset patterns list --categories --json && onset patterns search "tool call" --ratio 16:9 --json && onset patterns show ai-tool-call-loop --json
+onset shot recommend scene-001 --json && onset shot brainstorm scene-001 --apply 1 --json && onset shot design scene-001 --camera focus-zoom --mood crisp-explainer --json
 ```
 
 > **Desktop Studio boundary**: Inside a Desktop-managed session (`ONSET_STUDIO_INBOX` set), `onset gate confirm/reset` and `onset scene run-all --skip-pilot-gate` are blocked so agents cannot bypass user confirmation (`studio_confirm` / UI button).

@@ -7,6 +7,7 @@ import * as agentrun from '../agentrun';
 import { formatFixed, goClean, goTrimSpace } from '../gofmt';
 import * as ledger from '../ledger';
 import * as project from '../project';
+import { formatProjectShotDesignsBrief } from '../shotdesign';
 import { viewInteraction } from '../studioview';
 import { computeStations } from './progress';
 import { shouldGateHandoff } from './rotate';
@@ -171,6 +172,8 @@ export function projectStateBrief(projectPath: string): string {
       if (missing.length > 0) parts.push(`未渲染 ${missing.length}（${formatList(missing)}）`);
       lines.push(`- 镜头进度：${parts.join('；')}`);
     }
+    const shotBrief = formatProjectShotDesignsBrief(projectPath);
+    if (shotBrief) lines.push(shotBrief);
     return lines.join('\n');
   } catch {
     return '';

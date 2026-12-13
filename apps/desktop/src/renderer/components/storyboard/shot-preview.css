@@ -1,0 +1,176 @@
+/* Live 0-Token Animated Wireframe Preview Stage & Keyframes */
+
+.sd-preview-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sd-preview-sub {
+  display: block;
+  margin-top: 2px;
+  font: 11px var(--mono);
+  color: var(--muted);
+}
+.sd-preview-controls {
+  display: flex;
+  gap: 4px;
+}
+.sd-stage-wrap {
+  display: grid;
+  place-items: center;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--well);
+}
+.sd-stage-svg {
+  width: 100%;
+  height: auto;
+  max-height: 340px;
+  border-radius: 6px;
+}
+.sd-stage-wrap.vertical .sd-stage-svg {
+  max-width: 220px;
+}
+.sd-stage-svg.paused * {
+  animation-play-state: paused !important;
+}
+.sd-cam-group {
+  transform-box: view-box;
+  transform-origin: center;
+}
+.sd-cam-push-in {
+  animation: sd-push-in var(--sd-dur, 3.2s) ease-in-out infinite;
+}
+.sd-cam-pull-out {
+  animation: sd-pull-out var(--sd-dur, 3.2s) ease-in-out infinite;
+}
+.sd-cam-focus-zoom {
+  animation: sd-focus-zoom var(--sd-dur, 3.2s) ease-in-out infinite;
+}
+.sd-cam-orbit {
+  animation: sd-orbit var(--sd-dur, 3.2s) ease-in-out infinite;
+}
+.sd-cam-pan-slide {
+  animation: sd-pan-slide var(--sd-dur, 3.2s) ease-in-out infinite;
+}
+.sd-cam-dolly-zoom {
+  animation: sd-dolly-zoom var(--sd-dur, 3.2s) ease-in-out infinite;
+}
+.sd-wire-blk {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: sd-blk-pop var(--sd-dur, 3.2s) cubic-bezier(0.23, 1, 0.32, 1) infinite;
+}
+.sd-preview-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sd-summary-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.sd-tag {
+  font: 11px var(--mono);
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--well);
+  color: var(--text-2);
+}
+.sd-tag.accent {
+  border-color: var(--accent-line);
+  color: var(--accent-text);
+}
+.sd-tag.fx {
+  border-color: #68aef0;
+  color: #68aef0;
+}
+.sd-narration-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+@keyframes sd-mini-pulse {
+  0%,
+  100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes sd-blk-pop {
+  0% {
+    opacity: 0.35;
+    transform: scale(0.95);
+  }
+  20%,
+  85% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0.35;
+    transform: scale(0.95);
+  }
+}
+@keyframes sd-push-in {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  55% {
+    transform: scale(1.1);
+  }
+}
+@keyframes sd-pull-out {
+  0%,
+  100% {
+    transform: scale(1.14);
+  }
+  55% {
+    transform: scale(1);
+  }
+}
+@keyframes sd-focus-zoom {
+  0%,
+  100% {
+    transform: scale(1) translate(0, 0);
+  }
+  55% {
+    transform: scale(1.14) translate(-12px, -8px);
+  }
+}
+@keyframes sd-orbit {
+  0%,
+  100% {
+    transform: translateX(0) rotate(0deg);
+  }
+  50% {
+    transform: translateX(10px) rotate(1.8deg);
+  }
+}
+@keyframes sd-pan-slide {
+  0%,
+  100% {
+    transform: translateX(12px);
+  }
+  55% {
+    transform: translateX(-12px);
+  }
+}
+@keyframes sd-dolly-zoom {
+  0%,
+  100% {
+    transform: scale(0.95, 1.04);
+  }
+  55% {
+    transform: scale(1.12, 0.96);
+  }
+}

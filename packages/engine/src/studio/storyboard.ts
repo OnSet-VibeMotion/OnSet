@@ -12,6 +12,8 @@ import * as launch from '../launch';
 // 风格名来自风格来源，来源由内置插件登记；导入 plugin 包保证它们都登记了。
 import '../plugin';
 import * as scene from '../scene';
+import * as shotdesign from '../shotdesign';
+import { SHOT_PATTERNS } from '../shotpatterns';
 import { writeError, writeJSON } from './http';
 import { pageGate } from './progress';
 import { type PromptCheckView, promptCheckView } from './promptchecks';
@@ -81,6 +83,8 @@ export interface StoryboardScene {
   rendered: boolean;
   /** 画面描述检查的结果（还没采用或丢掉的草稿），见 promptchecks.ts。 */
   prompt_check?: PromptCheckView;
+  /** 可视化镜头设计（来自 production/shot-designs.json，未配置时省略）。 */
+  shot_design?: shotdesign.ShotDesign;
 }
 
 export interface StoryboardResponse {
@@ -114,7 +118,11 @@ export function storyboardAPI(s: Server, request: Request): Response {
     const check = promptCheckView(root, item.id);
     if (check) item.prompt_check = check;
   }
-  return writeJSON(200, { ...board, gate: pageGate(root, 'storyboard') });
+  return writeJSON(200, {
+    ...board,
+    gate: pageGate(root, 'storyboard'),
+    shot_design_catalog: { patterns: SHOT_PATTERNS.length, fx: shotdesign.SHOWCASE_FX_CATALOG.length },
+  });
 }
 
 function readText(file: string): string | null {
@@ -282,6 +290,20 @@ function fillFromDir(
   item.rendered = rendered.get(path.resolve(dir)) ?? false;
 }
 
+function attachShotDesigns(root: string, out: StoryboardResponse): StoryboardResponse {
+  if (out.scenes.length === 0) return out;
+  try {
+    const designs = shotdesign.readShotDesigns(root).scenes;
+    for (const item of out.scenes) {
+      const saved = designs[item.id];
+      if (saved) item.shot_design = saved;
+    }
+  } catch {
+    // shot-designs.json 损坏时不阻塞分镜页读取。
+  }
+  return out;
+}
+
 export function readStoryboard(root: string): StoryboardResponse {
   const styles = styleResolver(root);
   const motions = motionResolver();
@@ -301,7 +323,7 @@ export function readStoryboard(root: string): StoryboardResponse {
     fillLaunchStoryboard(root, out, { resolveStyle: styles.resolve, resolveMotions: motions.resolve, rendered }) &&
     !out.parse_error
   ) {
-    return out;
+    return attachShotDesigns(root, out);
   }
 
   const planFile = path.join(root, storyboardPlanPath);
@@ -354,7 +376,7 @@ export function readStoryboard(root: string): StoryboardResponse {
       fillFromDir(root, item, rendered, null, null);
       out.scenes.push(item);
     }
-    return out;
+    return attachShotDesigns(root, out);
   }
 
   // 没有分镜计划（卡点项目、老项目）或计划写坏了：按项目里已有的镜头目录列出画面描述。
@@ -366,5 +388,5 @@ export function readStoryboard(root: string): StoryboardResponse {
     fillFromDir(root, item, rendered, styles, motions, launchDurations);
     out.scenes.push(item);
   }
-  return out;
+  return attachShotDesigns(root, out);
 }
