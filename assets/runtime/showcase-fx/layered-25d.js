@@ -246,7 +246,8 @@ export function createLayered25D(container, config = {}) {
   let layers = Array.isArray(config.layers) && config.layers.length > 0 ? config.layers : buildProceduralLayers(width, height);
   const depthMap = config.depthMap || null;
 
-  const uploadTex = (tex, img) => {
+  const uploadTex = (tex, img, unit) => {
+    glState.gl.activeTexture(unit);
     glState.gl.bindTexture(glState.gl.TEXTURE_2D, tex);
     glState.gl.texImage2D(glState.gl.TEXTURE_2D, 0, glState.gl.RGBA, glState.gl.RGBA, glState.gl.UNSIGNED_BYTE, img);
   };
@@ -254,13 +255,13 @@ export function createLayered25D(container, config = {}) {
   function getLayerTex(key, img) {
     if (!glState || !img) return null;
     let tex = glState.layerTextures.get(key);
-    if (!tex) { tex = glState.createTex(); uploadTex(tex, img); glState.layerTextures.set(key, tex); }
+    if (!tex) { glState.gl.activeTexture(glState.gl.TEXTURE0); tex = glState.createTex(); uploadTex(tex, img, glState.gl.TEXTURE0); glState.layerTextures.set(key, tex); }
     return tex;
   }
 
   function getDepthTex() {
     if (!glState || !depthMap) return null;
-    if (!glState.depthTex) { glState.depthTex = glState.createTex(); uploadTex(glState.depthTex, depthMap); }
+    if (!glState.depthTex) { glState.gl.activeTexture(glState.gl.TEXTURE1); glState.depthTex = glState.createTex(); uploadTex(glState.depthTex, depthMap, glState.gl.TEXTURE1); }
     return glState.depthTex;
   }
 

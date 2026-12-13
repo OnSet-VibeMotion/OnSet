@@ -289,8 +289,33 @@ export async function renderLayeredScene(
         },
         sessionId,
       );
-      await transport.send('Page.navigate', { url: `${server.baseUrl}/scene.html` }, sessionId);
-      await loadPromise;
+      const navRes = (await transport.send('Page.navigate', { url: `${server.baseUrl}/scene.html` }, sessionId)) as {
+        errorText?: string;
+      };
+      if (typeof navRes?.errorText === 'string' && navRes.errorText !== '') {
+        throw new Error(`layered-25d 页面导航失败：${navRes.errorText}`);
+      }
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        const finish = (fn: () => void) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          opts.signal?.removeEventListener('abort', onAbort);
+          fn();
+        };
+        const onAbort = () => finish(() => reject(opts.signal?.reason ?? new Error('layered-25d 页面加载已取消')));
+        const timer = setTimeout(() => finish(() => reject(new Error('layered-25d 页面加载超时（20s）'))), 20_000);
+        if (opts.signal?.aborted) {
+          onAbort();
+          return;
+        }
+        opts.signal?.addEventListener('abort', onAbort, { once: true });
+        loadPromise.then(
+          () => finish(resolve),
+          (err) => finish(() => reject(err)),
+        );
+      });
 
       const readyEval = (await transport.send(
         'Runtime.evaluate',

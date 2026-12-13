@@ -9,7 +9,7 @@ import { stageResourceMounts, stageWaitingMessage } from '../stage';
 import { missingComponents, sceneComponentPlan } from './component-plan';
 import { componentMounts } from './components';
 import { contained, findProjectRoot, type Scene } from './scene';
-import { allSkills, FilmStyleOwnKey, ShowcaseFxSkillName } from './skills';
+import { allSkills, FilmStyleOwnKey, Layered25DSkillName, ShowcaseFxSkillName } from './skills';
 import { VerificationError } from './verification';
 
 function readStyleSharedRuntimes(
@@ -78,7 +78,7 @@ export function resourceFiles(s: Scene, resolved: Record<string, string>): rende
       mounts.push({ from, to: rt.to });
     }
   }
-  if (resolved[ShowcaseFxSkillName]) {
+  if (resolved[ShowcaseFxSkillName] || resolved[Layered25DSkillName]) {
     const addRuntime = (id: string) => {
       const key = `${id}=>vendor/${id}`;
       if (mountedRuntimes.has(key)) return;

@@ -1,5 +1,5 @@
 /**
- * agy 非交互调用指令构造、JSON/NDJSON 输出解析与 brain 产物路径确定性定位。
+ * agy 非交互调用指令构造、JSON/NDJSON 输出解析与 brain 产物路径确定性安全定位。
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,9 +8,15 @@ import { lookPath, MissingToolPrefix } from '../envutil';
 import type { LayerImageRequest } from './types';
 
 export const ImageExts = new Set(['.png', '.webp', '.jpg', '.jpeg']);
+const SafeConversationIdRe = /^[a-zA-Z0-9._-]+$/;
 
 export interface ParsedAgyOutput {
   conversationId?: string;
+  /** 显式结构化字段（image_path / artifact_path 等）提取的候选路径，按结果逆序排列（最终记录优先）。 */
+  structuredImagePaths: string[];
+  /** 自由文本回退提取的候选路径，按结果逆序排列。 */
+  textImagePaths: string[];
+  /** 向后兼容的合并候选列表（structured 优先于 text）。 */
   imagePaths: string[];
   raw: unknown;
 }
@@ -69,7 +75,7 @@ function extractImagePathsFromText(text: string): string[] {
   return hits;
 }
 
-/** 从 agy `--output-format json`（单对象或 NDJSON）中确定性提取会话 ID 与产物路径。 */
+/** 从 agy `--output-format json`（单对象或 NDJSON）中确定性提取会话 ID 与产物路径（最终结构化结果优先于日志）。 */
 export function parseAgyJsonOutput(stdout: string): ParsedAgyOutput {
   const trimmed = stdout.trim();
   const objects: Record<string, unknown>[] = [];
@@ -96,11 +102,18 @@ export function parseAgyJsonOutput(stdout: string): ParsedAgyOutput {
   }
 
   let conversationId: string | undefined;
-  const imagePaths: string[] = [];
+  const structuredRaw: string[] = [];
+  const textRaw: string[] = [];
+
   const visit = (node: unknown): void => {
     if (!node) return;
     if (typeof node === 'string') {
-      for (const p of extractImagePathsFromText(node)) imagePaths.push(p);
+      // 若文本本身包含内嵌 JSON（如 {"image_path": "..."}），优先提取其中的结构化 image_path。
+      const jsonObjRe = /\{\s*"(?:image_path|imagePath|artifact_path|artifactPath)"\s*:\s*"([^"]+)"\s*\}/g;
+      for (const m of node.matchAll(jsonObjRe)) {
+        if (m[1] && ImageExts.has(path.extname(m[1]).toLowerCase())) structuredRaw.push(m[1]);
+      }
+      for (const p of extractImagePathsFromText(node)) textRaw.push(p);
       return;
     }
     if (Array.isArray(node)) {
@@ -116,21 +129,43 @@ export function parseAgyJsonOutput(stdout: string): ParsedAgyOutput {
       }
       for (const key of ['image_path', 'imagePath', 'artifact_path', 'artifactPath', 'file_path', 'path']) {
         if (typeof rec[key] === 'string' && ImageExts.has(path.extname(rec[key]!).toLowerCase())) {
-          imagePaths.push(rec[key]!);
+          structuredRaw.push(rec[key]!);
         }
       }
       for (const val of Object.values(rec)) visit(val);
     }
   };
+
   for (const obj of objects) visit(obj);
-  if (imagePaths.length === 0 && trimmed) {
-    imagePaths.push(...extractImagePathsFromText(trimmed));
+  if (structuredRaw.length === 0 && textRaw.length === 0 && trimmed) {
+    textRaw.push(...extractImagePathsFromText(trimmed));
   }
+
+  // 逆序去重：让最终 NDJSON 记录排在早期进度记录之前
+  const structuredImagePaths = [...new Set(structuredRaw.reverse())];
+  const textImagePaths = [...new Set(textRaw.reverse())];
+  const imagePaths = [...new Set([...structuredImagePaths, ...textImagePaths])];
+
   return {
     conversationId,
-    imagePaths: [...new Set(imagePaths)],
+    structuredImagePaths,
+    textImagePaths,
+    imagePaths,
     raw: objects.length === 1 ? objects[0] : objects.length > 1 ? objects : trimmed,
   };
+}
+
+function tryRealpath(p: string): string | null {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return null;
+  }
+}
+
+function isStrictlyUnder(realChild: string, realParent: string): boolean {
+  const rel = path.relative(realParent, realChild);
+  return rel !== '' && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
 }
 
 function listImagesInDir(dir: string): string[] {
@@ -147,12 +182,11 @@ function listImagesInDir(dir: string): string[] {
   return out;
 }
 
-function isUnderDir(file: string, dir: string): boolean {
-  const rel = path.relative(path.resolve(dir), path.resolve(file));
-  return rel !== '' && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
-}
-
-/** 确定性定位 agy 生成的图像文件（优先 JSON 返回路径 -> brain/<conversation_id>/ -> 临时工作区）。 */
+/**
+ * 确定性且严格隔离地定位 agy 生成的图像文件：
+ * - 仅允许读取本次会话目录（brainDir/<conversationId>/，须真实位于 brainDir 内）或临时 workDir 内、且不在 refsDir 内的真实文件；
+ * - 优先使用最终结果中的结构化 image_path，其次文本回退、会话目录扫描与临时工作区扫描。
+ */
 export function locateAgyArtifact(
   parsed: ParsedAgyOutput,
   imageName: string,
@@ -160,16 +194,40 @@ export function locateAgyArtifact(
   workDir: string,
   refsDir: string,
 ): string | null {
-  const notRef = (p: string): boolean => !isUnderDir(p, refsDir);
-  for (const candidate of parsed.imagePaths) {
-    const abs = path.resolve(candidate);
-    if (notRef(abs) && fs.existsSync(abs) && fs.statSync(abs).isFile() && fs.statSync(abs).size > 0) {
-      return abs;
+  const realBrain = tryRealpath(brainDir);
+  const realWork = tryRealpath(workDir);
+  const realRefs = tryRealpath(refsDir);
+
+  let realConvDir: string | null = null;
+  if (parsed.conversationId && SafeConversationIdRe.test(parsed.conversationId) && realBrain) {
+    const candidateConv = tryRealpath(path.join(realBrain, parsed.conversationId));
+    if (candidateConv && isStrictlyUnder(candidateConv, realBrain) && fs.statSync(candidateConv).isDirectory()) {
+      realConvDir = candidateConv;
     }
   }
 
+  const allowedRoots = [realConvDir, realWork].filter((d): d is string => Boolean(d));
+  const validateCandidate = (candidate: string): string | null => {
+    const realFile = tryRealpath(path.resolve(candidate));
+    if (!realFile) return null;
+    if (realRefs && isStrictlyUnder(realFile, realRefs)) return null;
+    if (!allowedRoots.some((root) => isStrictlyUnder(realFile, root))) return null;
+    try {
+      const stat = fs.statSync(realFile);
+      if (!stat.isFile() || stat.size <= 0) return null;
+    } catch {
+      return null;
+    }
+    return realFile;
+  };
+
+  for (const candidate of parsed.structuredImagePaths) {
+    const valid = validateCandidate(candidate);
+    if (valid) return valid;
+  }
+
   const pickBest = (files: string[]): string | null => {
-    const valid = files.filter((f) => notRef(f) && fs.statSync(f).size > 0);
+    const valid = files.map(validateCandidate).filter((f): f is string => Boolean(f));
     if (valid.length === 0) return null;
     const prefix = imageName.toLowerCase();
     const matched = valid.filter((f) => path.basename(f).toLowerCase().startsWith(prefix));
@@ -178,11 +236,15 @@ export function locateAgyArtifact(
     return pool[0]!;
   };
 
-  if (parsed.conversationId) {
-    const convDir = path.join(brainDir, parsed.conversationId);
-    const hit = pickBest(listImagesInDir(convDir));
+  if (realConvDir) {
+    const hit = pickBest(listImagesInDir(realConvDir));
     if (hit) return hit;
   }
 
-  return pickBest(listImagesInDir(workDir));
+  for (const candidate of parsed.textImagePaths) {
+    const valid = validateCandidate(candidate);
+    if (valid) return valid;
+  }
+
+  return realWork ? pickBest(listImagesInDir(realWork)) : null;
 }

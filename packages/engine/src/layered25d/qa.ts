@@ -13,6 +13,7 @@ import {
   type RgbaImage,
   type RgbImage,
   resizeRgb,
+  resizeRgba,
   type Toolchain,
 } from '../mediaprobe';
 import type { AlignedLayerInfo, DepthMapStats } from './types';
@@ -159,6 +160,40 @@ function buildPanelStrip(
     drawTileBadge(canvas, x, y, tileWidth, tileHeight, panels[i]!.label);
   }
   return canvas;
+}
+
+/** 将原始深度图缩放到目标尺寸并转为纯灰度 RGBA，同时统计 min/max/mean 亮度。 */
+export function normalizeDepthImage(
+  img: RgbaImage,
+  targetW: number,
+  targetH: number,
+): { image: RgbaImage; minLuma: number; maxLuma: number; meanLuma: number } {
+  const resized = resizeRgba(img, targetW, targetH);
+  const rgba = new Uint8Array(targetW * targetH * 4);
+  let minLuma = 255;
+  let maxLuma = 0;
+  let sumLuma = 0;
+  const total = targetW * targetH;
+  for (let i = 0; i < total; i++) {
+    const p = i * 4;
+    const luma = Math.min(
+      255,
+      Math.max(0, Math.round(resized.rgba[p]! * 0.299 + resized.rgba[p + 1]! * 0.587 + resized.rgba[p + 2]! * 0.114)),
+    );
+    rgba[p] = luma;
+    rgba[p + 1] = luma;
+    rgba[p + 2] = luma;
+    rgba[p + 3] = 255;
+    if (luma < minLuma) minLuma = luma;
+    if (luma > maxLuma) maxLuma = luma;
+    sumLuma += luma;
+  }
+  return {
+    image: { width: targetW, height: targetH, rgba },
+    minLuma,
+    maxLuma,
+    meanLuma: total > 0 ? Math.round((sumLuma / total) * 100) / 100 : 0,
+  };
 }
 
 /** 生成 3 份视觉 QA 产物：qa-composite.jpg、qa-sheet.jpg 与可选 qa-depth.jpg。 */

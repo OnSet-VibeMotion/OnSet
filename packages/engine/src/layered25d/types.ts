@@ -85,6 +85,7 @@ export interface LayerImageRequest {
 
 export interface ProviderRunOptions {
   env: Record<string, string>;
+  unsafe?: boolean;
   retries?: number;
   retryBaseDelayMs?: number;
   timeoutMs?: number;
@@ -130,6 +131,7 @@ export interface GenerateLayersOptions {
   retries?: number;
   retryBaseDelayMs?: number;
   dryRun?: boolean;
+  unsafe?: boolean;
   env?: Record<string, string>;
   signal?: AbortSignal;
 }

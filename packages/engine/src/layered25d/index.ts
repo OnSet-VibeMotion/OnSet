@@ -3,6 +3,7 @@ export {
   type AgyExecInput,
   type AgyExecOutput,
   type AgyProviderConfig,
+  buildAgyCommandSpec,
   buildAgyInstruction,
   createAgyLayerProvider,
   locateAgyArtifact,

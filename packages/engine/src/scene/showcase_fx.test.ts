@@ -10,7 +10,14 @@ import { builtinSources } from '../project/testsupport';
 import { prepareResources } from './resources';
 import { previewOutputPath } from './run_preview';
 import { buildPrompt, load, outputPath } from './scene';
-import { resolveAllSkills, ShowcaseFxSkillName, showcaseFxPrompt, stagedSkills } from './skills';
+import {
+  Layered25DSkillName,
+  layered25DPrompt,
+  resolveAllSkills,
+  ShowcaseFxSkillName,
+  showcaseFxPrompt,
+  stagedSkills,
+} from './skills';
 
 const temps: string[] = [];
 function tempDir(): string {
@@ -164,9 +171,21 @@ describe('showcase-fx offline runtime, skill, and preview helpers', () => {
     expect(threeDRes['asset:vendor/showcase-fx/globe-arcs-3d.js']).toMatch(/^[a-f0-9]{64}$/);
     expect(threeDRes['asset:vendor/three/three.module.js']).toMatch(/^[a-f0-9]{64}$/);
 
+    // 4. layered-25d scene: resolves BOTH layered-25d and showcase-fx skills and mounts vendor/showcase-fx/layered-25d.js
+    const layered = makeScene('scene-layered', 'Use layered-25d single-image parallax for opening hero.');
+    const layeredSkills = resolveAllSkills('claude', layered.directory, env, layered);
+    expect(layeredSkills[Layered25DSkillName]).toBe(path.join(proj, '.agents', 'skills'));
+    expect(layeredSkills[ShowcaseFxSkillName]).toBe(path.join(proj, '.agents', 'skills'));
+    const layeredRes = prepareResources(layered, layeredSkills);
+    expect(layeredRes['asset:vendor/showcase-fx/layered-25d.js']).toMatch(/^[a-f0-9]{64}$/);
+    const layeredPrompt = buildPrompt(layered, layeredSkills);
+    expect(stagedSkills(layeredSkills, layeredPrompt).map((x) => x.name)).toContain(Layered25DSkillName);
+
     // Prompt fallback never leaks local paths
     expect(showcaseFxPrompt('')).toContain(ShowcaseFxSkillName);
     expect(showcaseFxPrompt('')).not.toContain('/tmp/');
+    expect(layered25DPrompt('')).toContain(Layered25DSkillName);
+    expect(layered25DPrompt('')).not.toContain('/tmp/');
   });
 
   it('computes even half-res preview dimensions and isolated preview paths', () => {

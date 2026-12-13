@@ -87,12 +87,15 @@ describe('layered25d ratio matching, center crop, and prepareSourceImage', () =>
       const probed = probeImageDimensions(newToolchain(process.env as Record<string, string>), res.sourcePath);
       expect(probed).toEqual({ width: 400, height: 224 });
 
-      // Re-running prepare preserves custom plan.json
-      fs.writeFileSync(res.planPath, '{"custom":true}\n');
-      const second = await prepareSourceImage(inputImg, outDir, { ratio: 'auto' });
+      // Re-running prepare with the SAME ratio preserves custom plan.json
+      fs.writeFileSync(res.planPath, '{"ratio":"16:9","custom":true}\n');
+      const second = await prepareSourceImage(inputImg, outDir, { ratio: '16:9' });
       expect(second.planCreated).toBe(false);
-      expect(second.meta.ratio).toBe('4:3');
-      expect(fs.readFileSync(res.planPath, 'utf8')).toBe('{"custom":true}\n');
+      expect(second.meta.ratio).toBe('16:9');
+      expect(fs.readFileSync(res.planPath, 'utf8')).toBe('{"ratio":"16:9","custom":true}\n');
+
+      // Re-running prepare with a DIFFERENT ratio rejects mismatch against existing plan.json
+      await expect(prepareSourceImage(inputImg, outDir, { ratio: '9:16' })).rejects.toThrow(/不一致/);
     },
   );
 });
@@ -120,15 +123,32 @@ describe('layered25d plan.json validation and clean-room prompt builders', () =>
     expect(layerNeedsTransparency(ok.layers[1]!)).toBe(true); // plate with holes
     expect(layerNeedsTransparency(ok.layers[2]!)).toBe(true); // cutout
 
-    // Duplicate layer name
+    // Duplicate layer name (exact & case-insensitive)
     expect(() => validateLayerPlan({ ...validPlan, layers: [validPlan.layers[0], validPlan.layers[0]] }, dir)).toThrow(
       /重复/,
     );
+    expect(() =>
+      validateLayerPlan(
+        {
+          ...validPlan,
+          layers: [
+            { name: 'hero', kind: 'cutout' },
+            { name: 'Hero', kind: 'plate' },
+          ],
+        },
+        dir,
+      ),
+    ).toThrow(/重复/);
 
-    // Reserved name
+    // Reserved name & Windows reserved device names
     expect(() => validateLayerPlan({ ...validPlan, layers: [{ name: 'depth', kind: 'cutout' }] }, dir)).toThrow(
       /保留名/,
     );
+    for (const winReserved of ['CON', 'nul', 'COM1', 'lpt9']) {
+      expect(() => validateLayerPlan({ ...validPlan, layers: [{ name: winReserved, kind: 'cutout' }] }, dir)).toThrow(
+        /保留名/,
+      );
+    }
 
     // Unsafe slug
     expect(() => validateLayerPlan({ ...validPlan, layers: [{ name: '../bad', kind: 'cutout' }] }, dir)).toThrow(

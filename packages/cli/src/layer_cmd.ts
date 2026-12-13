@@ -3,12 +3,14 @@
  *
  * 不加入 CompactCoreOps（经 `tool_search` 发现、`tool_call` 执行），保持 compact MCP 核心表预算精确 +0 B。
  */
+import * as config from '@onset/engine/config';
+import * as envutil from '@onset/engine/envutil';
 import { formatFixed } from '@onset/engine/gofmt';
 import * as layered25d from '@onset/engine/layered25d';
 import { currentEnvironment } from './cli';
 import { defineGroup } from './ops/cli';
 import { bool, num, str } from './ops/common';
-import { defineOp, ParamError } from './ops/op';
+import { defineOp, isParamProvided, ParamError } from './ops/op';
 
 const prepareRatioChoices = ['auto', ...layered25d.SUPPORTED_RATIOS];
 const renderModeChoices = ['loop', 'oneshot'];
@@ -23,14 +25,16 @@ defineGroup({
   4. onset layer render <dir>                    构建离线 scene.html 并渲染 2.5D 视差 MP4（支持 loop / oneshot 与 --preview）`,
 });
 
-function parseOnlyList(raw: string): string[] | undefined {
-  const trimmed = raw.trim();
-  if (!trimmed) return undefined;
-  const parts = trimmed
+function parseOnlyList(raw: string, provided: boolean): string[] | undefined {
+  if (!provided) return undefined;
+  const parts = raw
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
-  return parts.length > 0 ? parts : undefined;
+  if (parts.length === 0) {
+    throw new ParamError('--only 不能为空，请提供至少一个逗号分隔的图层名');
+  }
+  return parts;
 }
 
 defineOp({
@@ -94,7 +98,7 @@ defineOp({
     concurrency: { type: 'integer', description: '最大并发数（1–8，默认 4）', default: 4 },
     dry_run: { type: 'boolean', description: '仅解析并输出最终提示词与参数，不调用外部生图后端', default: false },
   },
-  run: async (p, { out, signal }) => {
+  run: async (p, { out, signal, unsafe }) => {
     const dir = str(p.dir).trim();
     const provider = str(p.provider).trim() || 'agy';
     const concurrency = num(p.concurrency);
@@ -102,12 +106,21 @@ defineOp({
       throw new ParamError('concurrency 必须是 1 到 8 之间的整数');
     }
     const dryRun = bool(p.dry_run);
+    const only = parseOnlyList(str(p.only), isParamProvided(p, 'only'));
+    const hostEnv = currentEnvironment();
+    const cfg = config.load(dir || process.cwd(), hostEnv);
+    const childEnv = config.childEnvironment(cfg, hostEnv, unsafe, [
+      ...envutil.parsePassthrough(hostEnv.ONSET_PASSTHROUGH_ENV ?? ''),
+      'AGY_BIN',
+      'AGY_BRAIN_DIR',
+    ]);
     const res = await layered25d.generateLayers(dir, {
-      only: parseOnlyList(str(p.only)),
+      only,
       provider,
       concurrency,
       dryRun,
-      env: currentEnvironment(),
+      unsafe,
+      env: childEnv,
       signal,
     });
     if (dryRun) {
@@ -175,19 +188,21 @@ defineOp({
     if (modeRaw && !renderModeChoices.includes(modeRaw)) {
       throw new ParamError(`不支持的渲染模式 "${modeRaw}"（可选：loop | oneshot）`);
     }
-    const duration = num(p.duration);
-    if (p.duration !== undefined && (!Number.isFinite(duration) || duration <= 0)) {
+    const durationProvided = isParamProvided(p, 'duration');
+    const duration = durationProvided ? num(p.duration) : undefined;
+    if (durationProvided && (!Number.isFinite(duration) || (duration ?? 0) <= 0)) {
       throw new ParamError('duration 必须是大于 0 的有限数字');
     }
-    const fps = num(p.fps);
-    if (p.fps !== undefined && (!Number.isInteger(fps) || fps < 1 || fps > 120)) {
+    const fpsProvided = isParamProvided(p, 'fps');
+    const fps = fpsProvided ? num(p.fps) : undefined;
+    if (fpsProvided && (!Number.isInteger(fps) || (fps ?? 0) < 1 || (fps ?? 0) > 120)) {
       throw new ParamError('fps 必须是 1 到 120 之间的整数');
     }
     const outPath = str(p.out).trim() || undefined;
     const res = await layered25d.renderLayeredScene(dir, {
       mode: modeRaw ? (modeRaw as 'loop' | 'oneshot') : undefined,
-      durationSec: duration > 0 ? duration : undefined,
-      fps: fps > 0 ? fps : undefined,
+      durationSec: duration,
+      fps,
       preview: bool(p.preview),
       outPath,
       env: currentEnvironment(),

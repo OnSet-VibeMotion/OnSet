@@ -2,6 +2,8 @@
 import zlib from 'node:zlib';
 
 const PngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const MaxPngDimension = 16384;
+const MaxPngPixels = 64_000_000;
 
 export interface RgbaImage {
   width: number;
@@ -108,15 +110,24 @@ export function decodePngRgba(png: Buffer): RgbaImage {
   if (width <= 0 || height <= 0 || bitDepth !== 8 || interlace !== 0) {
     throw new Error(`不支持的 PNG 格式（${width}x${height} depth=${bitDepth} interlace=${interlace}）`);
   }
+  if (width > MaxPngDimension || height > MaxPngDimension || width * height > MaxPngPixels) {
+    throw new Error(`PNG 尺寸超过安全上限（${width}x${height}，最大允许 ${MaxPngPixels} 像素）`);
+  }
   const channels =
     colorType === 0 ? 1 : colorType === 2 ? 3 : colorType === 3 ? 1 : colorType === 4 ? 2 : colorType === 6 ? 4 : 0;
   if (channels === 0) throw new Error(`不支持的 PNG 颜色类型：${colorType}`);
   if (colorType === 3 && !palette) throw new Error('调色板 PNG 缺少 PLTE 块');
 
-  const raw = zlib.inflateSync(Buffer.concat(idatChunks));
   const rowBytes = width * channels;
   const stride = rowBytes + 1;
-  if (raw.length < stride * height) throw new Error('PNG 像素数据长度不足');
+  const expectedRawBytes = stride * height;
+  if (!Number.isSafeInteger(expectedRawBytes) || expectedRawBytes <= 0) {
+    throw new Error(`无效的 PNG 扫描线字节长度：${expectedRawBytes}`);
+  }
+  const raw = zlib.inflateSync(Buffer.concat(idatChunks), { maxOutputLength: expectedRawBytes });
+  if (raw.length !== expectedRawBytes) {
+    throw new Error(`PNG 解压像素数据长度不匹配（期望 ${expectedRawBytes}，实得 ${raw.length}）`);
+  }
 
   let prev = new Uint8Array(rowBytes);
   let curr = new Uint8Array(rowBytes);

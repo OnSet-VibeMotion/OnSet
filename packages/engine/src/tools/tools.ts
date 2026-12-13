@@ -17,6 +17,7 @@ export {
 export {
   AgyMcpFile,
   agyMcpJSON,
+  agySettings,
   codexMcpOverrides,
   LongToolWaitSeconds,
   longWaitServer,

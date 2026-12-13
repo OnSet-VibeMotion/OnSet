@@ -70,6 +70,21 @@ describe('onset layer CLI group & +0 B compact MCP schema budget', () => {
     const badMode = await runCli(['layer', 'render', '/tmp/o', '--mode', 'boomerang', '--json']);
     expect(badMode.code).toBe(1);
     expect(JSON.parse(badMode.stdout).ok).toBe(false);
+
+    // Empty --only list must fail instead of falling back to full generation
+    const emptyOnly = await runCli(['layer', 'generate', '/tmp/o', '--only', ',', '--dry-run', '--json']);
+    expect(emptyOnly.code).toBe(1);
+    expect(JSON.parse(emptyOnly.stdout).error).toContain('--only');
+
+    // Explicit invalid --duration 0 or --fps 0 must fail parameter check
+    const zeroDur = await runCli(['layer', 'render', '/tmp/o', '--duration', '0', '--json']);
+    expect(zeroDur.code).toBe(1);
+    expect(JSON.parse(zeroDur.stdout).error).toContain('duration');
+
+    // Omitting --duration and --fps must NOT fail parameter validation (proceeds to load scene-25d.json)
+    const missingScene = await runCli(['layer', 'render', path.join(tempDir(), 'no-scene'), '--json']);
+    expect(missingScene.code).toBe(1);
+    expect(JSON.parse(missingScene.stdout).error).toContain('scene-25d.json');
   });
 
   it.skipIf(!hasFfmpeg)('runs onset layer prepare -> generate --dry-run -> align via --json end-to-end', async () => {

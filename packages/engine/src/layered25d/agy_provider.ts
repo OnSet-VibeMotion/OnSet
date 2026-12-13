@@ -3,8 +3,10 @@
  *
  * 特性：
  * - 跨平台解析 AGY_BIN 或 PATH 中的 agy；
- * - 每次调用拷贝参考图到独立临时工作区并关闭 stdin，退出后无条件清理；
- * - 确定性定位 agy JSON 输出与 brain 目录下的生成图像并原子落盘；
+ * - 遵循 OnSet 权限契约：安全模式下使用 `--mode accept-edits --settings ...`，仅在 `unsafe: true` 时透传 `--dangerously-skip-permissions`；
+ * - Windows 超长提示词自动走 `windowsPromptInput`（`--input-format stream-json` 经 stdin 传入并关闭写端）；
+ * - 每次调用拷贝参考图到独立临时工作区，退出后无条件清理；
+ * - 确定性定位 agy JSON 输出与 brain 目录下的生成图像并原子落盘，清理旧后缀残留；
  * - 内置透明通道质检（拒绝全不透明 cutout）与 503/容量抖动指数退避重试。
  */
 import fs from 'node:fs';
@@ -14,8 +16,10 @@ import { atomicWrite } from '../fsutil';
 import { marshalIndent } from '../gojson';
 import { analyzePngAlpha, convertImageToPngRgba, newToolchain, type PngAlphaReport } from '../mediaprobe';
 import { start } from '../procgroup';
+import { agySettings, windowsPromptInput } from '../tools';
 import {
   buildAgyInstruction,
+  ImageExts,
   locateAgyArtifact,
   parseAgyJsonOutput,
   resolveAgyBinary,
@@ -34,6 +38,7 @@ export { buildAgyInstruction, locateAgyArtifact, parseAgyJsonOutput, resolveAgyB
 export interface AgyExecInput {
   binary: string;
   args: string[];
+  stdin?: string;
   cwd: string;
   env: Record<string, string>;
   timeoutMs: number;
@@ -60,6 +65,21 @@ const MinOpaqueRatio = 0.002;
 const TransientErrorRe =
   /\b(503|429|502|504)\b|resource_exhausted|capacity|overloaded|temporarily unavailable|rate limit|econnreset|etimedout|socket hang up/i;
 
+/** 构造 agy 子进程参数（遵循安全模式权限约束与 Windows 长提示词 stdin 回退）。 */
+export function buildAgyCommandSpec(
+  binary: string,
+  instruction: string,
+  unsafe: boolean,
+  platform: NodeJS.Platform = process.platform,
+): { args: string[]; stdin: string } {
+  const modeArgs = unsafe
+    ? ['--dangerously-skip-permissions']
+    : ['--mode', 'accept-edits', '--settings', agySettings({ commands: [] })];
+  const baseArgv = [binary, ...modeArgs, '-p', instruction, '--output-format', 'json'];
+  const adapted = windowsPromptInput('agy', baseArgv, instruction, platform);
+  return { args: adapted.argv.slice(1), stdin: adapted.stdin };
+}
+
 function defaultExecAgy(input: AgyExecInput): Promise<AgyExecOutput> {
   return new Promise<AgyExecOutput>((resolve, reject) => {
     const controller = new AbortController();
@@ -75,14 +95,24 @@ function defaultExecAgy(input: AgyExecInput): Promise<AgyExecOutput> {
       () => controller.abort(new Error(`agy 生成超时（>${input.timeoutMs}ms）`)),
       input.timeoutMs,
     );
+    const hasStdin = Boolean(input.stdin && input.stdin.length > 0);
 
     start(
       input.binary,
       input.args,
-      { cwd: input.cwd, env: input.env, stdio: ['ignore', 'pipe', 'pipe'], signal: controller.signal },
+      {
+        cwd: input.cwd,
+        env: input.env,
+        stdio: [hasStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+        signal: controller.signal,
+      },
       500,
     )
       .then((started) => {
+        if (hasStdin && started.child.stdin) {
+          started.child.stdin.on('error', () => {});
+          started.child.stdin.end(input.stdin);
+        }
         let stdout = '';
         let stderr = '';
         started.child.stdout?.setEncoding('utf8');
@@ -198,10 +228,11 @@ export function createAgyLayerProvider(config: AgyProviderConfig = {}): LayerIma
 
           const imageName = `${req.name}_${attempt}`;
           const instruction = buildAgyInstruction(req, imageName, stagedRefs, retryAlphaReminder);
-          const args = ['--dangerously-skip-permissions', '-p', instruction, '--output-format', 'json'];
+          const spec = buildAgyCommandSpec(binary, instruction, Boolean(opts.unsafe));
           const runRes = await execAgy({
             binary,
-            args,
+            args: spec.args,
+            stdin: spec.stdin || undefined,
             cwd: workDir,
             env: opts.env,
             timeoutMs,
@@ -279,6 +310,10 @@ export function createAgyLayerProvider(config: AgyProviderConfig = {}): LayerIma
               false,
             ) + '\n',
           );
+          // 清理同图层名的旧格式残留（例如先生成 .png，后续 --only 产出 .webp 时避免 align 读到旧图）
+          for (const otherExt of ImageExts) {
+            if (otherExt !== ext) fs.rmSync(path.join(rawDir, `${req.name}${otherExt}`), { force: true });
+          }
 
           return {
             name: req.name,

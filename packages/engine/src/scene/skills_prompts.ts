@@ -8,6 +8,7 @@ import {
   hyperFramesFormatFile,
   hyperFramesMotionFile,
   hyperFramesRuntimesFile,
+  Layered25DSkillName,
   MotionKitSkillName,
   motionKitCameraRigFile,
   motionKitGameFeelFile,
@@ -31,6 +32,7 @@ const optionalV6Skills: ReadonlySet<string> = new Set([
   'algorithmic-art',
   MotionKitSkillName,
   ShowcaseFxSkillName,
+  Layered25DSkillName,
 ]);
 
 /** 任务书/动效说明命中 motion-kit 的关键词（同时用于 optionalSkillTail 与 renderInput 指纹过滤）。 */
@@ -49,6 +51,13 @@ export function matchesShowcaseFxText(text: string): boolean {
   return showcaseFxKeywordPattern.test(text.toLowerCase());
 }
 
+/** 任务书/动效说明命中 layered-25d 的关键词（按需解析 layered-25d 技能并挂载 showcase-fx/layered-25d.js）。 */
+export const layered25DKeywordPattern = /\blayered[- ]?25d\b|分层视差|单图分层|2\.5d视差/;
+
+export function matchesLayered25DText(text: string): boolean {
+  return layered25DKeywordPattern.test(text.toLowerCase());
+}
+
 export function skillPromptSections(
   resolved: Record<string, string>,
   skills: readonly SkillDescriptor[],
@@ -61,8 +70,9 @@ export function skillPromptSections(
 ): string {
   let sections = '';
   for (const desc of skills) {
-    // motion-kit 与 showcase-fx 仅在单镜动态尾段按需注入，避免改写 v1–v5 老项目与未用它们的镜头的提示词和指纹。
-    if (desc.name === MotionKitSkillName || desc.name === ShowcaseFxSkillName) continue;
+    // motion-kit、showcase-fx 与 layered-25d 仅在单镜动态尾段按需注入，避免改写 v1–v5 老项目与未用它们的镜头的提示词和指纹。
+    if (desc.name === MotionKitSkillName || desc.name === ShowcaseFxSkillName || desc.name === Layered25DSkillName)
+      continue;
     if (v6 && optionalV6Skills.has(desc.name)) continue;
     const dir = resolved[desc.name] ?? '';
     if (directorBrief && desc.name === HyperFramesSkillName) sections += hyperFramesPrompt(dir, true, v9);
@@ -93,6 +103,7 @@ export function optionalSkillTail(
   if (/\balgorithmic[- ]?art\b|生成式艺术|算法艺术|oklab/.test(lower)) wanted.add('algorithmic-art');
   if (matchesMotionKitText(lower)) wanted.add(MotionKitSkillName);
   if (matchesShowcaseFxText(lower)) wanted.add(ShowcaseFxSkillName);
+  if (matchesLayered25DText(lower)) wanted.add(Layered25DSkillName);
   if (wanted.size === 0) return '';
   let out = '';
   for (const desc of skills) {
@@ -321,4 +332,14 @@ export function showcaseFxPrompt(skillsDir: string): string {
     '  `fisheye-focus.js`、`terminal-typer.js`、`candlestick-chart.js`、`globe-arcs-3d.js`、`vinyl-player.js`、`spotlight-reveal.js`、`colorize-swirl.js`、`dolly-zoom-3d.js`、`photo-ticker-3d.js`、`layered-25d.js`。\n' +
     '- 全部组件暴露 `createX(container, config)` 与纯时间求值 `render(t)`，原生适配 16:9 与 9:16。\n'
   );
+}
+
+/** 单图语义分层与 2.5D 视差管线（layered-25d）的按需提示词片段。 */
+export function layered25DPrompt(skillsDir: string): string {
+  const reference =
+    skillsDir !== ''
+      ? `- 本镜头涉及单图语义分层或 2.5D 视差场景，按需读取 ${Layered25DSkillName} 技能（技能目录：${path.join(skillsDir, Layered25DSkillName)}，完整拆层与接入示例见 ${SkillManifestFile}）。\n` +
+        '- 引擎已挂载 `./vendor/showcase-fx/layered-25d.js`（导出 `createLayered25D` 与 `evaluateLayeredState`，WebGL2 优先 + Canvas2D 降级，支持 `loop` 与 `oneshot`）。\n'
+      : `- 本镜头涉及单图语义分层或 2.5D 视差场景，用法与模块挂载路径以 ${Layered25DSkillName} 技能的 ${SkillManifestFile} 为准（组件导出 \`createLayered25D\` 与 \`evaluateLayeredState\`，WebGL2 优先 + Canvas2D 降级，支持 \`loop\` 与 \`oneshot\`）。\n`;
+  return '单图分层 2.5D 视差（按需）：\n' + reference;
 }

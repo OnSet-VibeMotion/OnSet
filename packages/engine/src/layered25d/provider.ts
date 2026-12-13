@@ -34,25 +34,36 @@ export function getLayerImageProvider(name = 'agy'): LayerImageProvider {
   return found;
 }
 
-function resolveReferencePaths(outDir: string, refs?: readonly string[]): string[] {
-  const sourcePath = path.join(outDir, 'source.png');
-  if (!fs.existsSync(sourcePath)) {
-    throw new Error(`找不到预处理源图：${sourcePath}（请先运行 onset layer prepare）`);
+function resolveContainedFile(realRoot: string, candidate: string, label: string): string {
+  const abs = path.resolve(realRoot, candidate);
+  const lexical = path.relative(realRoot, abs);
+  if (lexical === '' || lexical === '..' || lexical.startsWith('..' + path.sep) || path.isAbsolute(lexical)) {
+    throw new Error(`参考图路径逃出工作目录：${label}`);
   }
-  const result: string[] = [sourcePath];
-  const seen = new Set<string>([path.resolve(sourcePath)]);
+  if (!fs.existsSync(abs)) {
+    throw new Error(`找不到参考图文件：${label}`);
+  }
+  const realFile = fs.realpathSync(abs);
+  const rel = path.relative(realRoot, realFile);
+  if (rel === '' || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) {
+    throw new Error(`参考图实际路径（含符号链接）逃出工作目录：${label}`);
+  }
+  if (!fs.statSync(realFile).isFile()) {
+    throw new Error(`参考图不是普通文件：${label}`);
+  }
+  return realFile;
+}
+
+function resolveReferencePaths(outDir: string, refs?: readonly string[]): string[] {
+  const realRoot = fs.realpathSync(outDir);
+  const sourceReal = resolveContainedFile(realRoot, 'source.png', 'source.png（请先运行 onset layer prepare）');
+  const result: string[] = [sourceReal];
+  const seen = new Set<string>([sourceReal]);
   for (const rel of refs ?? []) {
-    const abs = path.resolve(outDir, rel);
-    const check = path.relative(outDir, abs);
-    if (check === '' || check === '..' || check.startsWith('..' + path.sep) || path.isAbsolute(check)) {
-      throw new Error(`参考图路径逃出工作目录：${rel}`);
-    }
-    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
-      throw new Error(`找不到参考图文件：${rel}`);
-    }
-    if (!seen.has(abs)) {
-      seen.add(abs);
-      result.push(abs);
+    const realFile = resolveContainedFile(realRoot, rel, rel);
+    if (!seen.has(realFile)) {
+      seen.add(realFile);
+      result.push(realFile);
     }
   }
   return result;
@@ -152,6 +163,7 @@ export async function generateLayers(outDir: string, opts: GenerateLayersOptions
     };
     return provider.generateImage(req, {
       env,
+      unsafe: opts.unsafe,
       retries: opts.retries,
       retryBaseDelayMs: opts.retryBaseDelayMs,
       signal: opts.signal,

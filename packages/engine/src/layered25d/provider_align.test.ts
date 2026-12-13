@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { decodePngRgba, encodePngRgba, newToolchain, probeImageDimensions } from '../mediaprobe';
-import { createAgyLayerProvider } from './agy_provider';
+import { buildAgyCommandSpec, createAgyLayerProvider, locateAgyArtifact, parseAgyJsonOutput } from './agy_provider';
 import { alignLayers, calibrateLayerDepths, computeAlignedDimensions, stripStrayAlphaSpecks } from './align';
 import { generateLayers } from './provider';
 import type { LayerPlan } from './types';
@@ -122,7 +122,10 @@ describe('agy provider: workspace isolation, brain lookup, alpha retry guard, --
     const provider = createAgyLayerProvider({
       exec: async (input) => {
         seenCwds.push(input.cwd);
-        expect(input.args).toContain('--dangerously-skip-permissions');
+        // Safe mode (default unsafe=false) MUST NOT pass --dangerously-skip-permissions
+        expect(input.args).not.toContain('--dangerously-skip-permissions');
+        expect(input.args).toContain('--mode');
+        expect(input.args).toContain('accept-edits');
         expect(input.args).toContain('--output-format');
         expect(input.args).toContain('json');
         const promptArg = input.args[input.args.indexOf('-p') + 1]!;
@@ -187,6 +190,66 @@ describe('agy provider: workspace isolation, brain lookup, alpha retry guard, --
     expect(fs.existsSync(path.join(workDir, 'layers', 'raw', 'fg_box.png'))).toBe(true);
     expect(fs.existsSync(path.join(workDir, 'layers', 'raw', 'fg_box.prompt.txt'))).toBe(true);
     expect(fs.existsSync(path.join(workDir, 'layers', 'raw', 'fg_box.result.json'))).toBe(true);
+  });
+
+  it('enforces safe/unsafe agy args, Windows long-prompt stdin fallback, artifact root isolation, and NDJSON final priority', () => {
+    const safeSpec = buildAgyCommandSpec('agy', 'short prompt', false, 'darwin');
+    expect(safeSpec.args).toContain('--mode');
+    expect(safeSpec.args).not.toContain('--dangerously-skip-permissions');
+    expect(safeSpec.stdin).toBe('');
+
+    const unsafeSpec = buildAgyCommandSpec('agy', 'short prompt', true, 'darwin');
+    expect(unsafeSpec.args).toContain('--dangerously-skip-permissions');
+
+    const longPrompt = 'x'.repeat(26000);
+    const winSpec = buildAgyCommandSpec('agy', longPrompt, false, 'win32');
+    expect(winSpec.args).toContain('--input-format');
+    expect(winSpec.args).toContain('stream-json');
+    expect(winSpec.args).not.toContain('-p');
+    expect(JSON.parse(winSpec.stdin)).toEqual({ event: 'user', message: { content: longPrompt } });
+
+    const root = tempDir();
+    const brainDir = path.join(root, 'brain');
+    const convDir = path.join(brainDir, 'conv-1');
+    const workDir = path.join(root, 'work');
+    const refsDir = path.join(workDir, 'refs');
+    const outsideImg = path.join(root, 'outside.png');
+    fs.mkdirSync(convDir, { recursive: true });
+    fs.mkdirSync(refsDir, { recursive: true });
+    fs.writeFileSync(outsideImg, makeRectPng(10, 10, [1, 2, 3, 255]));
+    const previewImg = path.join(convDir, 'old-preview.png');
+    const finalImg = path.join(convDir, 'fg_1.png');
+    fs.writeFileSync(previewImg, makeRectPng(10, 10, [4, 5, 6, 255]));
+    fs.writeFileSync(finalImg, makeRectPng(10, 10, [7, 8, 9, 255]));
+
+    // Final structured image_path wins over earlier progress log path
+    const ndjson = [
+      JSON.stringify({ conversation_id: 'conv-1', note: `saw ${previewImg}` }),
+      JSON.stringify({ conversation_id: 'conv-1', image_path: finalImg }),
+    ].join('\n');
+    const parsed = parseAgyJsonOutput(ndjson);
+    expect(locateAgyArtifact(parsed, 'fg_1', brainDir, workDir, refsDir)).toBe(fs.realpathSync(finalImg));
+
+    // Candidate outside allowed roots (brainDir/convDir or workDir) MUST be rejected
+    const outsideParsed = parseAgyJsonOutput(
+      JSON.stringify({ conversation_id: 'conv-missing', image_path: outsideImg }),
+    );
+    expect(locateAgyArtifact(outsideParsed, 'fg_1', brainDir, workDir, refsDir)).toBeNull();
+  });
+
+  it('rejects symlink references escaping workDir', async () => {
+    const { workDir, fakeAgy, brainDir } = setupWorkDir();
+    const secretFile = path.join(tempDir(), 'secret.png');
+    fs.writeFileSync(secretFile, makeRectPng(10, 10, [1, 2, 3, 255]));
+    const linkPath = path.join(workDir, 'escape.png');
+    fs.symlinkSync(secretFile, linkPath);
+    const plan = JSON.parse(fs.readFileSync(path.join(workDir, 'plan.json'), 'utf8')) as LayerPlan;
+    plan.layers[0]!.refs = ['escape.png'];
+    fs.writeFileSync(path.join(workDir, 'plan.json'), JSON.stringify(plan));
+
+    await expect(
+      generateLayers(workDir, { dryRun: true, env: { AGY_BIN: fakeAgy, AGY_BRAIN_DIR: brainDir } }),
+    ).rejects.toThrow(/逃出工作目录/);
   });
 });
 
@@ -271,6 +334,15 @@ describe('alignLayers, alpha speck cleanup, MAD calculation, and 3 QA artifacts'
       expect(fs.existsSync(res.sceneConfigPath)).toBe(true);
       expect(res.sceneConfig.depth_map).toBe('layers/aligned/depth.png');
       expect(res.sceneConfig.layers).toHaveLength(3);
+
+      // Failed re-align (missing layer) must preserve previous aligned files & scene-25d.json untouched
+      const prevBgBytes = fs.readFileSync(res.layers[0]!.aligned_path);
+      const prevCfgText = fs.readFileSync(res.sceneConfigPath, 'utf8');
+      fs.rmSync(path.join(rawDir, 'fg_hero.png'));
+      fs.writeFileSync(path.join(rawDir, 'bg_extend.png'), makeRectPng(200, 90, [99, 99, 99, 255]));
+      await expect(alignLayers(workDir)).rejects.toThrow(/fg_hero/);
+      expect(fs.readFileSync(res.layers[0]!.aligned_path).equals(prevBgBytes)).toBe(true);
+      expect(fs.readFileSync(res.sceneConfigPath, 'utf8')).toBe(prevCfgText);
     },
   );
 });

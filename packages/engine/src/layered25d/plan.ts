@@ -22,6 +22,7 @@ import {
 
 const SafeSlugRe = /^[a-zA-Z0-9_-]+$/;
 const ReservedLayerNames = new Set(['depth', 'source']);
+const WindowsReservedDeviceRe = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 const MinLayers = 1;
 const MaxLayers = 8;
 
@@ -142,6 +143,21 @@ export async function prepareSourceImage(
     !opts.ratio || opts.ratio === 'auto'
       ? nearestSupportedRatio(orig.width, orig.height)
       : parseSupportedRatio(opts.ratio);
+  const planPath = path.join(absOut, 'plan.json');
+  if (fs.existsSync(planPath)) {
+    let existingRatio: string | undefined;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(planPath, 'utf8')) as { ratio?: unknown };
+      if (typeof parsed?.ratio === 'string') existingRatio = parsed.ratio.trim();
+    } catch {
+      // 用户自定义的 plan.json 若暂未写完，不阻止同目录覆盖；只有显式记录了不同画幅时拦截。
+    }
+    if (existingRatio && existingRatio !== ratio) {
+      throw new Error(
+        `已有分层计划 ${planPath} 的画幅为 ${existingRatio}，与本次准备的目标画幅 ${ratio} 不一致；请更换新的输出目录，或先修改 plan.json 中的 ratio 再重跑`,
+      );
+    }
+  }
   const { rect, cropPercent } = computeCenterCrop(orig.width, orig.height, ratio);
 
   const sourcePath = path.join(absOut, 'source.png');
@@ -162,7 +178,6 @@ export async function prepareSourceImage(
   const metaPath = path.join(absOut, 'meta.json');
   atomicWrite(metaPath, marshalIndent(meta, '  ', false) + '\n');
 
-  const planPath = path.join(absOut, 'plan.json');
   let planCreated = false;
   if (!fs.existsSync(planPath)) {
     atomicWrite(planPath, marshalIndent(buildStarterPlan(ratio), '  ', false) + '\n');
@@ -256,13 +271,14 @@ export function validateLayerPlan(raw: unknown, outDir?: string): LayerPlan {
     if (typeof rec.name !== 'string' || !SafeSlugRe.test(rec.name)) {
       throw new Error(`plan.layers[${idx}].name 必须是安全 slug（仅含字母、数字、_、-）：${String(rec.name)}`);
     }
-    if (ReservedLayerNames.has(rec.name.toLowerCase())) {
+    const lowerName = rec.name.toLowerCase();
+    if (ReservedLayerNames.has(lowerName) || WindowsReservedDeviceRe.test(rec.name)) {
       throw new Error(`plan.layers[${idx}].name 不能使用保留名 "${rec.name}"`);
     }
-    if (seen.has(rec.name)) {
-      throw new Error(`plan.layers 存在重复图层名："${rec.name}"`);
+    if (seen.has(lowerName)) {
+      throw new Error(`plan.layers 存在重复图层名（不区分大小写）："${rec.name}"`);
     }
-    seen.add(rec.name);
+    seen.add(lowerName);
 
     if (typeof rec.kind !== 'string' || !(LAYER_KINDS as readonly string[]).includes(rec.kind)) {
       throw new Error(`图层 "${rec.name}" 的 kind 非法（可选：${LAYER_KINDS.join(' | ')}）`);
