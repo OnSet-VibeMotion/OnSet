@@ -206,4 +206,48 @@ describe('Visual Shot Designer Dialog in StoryboardTab', () => {
     expect(api.calls.some((c) => c.method === 'DELETE' && c.path === '/api/shot-design/scene-001')).toBe(true);
     expect(api.unmatched).toEqual([]);
   });
+
+  it('does not overwrite user edits made while /api/shot-design/recommend is still loading', async () => {
+    let resolveRec!: (value: ShotDesignRecommendResponse) => void;
+    const delayedRec = new Promise<ShotDesignRecommendResponse>((resolve) => {
+      resolveRec = resolve;
+    });
+    const noSavedBoard: StoryboardResponse = {
+      ...boardFixture,
+      scenes: [{ ...boardFixture.scenes[0]!, shot_design: undefined }],
+    };
+
+    const api = mockApi({
+      '/api/storyboard': noSavedBoard,
+      '/api/shot-design/catalog': catalogFixture,
+      '/api/shot-design/recommend': () => delayedRec,
+      '/api/assets': { assets: [] },
+      'PUT /api/shot-design/scene-001': (req: { body?: unknown }) => ({
+        ok: true,
+        design: typeof req.body === 'string' ? JSON.parse(req.body) : req.body,
+        promptSection: 'mock',
+      }),
+    });
+
+    render(<StoryboardTab version={1} busy="" onQuick={vi.fn()} onFile={vi.fn()} onScene={vi.fn()} />);
+    await userEvent.click(await screen.findByRole('button', { name: '设计镜头' }));
+    const dialog = await screen.findByRole('dialog', { name: /设计镜头 01/ });
+
+    // Edit mood BEFORE delayed recommend resolves
+    await userEvent.click(within(dialog).getByRole('radio', { name: /高能快切/ }));
+
+    // Now resolve the delayed recommend response (which recommends crisp-explainer)
+    resolveRec(recommendFixture);
+    await screen.findByText('方向 1');
+
+    // Save and verify the user's hypercut choice was NOT overwritten
+    await userEvent.click(within(dialog).getByRole('button', { name: '保存镜头设计' }));
+    const putCall = api.calls.find((c) => c.method === 'PUT' && c.path === '/api/shot-design/scene-001');
+    expect(putCall).toBeTruthy();
+    const sent = (typeof putCall!.body === 'string' ? JSON.parse(putCall!.body) : putCall!.body) as Record<
+      string,
+      unknown
+    >;
+    expect(sent.pacingMood).toBe('hypercut');
+  });
 });

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { brandKitPromptSection, readProjectBrandKit } from '../brandkit';
 import * as filmstyle from '../filmstyle';
 import { goRound } from '../gofmt';
-import { shotDesignPromptSection } from '../shotdesign';
+import { shotDesignPromptSectionForDir } from '../shotdesign';
 import { blockPromptSections, blockValue, verifyBlockInputs } from './block';
 import { componentExportSection, sceneComponentPlan } from './component-plan';
 import { componentSection } from './components';
@@ -69,9 +69,8 @@ function projectBrandKitSection(s: Scene): string {
 }
 
 function projectShotDesignSection(s: Scene): string {
-  const root = findProjectRoot(s.directory);
-  if (!root) return '';
-  const section = shotDesignPromptSection(root, s.id);
+  if (!s.directory) return '';
+  const section = shotDesignPromptSectionForDir(s.directory, s.id);
   return section ? '\n' + section + '\n' : '';
 }
 

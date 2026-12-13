@@ -9,6 +9,7 @@ import { goClean, goPathError, goTrimSpace } from '../gofmt';
 import { marshal, sortedKeys } from '../gojson';
 import { getShotPattern, searchShotPatterns } from '../shotpatterns';
 import { getShowcaseFx, suggestEnumValue } from './catalog';
+import { withShotDesignLock } from './freeze';
 import {
   CAMERA_MOVES,
   LAYOUT_BLOCK_ROLES,
@@ -228,10 +229,13 @@ export function shotDesignsFilePath(projectDir: string): string {
   return path.join(projectDir, ShotDesignsRelPath);
 }
 
-/** Read `<projectDir>/production/shot-designs.json`; returns empty schema-1 container if absent. */
-export function readShotDesigns(projectDir: string): ShotDesignsFile {
+/**
+ * Read raw `<projectDir>/production/shot-designs.json` scenes map without dropping
+ * malformed entries of unrelated scenes so writes never silently wipe recoverable data.
+ */
+function readRawShotDesignScenes(projectDir: string): Record<string, unknown> {
   const file = shotDesignsFilePath(projectDir);
-  if (!fs.existsSync(file)) return { schema: 1, scenes: {} };
+  if (!fs.existsSync(file)) return {};
   let raw: string;
   try {
     raw = fs.readFileSync(file, 'utf8');
@@ -255,13 +259,19 @@ export function readShotDesigns(projectDir: string): ShotDesignsFile {
   if (!scenesRaw || typeof scenesRaw !== 'object' || Array.isArray(scenesRaw)) {
     throw new ShotDesignValidationError(`${ShotDesignsRelPath} 的 scenes 字段必须是对象`);
   }
+  return { ...(scenesRaw as Record<string, unknown>) };
+}
+
+/** Read `<projectDir>/production/shot-designs.json`; returns empty schema-1 container if absent. */
+export function readShotDesigns(projectDir: string): ShotDesignsFile {
+  const scenesRaw = readRawShotDesignScenes(projectDir);
   const scenes: Record<string, ShotDesign> = {};
-  for (const [key, val] of Object.entries(scenesRaw as Record<string, unknown>)) {
+  for (const [key, val] of Object.entries(scenesRaw)) {
     try {
       const validated = validateShotDesign(val, key);
       scenes[validated.sceneId] = validated;
     } catch {
-      // 跳过损坏单条记录以免阻塞整个项目分镜页加载。
+      // 容错展示：跳过损坏单条记录以免阻塞分镜页加载（写入路径使用 readRawShotDesignScenes 保留原记录）。
     }
   }
   return { schema: 1, scenes };
@@ -277,32 +287,36 @@ export function readSceneShotDesign(projectDir: string, sceneId: string): ShotDe
   }
 }
 
-function persistShotDesigns(projectDir: string, fileData: ShotDesignsFile): void {
+function persistRawShotDesigns(projectDir: string, rawScenes: Record<string, unknown>): void {
   const file = shotDesignsFilePath(projectDir);
-  const ordered: ShotDesignsFile = {
+  const ordered = {
     schema: 1,
-    scenes: sortedKeys(fileData.scenes),
+    scenes: sortedKeys(rawScenes),
   };
   const json = marshal(ordered, { indent: '  ', escapeHTML: false }) + '\n';
   atomicWrite(file, json, 0o644);
 }
 
-/** Validate and atomically save one scene's ShotDesign into `production/shot-designs.json`. */
+/** Validate and atomically save one scene's ShotDesign under a cross-process project lock. */
 export function writeSceneShotDesign(projectDir: string, input: ShotDesign): ShotDesign {
   const validated = validateShotDesign(input);
   validated.updatedAt = new Date().toISOString();
-  const store = readShotDesigns(projectDir);
-  store.scenes[validated.sceneId] = validated;
-  persistShotDesigns(projectDir, store);
+  withShotDesignLock(projectDir, () => {
+    const rawScenes = readRawShotDesignScenes(projectDir);
+    rawScenes[validated.sceneId] = validated;
+    persistRawShotDesigns(projectDir, rawScenes);
+  });
   return validated;
 }
 
-/** Remove one scene's custom ShotDesign back to AI default. */
+/** Remove one scene's custom ShotDesign back to AI default under a cross-process project lock. */
 export function clearSceneShotDesign(projectDir: string, sceneId: string): { removed: boolean } {
   const id = validateSceneId(sceneId);
-  const store = readShotDesigns(projectDir);
-  if (!Object.hasOwn(store.scenes, id)) return { removed: false };
-  delete store.scenes[id];
-  persistShotDesigns(projectDir, store);
-  return { removed: true };
+  return withShotDesignLock(projectDir, () => {
+    const rawScenes = readRawShotDesignScenes(projectDir);
+    if (!Object.hasOwn(rawScenes, id)) return { removed: false };
+    delete rawScenes[id];
+    persistRawShotDesigns(projectDir, rawScenes);
+    return { removed: true };
+  });
 }

@@ -10,6 +10,7 @@ import * as shotdesign from '../shotdesign';
 import * as shotpatterns from '../shotpatterns';
 import { DecodeError, decodeJSON, methodNotAllowed, writeError, writeJSON } from './http';
 import type { Server } from './studio';
+import { writeTaskError } from './tasks';
 
 /** GET /api/shot-design/catalog — 67 shotpatterns + 10 showcase-fx + bilingual enum metadata. */
 export function shotDesignCatalogAPI(request: Request): Response {
@@ -98,8 +99,19 @@ export async function shotDesignSceneAPI(s: Server, request: Request, rest: stri
     } catch (err) {
       return writeError(400, 'invalid_json', err instanceof DecodeError ? err.message : (err as Error).message);
     }
+    let validated: shotdesign.ShotDesign;
     try {
-      const validated = shotdesign.validateShotDesign({ ...body, sceneId }, sceneId);
+      validated = shotdesign.validateShotDesign({ ...body, sceneId }, sceneId);
+    } catch (err) {
+      const status = err instanceof shotdesign.ShotDesignValidationError ? 400 : 500;
+      return writeError(status, 'invalid_shot_design', (err as Error).message);
+    }
+    try {
+      s.acquire(p.path, '保存镜头视觉设计 ' + sceneId);
+    } catch (err) {
+      return writeTaskError(err);
+    }
+    try {
       const saved = shotdesign.writeSceneShotDesign(p.path, validated);
       return writeJSON(200, {
         ok: true,
@@ -110,15 +122,24 @@ export async function shotDesignSceneAPI(s: Server, request: Request, rest: stri
     } catch (err) {
       const status = err instanceof shotdesign.ShotDesignValidationError ? 400 : 500;
       return writeError(status, 'invalid_shot_design', (err as Error).message);
+    } finally {
+      s.release(p.path);
     }
   }
 
   if (request.method === 'DELETE') {
     try {
+      s.acquire(p.path, '清除镜头视觉设计 ' + sceneId);
+    } catch (err) {
+      return writeTaskError(err);
+    }
+    try {
       const res = shotdesign.clearSceneShotDesign(p.path, sceneId);
       return writeJSON(200, { ok: true, sceneId, removed: res.removed });
     } catch (err) {
       return writeError(400, 'invalid_shot_design', (err as Error).message);
+    } finally {
+      s.release(p.path);
     }
   }
 

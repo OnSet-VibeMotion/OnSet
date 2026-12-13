@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, del, errorText, put } from '../../api';
 import type {
   ShotAspectRatio,
@@ -43,6 +43,7 @@ export function ShotDesignerDialog({ scene, sceneNo, busy, onSaved, onRenderWith
       };
 
   const [draft, setDraft] = useState<ShotDesign>(initial);
+  const dirtyRef = useRef(false);
   const [catalog, setCatalog] = useState<ShotDesignCatalogResponse | null>(null);
   const [recommend, setRecommend] = useState<ShotDesignRecommendResponse | null>(null);
   const [assets, setAssets] = useState<string[]>([]);
@@ -52,6 +53,7 @@ export function ShotDesignerDialog({ scene, sceneNo, busy, onSaved, onRenderWith
 
   useEffect(() => {
     let live = true;
+    dirtyRef.current = false;
     setLoading(true);
     const loadCatalog = api<ShotDesignCatalogResponse>('/api/shot-design/catalog').catch(() => null);
     const loadRec = api<ShotDesignRecommendResponse>(
@@ -69,10 +71,12 @@ export function ShotDesignerDialog({ scene, sceneNo, busy, onSaved, onRenderWith
       if (cat) setCatalog(cat);
       if (rec) {
         setRecommend(rec);
-        if (rec.current) {
-          setDraft({ ...rec.current, sceneId: scene.id });
-        } else if (!scene.shot_design && rec.recommendations[0]?.suggestedDesign) {
-          setDraft({ ...rec.recommendations[0].suggestedDesign, sceneId: scene.id });
+        if (!dirtyRef.current) {
+          if (rec.current) {
+            setDraft({ ...rec.current, sceneId: scene.id });
+          } else if (!scene.shot_design && rec.recommendations[0]?.suggestedDesign) {
+            setDraft({ ...rec.recommendations[0].suggestedDesign, sceneId: scene.id });
+          }
         }
       }
       setAssets(assetPaths);
@@ -92,6 +96,7 @@ export function ShotDesignerDialog({ scene, sceneNo, busy, onSaved, onRenderWith
   }, [onClose, saving]);
 
   const applyPatch = (patch: Partial<ShotDesign>, replaceAll = false) => {
+    dirtyRef.current = true;
     setError('');
     setDraft((prev) => (replaceAll ? { sceneId: scene.id, ...patch } : { ...prev, ...patch, sceneId: scene.id }));
   };

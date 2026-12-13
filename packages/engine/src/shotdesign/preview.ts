@@ -60,10 +60,12 @@ export function renderShotPreviewHtml(design: ShotDesign, opts: ShotPreviewOptio
       const delayMs = motion.anticipationMs + idx * motion.staggerMs;
       const text = escapeHtml(b.label || blockRoleLabel(b.role));
       return `
-      <g class="blk" data-delay="${delayMs}" transform="translate(${bx},${by})">
-        <rect width="${bw}" height="${bh}" rx="10" fill="${style.fill}" stroke="${style.stroke}" stroke-width="2" />
-        <text x="10" y="20" fill="${style.stroke}" font-size="11" font-family="ui-monospace,monospace">${escapeHtml(b.role.toUpperCase())}</text>
-        <text x="${Math.round(bw / 2)}" y="${Math.round(bh / 2) + 5}" text-anchor="middle" fill="#f3f5f8" font-size="13" font-weight="600">${text}</text>
+      <g transform="translate(${bx},${by})">
+        <g class="blk" data-delay="${delayMs}">
+          <rect width="${bw}" height="${bh}" rx="10" fill="${style.fill}" stroke="${style.stroke}" stroke-width="2" />
+          <text x="10" y="20" fill="${style.stroke}" font-size="11" font-family="ui-monospace,monospace">${escapeHtml(b.role.toUpperCase())}</text>
+          <text x="${Math.round(bw / 2)}" y="${Math.round(bh / 2) + 5}" text-anchor="middle" fill="#f3f5f8" font-size="13" font-weight="600">${text}</text>
+        </g>
       </g>`;
     })
     .join('\n');

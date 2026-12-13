@@ -12,6 +12,7 @@ import {
   TEXT_DENSITY_META,
   TRANSITION_IN_META,
 } from './catalog';
+import { resolveEffectiveShotDesign } from './freeze';
 import { mapShotDesignMotion } from './motion_map';
 import { readSceneShotDesign, readShotDesigns, ShotDesignsRelPath } from './schema';
 import type { EnumOptionMeta, NormalizedBox, ShotDesign } from './types';
@@ -88,6 +89,26 @@ export function formatShotDesignForPrompt(design: ShotDesign): string {
     '- 执行要求：严格按上述构图重心、运镜轨迹、字量预算与 Disney 节奏参数实现；不与确定性/安全区强制规则冲突。',
   );
   return lines.join('\n');
+}
+
+/** Return the compiled Shot Design prompt section for a scene dir (honoring frozen audition snapshot), or `''`. */
+export function shotDesignPromptSectionForDir(sceneDir: string, sceneId: string): string {
+  const design = resolveEffectiveShotDesign(sceneDir, sceneId);
+  return design ? formatShotDesignForPrompt(design) : '';
+}
+
+/** Whether a scene directory's effective ShotDesign requests one of the 9 runtime showcase-fx ESM components. */
+export function shotDesignUsesShowcaseFxForDir(sceneDir: string, sceneId: string): boolean {
+  const design = resolveEffectiveShotDesign(sceneDir, sceneId);
+  if (!design?.fxComponent) return false;
+  return Boolean(getShowcaseFx(design.fxComponent)?.modulePath);
+}
+
+/** Whether a scene directory's effective ShotDesign requires shared Three.js runtime. */
+export function shotDesignNeedsThreeForDir(sceneDir: string, sceneId: string): boolean {
+  const design = resolveEffectiveShotDesign(sceneDir, sceneId);
+  if (!design?.fxComponent) return false;
+  return Boolean(getShowcaseFx(design.fxComponent)?.needsThree);
 }
 
 /** Return the compiled Shot Design prompt section for a scene, or `''` if none is saved. */

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { compareBytes } from '../gojson';
 import * as scene from '../scene';
 import { sceneDirs } from '../schedule';
+import { shotDesignDigest } from '../shotdesign';
 import { newUsage, type Usage, usageAdd, usageJSON } from '../tools';
 import { walkDir } from './turns';
 
@@ -123,6 +124,19 @@ function renderedFrom(dir: string, output: string, outputSize: number, files: st
   }
 }
 
+function shotDesignChangedSinceRender(dir: string, id: string, output: string, outputSize: number): boolean {
+  const currentDigest = shotDesignDigest(dir, id);
+  try {
+    const record = JSON.parse(fs.readFileSync(path.join(dir, scene.RecordFile), 'utf8')) as Record<string, unknown>;
+    const parts = record.parts as Record<string, string> | undefined;
+    if (record.output !== output || record.output_size !== outputSize || !parts) return currentDigest !== '';
+    const recordedDigest = typeof parts.shot_design === 'string' ? parts.shot_design : '';
+    return recordedDigest !== currentDigest;
+  } catch {
+    return currentDigest !== '';
+  }
+}
+
 function digestFile(file: string): string {
   try {
     return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -195,7 +209,9 @@ export function discoverScenes(root: string, platform: NodeJS.Platform = process
             return false;
           }
         });
-        stale = newer.length > 0 && !renderedFrom(dir, output, out.size, newer);
+        stale =
+          (newer.length > 0 && !renderedFrom(dir, output, out.size, newer)) ||
+          shotDesignChangedSinceRender(dir, id, output, out.size);
       } catch {
         stale = false;
       }

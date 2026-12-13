@@ -70,9 +70,18 @@ export function renderAsciiWireframe(
   return [top, ...body, bottom].join('\n');
 }
 
-/** Build a one-line copyable CLI command for applying a ShotDesign. */
+function fmtCoordBox(box: NormalizedBox): string {
+  return `${box.x},${box.y},${box.w},${box.h}`;
+}
+
+function shellQuoteIfNeeded(arg: string): string {
+  if (/^[a-zA-Z0-9_./,:@=-]+$/.test(arg)) return arg;
+  return `'${arg.replaceAll("'", "'\\''")}'`;
+}
+
+/** Build a one-line copyable CLI command that faithfully reproduces the full ShotDesign (including blocks & focus boxes). */
 export function formatShotDesignCliCommand(design: ShotDesign): string {
-  const parts: string[] = ['onset', 'shot', 'design', design.sceneId];
+  const parts: string[] = ['onset', 'shot', 'design', shellQuoteIfNeeded(design.sceneId), '--replace'];
   if (design.patternId) parts.push('--pattern', design.patternId);
   if (design.fxComponent) parts.push('--fx', design.fxComponent);
   if (design.subject) parts.push('--subject', design.subject);
@@ -80,5 +89,13 @@ export function formatShotDesignCliCommand(design: ShotDesign): string {
   if (design.pacingMood) parts.push('--mood', design.pacingMood);
   if (design.textDensity) parts.push('--density', design.textDensity);
   if (design.transitionIn && design.transitionIn !== 'auto') parts.push('--transition', design.transitionIn);
+  if (design.layoutBlocks && design.layoutBlocks.length > 0) {
+    for (const b of design.layoutBlocks) {
+      const spec = `${b.role}:${fmtCoordBox(b)}${b.label ? `:${b.label}` : ''}`;
+      parts.push('--block', shellQuoteIfNeeded(spec));
+    }
+  }
+  if (design.focusStart) parts.push('--focus-start', fmtCoordBox(design.focusStart));
+  if (design.focusEnd) parts.push('--focus-end', fmtCoordBox(design.focusEnd));
   return parts.join(' ');
 }

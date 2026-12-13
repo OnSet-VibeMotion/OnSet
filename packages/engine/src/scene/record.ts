@@ -4,6 +4,7 @@ import { atomicWrite } from '../fsutil';
 import { goPathError } from '../gofmt';
 import { compareBytes, marshalIndent, sortedKeys } from '../gojson';
 import * as renderassets from '../renderassets';
+import { shotDesignDigest } from '../shotdesign';
 import { getToolVersion } from '../version';
 import { blockValue, sceneBlocks } from './block';
 import { mapOf, type StructType, unmarshal } from './jsondecode';
@@ -133,6 +134,9 @@ export function fingerprint(
   if (memoryActive(s.memory)) parts.memory = s.memory.digest;
   // 参考范例同理：带了才有这一项，范例换了 Stale 的原因说得出来。
   if (s.exemplars && s.exemplars.names.length > 0) parts.exemplars = s.exemplars.digest;
+  // 镜头视觉设计（production/shot-designs.json 或试镜冻结快照）：未配置时不加该项，零影响既有镜头指纹。
+  const sdDigest = s.directory ? shotDesignDigest(s.directory, s.id) : '';
+  if (sdDigest !== '') parts.shot_design = sdDigest;
   const win = windowOf(s);
   for (const rel of inputFiles(s)) {
     parts['file:' + toSlash(rel)] =

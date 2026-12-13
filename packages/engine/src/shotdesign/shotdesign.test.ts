@@ -2,10 +2,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import * as audition from '../audition';
+import * as memory from '../memory';
 import * as scene from '../scene';
+import { resourceFiles } from '../scene/resources';
 import {
   brainstormShotDesigns,
   clearSceneShotDesign,
+  FrozenShotDesignFile,
   formatShotDesignForPrompt,
   mapShotDesignMotion,
   readSceneShotDesign,
@@ -13,6 +17,7 @@ import {
   recommendShotDesigns,
   renderAsciiWireframe,
   renderShotPreviewHtml,
+  resolveEffectiveShotDesign,
   SHOWCASE_FX_CATALOG,
   ShotDesignsRelPath,
   ShotDesignValidationError,
@@ -213,11 +218,97 @@ describe('Disney 12 motion mapping, prompt compilation & 0-token HTML preview', 
     );
     expect(html).toContain('<!doctype html>');
     expect(html).toContain('viewBox="0 0 360 640"');
+    expect(html).toContain('<g transform="translate(');
+    expect(html).toContain('<g class="blk" data-delay=');
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
     expect(html).not.toContain('<script>alert(1)</script>');
     expect(html).not.toMatch(/https?:\/\//);
 
     const ascii = renderAsciiWireframe({ subject: 'data-chart' }, '16:9');
     expect(ascii).toContain('G');
+  });
+
+  it('preserves malformed entries of unrelated scenes when writing or clearing another scene', () => {
+    const root = makeProject({
+      [ShotDesignsRelPath]: JSON.stringify({
+        schema: 1,
+        scenes: {
+          'scene-bad': { sceneId: 'scene-bad', cameraMove: 'not-a-real-move', notes: 'keep me recoverable' },
+          'scene-001': { sceneId: 'scene-001', cameraMove: 'static' },
+        },
+      }),
+    });
+    expect(readShotDesigns(root).scenes['scene-bad']).toBeUndefined();
+    writeSceneShotDesign(root, { sceneId: 'scene-002', cameraMove: 'push-in' });
+    const rawAfterWrite = JSON.parse(fs.readFileSync(path.join(root, ShotDesignsRelPath), 'utf8'));
+    expect(rawAfterWrite.scenes['scene-bad']).toEqual({
+      sceneId: 'scene-bad',
+      cameraMove: 'not-a-real-move',
+      notes: 'keep me recoverable',
+    });
+    expect(rawAfterWrite.scenes['scene-002'].cameraMove).toBe('push-in');
+  });
+
+  it('resolves showcase-fx skill and mounts showcase-fx + three when ONLY saved ShotDesign requests globe-arcs-3d', () => {
+    const root = makeProject({
+      'onset.conf': 'CANVAS=landscape-16x9\n',
+      'frame.md': '---\ncanvas:\n  width_px: 1920\n  height_px: 1080\n  fps: 30\n---\n',
+      '.agents/skills/showcase-fx/SKILL.md': '# showcase-fx\n',
+      'scenes/scene-001/scene.json': JSON.stringify({
+        id: 'scene-001',
+        duration_seconds: 4,
+        output: 'scene-001.mp4',
+        transcript: 'transcription.srt',
+        text: '纯口播不含特效关键词',
+      }),
+      'scenes/scene-001/prompt.md': '# 普通描述\n\n展示一个简单观点。\n',
+      'scenes/scene-001/transcription.srt': '1\n00:00:00,000 --> 00:00:04,000\n纯口播\n',
+    });
+
+    const sceneDir = path.join(root, 'scenes', 'scene-001');
+    const sc = scene.load(sceneDir);
+    expect(scene.resolveAllSkills('claude', sceneDir, {}, sc)[scene.ShowcaseFxSkillName]).toBeUndefined();
+
+    writeSceneShotDesign(root, { sceneId: 'scene-001', fxComponent: 'globe-arcs-3d', cameraMove: 'orbit' });
+    const resolved = scene.resolveAllSkills('claude', sceneDir, {}, sc);
+    expect(resolved[scene.ShowcaseFxSkillName]).toBeTruthy();
+
+    const resources = resourceFiles(sc, resolved).map((r) => r.path);
+    expect(resources.some((r) => r.startsWith('vendor/showcase-fx/'))).toBe(true);
+    expect(resources.some((r) => r.startsWith('vendor/three/'))).toBe(true);
+  });
+
+  it('freezes ShotDesign (and unconfigured null state) for auditions and includes it in audition inputDigest', () => {
+    const root = makeProject({
+      'onset.conf': 'CANVAS=landscape-16x9\n',
+      'frame.md': '---\ncanvas:\n  width_px: 1920\n  height_px: 1080\n  fps: 30\n---\n',
+      'scenes/scene-001/scene.json': JSON.stringify({
+        id: 'scene-001',
+        duration_seconds: 4,
+        output: 'scene-001.mp4',
+        transcript: 'transcription.srt',
+        text: '试镜测试',
+      }),
+      'scenes/scene-001/transcription.srt': '1\n00:00:00,000 --> 00:00:04,000\n试镜测试\n',
+    });
+    const sc = scene.load(path.join(root, 'scenes', 'scene-001'));
+
+    // Freeze when unconfigured (null), then add a live design later: frozen dir stays null
+    const contestantUnconfigured = path.join(root, 'production', 'studio', 'auditions', 'a0', 'A');
+    memory.freezeInput(sc, contestantUnconfigured);
+    expect(fs.existsSync(path.join(contestantUnconfigured, FrozenShotDesignFile))).toBe(true);
+
+    const digestBefore = audition.inputDigest(sc);
+    writeSceneShotDesign(root, { sceneId: 'scene-001', cameraMove: 'static' });
+    const digestStatic = audition.inputDigest(sc);
+    expect(digestStatic).not.toBe(digestBefore);
+    expect(resolveEffectiveShotDesign(contestantUnconfigured, 'scene-001')).toBeNull();
+
+    // Freeze with static design, then mutate live design to push-in: contestant stays static & digest changes
+    const contestantStatic = path.join(root, 'production', 'studio', 'auditions', 'a1', 'A');
+    memory.freezeInput(sc, contestantStatic);
+    writeSceneShotDesign(root, { sceneId: 'scene-001', cameraMove: 'push-in' });
+    expect(resolveEffectiveShotDesign(contestantStatic, 'scene-001')?.cameraMove).toBe('static');
+    expect(audition.inputDigest(sc)).not.toBe(digestStatic);
   });
 });

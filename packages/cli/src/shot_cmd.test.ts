@@ -130,4 +130,33 @@ describe('onset shot CLI commands', () => {
     expect(evilRef.code).toBe(1);
     expect(evilRef.stderr).toContain('禁止越界');
   });
+
+  it('reproduces brainstorm Option 1 layoutBlocks and focus boxes identically via generated cliCommand', async () => {
+    const root = makeProject();
+    // Seed an existing stale note/fx first to verify --replace cleans it out
+    await runCli(['shot', 'design', 'scene-001', '--fx', 'vinyl-player', '--note', 'old', '--project-root', root]);
+
+    const bs = await runCli(['shot', 'brainstorm', 'scene-001', '--project-root', root, '--json']);
+    expect(bs.code, bs.stderr).toBe(0);
+    const opt1 = JSON.parse(bs.stdout).data.options[0];
+    expect(opt1.cliCommand).toContain('--replace');
+    expect(opt1.cliCommand).toContain('--focus-start');
+    expect(opt1.cliCommand).toContain('--focus-end');
+    expect(opt1.cliCommand).toContain('--block');
+
+    // Tokenize single-quoted shell tokens from generated cliCommand (dropping leading "onset")
+    const tokens: string[] = [];
+    for (const m of opt1.cliCommand.matchAll(/'((?:[^']|'\\'')*)'|(\S+)/g)) {
+      tokens.push(m[1] !== undefined ? m[1].replaceAll("'\\''", "'") : m[2]!);
+    }
+    expect(tokens[0]).toBe('onset');
+    const applied = await runCli([...tokens.slice(1), '--project-root', root, '--json']);
+    expect(applied.code, applied.stderr).toBe(0);
+    const saved = JSON.parse(applied.stdout).data.design;
+    expect(saved.fxComponent).toBeUndefined();
+    expect(saved.notes).toBeUndefined();
+    expect(saved.focusStart).toEqual(opt1.design.focusStart);
+    expect(saved.focusEnd).toEqual(opt1.design.focusEnd);
+    expect(saved.layoutBlocks).toHaveLength(opt1.design.layoutBlocks.length);
+  });
 });

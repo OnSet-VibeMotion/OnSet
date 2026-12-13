@@ -5,6 +5,7 @@ import { goQuote } from '../gofmt';
 import { compareBytes } from '../gojson';
 import { freeze as freezeResources } from '../renderassets';
 import { type Attempt, blockExtraInputDirs, FrameFile, frameSource, inputFiles, type Scene } from '../scene';
+import { freezeSceneShotDesign } from '../shotdesign';
 import {
   type Episode,
   episodeToJSON,
@@ -222,6 +223,7 @@ export function freezeInput(sc: Scene, target: string): void {
   for (const rel of inputFiles(sc)) copyFile(path.join(sc.directory, rel), path.join(target, rel));
   const frame = frameSource(sc);
   if (frame) copyFile(path.join(frame.directory, frame.file), path.join(target, FrameFile));
+  freezeSceneShotDesign(sc.directory, sc.id, target);
   for (const rel of blockExtraInputDirs(sc)) {
     const root = path.join(sc.directory, rel);
     walkDir(root, (file, entry, _isDir, err) => {

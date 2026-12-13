@@ -2,6 +2,9 @@ import './testsupport';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import * as scene from '../scene';
+import { shotDesignDigest } from '../shotdesign';
+import { discoverScenes } from './scenes';
 import { newSessionFixture, studioRequest } from './testsupport';
 
 describe('studio shot-design API & storyboard enrichment', () => {
@@ -84,10 +87,55 @@ describe('studio shot-design API & storyboard enrichment', () => {
     expect(sc.shot_design.fxComponent).toBe('candlestick-chart');
     expect(sc.shot_design.cameraMove).toBe('pan-slide');
 
-    // 6. DELETE /api/shot-design/scene-001
+    // 6. Respect project write lock (409 Conflict while busy)
+    f.s.acquire(f.root, '正在对话');
+    try {
+      const busyPut = await studioRequest(
+        f.s,
+        'PUT',
+        '/api/shot-design/scene-001',
+        JSON.stringify({ cameraMove: 'push-in' }),
+      );
+      expect(busyPut.status).toBe(409);
+      const busyDel = await studioRequest(f.s, 'DELETE', '/api/shot-design/scene-001');
+      expect(busyDel.status).toBe(409);
+    } finally {
+      f.s.release(f.root);
+    }
+
+    // 7. Studio discoverScenes detects stale when ShotDesign changes or is cleared vs .onset-render.json
+    const sceneDir = path.join(f.root, 'scenes', 'scene-001');
+    const sceneJson = JSON.parse(fs.readFileSync(path.join(sceneDir, 'scene.json'), 'utf8')) as { output: string };
+    const mp4 = path.join(sceneDir, sceneJson.output);
+    fs.writeFileSync(mp4, 'fake-mp4-bytes');
+    const mp4Size = fs.statSync(mp4).size;
+    fs.writeFileSync(
+      path.join(sceneDir, scene.RecordFile),
+      JSON.stringify({
+        schema: 4,
+        output: sceneJson.output,
+        output_size: mp4Size,
+        output_sha256: 'abc',
+        fingerprint: 'fp',
+        parts: { shot_design: shotDesignDigest(sceneDir, 'scene-001') },
+      }),
+    );
+    expect(discoverScenes(f.root).find((x) => x.id === 'scene-001')?.stale).toBe(false);
+
+    await studioRequest(
+      f.s,
+      'PUT',
+      '/api/shot-design/scene-001',
+      JSON.stringify({ fxComponent: 'candlestick-chart', cameraMove: 'push-in' }),
+    );
+    expect(discoverScenes(f.root).find((x) => x.id === 'scene-001')?.stale).toBe(true);
+
+    // 8. DELETE /api/shot-design/scene-001
     const delRes = await studioRequest(f.s, 'DELETE', '/api/shot-design/scene-001');
     expect(delRes.status).toBe(200);
     expect(delRes.body.removed).toBe(true);
+    // Still stale because record was rendered WITH a shot_design and now it is cleared
+    expect(discoverScenes(f.root).find((x) => x.id === 'scene-001')?.stale).toBe(true);
 
     const sbAfter = await studioRequest(f.s, 'GET', '/api/storyboard');
     const scAfter = sbAfter.body.scenes.find((x: { id: string }) => x.id === 'scene-001');

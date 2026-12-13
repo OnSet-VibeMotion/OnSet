@@ -24,6 +24,7 @@ import {
   RecordFile as RecordFileName,
   type Scene,
 } from '../scene';
+import { FrozenShotDesignFile, shotDesignDigest } from '../shotdesign';
 import {
   type Adoption,
   type Audition,
@@ -130,6 +131,8 @@ export function inputDigest(sc: Scene): string {
     hash.update(rel + '\0' + String(body.length) + '\0');
     hash.update(body);
   }
+  const sdDigest = shotDesignDigest(sc.directory, sc.id);
+  if (sdDigest !== '') hash.update('shot_design\0' + sdDigest + '\0');
   return hash.digest('hex');
 }
 
@@ -247,6 +250,7 @@ export function adoptFiles(
     'scene.json',
     'frame.md',
     RecordFileName,
+    FrozenShotDesignFile,
     ...inputFiles(target)
       .map(toSlash)
       .filter((f) => f !== DesignFile),

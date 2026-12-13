@@ -21,14 +21,24 @@ export {
   TEXT_DENSITY_META,
   TRANSITION_IN_META,
 } from './catalog';
+export {
+  FrozenShotDesignFile,
+  freezeSceneShotDesign,
+  resolveEffectiveShotDesign,
+  shotDesignDigest,
+  withShotDesignLock,
+} from './freeze';
 export { mapShotDesignMotion } from './motion_map';
 export { renderShotPreviewHtml, type ShotPreviewOptions } from './preview';
 export {
   formatProjectShotDesignsBrief,
   formatShotDesignForPrompt,
   shotDesignNeedsThree,
+  shotDesignNeedsThreeForDir,
   shotDesignPromptSection,
+  shotDesignPromptSectionForDir,
   shotDesignUsesShowcaseFx,
+  shotDesignUsesShowcaseFxForDir,
 } from './prompt';
 export {
   buildDesignFromFx,

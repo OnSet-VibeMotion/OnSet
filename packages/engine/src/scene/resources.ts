@@ -5,7 +5,7 @@ import { assetsBase } from '../assets';
 import * as filmstyle from '../filmstyle';
 import { compareBytes } from '../gojson';
 import * as renderassets from '../renderassets';
-import { shotDesignNeedsThree } from '../shotdesign';
+import { shotDesignNeedsThreeForDir } from '../shotdesign';
 import { stageResourceMounts, stageWaitingMessage } from '../stage';
 import { missingComponents, sceneComponentPlan } from './component-plan';
 import { componentMounts } from './components';
@@ -89,7 +89,7 @@ export function resourceFiles(s: Scene, resolved: Record<string, string>): rende
       mounts.push({ from, to: `vendor/${id}` });
     };
     addRuntime('showcase-fx');
-    if (showcaseFxNeedsThree(s, root)) addRuntime('three');
+    if (showcaseFxNeedsThree(s)) addRuntime('three');
   }
   mounts.push(...stageResourceMounts(root, s.stage ?? null, mountedRuntimes));
   return renderassets.collect(mounts);
@@ -98,8 +98,8 @@ export function resourceFiles(s: Scene, resolved: Record<string, string>): rende
 const showcaseFxThreeRe =
   /\b(?:globe[- ]?arcs|dolly[- ]?zoom|three\.?js|showcase[- ]?fx\/index\.js)\b|地球航线|希区柯克变焦/i;
 
-function showcaseFxNeedsThree(s: Scene, root?: string | null): boolean {
-  if (root && shotDesignNeedsThree(root, s.id)) return true;
+function showcaseFxNeedsThree(s: Scene): boolean {
+  if (s.directory && shotDesignNeedsThreeForDir(s.directory, s.id)) return true;
   if (s.motion_effects.some((item) => showcaseFxThreeRe.test(item))) return true;
   try {
     const f = path.join(s.directory, 'prompt.md');
