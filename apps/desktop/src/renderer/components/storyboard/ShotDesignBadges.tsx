@@ -24,11 +24,15 @@ const MOOD_LABEL: Record<string, string> = {
 export function ShotDesignRow({
   design,
   sceneId,
+  hasHtml = false,
   onDesign,
+  onPreviewRender,
 }: {
   design?: ShotDesign;
   sceneId: string;
+  hasHtml?: boolean;
   onDesign: () => void;
+  onPreviewRender?: () => void;
 }) {
   return (
     <div className="sb-shot-design" data-shot-design-scene={sceneId}>
@@ -36,10 +40,20 @@ export function ShotDesignRow({
         type="button"
         className={`sb-design-btn${design ? ' active' : ''}`}
         onClick={onDesign}
-        title="打开可视化镜头设计器：看图选招、点选运镜节奏并实时预览骨架"
+        title="打开可视化镜头设计器：看图选招、空间草图画布、3 选 1 脑洞与半清试渲"
       >
         {design ? '调整镜头设计' : '设计镜头'}
       </button>
+      {hasHtml && onPreviewRender && (
+        <button
+          type="button"
+          className="sb-design-btn"
+          onClick={onPreviewRender}
+          title="执行隔离的半清 ultrafast 快速试渲（不覆盖正式高清产物）"
+        >
+          半清试渲
+        </button>
+      )}
       {design ? (
         <div className="sb-shot-badges" aria-label={`镜头 ${sceneId} 视觉设计`}>
           {design.patternId && <span className="sb-sd-badge accent">{design.patternId}</span>}
@@ -50,6 +64,8 @@ export function ShotDesignRow({
           {design.pacingMood && (
             <span className="sb-sd-badge">{MOOD_LABEL[design.pacingMood] ?? design.pacingMood}</span>
           )}
+          {(design.focusStart || design.focusEnd) && <span className="sb-sd-badge accent">聚焦轨迹</span>}
+          {design.sketchPath && <span className="sb-sd-badge accent">手绘草图</span>}
           {design.referenceAssets && design.referenceAssets.length > 0 && (
             <span className="sb-sd-badge">{design.referenceAssets.length} 个素材</span>
           )}

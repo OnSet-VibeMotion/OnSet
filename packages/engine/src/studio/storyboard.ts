@@ -79,6 +79,8 @@ export interface StoryboardScene {
   prompt?: { path: string; content: string };
   /** 镜头目录已经建好（有 scene.json）。 */
   created: boolean;
+  /** 镜头合成源码（index.html）已存在，可执行半清试渲。 */
+  has_html?: boolean;
   /** 已经有产物。 */
   rendered: boolean;
   /** 画面描述检查的结果（还没采用或丢掉的草稿），见 promptchecks.ts。 */
@@ -286,6 +288,9 @@ function fillFromDir(
   const prompt = readText(path.join(dir, 'prompt.md'));
   if (prompt !== null && prompt.trim() !== '') {
     item.prompt = { path: path.relative(root, path.join(dir, 'prompt.md')).split(path.sep).join('/'), content: prompt };
+  }
+  if (fs.existsSync(path.join(dir, 'index.html'))) {
+    item.has_html = true;
   }
   item.rendered = rendered.get(path.resolve(dir)) ?? false;
 }

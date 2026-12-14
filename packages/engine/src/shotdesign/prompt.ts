@@ -73,13 +73,19 @@ export function formatShotDesignForPrompt(design: ShotDesign): string {
     const blockDesc = design.layoutBlocks
       .map((b) => `[${b.id}/${blockRoleLabel(b.role)}${b.label ? `:${b.label}` : ''} @ ${fmtBox(b)}]`)
       .join('、');
-    lines.push(`- 空间布局块（归一化画布坐标，避让字幕安全区）：${blockDesc}。`);
+    lines.push(`- 空间布局块（严格遵循以下归一化画布坐标落位，避让字幕安全区）：${blockDesc}。`);
   }
 
   if (design.focusStart || design.focusEnd) {
     const from = design.focusStart ? fmtBox(design.focusStart) : '全画幅';
     const to = design.focusEnd ? fmtBox(design.focusEnd) : '主焦点区域';
-    lines.push(`- 相机聚焦轨迹：起始框（${from}）→ 终点框（${to}）。`);
+    lines.push(`- 相机聚焦轨迹（严格遵循起始→终点取景框变化）：起始框（${from}）→ 终点框（${to}）。`);
+  }
+
+  if (design.sketchPath) {
+    lines.push(
+      `- 用户空间草图（项目相对路径）：${design.sketchPath} — 请优先查看该手绘构图草图文件，严格遵循草图中的主体落位、视线引导箭头与圈选焦点。`,
+    );
   }
 
   if (design.referenceAssets && design.referenceAssets.length > 0) {

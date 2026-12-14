@@ -97,5 +97,6 @@ export function formatShotDesignCliCommand(design: ShotDesign): string {
   }
   if (design.focusStart) parts.push('--focus-start', fmtCoordBox(design.focusStart));
   if (design.focusEnd) parts.push('--focus-end', fmtCoordBox(design.focusEnd));
+  if (design.sketchPath) parts.push('--sketch', shellQuoteIfNeeded(design.sketchPath));
   return parts.join(' ');
 }

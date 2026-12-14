@@ -1,92 +1,51 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, del, errorText, put } from '../../api';
-import type {
-  ShotAspectRatio,
-  ShotDesign,
-  ShotDesignCatalogResponse,
-  ShotDesignRecommendResponse,
-  ShotDesignSaveResponse,
-  StoryboardScene,
-} from '../../types';
+import type { StoryboardScene } from '../../types';
+import { BlockoutCanvas } from './BlockoutCanvas';
+import { BrainstormCompare } from './BrainstormCompare';
 import { ShotBuildingBlocks } from './ShotBuildingBlocks';
 import { ShotPatternPicker } from './ShotPatternPicker';
 import { ShotWireframeStage } from './ShotWireframePreview';
+import { useShotDesigner } from './useShotDesigner';
 import './shot-designer.css';
+import './shot-blockout.css';
+
+export type DesignerViewTab = 'blocks' | 'blockout' | 'brainstorm';
+export type PreviewStageMode = 'wireframe' | 'render';
 
 interface Props {
   scene: StoryboardScene;
   sceneNo: string;
   busy: string;
+  initialTab?: DesignerViewTab;
+  initialPreviewMode?: PreviewStageMode;
   onSaved: () => void;
   onRenderWithDesign: (text: string) => void;
   onClose: () => void;
 }
 
 /**
- * Visual Shot Designer Drawer / Modal (Phase 1):
- * Replaces blank-page prompt writing with:
- *   1) Visual Pattern & Showcase FX Picker ("看图选招" + 3 brainstorm options)
- *   2) 4-Step Building Blocks (Subject, Camera Move, Pacing/Mood, Density/Transition + Assets)
- *   3) Live 0-Token Animated Wireframe Preview (16:9 / 9:16)
- *   4) Direct save to `production/shot-designs.json` + one-click re-render handoff
+ * Visual Shot Designer Drawer / Modal (Phase 1 + Phase 2):
+ *   1) 「积木与范式」: Visual Pattern & Showcase FX Picker + 4-Step Building Blocks
+ *   2) 「空间草图画布 (Blockout)」: Interactive layout blocks, Start->End focus boxes, freehand sketch pen
+ *   3) 「3 选 1 脑洞提案」: Side-by-side comparison of 3 maximally distinct visual directions
+ *   4) Right Preview Pane: 0-Token live wireframe <-> isolated `--preview` half-res fast render
  */
-export function ShotDesignerDialog({ scene, sceneNo, busy, onSaved, onRenderWithDesign, onClose }: Props) {
-  const initial: ShotDesign = scene.shot_design
-    ? { ...scene.shot_design, sceneId: scene.id }
-    : {
-        sceneId: scene.id,
-        subject: 'hero-callout',
-        cameraMove: 'push-in',
-        pacingMood: 'crisp-explainer',
-        textDensity: 'minimal',
-        transitionIn: 'auto',
-      };
-
-  const [draft, setDraft] = useState<ShotDesign>(initial);
-  const dirtyRef = useRef(false);
+export function ShotDesignerDialog({
+  scene,
+  sceneNo,
+  busy,
+  initialTab = 'blocks',
+  initialPreviewMode = 'wireframe',
+  onSaved,
+  onRenderWithDesign,
+  onClose,
+}: Props) {
+  const [activeTab, setActiveTab] = useState<DesignerViewTab>(initialTab);
+  const [previewMode, setPreviewMode] = useState<PreviewStageMode>(initialPreviewMode);
   const dialogRef = useRef<HTMLElement | null>(null);
-  const [catalog, setCatalog] = useState<ShotDesignCatalogResponse | null>(null);
-  const [recommend, setRecommend] = useState<ShotDesignRecommendResponse | null>(null);
-  const [assets, setAssets] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
 
-  useEffect(() => {
-    let live = true;
-    dirtyRef.current = false;
-    setLoading(true);
-    const loadCatalog = api<ShotDesignCatalogResponse>('/api/shot-design/catalog').catch(() => null);
-    const loadRec = api<ShotDesignRecommendResponse>(
-      `/api/shot-design/recommend?scene=${encodeURIComponent(scene.id)}`,
-    ).catch((err) => {
-      if (live) setError(errorText(err));
-      return null;
-    });
-    const loadAssets = api<{ assets?: { path: string }[] }>('/api/assets')
-      .then((res) => (res.assets ?? []).map((a) => a.path))
-      .catch(() => [] as string[]);
-
-    void Promise.all([loadCatalog, loadRec, loadAssets]).then(([cat, rec, assetPaths]) => {
-      if (!live) return;
-      if (cat) setCatalog(cat);
-      if (rec) {
-        setRecommend(rec);
-        if (!dirtyRef.current) {
-          if (rec.current) {
-            setDraft({ ...rec.current, sceneId: scene.id });
-          } else if (!scene.shot_design && rec.recommendations[0]?.suggestedDesign) {
-            setDraft({ ...rec.recommendations[0].suggestedDesign, sceneId: scene.id });
-          }
-        }
-      }
-      setAssets(assetPaths);
-      setLoading(false);
-    });
-    return () => {
-      live = false;
-    };
-  }, [scene.id, scene.shot_design]);
+  const sd = useShotDesigner(scene, sceneNo, onSaved, onRenderWithDesign, onClose);
+  const locked = sd.saving || sd.previewRendering;
 
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
@@ -98,7 +57,7 @@ export function ShotDesignerDialog({ scene, sceneNo, busy, onSaved, onRenderWith
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !saving) {
+      if (e.key === 'Escape' && !locked) {
         onClose();
         return;
       }
@@ -123,68 +82,33 @@ export function ShotDesignerDialog({ scene, sceneNo, busy, onSaved, onRenderWith
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [onClose, saving]);
+  }, [onClose, locked]);
 
-  const applyPatch = (patch: Partial<ShotDesign>, replaceAll = false) => {
-    dirtyRef.current = true;
-    setError('');
-    setDraft((prev) => (replaceAll ? { sceneId: scene.id, ...patch } : { ...prev, ...patch, sceneId: scene.id }));
-  };
+  const hasSaved = Boolean(scene.shot_design || sd.recommend?.current);
+  const hasSketch = Boolean((sd.existingSketchUrl && !sd.sketchCleared) || sd.strokes.length > 0);
+  const brainstormList = sd.recommend?.brainstorm ?? [];
 
-  const persist = async (): Promise<ShotDesignSaveResponse | null> => {
-    setSaving(true);
-    setError('');
-    try {
-      const res = await put<ShotDesignSaveResponse>(`/api/shot-design/${encodeURIComponent(scene.id)}`, draft);
-      onSaved();
-      return res;
-    } catch (err) {
-      setError(errorText(err));
-      return null;
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleSave = async () => {
-    const res = await persist();
-    if (res) onClose();
-  };
-
-  const handleSaveAndRender = async () => {
-    const res = await persist();
-    if (!res) return;
-    const tag = res.design.fxComponent
-      ? `离线特效 ${res.design.fxComponent}`
-      : res.design.patternId
-        ? `镜头招式 ${res.design.patternId}`
-        : `主体 ${res.design.subject ?? 'hero-callout'}`;
-    const summary = `我已更新镜头 ${sceneNo}（${scene.id}）的可视化镜头设计（${tag}，运镜 ${res.design.cameraMove ?? 'static'}，节奏 ${res.design.pacingMood ?? 'crisp-explainer'}），保存在 production/shot-designs.json。请按这份镜头设计契约更新并重渲镜头 ${scene.id}。`;
-    onRenderWithDesign(summary);
-    onClose();
-  };
-
-  const handleClear = async () => {
-    setSaving(true);
-    setError('');
-    try {
-      await del(`/api/shot-design/${encodeURIComponent(scene.id)}`);
-      onSaved();
-      onClose();
-    } catch (err) {
-      setError(errorText(err));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const ratio: ShotAspectRatio = recommend?.ratio ?? '16:9';
-  const hasSaved = Boolean(scene.shot_design || recommend?.current);
+  const previewStage = (
+    <ShotWireframeStage
+      design={sd.draft}
+      ratio={sd.ratio}
+      onRatioChange={sd.setRatio}
+      narration={scene.text || sd.recommend?.narration}
+      hasSketch={hasSketch}
+      previewMode={previewMode}
+      onPreviewModeChange={setPreviewMode}
+      hasHtml={sd.hasHtml}
+      previewVideo={sd.previewVideo}
+      previewRendering={sd.previewRendering}
+      previewError={sd.previewError}
+      onRunPreviewRender={() => void sd.handlePreviewRender()}
+    />
+  );
 
   return (
     <div
       className="modal-backdrop sd-backdrop"
-      onMouseDown={(e) => e.target === e.currentTarget && !saving && onClose()}
+      onMouseDown={(e) => e.target === e.currentTarget && !locked && onClose()}
     >
       <section
         ref={dialogRef}
@@ -201,55 +125,131 @@ export function ShotDesignerDialog({ scene, sceneNo, busy, onSaved, onRenderWith
               可视化镜头设计 · 镜头 {sceneNo} <span className="sd-scene-id">{scene.id}</span>
             </h2>
             <p className="sd-head-sub">
-              {scene.summary || scene.text || '不用从空白框手写画面描述：看图选招 + 4 步积木点选，0 Token 实时看效果'}
+              {scene.summary || scene.text || '看图选招 + 空间草图画布 + 3 选 1 脑洞提案 + 半清快渲试看'}
             </p>
           </div>
-          <button type="button" className="ghost icon sd-close" onClick={onClose} aria-label="关闭镜头设计器">
+          <button
+            type="button"
+            className="ghost icon sd-close"
+            disabled={locked}
+            onClick={onClose}
+            aria-label="关闭镜头设计器"
+          >
             ×
           </button>
         </header>
 
-        {error && (
+        <nav className="sd-mode-tabs" role="tablist" aria-label="镜头设计视图切换">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'blocks'}
+            className={`sd-mode-tab${activeTab === 'blocks' ? ' on' : ''}`}
+            onClick={() => setActiveTab('blocks')}
+          >
+            积木与范式
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'blockout'}
+            className={`sd-mode-tab${activeTab === 'blockout' ? ' on' : ''}`}
+            onClick={() => setActiveTab('blockout')}
+          >
+            空间草图画布 (Blockout)
+            {(hasSketch || sd.draft.focusStart || sd.draft.focusEnd) && <span className="sd-mode-tab-badge">●</span>}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'brainstorm'}
+            className={`sd-mode-tab${activeTab === 'brainstorm' ? ' on' : ''}`}
+            onClick={() => setActiveTab('brainstorm')}
+          >
+            3 选 1 脑洞提案
+            {brainstormList.length > 0 && <span className="sd-mode-tab-badge">({brainstormList.length})</span>}
+          </button>
+        </nav>
+
+        {sd.error && (
           <p className="sd-error" role="alert">
-            {error}
+            {sd.error}
           </p>
         )}
 
-        <div className="sd-workspace">
-          <ShotPatternPicker
-            sceneId={scene.id}
-            design={draft}
-            catalog={catalog}
-            recommendations={recommend?.recommendations ?? []}
-            brainstorm={recommend?.brainstorm ?? []}
-            loading={loading}
-            onApply={applyPatch}
-          />
-          <ShotBuildingBlocks design={draft} enums={catalog?.enums ?? null} assets={assets} onChange={applyPatch} />
-          <ShotWireframeStage design={draft} defaultRatio={ratio} narration={scene.text || recommend?.narration} />
+        <div className={`sd-workspace mode-${activeTab}`}>
+          {activeTab === 'blocks' && (
+            <>
+              <ShotPatternPicker
+                sceneId={scene.id}
+                design={sd.draft}
+                catalog={sd.catalog}
+                recommendations={sd.recommend?.recommendations ?? []}
+                brainstorm={brainstormList}
+                loading={sd.loading}
+                onApply={sd.applyPatch}
+              />
+              <ShotBuildingBlocks
+                design={sd.draft}
+                enums={sd.catalog?.enums ?? null}
+                assets={sd.assets}
+                onChange={sd.applyPatch}
+              />
+              {previewStage}
+            </>
+          )}
+
+          {activeTab === 'blockout' && (
+            <>
+              <BlockoutCanvas
+                design={sd.draft}
+                ratio={sd.ratio}
+                onRatioChange={sd.setRatio}
+                existingSketchUrl={sd.existingSketchUrl}
+                sketchCleared={sd.sketchCleared}
+                strokes={sd.strokes}
+                sketchImgRef={sd.sketchImgRef}
+                onChangeDesign={(patch) => sd.applyPatch(patch)}
+                onStrokesChange={sd.handleStrokesChange}
+                onClearSketch={sd.handleClearSketch}
+              />
+              {previewStage}
+            </>
+          )}
+
+          {activeTab === 'brainstorm' && (
+            <BrainstormCompare
+              sceneId={scene.id}
+              currentDesign={sd.draft}
+              options={brainstormList}
+              ratio={sd.ratio}
+              loading={sd.loading}
+              onAdopt={sd.handleAdoptBrainstorm}
+            />
+          )}
         </div>
 
         <footer className="sd-foot">
           <div className="sd-foot-left">
             {hasSaved && (
-              <button type="button" className="ghost" disabled={saving} onClick={() => void handleClear()}>
+              <button type="button" className="ghost" disabled={locked} onClick={() => void sd.handleClear()}>
                 恢复 AI 自动
               </button>
             )}
           </div>
           <div className="sd-foot-right">
-            <button type="button" disabled={saving} onClick={onClose}>
+            <button type="button" disabled={locked} onClick={onClose}>
               取消
             </button>
-            <button type="button" disabled={saving} onClick={() => void handleSave()}>
-              {saving ? '保存中…' : '保存镜头设计'}
+            <button type="button" disabled={locked} onClick={() => void sd.handleSave()}>
+              {sd.saving ? '保存中…' : '保存镜头设计'}
             </button>
             <button
               type="button"
               className="primary"
-              disabled={saving || Boolean(busy)}
+              disabled={locked || Boolean(busy)}
               title={busy ? 'AI 正在工作，等当前轮次结束' : '保存并让导演按新设计重渲本镜头'}
-              onClick={() => void handleSaveAndRender()}
+              onClick={() => void sd.handleSaveAndRender()}
             >
               保存并按此重渲本镜
             </button>

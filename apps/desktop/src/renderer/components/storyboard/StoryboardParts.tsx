@@ -126,6 +126,7 @@ export function SceneCard(props: {
   onScene: (id: string) => void;
   onRestyle: () => void;
   onDesign: () => void;
+  onPreviewRender?: () => void;
   busy: string;
   onQuick: OnQuick;
   onChanged: () => void;
@@ -182,7 +183,13 @@ export function SceneCard(props: {
           </button>
         </div>
         <MotionBadges effects={scene.motion_effects} sceneLabel={`镜头 ${no}（${scene.id}）`} onQuick={props.onQuick} />
-        <ShotDesignRow design={scene.shot_design} sceneId={scene.id} onDesign={props.onDesign} />
+        <ShotDesignRow
+          design={scene.shot_design}
+          sceneId={scene.id}
+          hasHtml={scene.has_html}
+          onDesign={props.onDesign}
+          onPreviewRender={props.onPreviewRender}
+        />
         {scene.text && (
           <blockquote
             className="sb-text"

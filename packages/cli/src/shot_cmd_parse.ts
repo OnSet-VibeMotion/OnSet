@@ -2,10 +2,14 @@
  * CLI argument parsers & formatters for `onset shot design|preview|recommend|brainstorm`.
  * Kept separate from `shot_cmd.ts` so each file remains concise (<= 400 lines).
  */
+import fs from 'node:fs';
 import path from 'node:path';
+import * as config from '@onset/engine/config';
+import * as scene from '@onset/engine/scene';
 import * as shotdesign from '@onset/engine/shotdesign';
 import * as shotpatterns from '@onset/engine/shotpatterns';
 import { ParamError } from './ops/op';
+import { runScenePreviewData } from './scene_encode';
 
 export const ratioChoices = [
   '16:9',
@@ -100,4 +104,66 @@ export function resolvePreviewOutPath(projectRoot: string, sceneId: string, outR
     return path.join(projectRoot, 'production', 'shot-previews', `${sceneId}.html`);
   }
   return path.isAbsolute(trimmed) ? trimmed : path.resolve(projectRoot, trimmed);
+}
+
+/** Locate a scene directory inside `projectRoot` that has both `scene.json` and `index.html`. */
+export function resolveRenderableSceneDir(projectRoot: string, sceneId: string): string | null {
+  const candidates: string[] = [];
+  const planFile = path.join(projectRoot, 'production', 'scene-plan.json');
+  try {
+    const parsed = JSON.parse(fs.readFileSync(planFile, 'utf8')) as { scenes?: unknown };
+    if (Array.isArray(parsed.scenes)) {
+      for (const entry of parsed.scenes) {
+        const rec = entry as { id?: unknown; dir?: unknown } | null;
+        if (rec?.id === sceneId && typeof rec.dir === 'string' && rec.dir.trim()) {
+          candidates.push(path.resolve(projectRoot, rec.dir.trim()));
+        }
+      }
+    }
+  } catch {
+    // Ignore absent or malformed scene-plan.json; fall back to default scenes/<id>.
+  }
+  candidates.push(path.resolve(projectRoot, 'scenes', sceneId));
+
+  const rootAbs = path.resolve(projectRoot);
+  for (const dir of candidates) {
+    const rel = path.relative(rootAbs, dir);
+    if (!rel || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) continue;
+    if (fs.existsSync(path.join(dir, 'scene.json')) && fs.existsSync(path.join(dir, 'index.html'))) {
+      return dir;
+    }
+  }
+  return null;
+}
+
+export type ShotPreviewRenderFn = typeof runScenePreviewData;
+let shotPreviewRenderFn: ShotPreviewRenderFn = runScenePreviewData;
+
+/** Override `--render` preview executor in CLI unit tests (pass undefined to restore). */
+export function setShotPreviewRenderFnForTest(fn?: ShotPreviewRenderFn): void {
+  shotPreviewRenderFn = fn ?? runScenePreviewData;
+}
+
+/** Execute isolated half-res `--preview` render for `onset shot preview <scene-id> --render`. */
+export async function executeShotHalfResPreview(
+  projectRoot: string,
+  sceneId: string,
+  unsafe: boolean,
+  out: scene.Writer,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const sceneDir = resolveRenderableSceneDir(projectRoot, sceneId);
+  if (!sceneDir) {
+    throw new Error(
+      `请先生成镜头 ${sceneId} 的画面（index.html），再执行半清试渲（--render）/ Generate this scene first before half-res preview render`,
+    );
+  }
+  const cfg = config.load(projectRoot, null);
+  const loaded = scene.load(sceneDir);
+  const data = await shotPreviewRenderFn(loaded, cfg, unsafe, out, signal);
+  return {
+    scene_id: sceneId,
+    mode: 'render-preview',
+    ...data,
+  };
 }

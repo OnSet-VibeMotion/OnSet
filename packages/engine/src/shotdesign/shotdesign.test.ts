@@ -9,9 +9,13 @@ import { resourceFiles } from '../scene/resources';
 import {
   brainstormShotDesigns,
   clearSceneShotDesign,
+  decodeSketchDataUrl,
+  deleteSceneSketch,
   FrozenShotDesignFile,
   FrozenShotDesignRefsDir,
+  formatShotDesignCliCommand,
   formatShotDesignForPrompt,
+  MaxSketchBytes,
   mapShotDesignMotion,
   readSceneShotDesign,
   readShotDesigns,
@@ -22,11 +26,14 @@ import {
   SHOWCASE_FX_CATALOG,
   ShotDesignsRelPath,
   ShotDesignValidationError,
+  saveSceneSketch,
   shotDesignDigest,
   shotDesignNeedsThree,
   shotDesignUsesShowcaseFx,
+  stageSceneSketchFile,
   validateReferenceAsset,
   validateShotDesign,
+  validateSketchPath,
   writeSceneShotDesign,
 } from './index';
 
@@ -367,5 +374,84 @@ describe('Disney 12 motion mapping, prompt compilation & 0-token HTML preview', 
     expect(fs.readFileSync(path.join(contestant, FrozenShotDesignRefsDir, 'assets', 'ref.png'), 'utf8')).toBe(
       'image-v1',
     );
+  });
+
+  it('validates PNG sketch magic bytes, size cap, path traversal, prompt inclusion, and freeze/digest tracking', () => {
+    const validPng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const validPng2 = Buffer.concat([validPng, Buffer.from([0x00, 0x01])]);
+    const validDataUrl = `data:image/png;base64,${validPng.toString('base64')}`;
+
+    expect(decodeSketchDataUrl(validDataUrl).equals(validPng)).toBe(true);
+
+    const fakeJpeg = `data:image/png;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]).toString('base64')}`;
+    expect(() => decodeSketchDataUrl(fakeJpeg)).toThrow(ShotDesignValidationError);
+    expect(() => decodeSketchDataUrl('data:image/jpeg;base64,AAAA')).toThrow(ShotDesignValidationError);
+    const oversized = Buffer.concat([validPng.subarray(0, 8), Buffer.alloc(MaxSketchBytes + 1)]);
+    expect(() => decodeSketchDataUrl(`data:image/png;base64,${oversized.toString('base64')}`)).toThrow(/超限/);
+
+    for (const badPath of [
+      '../outside.png',
+      '/etc/passwd.png',
+      'assets/sketch.png',
+      'production/shot-sketches/nested/a.png',
+      'production/shot-sketches/a.jpg',
+      'production/shot-sketches/.hidden.png',
+    ]) {
+      expect(() => validateSketchPath(badPath), badPath).toThrow(ShotDesignValidationError);
+      expect(() => validateShotDesign({ sceneId: 'scene-001', sketchPath: badPath }), badPath).toThrow(
+        ShotDesignValidationError,
+      );
+    }
+
+    const root = makeProject({
+      'onset.conf': 'CANVAS=landscape-16x9\n',
+      'frame.md': '---\ncanvas:\n  width_px: 1920\n  height_px: 1080\n  fps: 30\n---\n',
+      'scenes/scene-001/scene.json': JSON.stringify({
+        id: 'scene-001',
+        duration_seconds: 4,
+        output: 'scene-001.mp4',
+        transcript: 'transcription.srt',
+        text: '草图测试',
+      }),
+      'scenes/scene-001/transcription.srt': '1\n00:00:00,000 --> 00:00:04,000\n草图测试\n',
+    });
+    const sceneDir = path.join(root, 'scenes', 'scene-001');
+    const sc = scene.load(sceneDir);
+
+    const saved = saveSceneSketch(root, 'scene-001', validPng);
+    expect(saved.sketchPath).toBe('production/shot-sketches/scene-001.png');
+    expect(fs.existsSync(path.join(root, saved.sketchPath))).toBe(true);
+    const prompt = formatShotDesignForPrompt(saved.design);
+    expect(prompt).toContain('production/shot-sketches/scene-001.png');
+    expect(prompt).toContain('手绘构图草图');
+    expect(formatShotDesignCliCommand(saved.design)).toContain('--sketch production/shot-sketches/scene-001.png');
+
+    const digestV1 = shotDesignDigest(sceneDir, 'scene-001');
+    const contestant = path.join(root, 'production', 'studio', 'auditions', 'a3', 'A');
+    memory.freezeInput(sc, contestant);
+    expect(
+      fs.existsSync(path.join(contestant, FrozenShotDesignRefsDir, 'production', 'shot-sketches', 'scene-001.png')),
+    ).toBe(true);
+    expect(resolveEffectiveShotDesign(contestant, 'scene-001')?.sketchPath).toBe(
+      `${FrozenShotDesignRefsDir}/production/shot-sketches/scene-001.png`,
+    );
+
+    saveSceneSketch(root, 'scene-001', validPng2);
+    expect(shotDesignDigest(sceneDir, 'scene-001')).not.toBe(digestV1);
+
+    fs.mkdirSync(path.join(root, 'assets'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'assets', 'user-rough.png'), validPng);
+    expect(stageSceneSketchFile(root, 'scene-001', 'assets/user-rough.png')).toBe(
+      'production/shot-sketches/scene-001.png',
+    );
+    expect(() => stageSceneSketchFile(root, 'scene-001', '../escape.png')).toThrow(ShotDesignValidationError);
+
+    const delRes = deleteSceneSketch(root, 'scene-001');
+    expect(delRes.removed).toBe(true);
+    expect(delRes.design?.sketchPath).toBeUndefined();
+    expect(fs.existsSync(path.join(root, 'production', 'shot-sketches', 'scene-001.png'))).toBe(false);
   });
 });

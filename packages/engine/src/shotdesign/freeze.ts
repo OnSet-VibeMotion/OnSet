@@ -10,13 +10,12 @@ import { atomicWrite } from '../fsutil';
 import { compareBytes, marshal } from '../gojson';
 import { formatShotDesignForPrompt } from './prompt';
 import { readSceneShotDesign, validateShotDesign } from './schema';
-import type { ShotDesign } from './types';
+import { FrozenShotDesignRefsDir, type ShotDesign } from './types';
 
 /** Frozen per-scene ShotDesign snapshot written inside audition/episode contestant directories. */
 export const FrozenShotDesignFile = '.onset-shot-design.json';
 
-/** Directory inside a frozen audition contestant workdir holding materialized referenceAssets. */
-export const FrozenShotDesignRefsDir = '.onset-shot-refs';
+export { FrozenShotDesignRefsDir };
 
 const LOCK_REL_PATH = path.join('production', '.shot-designs.lock');
 const LOCK_STALE_MS = 30_000;
@@ -124,7 +123,7 @@ export function resolveEffectiveShotDesign(sceneDir: string, sceneId: string): S
         };
         if (parsed && typeof parsed === 'object' && parsed.frozen === true) {
           if (parsed.design === null || parsed.design === undefined) return null;
-          return validateShotDesign(parsed.design, sceneId);
+          return validateShotDesign(parsed.design, sceneId, { allowFrozen: true });
         }
       } catch {
         return null;
@@ -151,27 +150,41 @@ export function freezeSceneShotDesign(
     preCapturedDesign !== undefined ? preCapturedDesign : resolveEffectiveShotDesign(sourceSceneDir, sceneId);
   let frozenDesign: ShotDesign | null = baseDesign ? { ...baseDesign } : null;
 
-  if (frozenDesign?.referenceAssets && frozenDesign.referenceAssets.length > 0) {
+  const materializeRel = (sourceRoot: string | null, rel: string): string => {
+    const normalized = rel.startsWith(FrozenShotDesignRefsDir + '/')
+      ? rel.slice(FrozenShotDesignRefsDir.length + 1)
+      : rel;
+    const targetRel = `${FrozenShotDesignRefsDir}/${normalized}`;
+    if (sourceRoot) {
+      const srcFull = resolveContainedAssetPath(sourceRoot, rel);
+      const dstFull = resolveContainedAssetPath(targetDir, targetRel);
+      if (srcFull && dstFull && fs.existsSync(srcFull) && fs.statSync(srcFull).isFile()) {
+        fs.mkdirSync(path.dirname(dstFull), { recursive: true });
+        fs.copyFileSync(srcFull, dstFull);
+      }
+    }
+    return targetRel;
+  };
+
+  if (
+    frozenDesign &&
+    ((frozenDesign.referenceAssets && frozenDesign.referenceAssets.length > 0) || frozenDesign.sketchPath)
+  ) {
     const sourceRoot = fs.existsSync(path.join(sourceSceneDir, FrozenShotDesignFile))
       ? sourceSceneDir
       : walkUpProjectRoot(sourceSceneDir);
-    const rewritten: string[] = [];
-    for (const rel of frozenDesign.referenceAssets) {
-      const normalized = rel.startsWith(FrozenShotDesignRefsDir + '/')
-        ? rel.slice(FrozenShotDesignRefsDir.length + 1)
-        : rel;
-      const targetRel = `${FrozenShotDesignRefsDir}/${normalized}`;
-      if (sourceRoot) {
-        const srcFull = resolveContainedAssetPath(sourceRoot, rel);
-        const dstFull = resolveContainedAssetPath(targetDir, targetRel);
-        if (srcFull && dstFull && fs.existsSync(srcFull) && fs.statSync(srcFull).isFile()) {
-          fs.mkdirSync(path.dirname(dstFull), { recursive: true });
-          fs.copyFileSync(srcFull, dstFull);
-        }
-      }
-      rewritten.push(targetRel);
+    if (frozenDesign.referenceAssets && frozenDesign.referenceAssets.length > 0) {
+      frozenDesign = {
+        ...frozenDesign,
+        referenceAssets: frozenDesign.referenceAssets.map((rel) => materializeRel(sourceRoot, rel)),
+      };
     }
-    frozenDesign = { ...frozenDesign, referenceAssets: rewritten };
+    if (frozenDesign.sketchPath) {
+      frozenDesign = {
+        ...frozenDesign,
+        sketchPath: materializeRel(sourceRoot, frozenDesign.sketchPath),
+      };
+    }
   }
 
   const payload = { frozen: true, schema: 1, sceneId, design: frozenDesign };
@@ -188,9 +201,9 @@ export function shotDesignDigest(sceneDir: string, sceneId: string, preCapturedD
   if (!design) return '';
   const hash = crypto.createHash('sha256');
   hash.update(formatShotDesignForPrompt(design), 'utf8');
+  const isFrozen = Boolean(sceneDir && fs.existsSync(path.join(sceneDir, FrozenShotDesignFile)));
+  const baseDir = isFrozen ? sceneDir : sceneDir ? walkUpProjectRoot(sceneDir) : null;
   if (design.referenceAssets && design.referenceAssets.length > 0) {
-    const isFrozen = Boolean(sceneDir && fs.existsSync(path.join(sceneDir, FrozenShotDesignFile)));
-    const baseDir = isFrozen ? sceneDir : sceneDir ? walkUpProjectRoot(sceneDir) : null;
     for (const rel of [...design.referenceAssets].sort(compareBytes)) {
       hash.update('\0ref\0' + rel + '\0');
       const full = baseDir ? resolveContainedAssetPath(baseDir, rel) : null;
@@ -201,6 +214,17 @@ export function shotDesignDigest(sceneDir: string, sceneId: string, preCapturedD
       } else {
         hash.update('missing\0');
       }
+    }
+  }
+  if (design.sketchPath) {
+    hash.update('\0sketch\0' + design.sketchPath + '\0');
+    const full = baseDir ? resolveContainedAssetPath(baseDir, design.sketchPath) : null;
+    if (full && fs.existsSync(full) && fs.statSync(full).isFile()) {
+      const buf = fs.readFileSync(full);
+      hash.update(String(buf.length) + '\0');
+      hash.update(buf);
+    } else {
+      hash.update('missing\0');
     }
   }
   return hash.digest('hex');

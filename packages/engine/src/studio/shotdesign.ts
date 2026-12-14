@@ -5,10 +5,18 @@
  *   GET    /api/shot-design/:sceneId
  *   PUT    /api/shot-design/:sceneId
  *   DELETE /api/shot-design/:sceneId
+ *   GET|POST|DELETE /api/shot-design/:sceneId/sketch
+ *   POST   /api/shot-design/:sceneId/preview-render
  */
 import * as shotdesign from '../shotdesign';
 import * as shotpatterns from '../shotpatterns';
 import { DecodeError, decodeJSON, methodNotAllowed, writeError, writeJSON } from './http';
+import {
+  inspectScenePreviewStatus,
+  shotDesignPreviewRenderAPI,
+  shotDesignSketchAPI,
+  sketchAssetUrl,
+} from './shotdesign_actions';
 import type { Server } from './studio';
 import { writeTaskError } from './tasks';
 
@@ -60,33 +68,59 @@ export function shotDesignRecommendAPI(s: Server, request: Request): Response {
 
   const result = shotdesign.buildShotRecommendResult(p.path, sceneId, { top, ratio, query });
   const current = shotdesign.readSceneShotDesign(p.path, sceneId);
+  const previewStatus = inspectScenePreviewStatus(p.path, sceneId);
   return writeJSON(200, {
     ...result,
     current,
+    sketchUrl: current?.sketchPath ? sketchAssetUrl(sceneId) : null,
+    hasHtml: previewStatus.hasHtml,
+    previewVideo: previewStatus.previewVideo,
   });
 }
 
-/** GET / PUT / DELETE /api/shot-design/:sceneId */
+/**
+ * /api/shot-design/:sceneId
+ * /api/shot-design/:sceneId/sketch
+ * /api/shot-design/:sceneId/preview-render
+ */
 export async function shotDesignSceneAPI(s: Server, request: Request, rest: string): Promise<Response> {
   const p = s.projectOr404();
   if (p instanceof Response) return p;
 
-  const rawId = rest.replace(/\/+$/, '');
-  if (!rawId || rawId.includes('/')) {
+  const parts = rest
+    .replace(/^\/+|\/+$/g, '')
+    .split('/')
+    .filter(Boolean);
+  if (parts.length === 0 || parts.length > 2) {
     return writeError(400, 'invalid_scene', '请指定单个镜头 ID（/api/shot-design/<sceneId>）');
   }
+  const [rawId, subAction] = parts;
   let sceneId: string;
   try {
-    sceneId = shotdesign.validateSceneId(rawId);
+    sceneId = shotdesign.validateSceneId(rawId!);
   } catch (err) {
     return writeError(400, 'invalid_scene', (err as Error).message);
   }
 
+  if (subAction === 'sketch') {
+    return shotDesignSketchAPI(s, p, request, sceneId);
+  }
+  if (subAction === 'preview-render') {
+    return shotDesignPreviewRenderAPI(s, p, request, sceneId);
+  }
+  if (subAction !== undefined) {
+    return writeError(404, 'not_found', `未知的镜头设计子接口：${subAction}`);
+  }
+
   if (request.method === 'GET') {
     const design = shotdesign.readSceneShotDesign(p.path, sceneId);
+    const previewStatus = inspectScenePreviewStatus(p.path, sceneId);
     return writeJSON(200, {
       sceneId,
       design,
+      sketchUrl: design?.sketchPath ? sketchAssetUrl(sceneId) : null,
+      hasHtml: previewStatus.hasHtml,
+      previewVideo: previewStatus.previewVideo,
       motion: design ? shotdesign.mapShotDesignMotion(design) : null,
       promptSection: design ? shotdesign.formatShotDesignForPrompt(design) : '',
     });
@@ -134,6 +168,7 @@ export async function shotDesignSceneAPI(s: Server, request: Request, rest: stri
       return writeTaskError(err);
     }
     try {
+      shotdesign.deleteSceneSketch(p.path, sceneId);
       const res = shotdesign.clearSceneShotDesign(p.path, sceneId);
       return writeJSON(200, { ok: true, sceneId, removed: res.removed });
     } catch (err) {

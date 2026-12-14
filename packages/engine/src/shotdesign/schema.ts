@@ -12,6 +12,7 @@ import { getShowcaseFx, suggestEnumValue } from './catalog';
 import { withShotDesignLock } from './freeze';
 import {
   CAMERA_MOVES,
+  FrozenShotDesignRefsDir,
   LAYOUT_BLOCK_ROLES,
   type NormalizedBox,
   PACING_MOODS,
@@ -20,6 +21,7 @@ import {
   type ShotDesign,
   type ShotDesignsFile,
   type ShotLayoutBlock,
+  ShotSketchesRelDir,
   TEXT_DENSITIES,
   TRANSITIONS_IN,
 } from './types';
@@ -149,7 +151,32 @@ export function validateReferenceAsset(raw: string): string {
   return cleaned;
 }
 
-export function validateShotDesign(input: unknown, sceneIdOverride?: string): ShotDesign {
+/**
+ * Validate a `sketchPath` value. Strictly requires a single `.png` file directly under
+ * `production/shot-sketches/` (or `.onset-shot-refs/production/shot-sketches/` when reading
+ * frozen audition snapshots).
+ */
+export function validateSketchPath(raw: string, opts: { allowFrozen?: boolean } = {}): string {
+  const cleaned = validateReferenceAsset(raw);
+  const allowedPrefixes = opts.allowFrozen
+    ? [`${ShotSketchesRelDir}/`, `${FrozenShotDesignRefsDir}/${ShotSketchesRelDir}/`]
+    : [`${ShotSketchesRelDir}/`];
+  const matchedPrefix = allowedPrefixes.find((prefix) => cleaned.startsWith(prefix));
+  if (!matchedPrefix) {
+    throw new ShotDesignValidationError(`草图路径必须位于 ${ShotSketchesRelDir}/ 目录下（收到：${raw}）`);
+  }
+  const rest = cleaned.slice(matchedPrefix.length);
+  if (!rest || rest.includes('/') || rest.startsWith('.') || !rest.toLowerCase().endsWith('.png')) {
+    throw new ShotDesignValidationError(`草图路径必须是 ${ShotSketchesRelDir}/ 下的单层 .png 文件（收到：${raw}）`);
+  }
+  return cleaned;
+}
+
+export function validateShotDesign(
+  input: unknown,
+  sceneIdOverride?: string,
+  opts: { allowFrozen?: boolean } = {},
+): ShotDesign {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new ShotDesignValidationError('ShotDesign 必须是 JSON 对象');
   }
@@ -210,6 +237,10 @@ export function validateShotDesign(input: unknown, sceneIdOverride?: string): Sh
     const dedup = [...new Set(obj.referenceAssets.map((item) => validateReferenceAsset(String(item))))];
     if (dedup.length > 0) out.referenceAssets = dedup;
   }
+  if (obj.sketchPath !== undefined && obj.sketchPath !== null && obj.sketchPath !== '') {
+    if (typeof obj.sketchPath !== 'string') throw new ShotDesignValidationError('sketchPath 必须是字符串路径');
+    out.sketchPath = validateSketchPath(obj.sketchPath, opts);
+  }
   if (obj.notes !== undefined && obj.notes !== null) {
     if (typeof obj.notes !== 'string') throw new ShotDesignValidationError('notes 必须是字符串');
     const trimmed = goTrimSpace(obj.notes);
@@ -233,7 +264,7 @@ export function shotDesignsFilePath(projectDir: string): string {
  * Read raw `<projectDir>/production/shot-designs.json` scenes map without dropping
  * malformed entries of unrelated scenes so writes never silently wipe recoverable data.
  */
-function readRawShotDesignScenes(projectDir: string): Record<string, unknown> {
+export function readRawShotDesignScenes(projectDir: string): Record<string, unknown> {
   const file = shotDesignsFilePath(projectDir);
   if (!fs.existsSync(file)) return {};
   let raw: string;
@@ -287,7 +318,7 @@ export function readSceneShotDesign(projectDir: string, sceneId: string): ShotDe
   }
 }
 
-function persistRawShotDesigns(projectDir: string, rawScenes: Record<string, unknown>): void {
+export function persistRawShotDesigns(projectDir: string, rawScenes: Record<string, unknown>): void {
   const file = shotDesignsFilePath(projectDir);
   const ordered = {
     schema: 1,

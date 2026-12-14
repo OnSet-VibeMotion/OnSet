@@ -49,6 +49,7 @@ export interface ShotDesign {
   focusStart?: NormalizedBox;
   focusEnd?: NormalizedBox;
   referenceAssets?: string[];
+  sketchPath?: string;
   notes?: string;
   updatedAt?: string;
 }
@@ -132,6 +133,15 @@ export interface ShotBrainstormOption {
   cliCommand: string;
 }
 
+export interface ShotPreviewVideoInfo {
+  previewPath: string;
+  url: string;
+  width?: number;
+  height?: number;
+  durationSec?: number;
+  elapsedMs?: number;
+}
+
 export interface ShotDesignRecommendResponse {
   sceneId: string;
   ratio: ShotAspectRatio;
@@ -140,10 +150,35 @@ export interface ShotDesignRecommendResponse {
   recommendations: ShotRecommendationItem[];
   brainstorm: ShotBrainstormOption[];
   current: ShotDesign | null;
+  sketchUrl?: string | null;
+  hasHtml?: boolean;
+  previewVideo?: ShotPreviewVideoInfo | null;
 }
 
 export interface ShotDesignSaveResponse {
   ok: boolean;
   design: ShotDesign;
   promptSection: string;
+}
+
+export interface ShotSketchUploadResponse {
+  ok: boolean;
+  sceneId: string;
+  sketchPath: string;
+  url: string;
+  design: ShotDesign;
+}
+
+export interface ShotPreviewRenderResponse {
+  ok: boolean;
+  sceneId: string;
+  previewPath: string;
+  url: string;
+  width: number;
+  height: number;
+  durationSec: number;
+  elapsedMs: number;
+  fps?: number;
+  frames?: number;
+  method?: string;
 }
