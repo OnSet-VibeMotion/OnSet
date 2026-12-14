@@ -79,6 +79,8 @@ export interface StoryboardScene {
   prompt?: { path: string; content: string };
   /** 镜头目录已经建好（有 scene.json）。 */
   created: boolean;
+  /** 镜头合成源码（index.html）已存在，可执行半清试渲。 */
+  has_html?: boolean;
   /** 已经有产物。 */
   rendered: boolean;
   /** 画面描述检查的结果（还没采用或丢掉的草稿），见 promptchecks.ts。 */
@@ -292,6 +294,11 @@ function fillFromDir(
 
 function attachShotDesigns(root: string, out: StoryboardResponse): StoryboardResponse {
   if (out.scenes.length === 0) return out;
+  for (const item of out.scenes) {
+    if (item.has_html) continue;
+    const dir = insideProject(root, item.dir);
+    if (dir && fs.existsSync(path.join(dir, 'index.html'))) item.has_html = true;
+  }
   try {
     const designs = shotdesign.readShotDesigns(root).scenes;
     for (const item of out.scenes) {

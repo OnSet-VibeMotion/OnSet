@@ -83,13 +83,19 @@ async function captureHalfResViaCDP(opts: {
       sessionId: string;
     };
     let resolveLoad: (() => void) | null = null;
-    const loadPromise = new Promise<void>((resolve) => {
+    let rejectLoad: ((err: Error) => void) | null = null;
+    const loadPromise = new Promise<void>((resolve, reject) => {
       resolveLoad = resolve;
+      rejectLoad = reject;
     });
+    const onAbortLoad = () => rejectLoad?.(new Error('已中断：预览页面加载已取消'));
+    opts.signal?.addEventListener('abort', onAbortLoad, { once: true });
+    const loadTimer = setTimeout(() => rejectLoad?.(new Error('预览页面加载超时（15s）')), 15_000);
     const off = transport.onEvent((method, _params, sid) => {
       if ((!sid || sid === sessionId) && method === 'Page.loadEventFired') resolveLoad?.();
     });
     try {
+      opts.signal?.throwIfAborted();
       await transport.send('Page.enable', {}, sessionId);
       await transport.send('Runtime.enable', {}, sessionId);
       await transport.send(
@@ -104,6 +110,8 @@ async function captureHalfResViaCDP(opts: {
       );
       await transport.send('Page.navigate', { url: `${server.baseUrl}/index.html` }, sessionId);
       await loadPromise;
+      clearTimeout(loadTimer);
+      opts.signal?.removeEventListener('abort', onAbortLoad);
       await transport.send(
         'Runtime.evaluate',
         { expression: buildWaitReadyScript(15_000), awaitPromise: true, returnByValue: true },
@@ -139,6 +147,8 @@ async function captureHalfResViaCDP(opts: {
       });
       await transport.send('Target.closeTarget', { targetId }).catch(() => {});
     } finally {
+      clearTimeout(loadTimer);
+      opts.signal?.removeEventListener('abort', onAbortLoad);
       off();
     }
   } finally {

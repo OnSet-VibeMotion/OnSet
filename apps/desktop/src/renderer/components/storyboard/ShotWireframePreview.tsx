@@ -1,23 +1,16 @@
 import { useState } from 'react';
 import type {
   CameraMove,
-  LayoutBlockRole,
   PacingMood,
   ShotAspectRatio,
   ShotDesign,
   ShotLayoutBlock,
+  ShotPreviewVideoInfo,
   ShotSubject,
 } from '../../types';
+import { ROLE_SPEC_MAP } from './blockout-helpers';
+import { ShotRenderPreviewBox } from './ShotRenderPreviewBox';
 import './shot-preview.css';
-
-const ROLE_STYLES: Record<LayoutBlockRole, { fill: string; stroke: string; tag: string }> = {
-  hero: { fill: 'rgba(218, 165, 72, 0.22)', stroke: 'var(--accent)', tag: 'HERO' },
-  title: { fill: 'rgba(104, 174, 240, 0.20)', stroke: '#68aef0', tag: 'TITLE' },
-  bullets: { fill: 'rgba(122, 210, 152, 0.18)', stroke: '#6bc48c', tag: 'LIST' },
-  callout: { fill: 'rgba(232, 134, 178, 0.20)', stroke: '#e582b0', tag: 'CALLOUT' },
-  chart: { fill: 'rgba(94, 206, 198, 0.22)', stroke: '#54c7bf', tag: 'CHART' },
-  arrow: { fill: 'rgba(160, 174, 192, 0.18)', stroke: '#9aa5b5', tag: '→' },
-};
 
 const MOOD_TIMING: Record<
   PacingMood,
@@ -121,7 +114,7 @@ export function MiniWireframeThumb({ subject, isFx }: { subject: ShotSubject; is
     <svg className={`sd-mini-thumb${isFx ? ' fx' : ''}`} viewBox="0 0 120 68" aria-hidden="true">
       <rect width="120" height="68" rx="4" fill="var(--well)" />
       {blocks.map((b, i) => {
-        const st = ROLE_STYLES[b.role];
+        const st = ROLE_SPEC_MAP[b.role];
         return (
           <rect
             key={b.id}
@@ -143,20 +136,54 @@ export function MiniWireframeThumb({ subject, isFx }: { subject: ShotSubject; is
   );
 }
 
-/** Live 0-token animated wireframe preview stage reacting instantaneously to every ShotDesign choice. */
+interface StageProps {
+  design: ShotDesign;
+  defaultRatio?: ShotAspectRatio;
+  ratio?: '16:9' | '9:16';
+  onRatioChange?: (next: '16:9' | '9:16') => void;
+  narration?: string;
+  hasSketch?: boolean;
+  previewMode?: 'wireframe' | 'render';
+  onPreviewModeChange?: (mode: 'wireframe' | 'render') => void;
+  hasHtml?: boolean;
+  previewVideo?: ShotPreviewVideoInfo | null;
+  previewRendering?: boolean;
+  previewError?: string;
+  onRunPreviewRender?: () => void;
+}
+
+/**
+ * Right-hand Preview Pane inside ShotDesignerDialog:
+ * Segmented toggle between:
+ *   1) 0-Token Animated Wireframe Preview (16:9 / 9:16 + Start->End Focus trajectory)
+ *   2) Isolated Half-Res `--preview` Fast Render Video Player
+ */
 export function ShotWireframeStage({
   design,
   defaultRatio = '16:9',
+  ratio: controlledRatio,
+  onRatioChange,
   narration,
-}: {
-  design: ShotDesign;
-  defaultRatio?: ShotAspectRatio;
-  narration?: string;
-}) {
-  const [ratio, setRatio] = useState<'16:9' | '9:16'>(
+  hasSketch = false,
+  previewMode: controlledMode,
+  onPreviewModeChange,
+  hasHtml = false,
+  previewVideo = null,
+  previewRendering = false,
+  previewError = '',
+  onRunPreviewRender,
+}: StageProps) {
+  const [localRatio, setLocalRatio] = useState<'16:9' | '9:16'>(
     defaultRatio === '9:16' || defaultRatio === '3:4' ? '9:16' : '16:9',
   );
+  const [localMode, setLocalMode] = useState<'wireframe' | 'render'>('wireframe');
   const [playing, setPlaying] = useState(true);
+
+  const ratio = controlledRatio ?? localRatio;
+  const setRatio = onRatioChange ?? setLocalRatio;
+  const mode = controlledMode ?? localMode;
+  const setMode = onPreviewModeChange ?? setLocalMode;
+
   const vertical = ratio === '9:16';
   const vw = vertical ? 270 : 480;
   const vh = vertical ? 480 : 270;
@@ -172,101 +199,171 @@ export function ShotWireframeStage({
 
   return (
     <div className="sd-preview-pane">
-      <div className="sd-preview-head">
-        <div>
-          <h4>0-Token 动态骨架预览</h4>
-          <span className="sd-preview-sub">
-            {timing.label} · {timing.easing} · 交错 {timing.staggerMs}ms · 停留 &ge;{timing.holdMs}ms
-          </span>
-        </div>
-        <div className="sd-preview-controls">
-          <button
-            type="button"
-            className={`sd-pill-btn${ratio === '16:9' ? ' on' : ''}`}
-            onClick={() => setRatio('16:9')}
-          >
-            16:9
-          </button>
-          <button
-            type="button"
-            className={`sd-pill-btn${ratio === '9:16' ? ' on' : ''}`}
-            onClick={() => setRatio('9:16')}
-          >
-            9:16
-          </button>
-          <button type="button" className="sd-pill-btn" onClick={() => setPlaying((p) => !p)}>
-            {playing ? '暂停' : '播放'}
-          </button>
-        </div>
+      <div className="sd-preview-seg" role="tablist" aria-label="预览模式切换">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'wireframe'}
+          className={`sd-preview-seg-btn${mode === 'wireframe' ? ' on' : ''}`}
+          onClick={() => setMode('wireframe')}
+        >
+          0-Token 骨架预演
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'render'}
+          className={`sd-preview-seg-btn${mode === 'render' ? ' on' : ''}`}
+          onClick={() => setMode('render')}
+        >
+          半清实拍试渲 (--preview)
+        </button>
       </div>
 
-      <div className={`sd-stage-wrap${vertical ? ' vertical' : ''}`}>
-        <svg
-          className={`sd-stage-svg${playing ? ' playing' : ' paused'}`}
-          viewBox={`0 0 ${vw} ${vh}`}
-          role="img"
-          aria-label={`镜头 ${design.sceneId} 动态骨架预览（${ratio}，${cameraMove}，${mood}）`}
-          style={{ '--sd-dur': timing.duration } as React.CSSProperties}
-        >
-          <defs>
-            <pattern id="sd-grid" width="24" height="24" patternUnits="userSpaceOnUse">
-              <path d="M 24 0 L 0 0 0 24" fill="none" stroke="rgba(128,140,160,0.12)" strokeWidth="1" />
-            </pattern>
-          </defs>
-          <rect width={vw} height={vh} fill="url(#sd-grid)" />
-          <g className={`sd-cam-group sd-cam-${cameraMove}`}>
-            {renderedBlocks.map((b, idx) => {
-              const st = ROLE_STYLES[b.role];
-              const bx = Math.round(b.x * vw);
-              const by = Math.round(b.y * vh);
-              const bw = Math.max(20, Math.round(b.w * vw));
-              const bh = Math.max(18, Math.round(b.h * vh));
-              return (
-                <g
-                  key={b.id}
-                  className={`sd-wire-blk sd-mood-${mood}`}
-                  style={{ animationDelay: `${idx * timing.staggerMs}ms` }}
-                >
-                  <rect x={bx} y={by} width={bw} height={bh} rx="8" fill={st.fill} stroke={st.stroke} strokeWidth="2" />
-                  <text x={bx + 8} y={by + 16} fill={st.stroke} fontSize="9" fontFamily="var(--mono)">
-                    {st.tag}
-                  </text>
-                  {bw >= 44 && (
-                    <text
-                      x={bx + bw / 2}
-                      y={by + bh / 2 + 4}
-                      textAnchor="middle"
-                      fill="var(--text)"
-                      fontSize="11"
-                      fontWeight="600"
+      {mode === 'wireframe' ? (
+        <>
+          <div className="sd-preview-head">
+            <div>
+              <h4>0-Token 动态骨架预览</h4>
+              <span className="sd-preview-sub">
+                {timing.label} · {timing.easing} · 交错 {timing.staggerMs}ms · 停留 &ge;{timing.holdMs}ms
+              </span>
+            </div>
+            <div className="sd-preview-controls">
+              <button
+                type="button"
+                className={`sd-pill-btn${ratio === '16:9' ? ' on' : ''}`}
+                onClick={() => setRatio('16:9')}
+              >
+                16:9
+              </button>
+              <button
+                type="button"
+                className={`sd-pill-btn${ratio === '9:16' ? ' on' : ''}`}
+                onClick={() => setRatio('9:16')}
+              >
+                9:16
+              </button>
+              <button type="button" className="sd-pill-btn" onClick={() => setPlaying((p) => !p)}>
+                {playing ? '暂停' : '播放'}
+              </button>
+            </div>
+          </div>
+
+          <div className={`sd-stage-wrap${vertical ? ' vertical' : ''}`}>
+            <svg
+              className={`sd-stage-svg${playing ? ' playing' : ' paused'}`}
+              viewBox={`0 0 ${vw} ${vh}`}
+              role="img"
+              aria-label={`镜头 ${design.sceneId} 动态骨架预览（${ratio}，${cameraMove}，${mood}）`}
+              style={{ '--sd-dur': timing.duration } as React.CSSProperties}
+            >
+              <defs>
+                <pattern id="sd-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+                  <path d="M 24 0 L 0 0 0 24" fill="none" stroke="rgba(128,140,160,0.12)" strokeWidth="1" />
+                </pattern>
+                <marker id="sd-stage-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+                  <path d="M0,0 L7,3.5 L0,7 Z" fill="#eab308" />
+                </marker>
+              </defs>
+              <rect width={vw} height={vh} fill="url(#sd-grid)" />
+              <g className={`sd-cam-group sd-cam-${cameraMove}`}>
+                {renderedBlocks.map((b, idx) => {
+                  const st = ROLE_SPEC_MAP[b.role];
+                  const bx = Math.round(b.x * vw);
+                  const by = Math.round(b.y * vh);
+                  const bw = Math.max(20, Math.round(b.w * vw));
+                  const bh = Math.max(18, Math.round(b.h * vh));
+                  return (
+                    <g
+                      key={b.id}
+                      className={`sd-wire-blk sd-mood-${mood}`}
+                      style={{ animationDelay: `${idx * timing.staggerMs}ms` }}
                     >
-                      {b.label || b.id}
-                    </text>
-                  )}
-                </g>
-              );
-            })}
-            {(cameraMove === 'focus-zoom' || design.focusEnd) && (
-              <rect
-                className="sd-focus-box"
-                x={Math.round((design.focusEnd?.x ?? 0.2) * vw)}
-                y={Math.round((design.focusEnd?.y ?? 0.22) * vh)}
-                width={Math.round((design.focusEnd?.w ?? 0.48) * vw)}
-                height={Math.round((design.focusEnd?.h ?? 0.48) * vh)}
-                rx="6"
-                fill="none"
-                stroke="var(--accent)"
-                strokeWidth="2"
-                strokeDasharray="6 4"
-              />
-            )}
-          </g>
-          <rect x="0" y={Math.round(vh * 0.86)} width={vw} height={Math.round(vh * 0.14)} fill="rgba(0,0,0,0.22)" />
-          <text x={vw / 2} y={Math.round(vh * 0.94)} textAnchor="middle" fill="var(--muted)" fontSize="10">
-            字幕安全区（避让）
-          </text>
-        </svg>
-      </div>
+                      <rect
+                        x={bx}
+                        y={by}
+                        width={bw}
+                        height={bh}
+                        rx="8"
+                        fill={st.fill}
+                        stroke={st.stroke}
+                        strokeWidth="2"
+                      />
+                      <text x={bx + 8} y={by + 16} fill={st.stroke} fontSize="9" fontFamily="var(--mono)">
+                        {st.tag}
+                      </text>
+                      {bw >= 44 && (
+                        <text
+                          x={bx + bw / 2}
+                          y={by + bh / 2 + 4}
+                          textAnchor="middle"
+                          fill="var(--text)"
+                          fontSize="11"
+                          fontWeight="600"
+                        >
+                          {b.label || b.id}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
+                {design.focusStart && (
+                  <rect
+                    x={Math.round(design.focusStart.x * vw)}
+                    y={Math.round(design.focusStart.y * vh)}
+                    width={Math.round(design.focusStart.w * vw)}
+                    height={Math.round(design.focusStart.h * vh)}
+                    rx="6"
+                    fill="none"
+                    stroke="#22c55e"
+                    strokeWidth="1.8"
+                    strokeDasharray="6 4"
+                  />
+                )}
+                {(cameraMove === 'focus-zoom' || design.focusEnd) && (
+                  <rect
+                    className="sd-focus-box"
+                    x={Math.round((design.focusEnd?.x ?? 0.2) * vw)}
+                    y={Math.round((design.focusEnd?.y ?? 0.22) * vh)}
+                    width={Math.round((design.focusEnd?.w ?? 0.48) * vw)}
+                    height={Math.round((design.focusEnd?.h ?? 0.48) * vh)}
+                    rx="6"
+                    fill="none"
+                    stroke="#eab308"
+                    strokeWidth="2"
+                    strokeDasharray="6 4"
+                  />
+                )}
+                {design.focusStart && design.focusEnd && (
+                  <line
+                    x1={Math.round((design.focusStart.x + design.focusStart.w / 2) * vw)}
+                    y1={Math.round((design.focusStart.y + design.focusStart.h / 2) * vh)}
+                    x2={Math.round((design.focusEnd.x + design.focusEnd.w / 2) * vw)}
+                    y2={Math.round((design.focusEnd.y + design.focusEnd.h / 2) * vh)}
+                    stroke="#eab308"
+                    strokeWidth="2"
+                    strokeDasharray="4 3"
+                    markerEnd="url(#sd-stage-arrow)"
+                  />
+                )}
+              </g>
+              <rect x="0" y={Math.round(vh * 0.86)} width={vw} height={Math.round(vh * 0.14)} fill="rgba(0,0,0,0.22)" />
+              <text x={vw / 2} y={Math.round(vh * 0.94)} textAnchor="middle" fill="var(--muted)" fontSize="10">
+                字幕安全区（避让）
+              </text>
+            </svg>
+          </div>
+        </>
+      ) : (
+        <ShotRenderPreviewBox
+          hasHtml={hasHtml}
+          previewVideo={previewVideo}
+          previewRendering={previewRendering}
+          previewError={previewError}
+          onRunPreviewRender={onRunPreviewRender}
+        />
+      )}
 
       <div className="sd-preview-summary">
         <div className="sd-summary-pills">
@@ -275,6 +372,8 @@ export function ShotWireframeStage({
           <span className="sd-tag">主角：{subject}</span>
           <span className="sd-tag">运镜：{cameraMove}</span>
           <span className="sd-tag">字量：{density}</span>
+          {design.focusStart && design.focusEnd && <span className="sd-tag accent">聚焦轨迹</span>}
+          {hasSketch && <span className="sd-tag accent">含手绘草图</span>}
           {design.transitionIn && design.transitionIn !== 'auto' && (
             <span className="sd-tag">转场：{design.transitionIn}</span>
           )}

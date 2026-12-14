@@ -61,8 +61,22 @@ export {
   validateReferenceAsset,
   validateSceneId,
   validateShotDesign,
+  validateSketchPath,
   writeSceneShotDesign,
 } from './schema';
+export {
+  decodeSketchDataUrl,
+  defaultSketchRelPath,
+  deleteSceneSketch,
+  MaxSketchBytes,
+  resolveSketchAbsPath,
+  ShotSketchesRelDir,
+  safeSketchFileName,
+  saveSceneSketch,
+  stageSceneSketchFile,
+  verifyPngBuffer,
+  writeSceneShotDesignWithSketch,
+} from './sketch';
 export {
   CAMERA_MOVES,
   type CameraMove,

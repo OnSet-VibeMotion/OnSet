@@ -17,6 +17,7 @@ import { defineGroup } from './ops/cli';
 import { bool, num, projectRoot, str, strs } from './ops/common';
 import { defineOp, ParamError } from './ops/op';
 import {
+  executeShotHalfResPreview,
   parseBlockFlag,
   parseBoxFlag,
   parseOptionalRatio,
@@ -177,6 +178,10 @@ defineOp({
     focus_start: { type: 'string', description: '相机起始聚焦框 "x,y,w,h"（0..1）' },
     focus_end: { type: 'string', description: '相机终点聚焦框 "x,y,w,h"（0..1）' },
     ref: { type: 'strings', description: '项目内参考素材相对路径（可重复传入，拒绝越界路径）' },
+    sketch: {
+      type: 'string',
+      description: '项目内手绘构图草图 PNG 相对路径（校验 PNG 魔数与 <=2MB 后安全复制到 production/shot-sketches/）',
+    },
     note: { type: 'string', description: '简短补充说明（最多 600 字）' },
     replace: { type: 'boolean', description: '完全覆盖该镜头既有设计而非增量合并', default: false },
     project_root: projectRoot,
@@ -198,6 +203,7 @@ defineOp({
     const focusStartRaw = str(p.focus_start).trim();
     const focusEndRaw = str(p.focus_end).trim();
     const refsRaw = strs(p.ref);
+    const sketchRaw = str(p.sketch).trim();
     const note = str(p.note).trim();
 
     if (pattern) draft.patternId = pattern;
@@ -213,7 +219,11 @@ defineOp({
     if (refsRaw.length > 0) draft.referenceAssets = refsRaw;
     if (note) draft.notes = note;
 
-    const saved = wrapValidation(() => shotdesign.writeSceneShotDesign(root, draft));
+    const saved = wrapValidation(() =>
+      sketchRaw
+        ? shotdesign.writeSceneShotDesignWithSketch(root, draft, sketchRaw)
+        : shotdesign.writeSceneShotDesign(root, draft),
+    );
     const motion = shotdesign.mapShotDesignMotion(saved);
     const promptSection = shotdesign.formatShotDesignForPrompt(saved);
     const ascii = shotdesign.renderAsciiWireframe(saved);
@@ -289,6 +299,7 @@ defineOp({
   run: (p, { out }) => {
     const root = resolveRoot(p);
     const sceneId = wrapValidation(() => shotdesign.validateSceneId(str(p.scene_id)));
+    wrapValidation(() => shotdesign.deleteSceneSketch(root, sceneId));
     const res = wrapValidation(() => shotdesign.clearSceneShotDesign(root, sceneId));
     out.write(
       res.removed
@@ -302,22 +313,32 @@ defineOp({
 defineOp({
   name: 'shot_preview',
   cli: ['shot', 'preview'],
-  summary: '生成 0-Token 离线 HTML 动态骨架预览文件（可在浏览器直接打开审阅）',
-  description: `为指定镜头生成独立离线 HTML/SVG/CSS 动态骨架预览文件，直观呈现布局块、运镜轨迹、聚焦框与 Disney 12 动效节奏。
-若镜头尚未保存自定义设计，自动使用首条智能推荐生成预览。`,
+  summary: '生成 0-Token 离线 HTML 动态骨架预览，或加 --render 执行半分辨率 ultrafast 实拍试渲',
+  description: `缺省为指定镜头生成独立离线 HTML/SVG/CSS 动态骨架预览文件，直观呈现布局块、运镜轨迹、聚焦框与 Disney 12 动效节奏。
+传入 render=true（--render）且镜头已生成 index.html 时，直接执行隔离的半清 ultrafast 快速试渲（不覆盖正式高清产物）。`,
   examples: [
     'shot_preview({"scene_id": "scene-001"})',
     'shot_preview({"scene_id": "scene-001", "out": "production/preview-01.html", "ratio": "16:9"})',
+    'shot_preview({"scene_id": "scene-001", "render": true})',
   ],
   params: {
     scene_id: { type: 'string', description: '镜头 ID（如 scene-001）', required: true, positional: 0 },
     out: { type: 'string', description: '输出 HTML 文件路径（默认 production/shot-previews/<scene_id>.html）' },
     ratio: { type: 'string', description: '画幅比例（16:9 | 9:16 | 1:1 | 3:4）', enum: ratioChoices },
+    render: {
+      type: 'boolean',
+      description: '当镜头已有 index.html 时执行隔离半清 ultrafast 实拍试渲（--preview 管道，不覆盖正式产物）',
+      default: false,
+    },
     project_root: projectRoot,
   },
-  run: (p, { out }) => {
+  run: async (p, { out, signal, unsafe }) => {
     const root = resolveRoot(p);
     const sceneId = wrapValidation(() => shotdesign.validateSceneId(str(p.scene_id)));
+    if (bool(p.render)) {
+      const data = await executeShotHalfResPreview(root, sceneId, unsafe, out, signal);
+      return { data };
+    }
     const ratio = parseOptionalRatio(str(p.ratio));
     const ctx = shotdesign.readSceneVisualContext(root, sceneId, ratio);
     const saved = shotdesign.readSceneShotDesign(root, sceneId);

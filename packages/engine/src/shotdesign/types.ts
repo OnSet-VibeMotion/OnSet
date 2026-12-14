@@ -53,6 +53,12 @@ export const SHOWCASE_FX_IDS = [
 ] as const;
 export type ShowcaseFxId = (typeof SHOWCASE_FX_IDS)[number];
 
+/** Directory inside a frozen audition contestant workdir holding materialized assets/sketches. */
+export const FrozenShotDesignRefsDir = '.onset-shot-refs';
+
+/** Project-relative directory holding per-scene blockout sketch PNG files. */
+export const ShotSketchesRelDir = 'production/shot-sketches';
+
 /** Normalized 0..1 bounding rectangle on the scene canvas. */
 export interface NormalizedBox {
   x: number;
@@ -82,6 +88,8 @@ export interface ShotDesign {
   focusStart?: NormalizedBox;
   focusEnd?: NormalizedBox;
   referenceAssets?: string[];
+  /** Safe project-relative path under `production/shot-sketches/<safeSceneId>.png`. */
+  sketchPath?: string;
   notes?: string;
   updatedAt?: string;
 }

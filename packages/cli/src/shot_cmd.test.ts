@@ -3,10 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { execute } from './cli';
+import { setShotPreviewRenderFnForTest } from './shot_cmd_parse';
 import { CompactCoreOps, toolCategory } from './toolsmcp_policy';
 
 const dirs: string[] = [];
 afterEach(() => {
+  setShotPreviewRenderFnForTest(undefined);
   for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
 });
 
@@ -158,5 +160,114 @@ describe('onset shot CLI commands', () => {
     expect(saved.focusStart).toEqual(opt1.design.focusStart);
     expect(saved.focusEnd).toEqual(opt1.design.focusEnd);
     expect(saved.layoutBlocks).toHaveLength(opt1.design.layoutBlocks.length);
+  });
+
+  it('supports onset shot design --sketch (with PNG/traversal validation) and onset shot preview --render', async () => {
+    const root = makeProject();
+    const validPng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    fs.mkdirSync(path.join(root, 'assets'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'assets', 'rough-sketch.png'), validPng);
+    fs.writeFileSync(path.join(root, 'assets', 'not-png.png'), 'plain-text-not-png');
+
+    // Valid --sketch copies into production/shot-sketches/scene-001.png
+    const okSketch = await runCli([
+      'shot',
+      'design',
+      'scene-001',
+      '--sketch',
+      'assets/rough-sketch.png',
+      '--project-root',
+      root,
+      '--json',
+    ]);
+    expect(okSketch.code, okSketch.stderr).toBe(0);
+    const sketchData = JSON.parse(okSketch.stdout).data;
+    expect(sketchData.design.sketchPath).toBe('production/shot-sketches/scene-001.png');
+    expect(fs.existsSync(path.join(root, 'production', 'shot-sketches', 'scene-001.png'))).toBe(true);
+    expect(sketchData.prompt_section).toContain('production/shot-sketches/scene-001.png');
+
+    // Validation failure on another flag must NOT overwrite existing sketch PNG
+    const validPngAlt = Buffer.concat([validPng, Buffer.from([0x12, 0x34])]);
+    fs.writeFileSync(path.join(root, 'assets', 'alt-sketch.png'), validPngAlt);
+    const failedDesignWithSketch = await runCli([
+      'shot',
+      'design',
+      'scene-001',
+      '--sketch',
+      'assets/alt-sketch.png',
+      '--camera',
+      'invalid-cam',
+      '--project-root',
+      root,
+    ]);
+    expect(failedDesignWithSketch.code).toBe(1);
+    expect(fs.readFileSync(path.join(root, 'production', 'shot-sketches', 'scene-001.png')).equals(validPng)).toBe(
+      true,
+    );
+
+    // Reject path traversal and non-PNG magic bytes
+    const evilSketch = await runCli([
+      'shot',
+      'design',
+      'scene-001',
+      '--sketch',
+      '../secret.png',
+      '--project-root',
+      root,
+    ]);
+    expect(evilSketch.code).toBe(1);
+    const badPng = await runCli([
+      'shot',
+      'design',
+      'scene-001',
+      '--sketch',
+      'assets/not-png.png',
+      '--project-root',
+      root,
+    ]);
+    expect(badPng.code).toBe(1);
+
+    // onset shot preview --render fails clearly when index.html is missing
+    const missingRender = await runCli(['shot', 'preview', 'scene-001', '--render', '--project-root', root]);
+    expect(missingRender.code).toBe(1);
+    expect(missingRender.stderr).toContain('index.html');
+
+    // Create full scene.json + index.html and mock isolated half-res preview render
+    const sceneDir = path.join(root, 'scenes', 'scene-001');
+    fs.writeFileSync(
+      path.join(sceneDir, 'scene.json'),
+      JSON.stringify({
+        id: 'scene-001',
+        duration_seconds: 3,
+        output: 'scene-001.mp4',
+        transcript: 'transcription.srt',
+        text: '测试半清试渲',
+      }),
+    );
+    fs.writeFileSync(path.join(sceneDir, 'transcription.srt'), '1\n00:00:00,000 --> 00:00:03,000\n测试半清试渲\n');
+    fs.writeFileSync(path.join(sceneDir, 'index.html'), '<!doctype html><html><body>ok</body></html>');
+
+    setShotPreviewRenderFnForTest(async (s) => ({
+      scene: s.id,
+      output: path.join(s.directory, '.onset', 'preview', 'scene-001.preview.mp4'),
+      preview: true,
+      width_px: 960,
+      height_px: 540,
+      fps: 30,
+      frames: 90,
+      preset: 'ultrafast',
+      method: 'cdp-half-res',
+    }));
+
+    const rendered = await runCli(['shot', 'preview', 'scene-001', '--render', '--project-root', root, '--json']);
+    expect(rendered.code, rendered.stderr).toBe(0);
+    const parsed = JSON.parse(rendered.stdout);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.data.mode).toBe('render-preview');
+    expect(parsed.data.preview).toBe(true);
+    expect(parsed.data.width_px).toBe(960);
   });
 });

@@ -130,6 +130,7 @@ export interface StoryboardScene {
   seconds?: number;
   prompt?: { path: string; content: string };
   created: boolean;
+  has_html?: boolean;
   rendered: boolean;
   /** 画面描述检查的结果（还没采用或丢掉的草稿）。 */
   prompt_check?: PromptCheck;
