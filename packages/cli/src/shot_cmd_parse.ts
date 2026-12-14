@@ -126,11 +126,27 @@ export function resolveRenderableSceneDir(projectRoot: string, sceneId: string):
   candidates.push(path.resolve(projectRoot, 'scenes', sceneId));
 
   const rootAbs = path.resolve(projectRoot);
+  let rootReal: string;
+  try {
+    rootReal = fs.realpathSync(rootAbs);
+  } catch {
+    return null;
+  }
   for (const dir of candidates) {
     const rel = path.relative(rootAbs, dir);
     if (!rel || rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) continue;
-    if (fs.existsSync(path.join(dir, 'scene.json')) && fs.existsSync(path.join(dir, 'index.html'))) {
-      return dir;
+    const sceneJsonPath = path.join(dir, 'scene.json');
+    const htmlPath = path.join(dir, 'index.html');
+    if (!fs.existsSync(sceneJsonPath) || !fs.existsSync(htmlPath)) continue;
+    try {
+      const dirReal = fs.realpathSync(dir);
+      if (dirReal !== rootReal && !dirReal.startsWith(rootReal + path.sep)) continue;
+      const jsonReal = fs.realpathSync(sceneJsonPath);
+      const htmlReal = fs.realpathSync(htmlPath);
+      if (!jsonReal.startsWith(dirReal + path.sep) || !htmlReal.startsWith(dirReal + path.sep)) continue;
+      return dirReal;
+    } catch {
+      continue;
     }
   }
   return null;

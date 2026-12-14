@@ -11,7 +11,7 @@ import type {
   ShotSketchUploadResponse,
   StoryboardScene,
 } from '../../types';
-import { exportSketchPngDataUrl, type SketchStroke } from './blockout-helpers';
+import { exportSketchPngDataUrl, loadSketchImage, type SketchStroke } from './blockout-helpers';
 
 /**
  * State & persistence hook for ShotDesignerDialog:
@@ -40,7 +40,7 @@ export function useShotDesigner(
   const [draft, setDraft] = useState<ShotDesign>(initial);
   const [ratio, setRatio] = useState<'16:9' | '9:16'>('16:9');
   const dirtyRef = useRef(false);
-  const sketchImgRef = useRef<HTMLImageElement | null>(null);
+  const savingRef = useRef(false);
 
   const [catalog, setCatalog] = useState<ShotDesignCatalogResponse | null>(null);
   const [recommend, setRecommend] = useState<ShotDesignRecommendResponse | null>(null);
@@ -101,6 +101,7 @@ export function useShotDesigner(
   }, [scene.id, scene.shot_design]);
 
   const applyPatch = (patch: Partial<ShotDesign>, replaceAll = false) => {
+    if (savingRef.current) return;
     dirtyRef.current = true;
     setError('');
     setDraft((prev) => {
@@ -113,11 +114,13 @@ export function useShotDesigner(
   };
 
   const handleStrokesChange = (next: SketchStroke[]) => {
+    if (savingRef.current) return;
     dirtyRef.current = true;
     setStrokes(next);
   };
 
   const handleClearSketch = () => {
+    if (savingRef.current) return;
     dirtyRef.current = true;
     setStrokes([]);
     setSketchCleared(true);
@@ -129,22 +132,22 @@ export function useShotDesigner(
   };
 
   const persist = async (): Promise<ShotDesignSaveResponse | null> => {
+    if (savingRef.current) return null;
+    savingRef.current = true;
     setSaving(true);
     setError('');
     try {
       let nextDraft: ShotDesign = { ...draft, sceneId: scene.id };
       const encodedId = encodeURIComponent(scene.id);
+      const strokesSnapshot = strokes;
 
-      if (strokes.length > 0) {
+      if (strokesSnapshot.length > 0) {
         const vertical = ratio === '9:16';
-        const dataUrl = exportSketchPngDataUrl(
-          vertical ? 360 : 640,
-          vertical ? 640 : 360,
-          strokes,
-          sketchCleared ? null : sketchImgRef.current,
-        );
+        const baseImage = existingSketchUrl && !sketchCleared ? await loadSketchImage(existingSketchUrl) : null;
+        const dataUrl = exportSketchPngDataUrl(vertical ? 360 : 640, vertical ? 640 : 360, strokesSnapshot, baseImage);
         const uploaded = await post<ShotSketchUploadResponse>(`/api/shot-design/${encodedId}/sketch`, { dataUrl });
         nextDraft = { ...nextDraft, sketchPath: uploaded.sketchPath };
+        setDraft((prev) => ({ ...prev, sketchPath: uploaded.sketchPath }));
         setExistingSketchUrl(uploaded.url);
         setStrokes([]);
         setSketchCleared(false);
@@ -153,6 +156,7 @@ export function useShotDesigner(
           await del(`/api/shot-design/${encodedId}/sketch`);
         }
         nextDraft = { ...nextDraft, sketchPath: undefined };
+        setDraft((prev) => ({ ...prev, sketchPath: undefined }));
         setExistingSketchUrl(null);
       }
 
@@ -163,6 +167,7 @@ export function useShotDesigner(
       setError(errorText(err));
       return null;
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -234,7 +239,6 @@ export function useShotDesigner(
     existingSketchUrl,
     strokes,
     sketchCleared,
-    sketchImgRef,
     hasHtml,
     previewVideo,
     previewRendering,

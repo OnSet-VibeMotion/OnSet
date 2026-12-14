@@ -289,14 +289,16 @@ function fillFromDir(
   if (prompt !== null && prompt.trim() !== '') {
     item.prompt = { path: path.relative(root, path.join(dir, 'prompt.md')).split(path.sep).join('/'), content: prompt };
   }
-  if (fs.existsSync(path.join(dir, 'index.html'))) {
-    item.has_html = true;
-  }
   item.rendered = rendered.get(path.resolve(dir)) ?? false;
 }
 
 function attachShotDesigns(root: string, out: StoryboardResponse): StoryboardResponse {
   if (out.scenes.length === 0) return out;
+  for (const item of out.scenes) {
+    if (item.has_html) continue;
+    const dir = insideProject(root, item.dir);
+    if (dir && fs.existsSync(path.join(dir, 'index.html'))) item.has_html = true;
+  }
   try {
     const designs = shotdesign.readShotDesigns(root).scenes;
     for (const item of out.scenes) {

@@ -26,6 +26,7 @@ import {
   SHOWCASE_FX_CATALOG,
   ShotDesignsRelPath,
   ShotDesignValidationError,
+  safeSketchFileName,
   saveSceneSketch,
   shotDesignDigest,
   shotDesignNeedsThree,
@@ -35,6 +36,7 @@ import {
   validateShotDesign,
   validateSketchPath,
   writeSceneShotDesign,
+  writeSceneShotDesignWithSketch,
 } from './index';
 
 const dirs: string[] = [];
@@ -453,5 +455,59 @@ describe('Disney 12 motion mapping, prompt compilation & 0-token HTML preview', 
     expect(delRes.removed).toBe(true);
     expect(delRes.design?.sketchPath).toBeUndefined();
     expect(fs.existsSync(path.join(root, 'production', 'shot-sketches', 'scene-001.png'))).toBe(false);
+  });
+
+  it('prevents sketch filename collisions, preserves prior PNG on validation failure, and guards shared/corrupt deletes', () => {
+    const names = new Set([
+      safeSketchFileName('scene-001'),
+      safeSketchFileName('scene 001'),
+      safeSketchFileName('scene_001'),
+      safeSketchFileName('h_scene-001'),
+      safeSketchFileName('镜头一'),
+      safeSketchFileName('镜头二'),
+    ]);
+    expect(names.size).toBe(6);
+
+    const validPngA = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const validPngB = Buffer.concat([validPngA, Buffer.from([0xde, 0xad, 0xbe, 0xef])]);
+    const root = makeProject({
+      'onset.conf': 'CANVAS=landscape-16x9\n',
+    });
+    fs.mkdirSync(path.join(root, 'assets'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'assets', 'a.png'), validPngA);
+    fs.writeFileSync(path.join(root, 'assets', 'b.png'), validPngB);
+
+    writeSceneShotDesignWithSketch(root, { sceneId: 'scene-001', cameraMove: 'push-in' }, 'assets/a.png');
+    const sketchAbs = path.join(root, 'production', 'shot-sketches', 'scene-001.png');
+    expect(fs.readFileSync(sketchAbs).equals(validPngA)).toBe(true);
+
+    expect(() =>
+      writeSceneShotDesignWithSketch(root, { sceneId: 'scene-001', cameraMove: 'not-a-move' as never }, 'assets/b.png'),
+    ).toThrow(ShotDesignValidationError);
+    expect(fs.readFileSync(sketchAbs).equals(validPngA)).toBe(true);
+
+    const designsFile = path.join(root, ShotDesignsRelPath);
+    const raw = JSON.parse(fs.readFileSync(designsFile, 'utf8')) as { schema: 1; scenes: Record<string, unknown> };
+    raw.scenes['scene-001'] = {
+      sceneId: 'scene-001',
+      subject: 'corrupt-subject-value',
+      sketchPath: 'production/shot-sketches/scene-001.png',
+    };
+    raw.scenes['scene-002'] = {
+      sceneId: 'scene-002',
+      sketchPath: 'production/shot-sketches/scene-001.png',
+    };
+    fs.writeFileSync(designsFile, JSON.stringify(raw, null, 2));
+
+    const delCorrupt = deleteSceneSketch(root, 'scene-001');
+    expect(delCorrupt.removed).toBe(true);
+    expect(fs.existsSync(sketchAbs)).toBe(true);
+    const afterRaw = JSON.parse(fs.readFileSync(designsFile, 'utf8')) as {
+      scenes: Record<string, Record<string, unknown>>;
+    };
+    expect(afterRaw.scenes['scene-001']?.sketchPath).toBeUndefined();
   });
 });

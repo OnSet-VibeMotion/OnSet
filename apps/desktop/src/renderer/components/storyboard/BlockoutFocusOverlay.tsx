@@ -46,9 +46,14 @@ export function BlockoutFocusOverlay({ focusStart, focusEnd, onStartMove, onStar
           width: `${focusStart.w * 100}%`,
           height: `${focusStart.h * 100}%`,
         }}
-        onPointerDown={(e) => onStartMove(e, 'focusStart', { ...focusStart })}
       >
-        <span className="sd-bo-focus-tag">开场 Start</span>
+        <span
+          className="sd-bo-focus-tag"
+          title="拖动调整开场取景框位置"
+          onPointerDown={(e) => onStartMove(e, 'focusStart', { ...focusStart })}
+        >
+          开场 Start
+        </span>
         <div
           className="sd-bo-resize"
           aria-label="调整开场取景框尺寸"
@@ -65,9 +70,14 @@ export function BlockoutFocusOverlay({ focusStart, focusEnd, onStartMove, onStar
           width: `${focusEnd.w * 100}%`,
           height: `${focusEnd.h * 100}%`,
         }}
-        onPointerDown={(e) => onStartMove(e, 'focusEnd', { ...focusEnd })}
       >
-        <span className="sd-bo-focus-tag">落幅 End</span>
+        <span
+          className="sd-bo-focus-tag"
+          title="拖动调整落幅聚焦框位置"
+          onPointerDown={(e) => onStartMove(e, 'focusEnd', { ...focusEnd })}
+        >
+          落幅 End
+        </span>
         <div
           className="sd-bo-resize"
           aria-label="调整落幅聚焦框尺寸"

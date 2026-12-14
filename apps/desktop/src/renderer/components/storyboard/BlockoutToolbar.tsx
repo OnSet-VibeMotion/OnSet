@@ -2,6 +2,7 @@ import type { LayoutBlockRole } from '../../types';
 import { BLOCK_ROLE_SPECS, BLOCKOUT_PRESETS, MAX_LAYOUT_BLOCKS, SKETCH_COLORS } from './blockout-helpers';
 
 interface Props {
+  disabled?: boolean;
   blockCount: number;
   ratio: '16:9' | '9:16';
   snapGrid: boolean;
@@ -24,6 +25,7 @@ interface Props {
 
 /** Top toolbar for BlockoutCanvas: presets, aspect ratio, grid snap, add blocks, focus boxes & sketch brush. */
 export function BlockoutToolbar({
+  disabled = false,
   blockCount,
   ratio,
   snapGrid,
@@ -52,6 +54,7 @@ export function BlockoutToolbar({
             key={preset.id}
             type="button"
             className="sd-bo-btn"
+            disabled={disabled}
             title={preset.en}
             onClick={() => onApplyPreset(preset.id)}
           >
@@ -62,6 +65,7 @@ export function BlockoutToolbar({
         <button
           type="button"
           className={`sd-bo-btn${ratio === '16:9' ? ' on' : ''}`}
+          disabled={disabled}
           onClick={() => onRatioChange('16:9')}
         >
           16:9
@@ -69,6 +73,7 @@ export function BlockoutToolbar({
         <button
           type="button"
           className={`sd-bo-btn${ratio === '9:16' ? ' on' : ''}`}
+          disabled={disabled}
           onClick={() => onRatioChange('9:16')}
         >
           9:16
@@ -76,6 +81,7 @@ export function BlockoutToolbar({
         <button
           type="button"
           className={`sd-bo-btn${snapGrid ? ' on' : ''}`}
+          disabled={disabled}
           aria-pressed={snapGrid}
           onClick={onToggleSnap}
         >
@@ -92,7 +98,7 @@ export function BlockoutToolbar({
             key={spec.role}
             type="button"
             className="sd-bo-btn"
-            disabled={blockCount >= MAX_LAYOUT_BLOCKS}
+            disabled={disabled || blockCount >= MAX_LAYOUT_BLOCKS}
             title={`Add ${spec.en} block`}
             onClick={() => onAddBlock(spec.role)}
           >
@@ -105,19 +111,21 @@ export function BlockoutToolbar({
         <button
           type="button"
           className={`sd-bo-btn${focusEnabled ? ' on' : ''}`}
+          disabled={disabled}
           aria-pressed={focusEnabled}
           onClick={onToggleFocus}
         >
           {focusEnabled ? '✓ 开场→落幅聚焦框' : '启用开场→落幅聚焦框'}
         </button>
         {focusEnabled && (
-          <button type="button" className="sd-bo-btn" onClick={onResetFocus}>
+          <button type="button" className="sd-bo-btn" disabled={disabled} onClick={onResetFocus}>
             重置聚焦框
           </button>
         )}
         <button
           type="button"
           className={`sd-bo-btn${brushMode ? ' on' : ''}`}
+          disabled={disabled}
           aria-pressed={brushMode}
           onClick={onToggleBrush}
         >
@@ -128,19 +136,20 @@ export function BlockoutToolbar({
             key={c.id}
             type="button"
             className={`sd-bo-swatch${brushColor === c.color ? ' on' : ''}`}
+            disabled={disabled}
             style={{ background: c.color }}
             aria-label={`画笔颜色：${c.zh} (${c.en})`}
             title={`${c.zh} / ${c.en}`}
             onClick={() => onPickColor(c.color)}
           />
         ))}
-        <button type="button" className="sd-bo-btn" disabled={strokeCount === 0} onClick={onUndoStroke}>
+        <button type="button" className="sd-bo-btn" disabled={disabled || strokeCount === 0} onClick={onUndoStroke}>
           撤销笔迹
         </button>
         <button
           type="button"
           className="sd-bo-btn danger"
-          disabled={strokeCount === 0 && !hasSavedSketch}
+          disabled={disabled || (strokeCount === 0 && !hasSavedSketch)}
           onClick={onClearSketch}
         >
           清空草图

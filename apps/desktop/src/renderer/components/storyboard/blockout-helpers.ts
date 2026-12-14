@@ -188,10 +188,14 @@ export function clampBoxMove(box: NormalizedBox, dx: number, dy: number, snap: b
 }
 
 export function clampBoxResize(box: NormalizedBox, dw: number, dh: number, snap: boolean): NormalizedBox {
-  const wRaw = Math.max(MIN_BOX_SIZE, Math.min(1 - box.x, box.w + dw));
-  const hRaw = Math.max(MIN_BOX_SIZE, Math.min(1 - box.y, box.h + dh));
-  const w = round4(Math.max(MIN_BOX_SIZE, Math.min(1 - box.x, snapCoord(wRaw, snap))));
-  const h = round4(Math.max(MIN_BOX_SIZE, Math.min(1 - box.y, snapCoord(hRaw, snap))));
+  const maxW = Math.max(0, round4(1 - box.x));
+  const maxH = Math.max(0, round4(1 - box.y));
+  const minW = Math.min(MIN_BOX_SIZE, maxW);
+  const minH = Math.min(MIN_BOX_SIZE, maxH);
+  const wRaw = Math.max(minW, Math.min(maxW, box.w + dw));
+  const hRaw = Math.max(minH, Math.min(maxH, box.h + dh));
+  const w = round4(Math.max(minW, Math.min(maxW, snapCoord(wRaw, snap))));
+  const h = round4(Math.max(minH, Math.min(maxH, snapCoord(hRaw, snap))));
   return { x: round4(box.x), y: round4(box.y), w, h };
 }
 
@@ -219,33 +223,43 @@ export function fmtBoxPct(box: NormalizedBox): string {
   return `x ${p(box.x)}, y ${p(box.y)}, w ${p(box.w)}, h ${p(box.h)}`;
 }
 
-/** Tiny valid 1x1 transparent PNG data URL used only as fallback when canvas 2D context is unavailable (e.g. jsdom). */
-export const FALLBACK_EMPTY_PNG_DATA_URL =
-  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+/** Load an existing saved sketch image independently of whether the Blockout tab is mounted. */
+export function loadSketchImage(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('加载已有手绘草图失败，为避免覆盖旧草图已中止保存，请重试'));
+    img.src = url;
+  });
+}
 
-/** Render existing sketch image (optional) + vector strokes to a PNG data URL. */
+/** Render existing sketch image (optional) + vector strokes to a PNG data URL. Throws on canvas export failure. */
 export function exportSketchPngDataUrl(
   width: number,
   height: number,
   strokes: readonly SketchStroke[],
   existingImage: HTMLImageElement | null,
 ): string {
-  try {
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return FALLBACK_EMPTY_PNG_DATA_URL;
-    ctx.clearRect(0, 0, width, height);
-    if (existingImage && existingImage.complete && existingImage.naturalWidth > 0) {
-      ctx.drawImage(existingImage, 0, 0, width, height);
-    }
-    drawStrokesOnContext(ctx, width, height, strokes);
-    const dataUrl = canvas.toDataURL('image/png');
-    return dataUrl.startsWith('data:image/png;base64,') ? dataUrl : FALLBACK_EMPTY_PNG_DATA_URL;
-  } catch {
-    return FALLBACK_EMPTY_PNG_DATA_URL;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('导出手绘草图 PNG 失败：浏览器画布 2D 上下文不可用');
   }
+  ctx.clearRect(0, 0, width, height);
+  if (existingImage) {
+    if (!existingImage.complete || existingImage.naturalWidth <= 0) {
+      throw new Error('已有手绘草图尚未加载完成，请稍后重试保存');
+    }
+    ctx.drawImage(existingImage, 0, 0, width, height);
+  }
+  drawStrokesOnContext(ctx, width, height, strokes);
+  const dataUrl = canvas.toDataURL('image/png');
+  if (!dataUrl || !dataUrl.startsWith('data:image/png;base64,')) {
+    throw new Error('导出手绘草图 PNG 失败：未能生成有效的 PNG 数据');
+  }
+  return dataUrl;
 }
 
 export function drawStrokesOnContext(

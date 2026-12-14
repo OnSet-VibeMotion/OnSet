@@ -217,10 +217,13 @@ defineOp({
     if (focusStartRaw) draft.focusStart = parseBoxFlag(focusStartRaw, 'focus_start');
     if (focusEndRaw) draft.focusEnd = parseBoxFlag(focusEndRaw, 'focus_end');
     if (refsRaw.length > 0) draft.referenceAssets = refsRaw;
-    if (sketchRaw) draft.sketchPath = wrapValidation(() => shotdesign.stageSceneSketchFile(root, sceneId, sketchRaw));
     if (note) draft.notes = note;
 
-    const saved = wrapValidation(() => shotdesign.writeSceneShotDesign(root, draft));
+    const saved = wrapValidation(() =>
+      sketchRaw
+        ? shotdesign.writeSceneShotDesignWithSketch(root, draft, sketchRaw)
+        : shotdesign.writeSceneShotDesign(root, draft),
+    );
     const motion = shotdesign.mapShotDesignMotion(saved);
     const promptSection = shotdesign.formatShotDesignForPrompt(saved);
     const ascii = shotdesign.renderAsciiWireframe(saved);

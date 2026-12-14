@@ -59,10 +59,12 @@ export function findCanonicalSceneDir(projectDir: string, sceneId: string): stri
   } catch {
     // Ignore missing or unreadable scene-plan.json; fall back to default scenes/<id>.
   }
-  const fallback = path.join(projectDir, 'scenes', sceneId);
-  const rel = path.relative(projectDir, fallback);
-  if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) return null;
-  return fs.existsSync(fallback) ? fallback : null;
+  try {
+    const fallback = containedPath(projectDir, path.posix.join('scenes', sceneId));
+    return fs.existsSync(fallback) ? fallback : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Inspect whether a scene has index.html and whether an isolated half-res preview MP4 already exists. */

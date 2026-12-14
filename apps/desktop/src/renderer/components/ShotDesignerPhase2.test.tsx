@@ -1,10 +1,35 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mockApi, reply } from '../testing';
 import type { ShotDesignCatalogResponse, ShotDesignRecommendResponse, StoryboardResponse } from '../types';
 import { StoryboardTab } from './Storyboard';
+import { clampBoxResize } from './storyboard/blockout-helpers';
+
+const TEST_PNG_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+beforeEach(() => {
+  const fakeCtx = {
+    clearRect: vi.fn(),
+    drawImage: vi.fn(),
+    beginPath: vi.fn(),
+    moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    stroke: vi.fn(),
+    lineCap: 'round',
+    lineJoin: 'round',
+    strokeStyle: '#f59e0b',
+    lineWidth: 4,
+  } as unknown as CanvasRenderingContext2D;
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(fakeCtx);
+  vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue(TEST_PNG_DATA_URL);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const watercolor = { key: 'lemo-opuscar/watercolor', kind: 'default' as const, cn: '水彩笔刷', category_cn: '绘画' };
 
@@ -358,5 +383,59 @@ describe('Visual Shot Designer Phase 2: Blockout Canvas, Focus Boxes, Brainstorm
       sketchPath?: string;
     };
     expect(saved.sketchPath).toBeUndefined();
+  });
+
+  it('clamps resize within canvas bounds near edges and preserves uploaded sketchPath on PUT retry', async () => {
+    const clamped = clampBoxResize({ x: 0.97, y: 0.96, w: 0.03, h: 0.04 }, 0.2, 0.2, true);
+    expect(clamped.x + clamped.w).toBeLessThanOrEqual(1);
+    expect(clamped.y + clamped.h).toBeLessThanOrEqual(1);
+
+    let putAttempts = 0;
+    const api = mockApi({
+      '/api/storyboard': boardFixture,
+      '/api/shot-design/catalog': catalogFixture,
+      '/api/shot-design/recommend': recommendFixture,
+      '/api/assets': { assets: [] },
+      'POST /api/shot-design/scene-001/sketch': {
+        ok: true,
+        sceneId: 'scene-001',
+        sketchPath: 'production/shot-sketches/scene-001.png',
+        url: '/api/shot-design/scene-001/sketch?v=2',
+        design: { sceneId: 'scene-001', sketchPath: 'production/shot-sketches/scene-001.png' },
+      },
+      'PUT /api/shot-design/scene-001': (req: { body?: unknown }) => {
+        putAttempts++;
+        if (putAttempts === 1) return reply(409, { message: '项目正忙，请重试' });
+        return {
+          ok: true,
+          design: typeof req.body === 'string' ? JSON.parse(req.body) : req.body,
+          promptSection: 'ok',
+        };
+      },
+    });
+
+    render(<StoryboardTab version={1} busy="" onQuick={vi.fn()} onFile={vi.fn()} onScene={vi.fn()} />);
+    await userEvent.click(await screen.findByRole('button', { name: '设计镜头' }));
+    const dialog = await screen.findByRole('dialog', { name: /设计镜头 01/ });
+
+    await userEvent.click(within(dialog).getByRole('tab', { name: /空间草图画布/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: /手绘草图笔/ }));
+    const canvas = within(dialog).getByTestId('sketch-canvas');
+    fireEvent.pointerDown(canvas, { clientX: 20, clientY: 20, pointerId: 1 });
+    fireEvent.pointerUp(canvas, { clientX: 60, clientY: 60, pointerId: 1 });
+
+    // First Save uploads sketch, fails PUT with 409
+    await userEvent.click(within(dialog).getByRole('button', { name: '保存镜头设计' }));
+    expect(await within(dialog).findByText(/项目正忙，请重试/)).toBeTruthy();
+
+    // Retry Save succeeds and STILL sends uploaded sketchPath without re-uploading sketch
+    await userEvent.click(within(dialog).getByRole('button', { name: '保存镜头设计' }));
+    expect(api.count('POST /api/shot-design/scene-001/sketch')).toBe(1);
+    const secondPut = api.calls.filter((c) => c.method === 'PUT' && c.path === '/api/shot-design/scene-001')[1];
+    expect(secondPut).toBeTruthy();
+    const sent = (typeof secondPut!.body === 'string' ? JSON.parse(secondPut!.body) : secondPut!.body) as {
+      sketchPath?: string;
+    };
+    expect(sent.sketchPath).toBe('production/shot-sketches/scene-001.png');
   });
 });

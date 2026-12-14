@@ -204,11 +204,11 @@ export function ShotDesignerDialog({
               <BlockoutCanvas
                 design={sd.draft}
                 ratio={sd.ratio}
+                disabled={sd.saving}
                 onRatioChange={sd.setRatio}
                 existingSketchUrl={sd.existingSketchUrl}
                 sketchCleared={sd.sketchCleared}
                 strokes={sd.strokes}
-                sketchImgRef={sd.sketchImgRef}
                 onChangeDesign={(patch) => sd.applyPatch(patch)}
                 onStrokesChange={sd.handleStrokesChange}
                 onClearSketch={sd.handleClearSketch}

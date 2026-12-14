@@ -75,6 +75,7 @@ export {
   saveSceneSketch,
   stageSceneSketchFile,
   verifyPngBuffer,
+  writeSceneShotDesignWithSketch,
 } from './sketch';
 export {
   CAMERA_MOVES,

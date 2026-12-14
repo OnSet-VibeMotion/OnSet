@@ -21,11 +21,11 @@ import { fallbackBlocksFor } from './ShotWireframePreview';
 interface Props {
   design: ShotDesign;
   ratio: '16:9' | '9:16';
+  disabled?: boolean;
   onRatioChange: (ratio: '16:9' | '9:16') => void;
   existingSketchUrl: string | null;
   sketchCleared: boolean;
   strokes: SketchStroke[];
-  sketchImgRef: React.RefObject<HTMLImageElement | null>;
   onChangeDesign: (patch: Partial<ShotDesign>) => void;
   onStrokesChange: (next: SketchStroke[]) => void;
   onClearSketch: () => void;
@@ -45,11 +45,11 @@ type DragTarget =
 export function BlockoutCanvas({
   design,
   ratio,
+  disabled = false,
   onRatioChange,
   existingSketchUrl,
   sketchCleared,
   strokes,
-  sketchImgRef,
   onChangeDesign,
   onStrokesChange,
   onClearSketch,
@@ -103,18 +103,19 @@ export function BlockoutCanvas({
   };
 
   const deleteSelectedBlock = () => {
-    if (!selectedBlock) return;
+    if (disabled || !selectedBlock || blocks.length <= 1) return;
     const next = blocks.filter((b) => b.id !== selectedBlock.id);
     commitBlocks(next);
     setSelectedId(next[0]?.id ?? null);
   };
 
   const updateSelectedLabel = (label: string) => {
-    if (!selectedBlock) return;
+    if (disabled || !selectedBlock) return;
     commitBlocks(blocks.map((b) => (b.id === selectedBlock.id ? { ...b, label: label || undefined } : b)));
   };
 
   const toggleFocusBoxes = () => {
+    if (disabled) return;
     if (focusEnabled) {
       onChangeDesign({ focusStart: undefined, focusEnd: undefined });
     } else {
@@ -123,7 +124,7 @@ export function BlockoutCanvas({
   };
 
   const beginDrag = (e: React.PointerEvent, target: DragTarget) => {
-    if (brushMode) return;
+    if (disabled || brushMode) return;
     e.preventDefault();
     e.stopPropagation();
     dragRef.current = target;
@@ -132,6 +133,7 @@ export function BlockoutCanvas({
   };
 
   const handleStagePointerMove = (e: React.PointerEvent) => {
+    if (disabled) return;
     const drag = dragRef.current;
     const stage = stageRef.current;
     if (!drag || !stage) return;
@@ -165,7 +167,7 @@ export function BlockoutCanvas({
   };
 
   const handleBrushDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!brushMode) return;
+    if (disabled || !brushMode) return;
     e.preventDefault();
     drawingRef.current = true;
     e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -173,7 +175,7 @@ export function BlockoutCanvas({
   };
 
   const handleBrushMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!brushMode || !drawingRef.current || strokes.length === 0) return;
+    if (disabled || !brushMode || !drawingRef.current || strokes.length === 0) return;
     const last = strokes[strokes.length - 1]!;
     onStrokesChange([...strokes.slice(0, -1), { ...last, points: [...last.points, normCanvasPoint(e)] }]);
   };
@@ -184,6 +186,7 @@ export function BlockoutCanvas({
   return (
     <section className="sd-blockout-pane" aria-label="空间草图画布">
       <BlockoutToolbar
+        disabled={disabled}
         blockCount={blocks.length}
         ratio={ratio}
         snapGrid={snapGrid}
@@ -262,9 +265,7 @@ export function BlockoutCanvas({
             <rect x="0" y="86" width="100" height="14" fill="rgba(0,0,0,0.16)" />
           </svg>
 
-          {showSavedSketch && (
-            <img ref={sketchImgRef} className="sd-bo-sketch-img" src={existingSketchUrl!} alt="已保存的镜头手绘草图" />
-          )}
+          {showSavedSketch && <img className="sd-bo-sketch-img" src={existingSketchUrl!} alt="已保存的镜头手绘草图" />}
 
           {blocks.map((block) => {
             const spec = ROLE_SPEC_MAP[block.role];
@@ -357,11 +358,18 @@ export function BlockoutCanvas({
                 aria-label="当前块短标签"
                 placeholder="输入块短标签…"
                 maxLength={80}
+                disabled={disabled}
                 value={selectedBlock.label ?? ''}
                 onChange={(e) => updateSelectedLabel(e.target.value)}
               />
               <span className="sd-muted">{fmtBoxPct(selectedBlock)}</span>
-              <button type="button" className="sd-bo-btn danger" onClick={deleteSelectedBlock}>
+              <button
+                type="button"
+                className="sd-bo-btn danger"
+                disabled={disabled || blocks.length <= 1}
+                title={blocks.length <= 1 ? '画布至少保留 1 个布局块' : '删除选中的布局块'}
+                onClick={deleteSelectedBlock}
+              >
                 删除块
               </button>
             </>

@@ -189,6 +189,25 @@ describe('onset shot CLI commands', () => {
     expect(fs.existsSync(path.join(root, 'production', 'shot-sketches', 'scene-001.png'))).toBe(true);
     expect(sketchData.prompt_section).toContain('production/shot-sketches/scene-001.png');
 
+    // Validation failure on another flag must NOT overwrite existing sketch PNG
+    const validPngAlt = Buffer.concat([validPng, Buffer.from([0x12, 0x34])]);
+    fs.writeFileSync(path.join(root, 'assets', 'alt-sketch.png'), validPngAlt);
+    const failedDesignWithSketch = await runCli([
+      'shot',
+      'design',
+      'scene-001',
+      '--sketch',
+      'assets/alt-sketch.png',
+      '--camera',
+      'invalid-cam',
+      '--project-root',
+      root,
+    ]);
+    expect(failedDesignWithSketch.code).toBe(1);
+    expect(fs.readFileSync(path.join(root, 'production', 'shot-sketches', 'scene-001.png')).equals(validPng)).toBe(
+      true,
+    );
+
     // Reject path traversal and non-PNG magic bytes
     const evilSketch = await runCli([
       'shot',

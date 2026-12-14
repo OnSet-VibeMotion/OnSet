@@ -98,11 +98,48 @@ function walkUpProjectRoot(startDir: string): string | null {
   return null;
 }
 
-function resolveContainedAssetPath(baseDir: string, rel: string): string | null {
-  const full = path.resolve(baseDir, rel);
-  const back = path.relative(baseDir, full);
+function resolveContainedAssetPath(baseDir: string, rel: string, allowMissing = false): string | null {
+  const baseAbs = path.resolve(baseDir);
+  const full = path.resolve(baseAbs, rel);
+  const back = path.relative(baseAbs, full);
   if (back === '' || back === '..' || back.startsWith('..' + path.sep) || path.isAbsolute(back)) return null;
+
+  let baseReal: string;
+  try {
+    baseReal = fs.realpathSync(baseAbs);
+  } catch {
+    return null;
+  }
+
+  const segments = back.split(path.sep);
+  let cur = baseAbs;
+  for (const seg of segments) {
+    cur = path.join(cur, seg);
+    if (!fs.existsSync(cur)) {
+      return allowMissing ? full : null;
+    }
+    try {
+      const st = fs.lstatSync(cur);
+      if (st.isSymbolicLink()) return null;
+      const realCur = fs.realpathSync(cur);
+      if (realCur !== baseReal && !realCur.startsWith(baseReal + path.sep)) return null;
+    } catch {
+      return null;
+    }
+  }
   return full;
+}
+
+function readContainedRegularFile(baseDir: string, rel: string): Buffer | null {
+  const full = resolveContainedAssetPath(baseDir, rel, false);
+  if (!full) return null;
+  try {
+    const st = fs.lstatSync(full);
+    if (!st.isFile() || st.isSymbolicLink()) return null;
+    return fs.readFileSync(full);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -156,11 +193,11 @@ export function freezeSceneShotDesign(
       : rel;
     const targetRel = `${FrozenShotDesignRefsDir}/${normalized}`;
     if (sourceRoot) {
-      const srcFull = resolveContainedAssetPath(sourceRoot, rel);
-      const dstFull = resolveContainedAssetPath(targetDir, targetRel);
-      if (srcFull && dstFull && fs.existsSync(srcFull) && fs.statSync(srcFull).isFile()) {
+      const data = readContainedRegularFile(sourceRoot, rel);
+      const dstFull = resolveContainedAssetPath(targetDir, targetRel, true);
+      if (data && dstFull) {
         fs.mkdirSync(path.dirname(dstFull), { recursive: true });
-        fs.copyFileSync(srcFull, dstFull);
+        atomicWrite(dstFull, data, 0o644);
       }
     }
     return targetRel;
@@ -206,9 +243,8 @@ export function shotDesignDigest(sceneDir: string, sceneId: string, preCapturedD
   if (design.referenceAssets && design.referenceAssets.length > 0) {
     for (const rel of [...design.referenceAssets].sort(compareBytes)) {
       hash.update('\0ref\0' + rel + '\0');
-      const full = baseDir ? resolveContainedAssetPath(baseDir, rel) : null;
-      if (full && fs.existsSync(full) && fs.statSync(full).isFile()) {
-        const buf = fs.readFileSync(full);
+      const buf = baseDir ? readContainedRegularFile(baseDir, rel) : null;
+      if (buf) {
         hash.update(String(buf.length) + '\0');
         hash.update(buf);
       } else {
@@ -218,9 +254,8 @@ export function shotDesignDigest(sceneDir: string, sceneId: string, preCapturedD
   }
   if (design.sketchPath) {
     hash.update('\0sketch\0' + design.sketchPath + '\0');
-    const full = baseDir ? resolveContainedAssetPath(baseDir, design.sketchPath) : null;
-    if (full && fs.existsSync(full) && fs.statSync(full).isFile()) {
-      const buf = fs.readFileSync(full);
+    const buf = baseDir ? readContainedRegularFile(baseDir, design.sketchPath) : null;
+    if (buf) {
       hash.update(String(buf.length) + '\0');
       hash.update(buf);
     } else {
