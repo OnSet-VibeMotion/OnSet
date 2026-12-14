@@ -5,6 +5,7 @@ import { assetsBase } from '../assets';
 import * as filmstyle from '../filmstyle';
 import { compareBytes } from '../gojson';
 import * as renderassets from '../renderassets';
+import { shotDesignNeedsThreeForDir } from '../shotdesign';
 import { stageResourceMounts, stageWaitingMessage } from '../stage';
 import { missingComponents, sceneComponentPlan } from './component-plan';
 import { componentMounts } from './components';
@@ -98,6 +99,7 @@ const showcaseFxThreeRe =
   /\b(?:globe[- ]?arcs|dolly[- ]?zoom|three\.?js|showcase[- ]?fx\/index\.js)\b|地球航线|希区柯克变焦/i;
 
 function showcaseFxNeedsThree(s: Scene): boolean {
+  if (s.directory && shotDesignNeedsThreeForDir(s.directory, s.id)) return true;
   if (s.motion_effects.some((item) => showcaseFxThreeRe.test(item))) return true;
   try {
     const f = path.join(s.directory, 'prompt.md');

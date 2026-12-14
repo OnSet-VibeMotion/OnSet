@@ -8,6 +8,7 @@
  * 说明与例子按工具的写法写（`beat_cues({"scenes": "scenes/"})`），不写 `onset <命令>`：
  * agent 拿到什么就照着调什么，写成命令行它就会去终端里找 onset。
  */
+import { suggestEnumValue } from '@onset/engine/shotdesign';
 import type { Out } from '../cobra';
 
 /** 参数类型。strings 是字符串数组；duration 按字符串传（例如 "90s"），与 Go 的 time.Duration 写法相同。 */
@@ -216,9 +217,11 @@ function validateEnum(op: Op, key: string, spec: ParamSpec, value: unknown, mode
   const allowed = spec.enum.join(' | ');
   if (spec.type === 'strings' && Array.isArray(value)) {
     for (const item of value) {
-      if (!spec.enum.includes(String(item))) {
+      const s = String(item);
+      if (!spec.enum.includes(s)) {
+        const hint = suggestEnumValue(s, spec.enum);
         throw new ParamError(
-          `${caller} 的参数 ${paramLabel} 包含不支持的值 ${JSON.stringify(item)}（可选：${allowed}）`,
+          `${caller} 的参数 ${paramLabel} 包含不支持的值 ${JSON.stringify(item)}${hint ? `（Did you mean ${JSON.stringify(hint)}? 可选：${allowed}）` : `（可选：${allowed}）`}`,
         );
       }
     }
@@ -227,7 +230,10 @@ function validateEnum(op: Op, key: string, spec: ParamSpec, value: unknown, mode
   const text = String(value);
   if (!spec.required && text === '') return;
   if (!spec.enum.includes(text)) {
-    throw new ParamError(`${caller} 的参数 ${paramLabel} 不支持 ${JSON.stringify(text)}（可选：${allowed}）`);
+    const hint = suggestEnumValue(text, spec.enum);
+    throw new ParamError(
+      `${caller} 的参数 ${paramLabel} 不支持 ${JSON.stringify(text)}${hint ? `（Did you mean ${JSON.stringify(hint)}? 可选：${allowed}）` : `（可选：${allowed}）`}`,
+    );
   }
 }
 

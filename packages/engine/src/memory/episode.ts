@@ -5,6 +5,7 @@ import { goQuote } from '../gofmt';
 import { compareBytes } from '../gojson';
 import { freeze as freezeResources } from '../renderassets';
 import { type Attempt, blockExtraInputDirs, FrameFile, frameSource, inputFiles, type Scene } from '../scene';
+import { freezeSceneShotDesign, type ShotDesign } from '../shotdesign';
 import {
   type Episode,
   episodeToJSON,
@@ -217,11 +218,12 @@ function episodeOutcome(e: Episode): string {
  * 清单与输入指纹同源（scene.inputFiles），另加镜头扩展块要带的目录（例如角色包），
  * 以及镜头当时就近读到的 frame.md：画幅只从 frame.md 取，重放要按当时的画幅。
  */
-export function freezeInput(sc: Scene, target: string): void {
+export function freezeInput(sc: Scene, target: string, frozenShotDesign?: ShotDesign | null): void {
   freezeResources(sc.directory, target);
   for (const rel of inputFiles(sc)) copyFile(path.join(sc.directory, rel), path.join(target, rel));
   const frame = frameSource(sc);
   if (frame) copyFile(path.join(frame.directory, frame.file), path.join(target, FrameFile));
+  freezeSceneShotDesign(sc.directory, sc.id, target, frozenShotDesign);
   for (const rel of blockExtraInputDirs(sc)) {
     const root = path.join(sc.directory, rel);
     walkDir(root, (file, entry, _isDir, err) => {

@@ -7,6 +7,7 @@ import { SceneStyleDialog } from './FilmStyles';
 import { confirmGate } from './Progress';
 import { CheckAllButton } from './PromptCheck';
 import { duration, lookNames, sameStyle, sceneNo } from './storyboard/helpers';
+import { ShotDesignerDialog } from './storyboard/ShotDesignerDialog';
 import { Handoff, SceneCard, StyleOverview } from './storyboard/StoryboardParts';
 
 export { SceneBrief } from './storyboard/StoryboardParts';
@@ -35,6 +36,7 @@ export function StoryboardTab({ version, busy, onQuick, onFile, onScene, onStyle
   const [board, setBoard] = useState<StoryboardResponse | null>(null);
   const [error, setError] = useState('');
   const [restyle, setRestyle] = useState<{ scene: StoryboardScene; no: string } | null>(null);
+  const [designing, setDesigning] = useState<{ scene: StoryboardScene; no: string } | null>(null);
   // 画面描述检查跑完、采用或丢掉之后重读一遍（检查不占项目写锁，不会触发整页刷新）。
   const [reloads, setReloads] = useState(0);
   const reload = () => setReloads((n) => n + 1);
@@ -154,6 +156,7 @@ export function StoryboardTab({ version, busy, onQuick, onFile, onScene, onStyle
                 offDefault={sc.style.kind === 'named' || (sc.style.kind === 'none' && !!board.default_style)}
                 onScene={onScene}
                 onRestyle={() => setRestyle({ scene: sc, no: sceneNo(index) })}
+                onDesign={() => setDesigning({ scene: sc, no: sceneNo(index) })}
                 busy={busy}
                 onQuick={onQuick}
                 onChanged={reload}
@@ -171,6 +174,16 @@ export function StoryboardTab({ version, busy, onQuick, onFile, onScene, onStyle
           nameOf={(key) => scenes.find((x) => x.style.key === key)?.style.cn}
           onAsk={(text) => onQuick(text, [], true)}
           onClose={() => setRestyle(null)}
+        />
+      )}
+      {designing && (
+        <ShotDesignerDialog
+          scene={designing.scene}
+          sceneNo={designing.no}
+          busy={busy}
+          onSaved={reload}
+          onRenderWithDesign={(text) => onQuick(text, [], false)}
+          onClose={() => setDesigning(null)}
         />
       )}
     </div>

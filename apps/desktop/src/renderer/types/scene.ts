@@ -1,5 +1,6 @@
 import type { PlanItem } from './chat';
 import type { PageGate, Usage } from './project';
+import type { ShotDesign } from './shotdesign';
 
 export interface Scene {
   id: string;
@@ -132,6 +133,8 @@ export interface StoryboardScene {
   rendered: boolean;
   /** 画面描述检查的结果（还没采用或丢掉的草稿）。 */
   prompt_check?: PromptCheck;
+  /** 可视化镜头设计（来自 production/shot-designs.json）。 */
+  shot_design?: ShotDesign;
 }
 
 export type PromptCheckDimension = 'intent' | 'concreteness' | 'pacing' | 'continuity' | 'ambiguity';
@@ -168,5 +171,6 @@ export interface StoryboardResponse {
   installed_styles: string[];
   treatment?: { path: string; content: string };
   doc_path?: string;
+  shot_design_catalog?: { patterns: number; fx: number };
   scenes: StoryboardScene[];
 }

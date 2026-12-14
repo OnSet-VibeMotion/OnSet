@@ -8,6 +8,7 @@ import * as filmstyle from '../filmstyle';
 import * as flow from '../flow';
 import { compareBytes } from '../gojson';
 import { pluginSkills } from '../plugin/registry';
+import { shotDesignUsesShowcaseFxForDir } from '../shotdesign';
 import { motionEffectPluginSkills } from './motion_prompt';
 import {
   FilmStyleEnterKey,
@@ -131,21 +132,32 @@ function sceneUsesMotionKit(s: import('./scene').Scene): boolean {
   return sceneDirUsesMotionKit(s.directory, s.motion_effects);
 }
 
-/** 判断镜头目录是否按需启用 showcase-fx：避免未使用的老镜头触发解析/资源挂载/指纹变更。 */
-function sceneDirUsesShowcaseFx(sceneDir: string, motionEffects?: readonly string[]): boolean {
+function sceneIdForDir(sceneDir: string): string {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(sceneDir, 'scene.json'), 'utf8')) as { id?: unknown };
+    if (typeof raw?.id === 'string' && raw.id.trim() !== '') return raw.id.trim();
+  } catch {
+    // fallback to basename
+  }
+  return path.basename(sceneDir);
+}
+
+/** 判断镜头目录是否按需启用 showcase-fx：同时检查 motion_effects、prompt.md 与已保存/冻结的镜头视觉设计。 */
+function sceneDirUsesShowcaseFx(sceneDir: string, motionEffects?: readonly string[], sceneId?: string): boolean {
   if (motionEffects?.some((item) => matchesShowcaseFxText(item))) return true;
   if (!sceneDir) return false;
   try {
     const promptFile = path.join(sceneDir, 'prompt.md');
-    if (fs.lstatSync(promptFile).isFile()) return matchesShowcaseFxText(fs.readFileSync(promptFile, 'utf8'));
+    if (fs.lstatSync(promptFile).isFile() && matchesShowcaseFxText(fs.readFileSync(promptFile, 'utf8'))) return true;
   } catch {
-    // 无 prompt.md 时视为不启用 showcase-fx。
+    // 无 prompt.md 时继续检查镜头视觉设计。
   }
-  return false;
+  const id = sceneId || sceneIdForDir(sceneDir);
+  return id ? shotDesignUsesShowcaseFxForDir(sceneDir, id) : false;
 }
 
 function sceneUsesShowcaseFx(s: import('./scene').Scene): boolean {
-  return sceneDirUsesShowcaseFx(s.directory, s.motion_effects);
+  return sceneDirUsesShowcaseFx(s.directory, s.motion_effects, s.id);
 }
 
 /** 判断镜头目录是否按需启用 layered-25d：仅在任务书或动效点名时解析、暂存与计入指纹。 */

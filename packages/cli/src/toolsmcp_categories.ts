@@ -127,7 +127,8 @@ export function toolCategory(name: string, external?: boolean): ToolCategorySpec
     return categoryById.get('delivery')!;
   }
   if (name.startsWith('film_style_')) return categoryById.get('film_style')!;
-  if (name.startsWith('motion_effect_') || name.startsWith('patterns_')) return categoryById.get('motion_effect')!;
+  if (name.startsWith('motion_effect_') || name.startsWith('patterns_') || name.startsWith('shot_'))
+    return categoryById.get('motion_effect')!;
   if (name.startsWith('asset_') || name.startsWith('assets_')) return categoryById.get('asset')!;
   if (name.startsWith('media_') || name.startsWith('layer_')) return categoryById.get('media')!;
   if (name.startsWith('sfx_')) return categoryById.get('sfx')!;

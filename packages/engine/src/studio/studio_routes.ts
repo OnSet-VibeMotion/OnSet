@@ -37,6 +37,7 @@ import { scriptAPI } from './script';
 import { seriesAPI } from './series';
 import { settingsAPI, settingsGlobalAPI, settingsProjectAPI } from './settings';
 import { setupAPI, setupCancelAPI, setupRunAPI } from './setup';
+import { shotDesignCatalogAPI, shotDesignRecommendAPI, shotDesignSceneAPI } from './shotdesign';
 import { skillsAPI, skillsInstallAPI } from './skills';
 import { currentSkinAPI, skinsAPI } from './skins';
 import { splitAPI } from './split';
@@ -75,6 +76,9 @@ export function buildRouteTable(s: Server, host: ProjectAPIHost, health: () => R
     ['/api/scenes', () => scenesAPI(s)],
     ['/api/script', (r) => scriptAPI(s, r)],
     ['/api/storyboard', (r) => storyboardAPI(s, r)],
+    ['/api/shot-design/catalog', (r) => shotDesignCatalogAPI(r)],
+    ['/api/shot-design/recommend', (r) => shotDesignRecommendAPI(s, r)],
+    ['/api/shot-design/', (r, rest) => shotDesignSceneAPI(s, r, rest)],
     ['/api/polish', (r) => polishAPI(s, r, { view: decodeView, attachments: decodeAttachments })],
     ['/api/prompt-checks', (r) => promptChecksAPI(s, r, '')],
     ['/api/prompt-checks/', (r, rest) => promptChecksAPI(s, r, rest)],

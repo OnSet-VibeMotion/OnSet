@@ -3,6 +3,7 @@ import path from 'node:path';
 import { brandKitPromptSection, readProjectBrandKit } from '../brandkit';
 import * as filmstyle from '../filmstyle';
 import { goRound } from '../gofmt';
+import { shotDesignPromptSectionForDir } from '../shotdesign';
 import { blockPromptSections, blockValue, verifyBlockInputs } from './block';
 import { componentExportSection, sceneComponentPlan } from './component-plan';
 import { componentSection } from './components';
@@ -65,6 +66,12 @@ function projectBrandKitSection(s: Scene): string {
   const applied = readProjectBrandKit(root);
   if (!applied) return '';
   return '\n' + brandKitPromptSection(applied) + '\n';
+}
+
+function projectShotDesignSection(s: Scene): string {
+  if (!s.directory) return '';
+  const section = shotDesignPromptSectionForDir(s.directory, s.id);
+  return section ? '\n' + section + '\n' : '';
 }
 
 /**
@@ -180,6 +187,7 @@ function renderPrompt(
         ? `\n- 字幕与短语：本镜头已裁好并换算为局部帧号，写在 ${SceneDataFile}（window.ONSET_SCENE.cues 与 phrases）；${s.transcript} 是全片字幕，仅需前后文时看相邻几条，不要整份读。\n`
         : '\n';
     const hasCast = blockValue(s, 'cast') !== null;
+    const shotDesignSec = projectShotDesignSection(s);
     return (
       '当前只执行一个 MG 动画镜头，不进行交互提问。\n' +
       '\n' +
@@ -219,12 +227,13 @@ function renderPrompt(
       (withDesign ? designSection(s) : '') +
       sceneStyle +
       projectBrandKitSection(s) +
+      shotDesignSec +
       blockPromptSections(s, resolved, true) +
       timing +
       styleShiftSection(s, resolved) +
       motionEffectsSection(s, env) +
       resourceSection(s, resolved, true, v6, v8) +
-      (v6 ? optionalSkillTail(resolved, allSkills(), hasCast, body) : '') +
+      (v6 ? optionalSkillTail(resolved, allSkills(), hasCast, body + shotDesignSec) : '') +
       componentExportSection(components.exports) +
       componentSection(components.names) +
       memorySection(s) +
@@ -263,6 +272,7 @@ function renderPrompt(
     (withDesign ? designSection(s) : '') +
     style +
     projectBrandKitSection(s) +
+    projectShotDesignSection(s) +
     blockPromptSections(s, resolved, directorBrief) +
     timing +
     styleShiftSection(s, resolved) +
