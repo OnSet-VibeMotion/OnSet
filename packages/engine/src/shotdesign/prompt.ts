@@ -2,6 +2,7 @@
  * Compiles a structured ShotDesign into a concise, unambiguous Shot Design Contract
  * section automatically injected into OnSet's scene rendering & director prompts.
  */
+import { formatG } from '../gofmt';
 import { getShotPattern } from '../shotpatterns';
 import {
   blockRoleLabel,
@@ -23,8 +24,12 @@ function labelOf<T extends string>(meta: readonly EnumOptionMeta<T>[], id?: T): 
   return hit ? `${hit.label.zh}（${id}）` : id;
 }
 
+function fmtPct(v: number): string {
+  return `${formatG(Math.round(v * 10000) / 100)}%`;
+}
+
 function fmtBox(box: NormalizedBox): string {
-  return `x=${Math.round(box.x * 100)}%, y=${Math.round(box.y * 100)}%, w=${Math.round(box.w * 100)}%, h=${Math.round(box.h * 100)}%`;
+  return `x=${fmtPct(box.x)}, y=${fmtPct(box.y)}, w=${fmtPct(box.w)}, h=${fmtPct(box.h)}`;
 }
 
 /**

@@ -230,8 +230,11 @@ describe('Visual Shot Designer Dialog in StoryboardTab', () => {
     });
 
     render(<StoryboardTab version={1} busy="" onQuick={vi.fn()} onFile={vi.fn()} onScene={vi.fn()} />);
-    await userEvent.click(await screen.findByRole('button', { name: '设计镜头' }));
+    const openBtn = await screen.findByRole('button', { name: '设计镜头' });
+    openBtn.focus();
+    await userEvent.click(openBtn);
     const dialog = await screen.findByRole('dialog', { name: /设计镜头 01/ });
+    expect(dialog.contains(document.activeElement)).toBe(true);
 
     // Edit mood BEFORE delayed recommend resolves
     await userEvent.click(within(dialog).getByRole('radio', { name: /高能快切/ }));
@@ -240,8 +243,9 @@ describe('Visual Shot Designer Dialog in StoryboardTab', () => {
     resolveRec(recommendFixture);
     await screen.findByText('方向 1');
 
-    // Save and verify the user's hypercut choice was NOT overwritten
+    // Save and verify the user's hypercut choice was NOT overwritten, and opener focus restores on close
     await userEvent.click(within(dialog).getByRole('button', { name: '保存镜头设计' }));
+    expect(document.activeElement).toBe(openBtn);
     const putCall = api.calls.find((c) => c.method === 'PUT' && c.path === '/api/shot-design/scene-001');
     expect(putCall).toBeTruthy();
     const sent = (typeof putCall!.body === 'string' ? JSON.parse(putCall!.body) : putCall!.body) as Record<

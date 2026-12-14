@@ -23,6 +23,7 @@ export {
 } from './catalog';
 export {
   FrozenShotDesignFile,
+  FrozenShotDesignRefsDir,
   freezeSceneShotDesign,
   resolveEffectiveShotDesign,
   shotDesignDigest,

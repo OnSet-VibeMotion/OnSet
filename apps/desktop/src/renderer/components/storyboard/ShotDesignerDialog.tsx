@@ -44,6 +44,7 @@ export function ShotDesignerDialog({ scene, sceneNo, busy, onSaved, onRenderWith
 
   const [draft, setDraft] = useState<ShotDesign>(initial);
   const dirtyRef = useRef(false);
+  const dialogRef = useRef<HTMLElement | null>(null);
   const [catalog, setCatalog] = useState<ShotDesignCatalogResponse | null>(null);
   const [recommend, setRecommend] = useState<ShotDesignRecommendResponse | null>(null);
   const [assets, setAssets] = useState<string[]>([]);
@@ -88,8 +89,37 @@ export function ShotDesignerDialog({ scene, sceneNo, busy, onSaved, onRenderWith
   }, [scene.id, scene.shot_design]);
 
   useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    dialogRef.current?.focus();
+    return () => {
+      if (opener && opener.isConnected) opener.focus();
+    };
+  }, []);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !saving) onClose();
+      if (e.key === 'Escape' && !saving) {
+        onClose();
+        return;
+      }
+      if (e.key === 'Tab' && dialogRef.current) {
+        const focusables = [
+          ...dialogRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        ];
+        if (focusables.length === 0) return;
+        const first = focusables[0]!;
+        const last = focusables[focusables.length - 1]!;
+        const active = document.activeElement as HTMLElement | null;
+        if (e.shiftKey && (active === first || !dialogRef.current.contains(active))) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && (active === last || !dialogRef.current.contains(active))) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -157,6 +187,8 @@ export function ShotDesignerDialog({ scene, sceneNo, busy, onSaved, onRenderWith
       onMouseDown={(e) => e.target === e.currentTarget && !saving && onClose()}
     >
       <section
+        ref={dialogRef}
+        tabIndex={-1}
         className="sd-dialog"
         id="shot-designer-dialog"
         role="dialog"

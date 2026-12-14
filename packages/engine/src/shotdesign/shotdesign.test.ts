@@ -10,6 +10,7 @@ import {
   brainstormShotDesigns,
   clearSceneShotDesign,
   FrozenShotDesignFile,
+  FrozenShotDesignRefsDir,
   formatShotDesignForPrompt,
   mapShotDesignMotion,
   readSceneShotDesign,
@@ -21,6 +22,7 @@ import {
   SHOWCASE_FX_CATALOG,
   ShotDesignsRelPath,
   ShotDesignValidationError,
+  shotDesignDigest,
   shotDesignNeedsThree,
   shotDesignUsesShowcaseFx,
   validateReferenceAsset,
@@ -310,5 +312,60 @@ describe('Disney 12 motion mapping, prompt compilation & 0-token HTML preview', 
     writeSceneShotDesign(root, { sceneId: 'scene-001', cameraMove: 'push-in' });
     expect(resolveEffectiveShotDesign(contestantStatic, 'scene-001')?.cameraMove).toBe('static');
     expect(audition.inputDigest(sc)).not.toBe(digestStatic);
+  });
+
+  it('preserves fractional box precision in prompt/digest and hashes + materializes referenceAssets for auditions', () => {
+    const root = makeProject({
+      'onset.conf': 'CANVAS=landscape-16x9\n',
+      'frame.md': '---\ncanvas:\n  width_px: 1920\n  height_px: 1080\n  fps: 30\n---\n',
+      'assets/ref.png': 'image-v1',
+      'scenes/scene-001/scene.json': JSON.stringify({
+        id: 'scene-001',
+        duration_seconds: 4,
+        output: 'scene-001.mp4',
+        transcript: 'transcription.srt',
+        text: '参考素材测试',
+      }),
+      'scenes/scene-001/transcription.srt': '1\n00:00:00,000 --> 00:00:04,000\n参考素材测试\n',
+    });
+    const sceneDir = path.join(root, 'scenes', 'scene-001');
+    const sc = scene.load(sceneDir);
+
+    const d1 = writeSceneShotDesign(root, {
+      sceneId: 'scene-001',
+      focusStart: { x: 0.201, y: 0.1, w: 0.004, h: 0.2 },
+      referenceAssets: ['assets/ref.png'],
+    });
+    expect(formatShotDesignForPrompt(d1)).toContain('x=20.1%');
+    expect(formatShotDesignForPrompt(d1)).toContain('w=0.4%');
+    const hash1 = shotDesignDigest(sceneDir, 'scene-001');
+
+    // Fine coordinate change changes digest
+    writeSceneShotDesign(root, {
+      sceneId: 'scene-001',
+      focusStart: { x: 0.204, y: 0.1, w: 0.004, h: 0.2 },
+      referenceAssets: ['assets/ref.png'],
+    });
+    const hash2 = shotDesignDigest(sceneDir, 'scene-001');
+    expect(hash2).not.toBe(hash1);
+
+    // Freeze materializes assets/ref.png into contestant's .onset-shot-refs/assets/ref.png
+    const contestant = path.join(root, 'production', 'studio', 'auditions', 'a2', 'A');
+    memory.freezeInput(sc, contestant);
+    expect(fs.readFileSync(path.join(contestant, FrozenShotDesignRefsDir, 'assets', 'ref.png'), 'utf8')).toBe(
+      'image-v1',
+    );
+    expect(resolveEffectiveShotDesign(contestant, 'scene-001')?.referenceAssets).toEqual([
+      `${FrozenShotDesignRefsDir}/assets/ref.png`,
+    ]);
+
+    // Modifying live asset bytes changes live digest & audition inputDigest while frozen contestant stays on v1
+    const digestBeforeEdit = audition.inputDigest(sc);
+    fs.writeFileSync(path.join(root, 'assets', 'ref.png'), 'image-v2');
+    expect(shotDesignDigest(sceneDir, 'scene-001')).not.toBe(hash2);
+    expect(audition.inputDigest(sc)).not.toBe(digestBeforeEdit);
+    expect(fs.readFileSync(path.join(contestant, FrozenShotDesignRefsDir, 'assets', 'ref.png'), 'utf8')).toBe(
+      'image-v1',
+    );
   });
 });

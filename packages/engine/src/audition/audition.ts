@@ -24,7 +24,14 @@ import {
   RecordFile as RecordFileName,
   type Scene,
 } from '../scene';
-import { FrozenShotDesignFile, shotDesignDigest } from '../shotdesign';
+import {
+  FrozenShotDesignFile,
+  FrozenShotDesignRefsDir,
+  resolveEffectiveShotDesign,
+  type ShotDesign,
+  shotDesignDigest,
+  withShotDesignLock,
+} from '../shotdesign';
 import {
   type Adoption,
   type Audition,
@@ -98,7 +105,7 @@ function slotName(i: number): string {
  * 镜头输入的摘要：声明过的输入文件（与指纹、冻结同一份清单）、就近的 frame.md 与扩展块要带的目录，按相对路径排序后连同内容一起算。
  * 按字节算：试镜比的是「这几份画面出自这份输入」，任何改动都该让采用停下来。
  */
-export function inputDigest(sc: Scene): string {
+export function inputDigest(sc: Scene, capturedShotDesign?: ShotDesign | null): string {
   const files = new Map<string, string>();
   for (const rel of inputFiles(sc)) files.set(toSlash(rel), path.join(sc.directory, rel));
   const frame = frameSource(sc);
@@ -131,7 +138,7 @@ export function inputDigest(sc: Scene): string {
     hash.update(rel + '\0' + String(body.length) + '\0');
     hash.update(body);
   }
-  const sdDigest = shotDesignDigest(sc.directory, sc.id);
+  const sdDigest = shotDesignDigest(sc.directory, sc.id, capturedShotDesign);
   if (sdDigest !== '') hash.update('shot_design\0' + sdDigest + '\0');
   return hash.digest('hex');
 }
@@ -177,28 +184,32 @@ export function create(root: string, sc: Scene, entries: readonly Entry[], opts:
   // 人评考试：两份学生作品洗牌后分到 A、B，老师作参照固定是 R。
   const students = (opts.shuffle ?? randomShuffle)(entries.filter((e) => e.role !== 'reference'));
   const order = opts.exam ? [...students, ...entries.filter((e) => e.role === 'reference')] : students;
-  const contestants: Contestant[] = order.map((e, i) => {
-    const slot = e.role === 'reference' ? 'R' : slotName(i);
-    const workdir = path.join(dir, slot);
-    freezeInput(sc, workdir);
-    return {
-      slot,
-      renderer: e.renderer,
-      model: e.model,
-      designer: e.designer?.renderer ?? '',
-      designer_model: e.designer?.model ?? '',
-      role: e.role ?? '',
-      actual_model: '',
-      workdir: toSlash(path.relative(root, workdir)),
-      status: 'pending',
-      outcome: '',
-      output: '',
-      seconds: 0,
-      usage: null,
-      problems: null,
-      checks: null,
-      error: '',
-    };
+  const { contestants, digest } = withShotDesignLock(root, () => {
+    const capturedDesign = resolveEffectiveShotDesign(sc.directory, sc.id);
+    const list: Contestant[] = order.map((e, i) => {
+      const slot = e.role === 'reference' ? 'R' : slotName(i);
+      const workdir = path.join(dir, slot);
+      freezeInput(sc, workdir, capturedDesign);
+      return {
+        slot,
+        renderer: e.renderer,
+        model: e.model,
+        designer: e.designer?.renderer ?? '',
+        designer_model: e.designer?.model ?? '',
+        role: e.role ?? '',
+        actual_model: '',
+        workdir: toSlash(path.relative(root, workdir)),
+        status: 'pending',
+        outcome: '',
+        output: '',
+        seconds: 0,
+        usage: null,
+        problems: null,
+        checks: null,
+        error: '',
+      };
+    });
+    return { contestants: list, digest: inputDigest(sc, capturedDesign) };
   });
   const a: Audition = {
     id,
@@ -207,7 +218,7 @@ export function create(root: string, sc: Scene, entries: readonly Entry[], opts:
     scene_dir: toSlash(sceneDir),
     features: features(sc),
     with_memory: opts.withMemory,
-    input_digest: inputDigest(sc),
+    input_digest: digest,
     contestants,
     verdict: null,
     adopted: null,
@@ -255,7 +266,7 @@ export function adoptFiles(
       .map(toSlash)
       .filter((f) => f !== DesignFile),
   ]);
-  const skipDirs = blockExtraInputDirs(source).map(toSlash);
+  const skipDirs = [...blockExtraInputDirs(source).map(toSlash), FrozenShotDesignRefsDir];
   archiveAttempt(target);
   const copied: string[] = [];
   const walk = (dir: string) => {

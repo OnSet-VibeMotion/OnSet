@@ -2,6 +2,7 @@ import './testsupport';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { marshal } from '../gojson';
 import * as scene from '../scene';
 import { shotDesignDigest } from '../shotdesign';
 import { discoverScenes } from './scenes';
@@ -13,7 +14,7 @@ describe('studio shot-design API & storyboard enrichment', () => {
     fs.mkdirSync(path.join(f.root, 'production'), { recursive: true });
     fs.writeFileSync(
       path.join(f.root, 'production', 'scene-plan.json'),
-      JSON.stringify({
+      marshal({
         schema: 1,
         scenes: [
           {
@@ -111,7 +112,7 @@ describe('studio shot-design API & storyboard enrichment', () => {
     const mp4Size = fs.statSync(mp4).size;
     fs.writeFileSync(
       path.join(sceneDir, scene.RecordFile),
-      JSON.stringify({
+      marshal({
         schema: 4,
         output: sceneJson.output,
         output_size: mp4Size,
