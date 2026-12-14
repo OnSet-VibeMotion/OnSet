@@ -18,6 +18,7 @@ import {
   hyperFramesFormatFile,
   hyperFramesMotionFile,
   hyperFramesPrompt,
+  Layered25DSkillName,
   MotionKitSkillName,
   motionKitLibraryFiles,
   motionKitPrompt,
@@ -263,7 +264,8 @@ describe('skill prompts', () => {
       if (
         desc.name === SongExplainerSkillName ||
         desc.name === MotionKitSkillName ||
-        desc.name === ShowcaseFxSkillName
+        desc.name === ShowcaseFxSkillName ||
+        desc.name === Layered25DSkillName
       ) {
         expect(prompt, `plain speech prompt should not include opt-in skill ${desc.name}`).not.toContain(desc.name);
         continue;
@@ -282,7 +284,8 @@ describe('skill prompts', () => {
       if (
         desc.name === SongExplainerSkillName ||
         desc.name === MotionKitSkillName ||
-        desc.name === ShowcaseFxSkillName
+        desc.name === ShowcaseFxSkillName ||
+        desc.name === Layered25DSkillName
       ) {
         expect(prompt, `plain speech prompt should not include opt-in skill ${desc.name}`).not.toContain(desc.name);
         continue;

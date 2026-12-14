@@ -58,8 +58,11 @@ export const motionKitCameraRigFile = 'camera-rig.js';
 export const motionKitProcLayoutFile = 'proc-layout.js';
 export const motionKitLibraryFiles = [motionKitGameFeelFile, motionKitCameraRigFile, motionKitProcLayoutFile] as const;
 
-/** 9 个离线确定性原子视觉特效库（showcase-fx）技能目录名。 */
+/** 10 个离线确定性原子视觉特效库（showcase-fx）技能目录名。 */
 export const ShowcaseFxSkillName = 'showcase-fx';
+
+/** 单图语义分层与 2.5D 视差管线（layered-25d）技能目录名。 */
+export const Layered25DSkillName = 'layered-25d';
 
 /**
  * SkillSource 说明技能是怎么进到用户项目里的。

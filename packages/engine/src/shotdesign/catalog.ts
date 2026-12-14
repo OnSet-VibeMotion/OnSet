@@ -326,6 +326,8 @@ export const SHOWCASE_FX_CATALOG: readonly ShowcaseFxSpec[] = [
     defaultDensity: 'balanced',
     defaultTransition: 'smooth-evolve',
     needsThree: false,
+    modulePath: './vendor/showcase-fx/layered-25d.js',
+    exportName: 'createLayered25D',
     supportedRatios: ALL_RATIOS,
   },
 ];

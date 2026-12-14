@@ -1,17 +1,17 @@
 ---
 name: showcase-fx
-description: "9 个 100% 离线确定性原子视觉特效 ESM 组件（鱼眼聚焦标注、终端打字机、金融 K 线终端、Three.js 3D 地球航线、黑胶唱片机跑马灯、摆动体积聚光灯文字揭示、黑白转彩丁达尔旋涡转场、2D 转 3D 希区柯克变焦、无限 3D 透视照片卡片墙），全赛道（speech / story / launch / beat / song）通用，纯时间 t 驱动，原生适配 16:9 与 9:16。"
+description: "10 个 100% 离线确定性原子视觉特效 ESM 组件（鱼眼聚焦标注、终端打字机、金融 K 线终端、Three.js 3D 地球航线、黑胶唱片机跑马灯、摆动体积聚光灯文字揭示、黑白转彩丁达尔旋涡转场、2D 转 3D 希区柯克变焦、无限 3D 透视照片卡片墙、2.5D 单图语义分层视差与深度渲染器），全赛道（speech / story / launch / beat / song）通用，纯时间 t 驱动，原生适配 16:9 与 9:16。"
 ---
 
 # Showcase FX（离线确定性原子视觉特效库）
 
-面向片场全赛道（`speech`、`story`、`launch`、`beat`、`song`）的 9 个零外网、零 CDN、零 `Math.random()` 原子视觉特效 ESM 组件。所有组件统一按确定性时间 `t`（秒）或 `{ frame, fps }` 求值，支持任意乱序 `hf-seek` 逐像素复现，原生适配横屏 `16:9`（`1920×1080`）与竖屏 `9:16`（`1080×1920`）。
+面向片场全赛道（`speech`、`story`、`launch`、`beat`、`song`）的 10 个零外网、零 CDN、零 `Math.random()` 原子视觉特效 ESM 组件。所有组件统一按确定性时间 `t`（秒）或 `{ frame, fps }` 求值，支持任意乱序 `hf-seek` 逐像素复现，原生适配横屏 `16:9`（`1920×1080`）与竖屏 `9:16`（`1080×1920`）。
 
 ## 接进镜头
 
 当镜头 `prompt.md` 或动效配置提到 `showcase-fx` 或任一组件名时，引擎会在渲染前将共享运行时自动软链到镜头目录：
 
-- 全部 9 个特效模块：`./vendor/showcase-fx/<module>.js` 与总出口 `./vendor/showcase-fx/index.js`
+- 全部 10 个特效模块：`./vendor/showcase-fx/<module>.js` 与总出口 `./vendor/showcase-fx/index.js`
 - 3D 组件（`globe-arcs-3d.js`、`dolly-zoom-3d.js`）复用片场唯一一份共享 `./vendor/three/three.module.js`，**严禁重复复制或引用任何远程 CDN**
 
 ### 2D / WebGL2 组件直接导入（无需 importmap）
@@ -65,7 +65,7 @@ description: "9 个 100% 离线确定性原子视觉特效 ESM 组件（鱼眼�
 3. **画幅自适应**：省略 `width`/`height` 时自动读取 `container` 尺寸或 `window.ONSET_SCENE`；竖屏 `9:16` 自动调整字号、列数、相机距离与视场角，并与 `SceneKit.safeRect('main_content')` 协同避让字幕。
 4. **可替换内容源**：`fisheye-focus`、`colorize-swirl`、`vinyl-player`、`dolly-zoom-3d`、`photo-ticker-3d` 均支持传入本地 `<canvas>`/`<img>` 素材，省略时自动生成离线程序化高清画面。
 
-## 9 个组件速查表
+## 10 个组件速查表
 
 | # | 文件 | 导出函数 | 适用赛道 | 核心参数 |
 |---|---|---|---|---|
@@ -78,6 +78,7 @@ description: "9 个 100% 离线确定性原子视觉特效 ESM 组件（鱼眼�
 | 7 | `colorize-swirl.js` | `createColorizeSwirl` | `story` / `launch` / `beat` | `source`, `title`, `startTime`, `duration`, `swirlStrength`, `bloomStrength`, `sunPos: [u, v]` |
 | 8 | `dolly-zoom-3d.js` | `createDollyZoom3D` | `launch` / `story` / `speech` | `startFov`, `endFov`, `heroHalfHeight`, `startTime`, `duration`, `revealYaw`, `revealPitch`, `layers: [{ z, width, height, x, y, label, sub, source, hero }]`（需 `three` importmap，严守 `d * tan(fov/2) = const`） |
 | 9 | `photo-ticker-3d.js` | `createPhotoTicker3D` | `launch` / `beat` / `song` | `cards`, `columns`, `rowsPerColumn`, `cardWidth`, `cardAspect`, `directions`, `speeds`, `tiltX`, `tiltY`, `tiltZ`, `fogColor`, `seed` |
+| 10 | `layered-25d.js` | `createLayered25D` | `story` / `launch` / `speech` / `beat` | `mode: 'oneshot'|'loop'`, `duration`, `layers: [{ name, kind, depth, parallax, sway, drift, image }]`, `depthMap`, `camera: { focusDepth, pushScale, panX, panY, orbitX, orbitY, depthDisplace, dofStrength, vignette, motes, seed }`（WebGL2 优先 + Canvas2D 自动降级，完整拆层工作流见 `layered-25d` 技能） |
 
 ## 16:9 与 9:16 排版建议
 

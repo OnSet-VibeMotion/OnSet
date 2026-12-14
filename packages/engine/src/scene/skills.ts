@@ -21,6 +21,7 @@ import {
   hyperFramesMotionFile,
   hyperFramesRuntimesFile,
   isSymlink,
+  Layered25DSkillName,
   MotionKitSkillName,
   motionKitLibraryFiles,
   PluginSkillPrefix,
@@ -40,6 +41,8 @@ import { resolveFilmStyle, resolveSceneFilmStyle, type SceneFilmInput } from './
 import {
   hyperFramesCLIPrompt,
   hyperFramesPrompt,
+  layered25DPrompt,
+  matchesLayered25DText,
   matchesMotionKitText,
   matchesShowcaseFxText,
   motionKitPrompt,
@@ -58,6 +61,7 @@ export {
   hyperFramesInputFiles,
   hyperFramesMotionFile,
   hyperFramesRuntimesFile,
+  Layered25DSkillName,
   MotionKitSkillName,
   motionKitCameraRigFile,
   motionKitGameFeelFile,
@@ -89,6 +93,9 @@ export {
   hyperFramesCLIPrompt,
   hyperFramesCommand,
   hyperFramesPrompt,
+  layered25DKeywordPattern,
+  layered25DPrompt,
+  matchesLayered25DText,
   matchesMotionKitText,
   matchesShowcaseFxText,
   motionKitKeywordPattern,
@@ -153,6 +160,23 @@ function sceneUsesShowcaseFx(s: import('./scene').Scene): boolean {
   return sceneDirUsesShowcaseFx(s.directory, s.motion_effects, s.id);
 }
 
+/** 判断镜头目录是否按需启用 layered-25d：仅在任务书或动效点名时解析、暂存与计入指纹。 */
+function sceneDirUsesLayered25D(sceneDir: string, motionEffects?: readonly string[]): boolean {
+  if (motionEffects?.some((item) => matchesLayered25DText(item))) return true;
+  if (!sceneDir) return false;
+  try {
+    const promptFile = path.join(sceneDir, 'prompt.md');
+    if (fs.lstatSync(promptFile).isFile()) return matchesLayered25DText(fs.readFileSync(promptFile, 'utf8'));
+  } catch {
+    // 无 prompt.md 时视为不启用 layered-25d。
+  }
+  return false;
+}
+
+function sceneUsesLayered25D(s: import('./scene').Scene): boolean {
+  return sceneDirUsesLayered25D(s.directory, s.motion_effects);
+}
+
 /**
  * 宿主自己的渲染技能。功能插件的技能由插件在 apply 里登记（ctx.skill），见 allSkills。
  * 新增宿主技能只需在此追加一条，resolveAllSkills 和 buildPrompt 自动覆盖。
@@ -193,6 +217,13 @@ export const registeredSkills: readonly SkillDescriptor[] = [
     requiredFiles: [SkillManifestFile],
     renderInput: sceneUsesShowcaseFx,
     promptSection: showcaseFxPrompt,
+  },
+  {
+    name: Layered25DSkillName,
+    source: SourceEmbedded,
+    requiredFiles: [SkillManifestFile],
+    renderInput: sceneUsesLayered25D,
+    promptSection: layered25DPrompt,
   },
 ];
 
@@ -282,6 +313,7 @@ export function resolveAllSkills(
     // motion-kit 与 showcase-fx 按需解析：未启用它们的镜头既不要求旧版显式技能目录提供该技能，也不会经 resourceFiles 挂载其运行库或扩大读目录范围。
     if (desc.name === MotionKitSkillName && !sceneDirUsesMotionKit(sceneDir, film?.motion_effects)) continue;
     if (desc.name === ShowcaseFxSkillName && !sceneDirUsesShowcaseFx(sceneDir, film?.motion_effects)) continue;
+    if (desc.name === Layered25DSkillName && !sceneDirUsesLayered25D(sceneDir, film?.motion_effects)) continue;
     const dir = resolveSkill(renderer, sceneDir, environ, desc);
     if (dir !== '') result[desc.name] = dir;
   }

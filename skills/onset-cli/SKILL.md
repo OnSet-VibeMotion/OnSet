@@ -137,6 +137,9 @@ onset logs export --output ./onset-diagnostics.zip --project . --json && onset l
 # Deterministic shot pattern catalog (67 offline blueprints + Disney 12 rules) & structured visual shot design
 onset patterns list --categories --json && onset patterns search "tool call" --ratio 16:9 --json && onset patterns show ai-tool-call-loop --json
 onset shot recommend scene-001 --json && onset shot brainstorm scene-001 --apply 1 --json && onset shot design scene-001 --camera focus-zoom --mood crisp-explainer --json
+# Single-image semantic layer splitting (agy Nano Banana 3) & offline 2.5D parallax export (zero Python/OpenCV)
+onset layer prepare hero.png --out work/25d --ratio auto --json && onset layer generate work/25d --provider agy --concurrency 4 --json \
+  && onset layer align work/25d --json && onset layer render work/25d --mode oneshot --duration 2.5 --fps 30 --json
 ```
 
 > **Desktop Studio boundary**: Inside a Desktop-managed session (`ONSET_STUDIO_INBOX` set), `onset gate confirm/reset` and `onset scene run-all --skip-pilot-gate` are blocked so agents cannot bypass user confirmation (`studio_confirm` / UI button).
