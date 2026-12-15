@@ -279,30 +279,35 @@ export function adoptAuditionContestant(
 ): { audition: string; scene: string; slot: string; renderer: string; files: string[] } {
   const a = audition.load(root, auditionId);
   const target = scene.load(path.join(root, a.scene_dir));
-  const { contestant, files } = audition.adoptFiles(root, a, slot, target);
-  // 镜头以后归这位选手的渲染工具：渲染工具在指纹里，不改的话采用完马上就是 Stale。
-  const sceneFile = path.join(target.directory, 'scene.json');
-  const fields = decodeRawMap(fs.readFileSync(sceneFile, 'utf8'));
-  fields.set('renderer', marshal(contestant.renderer));
-  fsutil.atomicWrite(sceneFile, encodeRawMapIndent(fields) + '\n');
-  // 渲染记录与 scene_run_all 判断复用时同一种算法：同样召回记忆与范例再算指纹。
-  const cfg = config.load(root, null);
-  let s = scene.load(target.directory);
-  s = attachMemory(s, cfg, err, newRunID());
-  const skillEnv = scene.skillsEnvironment(envutil.envMap(), cfg.overlay);
-  const resolved = scene.resolveAllSkills(contestant.renderer, s.directory, skillEnv, s);
-  scene.writeRecord(s, scene.fingerprint(s, contestant.renderer, resolved, undefined, skillEnv));
-  out.write(
-    `已采用 ${contestant.slot}（${audition.contestantKey(contestant)}），换进 ${a.scene_id}：${files.length} 个文件\n`,
-  );
-  out.write(`以后重渲染这个镜头用 ${contestant.renderer}`);
-  const modelNote =
-    contestant.model !== '' && contestant.model !== config.rendererModelFor(cfg, contestant.renderer)
-      ? `（模型按设置，不一定是 ${contestant.model}）\n`
-      : '\n';
-  out.write(modelNote);
-  if (files.includes(scene.DesignFile)) out.write('设计稿 design.md 也一起换进去了：以后重渲染照它做。\n');
-  return { audition: a.id, scene: a.scene_id, slot: contestant.slot, renderer: contestant.renderer, files };
+  const release = scene.acquireSceneLease(target.directory, target.id);
+  try {
+    const { contestant, files } = audition.adoptFiles(root, a, slot, target);
+    // 镜头以后归这位选手的渲染工具：渲染工具在指纹里，不改的话采用完马上就是 Stale。
+    const sceneFile = path.join(target.directory, 'scene.json');
+    const fields = decodeRawMap(fs.readFileSync(sceneFile, 'utf8'));
+    fields.set('renderer', marshal(contestant.renderer));
+    fsutil.atomicWrite(sceneFile, encodeRawMapIndent(fields) + '\n');
+    // 渲染记录与 scene_run_all 判断复用时同一种算法：同样召回记忆与范例再算指纹。
+    const cfg = config.load(root, null);
+    let s = scene.load(target.directory);
+    s = attachMemory(s, cfg, err, newRunID());
+    const skillEnv = scene.skillsEnvironment(envutil.envMap(), cfg.overlay);
+    const resolved = scene.resolveAllSkills(contestant.renderer, s.directory, skillEnv, s);
+    scene.writeRecord(s, scene.fingerprint(s, contestant.renderer, resolved, undefined, skillEnv));
+    out.write(
+      `已采用 ${contestant.slot}（${audition.contestantKey(contestant)}），换进 ${a.scene_id}：${files.length} 个文件\n`,
+    );
+    out.write(`以后重渲染这个镜头用 ${contestant.renderer}`);
+    const modelNote =
+      contestant.model !== '' && contestant.model !== config.rendererModelFor(cfg, contestant.renderer)
+        ? `（模型按设置，不一定是 ${contestant.model}）\n`
+        : '\n';
+    out.write(modelNote);
+    if (files.includes(scene.DesignFile)) out.write('设计稿 design.md 也一起换进去了：以后重渲染照它做。\n');
+    return { audition: a.id, scene: a.scene_id, slot: contestant.slot, renderer: contestant.renderer, files };
+  } finally {
+    release();
+  }
 }
 
 /** 为 audition_learn 构造调用编排整理者的 drafter 回调。 */

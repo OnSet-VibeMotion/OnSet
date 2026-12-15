@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ResultMarker } from '@onset/engine/opworker';
-import { groupSpawnOptions } from '@onset/engine/procgroup';
+import { groupSpawnOptions, killTree } from '@onset/engine/procgroup';
 import { describe, expect, it } from 'vitest';
 import { allOps, opScopes } from './ops/op';
 import {
@@ -455,14 +455,28 @@ describe('onset tools MCP', () => {
       await ended;
     }
     let pid = 0;
-    const worker = fakeWorker(
-      'sleep 30',
-      { ok: true, exit_code: 0 },
-      'await new Promise(resolve => setTimeout(resolve,30000))',
-    );
-    const spawner: Spawner = (name, params) => {
-      const child = worker(name, params);
+    let ready = false;
+    // Unix 上让组长回收子进程，避免同时杀掉 sh 与 sleep 后，CI 的进程组里只剩下尚未回收的僵尸。
+    // 组长忽略 SIGTERM，只有同组子进程也收到信号才会退出。
+    const script =
+      process.platform === 'win32'
+        ? 'console.log("ready"); setTimeout(() => {}, 30_000);'
+        : `
+          const { spawn } = require('node:child_process');
+          process.on('SIGTERM', () => {});
+          const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30_000)'], { stdio: 'ignore' });
+          child.once('spawn', () => console.log('ready'));
+          child.once('close', () => process.exit(0));
+        `;
+    const spawner: Spawner = () => {
+      const child = spawn(process.execPath, ['-e', script], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        ...groupSpawnOptions(),
+      });
       pid = child.pid ?? 0;
+      child.stdout.once('data', () => {
+        ready = true;
+      });
       return child;
     };
     const controller = new AbortController();
@@ -476,9 +490,8 @@ describe('onset tools MCP', () => {
       spawner,
       controller.signal,
     );
-    while (!out.has(1)) await new Promise((r) => setTimeout(r, 20));
-    expect(text(out.get(1))).toContain('还在运行');
     const alive = () => {
+      if (pid === 0) return false;
       try {
         process.kill(process.platform === 'win32' ? pid : -pid, 0);
         return true;
@@ -486,13 +499,20 @@ describe('onset tools MCP', () => {
         return false;
       }
     };
-    expect(alive()).toBe(true);
-    controller.abort();
-    const deadline = Date.now() + 3000;
-    while (alive() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
-    expect(alive(), '取消后任务的进程组应当没了').toBe(false);
-    release();
-    await served;
+    try {
+      await expect.poll(() => ready && out.has(1), { timeout: 5000 }).toBe(true);
+      expect(text(out.get(1))).toContain('还在运行');
+      expect(alive()).toBe(true);
+      controller.abort();
+      await expect.poll(alive, { timeout: 3000, message: '取消后任务的进程组应当没了' }).toBe(false);
+    } finally {
+      release();
+      try {
+        await served;
+      } finally {
+        if (alive()) killTree(pid, 'SIGKILL');
+      }
+    }
   });
 
   it('explains a tool on request, with its parameters and examples', async () => {
