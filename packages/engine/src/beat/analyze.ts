@@ -5,6 +5,7 @@ import { goTrimSpace } from '../gofmt';
 import { type StructType, sliceOf } from '../gojson/decode';
 import { isMissing } from '../prereq';
 import { start } from '../procgroup';
+import { canvasOf } from '../scene/scene_frame';
 import { AudioCuesSampleRate, analyzePcmAudioCues, deriveGridFromAudioCues, writeAudioCuesJSON } from './audio_cues';
 import { beatRuntimeEnv, envDir, requireEnv } from './env';
 import { checkTrack, type Grid, normalizeGrid, saveDraft } from './grid';
@@ -99,6 +100,14 @@ const rawType: StructType = {
   ],
 };
 
+function projectFps(root: string): number {
+  try {
+    return canvasOf(root, 'frame.md').fps;
+  } catch {
+    return 30;
+  }
+}
+
 /**
  * Analyze 分析已导入音乐的节拍，写出草稿网格与试听轨。
  *
@@ -133,12 +142,14 @@ export async function analyze(
     }
   }
 
+  const fps = projectFps(root);
+  const cuesPath = localPath(root, CuesFile);
   let grid: Grid;
   if (!hasPython) {
     out.write('未安装可选 beat-this Python 环境，自动使用纯 Node 三频段瞬态分析（零 PyTorch）\n');
     const pcm = await media.decodeMonoFloat32PCM!(music, AudioCuesSampleRate, { signal });
-    const cuesReport = analyzePcmAudioCues(pcm, { sampleRate: AudioCuesSampleRate, fps: 30 });
-    writeAudioCuesJSON(localPath(root, CuesFile), cuesReport);
+    const cuesReport = analyzePcmAudioCues(pcm, { sampleRate: AudioCuesSampleRate, fps });
+    writeAudioCuesJSON(cuesPath, cuesReport);
     out.write(`已写出三频段瞬态与能量包络：${CuesFile}（${cuesReport.events.length} 个瞬态事件）\n`);
     grid = deriveGridFromAudioCues(cuesReport, track);
   } else {
@@ -159,12 +170,17 @@ export async function analyze(
       downbeats: within(raw.downbeats ?? [], track.duration_seconds),
     });
     if (typeof media.decodeMonoFloat32PCM === 'function') {
+      // 先清理旧音乐遗留的 cues.json，避免增强失败时把上一首歌的 cues 误当成当前曲目
+      fs.rmSync(cuesPath, { force: true });
       try {
         const pcm = await media.decodeMonoFloat32PCM(music, AudioCuesSampleRate, { signal });
-        const cuesReport = analyzePcmAudioCues(pcm, { sampleRate: AudioCuesSampleRate, fps: 30 });
-        writeAudioCuesJSON(localPath(root, CuesFile), cuesReport);
-      } catch {
-        // 附带三频段 cues 增强不阻断既有 beat-this 流程。
+        const cuesReport = analyzePcmAudioCues(pcm, { sampleRate: AudioCuesSampleRate, fps });
+        writeAudioCuesJSON(cuesPath, cuesReport);
+      } catch (err) {
+        if (signal?.aborted) throw signal.reason ?? err;
+        out.write(
+          `提示：附带三频段瞬态分析未生成 ${CuesFile}（${(err as Error).message}），不影响 beat-this 网格使用\n`,
+        );
       }
     }
   }

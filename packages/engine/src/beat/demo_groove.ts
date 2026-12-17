@@ -71,8 +71,8 @@ function round4(v: number): number {
 
 function seedFromParams(style: DemoGrooveStyle, bpm: number, durationSec: number): number {
   let h = style === 'funk' ? 0x517cc1b7 : 0x9e3779b9;
-  h = Math.imul(h ^ Math.round(bpm * 100), 0x85ebca6b) >>> 0;
-  h = Math.imul(h ^ Math.round(durationSec * 100), 0xc2b2ae35) >>> 0;
+  h = Math.imul(h ^ goRound(bpm * 100), 0x85ebca6b) >>> 0;
+  h = Math.imul(h ^ goRound(durationSec * 100), 0xc2b2ae35) >>> 0;
   return h || 1;
 }
 
@@ -93,7 +93,7 @@ export function synthesizeDemoGroovePcm(opts: DemoGrooveOptions = {}): DemoGroov
   }
 
   const sr = DemoGrooveSampleRate;
-  const frames = Math.round(durationSec * sr);
+  const frames = goRound(durationSec * sr);
   const buf = new Float64Array(frames * DemoGrooveChannels);
   const rng = mulberry32(seedFromParams(style, bpm, durationSec));
 
@@ -125,7 +125,7 @@ export function synthesizeDemoGroovePcm(opts: DemoGrooveOptions = {}): DemoGroov
   for (let step = 0; step < totalSteps; step++) {
     const t = step * stepSec;
     const progress = t / durationSec;
-    const startFrame = Math.round(t * sr);
+    const startFrame = goRound(t * sr);
     const bar = Math.floor(step / 16);
     const s = step % 16;
 
@@ -180,8 +180,8 @@ export function synthesizeDemoGroovePcm(opts: DemoGrooveOptions = {}): DemoGroov
     }
   }
 
-  const fadeInFrames = Math.min(frames, Math.round(0.005 * sr));
-  const fadeOutFrames = Math.min(frames, Math.round(0.035 * sr));
+  const fadeInFrames = Math.min(frames, goRound(0.005 * sr));
+  const fadeOutFrames = Math.min(frames, goRound(0.035 * sr));
   for (let f = 0; f < fadeInFrames; f++) {
     const g = f / Math.max(1, fadeInFrames);
     buf[f * 2] = buf[f * 2]! * g;

@@ -142,9 +142,10 @@ export function useShotDesigner(
       const strokesSnapshot = strokes;
 
       if (strokesSnapshot.length > 0) {
-        const vertical = ratio === '9:16';
+        const exportW = ratio === '9:16' ? 360 : ratio === '3:4' ? 480 : 640;
+        const exportH = ratio === '16:9' ? 360 : 640;
         const baseImage = existingSketchUrl && !sketchCleared ? await loadSketchImage(existingSketchUrl) : null;
-        const dataUrl = exportSketchPngDataUrl(vertical ? 360 : 640, vertical ? 640 : 360, strokesSnapshot, baseImage);
+        const dataUrl = exportSketchPngDataUrl(exportW, exportH, strokesSnapshot, baseImage);
         const uploaded = await post<ShotSketchUploadResponse>(`/api/shot-design/${encodedId}/sketch`, { dataUrl });
         nextDraft = { ...nextDraft, sketchPath: uploaded.sketchPath };
         setDraft((prev) => ({ ...prev, sketchPath: uploaded.sketchPath }));

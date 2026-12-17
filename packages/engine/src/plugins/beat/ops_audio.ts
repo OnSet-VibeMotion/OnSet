@@ -22,11 +22,11 @@ export function isAudioCuesInvocation(target: string, p: Record<string, unknown>
   if (num(p.start) > 0 || num(p.duration) > 0 || num(p.fps) > 0 || str(p.out) !== '') return true;
   if (target === '') return false;
   try {
-    if (fs.statSync(target).isFile()) return true;
+    return fs.statSync(target).isFile();
   } catch {
-    // 文件不存在时再看后缀，给缺失音频文件明确报错而非落进 scenes/ 目录校验
+    // 路径不存在时再看音频后缀，给缺失音频文件明确报错而非落进 scenes/ 目录校验
+    return audioExtensions.test(target);
   }
-  return audioExtensions.test(target);
 }
 
 function resolveFps(root: string, explicitFps: number): number {
@@ -156,6 +156,11 @@ export function registerBeatAudioOps(ctx: PluginContext): void {
         enum: ['funk', 'synth'],
       },
       import_track: { type: 'boolean', description: '生成后自动导入为当前卡点项目配乐', default: false },
+      replace: {
+        type: 'boolean',
+        description: '配合 import_track 使用：允许替换项目内已导入的另一首配乐',
+        default: false,
+      },
       project_root: projectRoot,
     },
     run: (p, { out }) => {
@@ -164,14 +169,14 @@ export function registerBeatAudioOps(ctx: PluginContext): void {
       const target = explicitOut !== '' ? explicitOut : beat.localPath(root, beat.Store + '/demo-groove.wav');
       const style = (str(p.style) || 'funk') as beat.DemoGrooveStyle;
       const result = beat.generateDemoGroove(target, {
-        durationSec: num(p.duration) || beat.DefaultDemoGrooveDurationSec,
-        bpm: num(p.bpm) || beat.DefaultDemoGrooveBpm,
+        durationSec: num(p.duration),
+        bpm: num(p.bpm),
         style,
       });
       let imported = false;
       if (bool(p.import_track)) {
         const media = newToolchain(envMap());
-        beat.importTrack(root, target, media, true);
+        beat.importTrack(root, target, media, bool(p.replace));
         imported = true;
       }
       out.write(

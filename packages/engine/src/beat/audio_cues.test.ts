@@ -8,6 +8,7 @@ import { newToolchain } from '../mediaprobe';
 import { analyze } from './analyze';
 import { AudioCuesSampleRate, analyzeAudioCues, analyzePcmAudioCues } from './audio_cues';
 import { generateDemoGroove } from './demo_groove';
+import { EnvDirEnv } from './env';
 import { readDraft } from './grid';
 import { ClickFile, ConfigFile, CuesFile, DefaultConfig, DraftFile } from './store';
 import { importTrack } from './track';
@@ -146,10 +147,19 @@ describe.skipIf(!hasFfmpeg)('analyzeAudioCues + beat.analyze pure-Node fallback 
     const root = tempDir();
     const fakeHome = tempDir();
     fs.writeFileSync(path.join(root, ConfigFile), DefaultConfig);
+    fs.writeFileSync(
+      path.join(root, 'frame.md'),
+      '---\ncanvas:\n  width_px: 1080\n  height_px: 1440\n  fps: 60\n---\n',
+    );
     const wav = path.join(tempDir(), 'demo.wav');
     generateDemoGroove(wav, { durationSec: 6, bpm: 120, style: 'synth' });
 
-    const env = { ...envMap(), HOME: fakeHome, XDG_DATA_HOME: path.join(fakeHome, '.local', 'share') };
+    const env = {
+      ...envMap(),
+      HOME: fakeHome,
+      XDG_DATA_HOME: path.join(fakeHome, '.local', 'share'),
+      [EnvDirEnv]: path.join(fakeHome, 'missing-beat-env'),
+    };
     const media = newToolchain(env);
     importTrack(root, wav, media, false);
 
@@ -167,6 +177,8 @@ describe.skipIf(!hasFfmpeg)('analyzeAudioCues + beat.analyze pure-Node fallback 
     expect(fs.existsSync(path.join(root, DraftFile))).toBe(true);
     expect(fs.existsSync(path.join(root, ClickFile))).toBe(true);
     expect(fs.existsSync(path.join(root, CuesFile))).toBe(true);
+    const savedCues = JSON.parse(fs.readFileSync(path.join(root, CuesFile), 'utf8')) as { fps: number };
+    expect(savedCues.fps).toBe(60);
     readDraft(path.join(root, DraftFile));
   });
 });

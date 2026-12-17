@@ -3,6 +3,8 @@
  * 全程确定性计算，零 Math.random。
  */
 
+import { goRound } from '../gofmt';
+
 export type DemoGrooveStyle = 'funk' | 'synth';
 
 /** 确定性 mulberry32 伪随机数（完全不用 Math.random）。 */
@@ -25,7 +27,7 @@ function addStereo(buf: Float64Array, frame: number, left: number, right: number
 
 /** 紧实低频底鼓（< 150Hz 主能量，驱动 low 频段 cue）。 */
 export function addKick(buf: Float64Array, startFrame: number, sr: number, gain: number): void {
-  const len = Math.round(0.24 * sr);
+  const len = goRound(0.24 * sr);
   let phase = 0;
   for (let i = 0; i < len; i++) {
     const t = i / sr;
@@ -40,7 +42,7 @@ export function addKick(buf: Float64Array, startFrame: number, sr: number, gain:
 
 /** 清脆中频军鼓（200–1800Hz 腔体 + 带通噪声，驱动 mid 频段 cue）。 */
 export function addSnare(buf: Float64Array, startFrame: number, sr: number, gain: number, rng: () => number): void {
-  const len = Math.round(0.18 * sr);
+  const len = goRound(0.18 * sr);
   let phase = 0;
   let lp = 0;
   let hpPrevIn = 0;
@@ -74,7 +76,7 @@ export function addHiHat(
 ): void {
   const dur = open ? 0.14 : 0.055;
   const decay = open ? 18 : 56;
-  const len = Math.round(dur * sr);
+  const len = goRound(dur * sr);
   let prevIn = 0;
   let prevHp = 0;
   let lp = 0;
@@ -106,13 +108,14 @@ export function addBassNote(
   durSec: number,
   gain: number,
 ): void {
-  const len = Math.round(durSec * sr);
+  const len = goRound(durSec * sr);
   let phase = 0;
+  const releaseLen = goRound(0.015 * sr);
   for (let i = 0; i < len; i++) {
     const t = i / sr;
     phase += (2 * Math.PI * freq) / sr;
     const attack = Math.min(1, t / 0.006);
-    const release = i > len - Math.round(0.015 * sr) ? Math.max(0, (len - i) / Math.round(0.015 * sr)) : 1;
+    const release = i > len - releaseLen ? Math.max(0, (len - i) / releaseLen) : 1;
     const decay = Math.exp(-t * 5.2);
     const tone =
       0.72 * Math.sin(phase) +
@@ -133,7 +136,7 @@ export function addChordStab(
   gain: number,
   style: DemoGrooveStyle,
 ): void {
-  const len = Math.round(durSec * sr);
+  const len = goRound(durSec * sr);
   const decayRate = style === 'funk' ? 14 : 6.5;
   const invN = 1 / Math.max(1, freqs.length);
   for (let i = 0; i < len; i++) {

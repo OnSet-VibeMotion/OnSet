@@ -123,7 +123,7 @@ function autoSampleFrames(totalFrames: number, sampleCount: number): number[] {
   if (count === 1) return [0];
   const set = new Set<number>();
   for (let i = 0; i < count; i++) {
-    const idx = Math.round((i * (totalFrames - 1)) / (count - 1));
+    const idx = goRound((i * (totalFrames - 1)) / (count - 1));
     set.add(Math.max(0, Math.min(totalFrames - 1, idx)));
   }
   return [...set].sort((a, b) => a - b);
@@ -155,6 +155,8 @@ function extractExactFramesBatch(
       `select=${expr},scale=${tileWidth}:-2`,
       '-fps_mode',
       'vfr',
+      '-pix_fmt',
+      'rgb24',
       '-f',
       'image2',
       '-c:v',
@@ -196,6 +198,8 @@ function blendAverageOverlay(toolchain: Toolchain, prevPng: string, nextPng: str
       '[0:v][1:v]blend=all_mode=average',
       '-frames:v',
       '1',
+      '-pix_fmt',
+      'rgb24',
       '-f',
       'image2',
       '-c:v',

@@ -1,7 +1,7 @@
 ### 音乐与节拍网格
 
 节拍分析支持两条路径，无需因缺少 Python 环境而卡住：
-- **开箱即用的纯 Node 三频段瞬态分析（零 Python / 零 PyTorch）**：直接调用 `beat_audio_cues({"audio": "<音乐文件>", "fps": 60, "out": "production/beat/cues.json"})` 提取三频段瞬态与 0.5 秒 RMS 能量包络（`energyEnvelope`）：
+- **开箱即用的纯 Node 三频段瞬态分析（零 Python / 零 PyTorch）**：直接调用 `beat_audio_cues({"audio": "<音乐文件>", "out": "production/beat/cues.json"})`（自动读取项目 `frame.md` 的 `canvas.fps` 换算帧号）提取三频段瞬态与 0.5 秒 RMS 能量包络（`energyEnvelope`）：
   - `low`（< 180 Hz，底鼓/贝斯）：驱动镜头停顿、推拉冲击与画面重量感；
   - `mid`（180–2000 Hz，军鼓/合成器/主旋律）：驱动切镜、几何分裂与核心主动作；
   - `high`（> 2000 Hz，踩镲/金属瞬态）：驱动高光闪点、粒子与边缘点缀；

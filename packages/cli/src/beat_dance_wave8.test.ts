@@ -77,6 +77,104 @@ describe('Wave 8: Beat/Dance 3-band cues, seam triplet inspector, demo-bgm, 3:4 
     expect(bad.code).toBe(1);
     expect(bad.envelope.ok).toBe(false);
     expect(bad.envelope.error).toContain('--fps');
+
+    // Composed prompt for 60fps beat project should follow frame.md canvas.fps without hardcoding 30fps
+    const promptRes = await runJson(['prompt', 'guide', 'render', '--project-root', root]);
+    expect(promptRes.code, promptRes.stderr).toBe(0);
+    expect(promptRes.envelope.data.text).toContain('canvas.fps');
+    expect(promptRes.envelope.data.text).not.toContain('、30fps、');
+  });
+
+  it('validates explicit 0 duration/bpm, enforces replace protection on demo-bgm import, and preserves directory mode for .mp4-named dirs', async () => {
+    const dir = tempDir();
+    const zeroDur = await runJson(['beat', 'demo-bgm', '--out', path.join(dir, 'z1.wav'), '--duration', '0']);
+    expect(zeroDur.code).toBe(1);
+    expect(zeroDur.envelope.error).toContain('时长');
+
+    const zeroBpm = await runJson(['beat', 'demo-bgm', '--out', path.join(dir, 'z2.wav'), '--bpm', '0']);
+    expect(zeroBpm.code).toBe(1);
+    expect(zeroBpm.envelope.error).toContain('BPM');
+
+    // Existing directory named shots.mp4 must stay in scene mode (not audio cues mode)
+    const fakeScenesDir = path.join(dir, 'shots.mp4');
+    fs.mkdirSync(fakeScenesDir, { recursive: true });
+    const dirRes = await runJson(['beat', 'cues', fakeScenesDir, '--project-root', dir]);
+    expect(dirRes.code).toBe(1);
+    expect(dirRes.envelope.error).not.toContain('需要音频文件');
+  });
+
+  it.skipIf(!hasFfmpeg)('enforces replace authorization when demo-bgm imports over an existing track', async () => {
+    const root = path.join(tempDir(), 'replace-proj');
+    const init = await runJson(['init', root, '--delivery', 'beat', '--canvas', 'vertical-3x4', '--skip-hyperframes']);
+    expect(init.code, init.stderr).toBe(0);
+
+    // First import succeeds
+    const first = await runJson([
+      'beat',
+      'demo-bgm',
+      '--duration',
+      '4',
+      '--bpm',
+      '118',
+      '--style',
+      'funk',
+      '--import-track',
+      '--project-root',
+      root,
+    ]);
+    expect(first.code, first.stderr).toBe(0);
+    expect(first.envelope.data.imported).toBe(true);
+
+    // Re-importing identical audio succeeds without --replace
+    const same = await runJson([
+      'beat',
+      'demo-bgm',
+      '--duration',
+      '4',
+      '--bpm',
+      '118',
+      '--style',
+      'funk',
+      '--import-track',
+      '--project-root',
+      root,
+    ]);
+    expect(same.code, same.stderr).toBe(0);
+
+    // Different audio without --replace must be rejected
+    const blocked = await runJson([
+      'beat',
+      'demo-bgm',
+      '--duration',
+      '4',
+      '--bpm',
+      '124',
+      '--style',
+      'synth',
+      '--import-track',
+      '--project-root',
+      root,
+    ]);
+    expect(blocked.code).toBe(1);
+    expect(blocked.envelope.error).toMatch(/replace|替换/);
+
+    // With explicit --replace, replacement succeeds
+    const replaced = await runJson([
+      'beat',
+      'demo-bgm',
+      '--duration',
+      '4',
+      '--bpm',
+      '124',
+      '--style',
+      'synth',
+      '--import-track',
+      '--replace',
+      '--project-root',
+      root,
+    ]);
+    expect(replaced.code, replaced.stderr).toBe(0);
+    expect(replaced.envelope.data.imported).toBe(true);
   });
 
   it.skipIf(!hasFfmpeg)(
