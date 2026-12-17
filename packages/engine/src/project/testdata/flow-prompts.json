@@ -1,7 +1,7 @@
 {
   "speech/vertical-3x4": {
-    "sha256": "1b96c2cf8afaedc6b9e87173a44e0d481d03fdd479c26bb997cafd417f486c2e",
-    "bytes": 117892,
+    "sha256": "fb983ff1c82464d73f96489eb5195e17572645f424c306fa1c1db261dd215644",
+    "bytes": 117954,
     "stages": [
       "第一阶段：盘点输入和制作规格",
       "第二阶段：整理口播稿和开场",
@@ -19,8 +19,8 @@
     ]
   },
   "beat/vertical-9x16": {
-    "sha256": "027e9bbd87552f973fe76e1b798777205f7bd96183bc78f59218032ca5c370d4",
-    "bytes": 64943,
+    "sha256": "594012cec164a60113a32b5cb91a7bd0c55aee6ec710f95d69bb700366f2bc4f",
+    "bytes": 68096,
     "stages": [
       "第一阶段：盘点输入和制作规格",
       "第二阶段：故事、音乐与节拍",
@@ -41,8 +41,8 @@
     "stages": []
   },
   "story/landscape-16x9": {
-    "sha256": "24b270efe1cc8d8d5254d84168eeb49648a71df1345879b0a0d56d40ecd712be",
-    "bytes": 127427,
+    "sha256": "cfe54f7e02f1c025e01aef6da9d98ca176d6c1d1c88b7bd9e19b332921ea8b1f",
+    "bytes": 127489,
     "stages": [
       "第一阶段：盘点输入和制作规格",
       "第二阶段：建立故事设定集与剧情大纲",
@@ -61,8 +61,8 @@
     ]
   },
   "launch/landscape-16x9": {
-    "sha256": "26837a926de01be4c2b262a9ec22dd1bd53cad1a371616e446837d24860657dc",
-    "bytes": 65720,
+    "sha256": "d5dcfd4159309c2a6792873581d379120f5b8d84b8c8c71e61fc4d18513b31d8",
+    "bytes": 65782,
     "stages": [
       "第一阶段：盘点输入和制作规格",
       "第二阶段：品牌事实核查与素材审计",

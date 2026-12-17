@@ -6,7 +6,7 @@ interface Props {
   sceneId: string;
   currentDesign: ShotDesign;
   options: ShotBrainstormOption[];
-  ratio: '16:9' | '9:16';
+  ratio: '16:9' | '9:16' | '3:4';
   loading: boolean;
   onAdopt: (option: ShotBrainstormOption) => void;
 }
@@ -38,10 +38,10 @@ function matchesOption(current: ShotDesign, candidate: ShotDesign): boolean {
   return current.subject === candidate.subject && current.cameraMove === candidate.cameraMove;
 }
 
-function BrainstormWireframeSvg({ design, ratio }: { design: ShotDesign; ratio: '16:9' | '9:16' }) {
-  const vertical = ratio === '9:16';
-  const vw = vertical ? 180 : 320;
-  const vh = vertical ? 320 : 180;
+function BrainstormWireframeSvg({ design, ratio }: { design: ShotDesign; ratio: '16:9' | '9:16' | '3:4' }) {
+  const vertical = ratio === '9:16' || ratio === '3:4';
+  const vw = ratio === '9:16' ? 180 : ratio === '3:4' ? 240 : 320;
+  const vh = ratio === '16:9' ? 180 : 320;
   const subject: ShotSubject = design.subject ?? 'hero-callout';
   const camera: CameraMove = design.cameraMove ?? 'static';
   const mood: PacingMood = design.pacingMood ?? 'crisp-explainer';

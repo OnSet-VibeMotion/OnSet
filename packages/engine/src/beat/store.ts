@@ -26,6 +26,7 @@ export const GridFile = Store + '/grid.json';
 export const ClickFile = Store + '/grid-click.wav';
 export const PlanFile = Store + '/plan.json';
 export const AnchorsFile = Store + '/anchors.json';
+export const CuesFile = Store + '/cues.json';
 export const AnalysisFile = Store + '/analysis.wav';
 
 /**

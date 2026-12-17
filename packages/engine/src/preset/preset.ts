@@ -14,6 +14,15 @@ export const AnchorBottom: Anchor = 'bottom';
 /** 上下都固定边距，高度随画布吸收剩余空间。 */
 export const AnchorFill: Anchor = 'fill';
 
+/** 支持的项目帧率（30fps 常规讲解，60fps 高帧率卡点/动效）。 */
+export const SupportedFps = [30, 60] as const;
+export type SupportedFpsValue = (typeof SupportedFps)[number];
+
+/** 校验帧率是否为片场支持的整数帧率（30 或 60）。 */
+export function isSupportedFps(fps: number): fps is SupportedFpsValue {
+  return Number.isInteger(fps) && (SupportedFps as readonly number[]).includes(fps);
+}
+
 export interface Canvas {
   widthPx: number;
   heightPx: number;

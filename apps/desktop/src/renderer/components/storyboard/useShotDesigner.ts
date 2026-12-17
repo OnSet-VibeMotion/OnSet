@@ -38,7 +38,7 @@ export function useShotDesigner(
       };
 
   const [draft, setDraft] = useState<ShotDesign>(initial);
-  const [ratio, setRatio] = useState<'16:9' | '9:16'>('16:9');
+  const [ratio, setRatio] = useState<'16:9' | '9:16' | '3:4'>('16:9');
   const dirtyRef = useRef(false);
   const savingRef = useRef(false);
 
@@ -80,7 +80,7 @@ export function useShotDesigner(
       if (cat) setCatalog(cat);
       if (rec) {
         setRecommend(rec);
-        setRatio(rec.ratio === '9:16' || rec.ratio === '3:4' ? '9:16' : '16:9');
+        setRatio(rec.ratio === '9:16' || rec.ratio === '3:4' ? rec.ratio : '16:9');
         if (rec.sketchUrl !== undefined) setExistingSketchUrl(rec.sketchUrl);
         if (rec.hasHtml !== undefined) setHasHtml(rec.hasHtml);
         if (rec.previewVideo) setPreviewVideo(rec.previewVideo);
@@ -142,9 +142,10 @@ export function useShotDesigner(
       const strokesSnapshot = strokes;
 
       if (strokesSnapshot.length > 0) {
-        const vertical = ratio === '9:16';
+        const exportW = ratio === '9:16' ? 360 : ratio === '3:4' ? 480 : 640;
+        const exportH = ratio === '16:9' ? 360 : 640;
         const baseImage = existingSketchUrl && !sketchCleared ? await loadSketchImage(existingSketchUrl) : null;
-        const dataUrl = exportSketchPngDataUrl(vertical ? 360 : 640, vertical ? 640 : 360, strokesSnapshot, baseImage);
+        const dataUrl = exportSketchPngDataUrl(exportW, exportH, strokesSnapshot, baseImage);
         const uploaded = await post<ShotSketchUploadResponse>(`/api/shot-design/${encodedId}/sketch`, { dataUrl });
         nextDraft = { ...nextDraft, sketchPath: uploaded.sketchPath };
         setDraft((prev) => ({ ...prev, sketchPath: uploaded.sketchPath }));

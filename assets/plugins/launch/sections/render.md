@@ -14,6 +14,6 @@
 - `frame.md` 仅提供画布、帧率与安全区技术契约；配色与字体严格遵循 `launch-brief.json` 的核实 `#RRGGBB` 色板与离线字体层级，不在单镜私自改色。
 - 把本镜引用的核实官方 Logo 与真实产品截图复制到对应镜头目录，以目录内相对路径引用；共用离线字体放到项目 `assets/fonts/`，固定版本的本地 JS/CSS 库放到 `assets/vendor/`，严禁远程字体、CDN 或 `Math.random()`。
 - 在 `prompt.md` 中写清本镜的动态标题、真实 UI 交互编舞（光标、命令面板、状态切换、设备画框）、精确音效落点对应动作、入场与出场交接状态；需要特定动效配方时，先用 `motion_effect_list({"query": "<关键词>"})` 与 `motion_effect_show({"ref": "<标识>"})` 查询后写入 `motion_effects` 与 `prompt.md`。
-- 要求输出 {{CANVAS}}、30fps、静音、无音轨的 MP4。
+- 要求输出 {{CANVAS}}、帧率遵循 `frame.md` 的 `canvas.fps`、静音、无音轨的 MP4。
 - 画面内排版安全区（与短口播字幕烧录，如有）统一使用项目下发的 `scene-kit` 技能（`SceneKit.safeRect`、`SceneKit.captions`）与 `motion-kit`。
-- 派发前在任务书中写明 `visible-events.json` 交付要求（`{"schema": 1, "fps": 30, "events": [...]}`，装饰元素标 `decorative`），便于视觉验收与拟音/音效帧级对齐。
+- 派发前在任务书中写明 `visible-events.json` 交付要求（`{"schema": 1, "fps": <同 frame.md 的 canvas.fps>, "events": [...]}`，装饰元素标 `decorative`），便于视觉验收与拟音/音效帧级对齐。

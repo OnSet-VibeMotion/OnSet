@@ -21,3 +21,9 @@ ONSET_TEST_BEAT_PYTHON=/path/to/venv/bin/python npx vitest run --root packages/e
 ```
 
 镜头的 `beat` 块与 `song` 块并列（卡点插件的 `block.ts`），它的 `verifyInputs` 在渲染前、复用已有产物前与 `run-all` 里都会执行；启用了卡点却没有 `beat` 块的镜头直接拒绝。`scene_run_all` 渲染前经插件的整批检查（`beatCoverage`）核对全部镜头与网格、分镜计划一致。
+
+纯 Node + FFmpeg 扩展能力（零 Python / 零 PyTorch，macOS / Windows / Linux 开箱即用）：
+- **三频段瞬态与 RMS 能量包络（`beat/audio_cues.ts` / `audio_cues_dsp.ts`）**：`mediaprobe.decodeMonoFloat32PCM` 解码 24kHz 单声道浮点 PCM，纯 TS 基-2 FFT（N=1024，Hann 窗，hop=120 => 5ms）输出 `low`（<180Hz）/ `mid`（180–2000Hz）/ `high`（>2000Hz）三频段事件、精确帧号（`frameOf(t, fps)`）、自相关 BPM/规律度/相位估计及 0.5 秒 RMS dBFS 能量包络；未安装可选 `beat-this` Python 环境时 `beat.analyze` 自动回退至纯 Node 三频段分析生成 `cues.json` 与草稿网格。
+- **离线程序化示范配乐（`beat/demo_groove.ts`）**：确定性种子合成 48kHz 立体声零版权 Funk/Synth 示范曲（归一化至 -14 dBFS / -1 dBFS 峰值天花板），经 `beat_demo_bgm` 提供。
+- **切点三联幽灵叠影检查表（`mediaprobe/seam_sheet.ts`，`review_seams`）**：单遍 FFmpeg `select` 精确抽帧 + `blend=all_mode=average` 合成 `[k-1 Out | 50% Overlay | k In]` 三联表或 `--board` 时间轴总览表（≤4 列），与 `beat_audio_cues`、`beat_demo_bgm` 一样均不进 `CompactCoreOps`（+0 B 顶层 MCP Schema 增量）。
+- **画幅与帧率**：`preset` 与 `projectinit` 在保留 30fps 缺省逐字节不变的前提下，支持 `3:4`（1080×1440）/`9:16`/`16:9` 与 `60fps` 高帧率卡点模式（`onset init --fps 60`）。

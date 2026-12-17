@@ -1,13 +1,28 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { lookPath } from '../envutil';
-import { start } from '../procgroup';
 import { goTrimSpace } from '../gofmt';
-import { sliceOf, type StructType } from '../gojson/decode';
-import { checkTrack, normalizeGrid, saveDraft, type Grid } from './grid';
+import { type StructType, sliceOf } from '../gojson/decode';
+import { isMissing } from '../prereq';
+import { start } from '../procgroup';
+import { canvasOf } from '../scene/scene_frame';
+import { AudioCuesSampleRate, analyzePcmAudioCues, deriveGridFromAudioCues, writeAudioCuesJSON } from './audio_cues';
 import { beatRuntimeEnv, envDir, requireEnv } from './env';
-import { AnalysisFile, AnalyzerVersion, ClickFile, ConfigFile, Store, loadConfig, localPath, readJSON, wrapError, type Config } from './store';
-import { loadTrack, trackAudioPath, type Track } from './track';
+import { checkTrack, type Grid, normalizeGrid, saveDraft } from './grid';
+import {
+  AnalysisFile,
+  AnalyzerVersion,
+  ClickFile,
+  type Config,
+  ConfigFile,
+  CuesFile,
+  loadConfig,
+  localPath,
+  readJSON,
+  Store,
+  wrapError,
+} from './store';
+import { loadTrack, type Track, trackAudioPath } from './track';
 
 /** analysisSampleRate 是 beat-this 内部使用的采样率；按它解码可省掉一次重采样。 */
 const analysisSampleRate = 22050;
@@ -41,7 +56,10 @@ with open(sys.argv[3], 'w') as f:
 /** Windows 环境能用 CUDA 时使用它；其他平台保留原脚本与 CPU 行为。 */
 export function analysisScript(platform: NodeJS.Platform = process.platform): string {
   if (platform !== 'win32') return analyzeScript;
-  return analyzeScript.replace('from beat_this.inference import Audio2Beats', `from beat_this.inference import Audio2Beats
+  return analyzeScript
+    .replace(
+      'from beat_this.inference import Audio2Beats',
+      `from beat_this.inference import Audio2Beats
 import os, torch, time
 requested = os.environ.get('ONSET_BEAT_DEVICE', 'auto')
 if requested not in ('auto', 'cpu', 'cuda'):
@@ -51,12 +69,19 @@ if requested == 'cuda' and not torch.cuda.is_available():
 device = 'cuda' if requested != 'cpu' and torch.cuda.is_available() else 'cpu'
 torch.set_num_threads(min(8, max(1, os.cpu_count() or 1)))
 print('[onset-beat] device=' + device + (' ' + torch.cuda.get_device_name(0) if device == 'cuda' else ''), file=sys.stderr, flush=True)
-`).replaceAll("device='cpu'", 'device=device');
+`,
+    )
+    .replaceAll("device='cpu'", 'device=device');
 }
 
 /** Media 是分析与试听用到的媒体操作；mediaprobe.Toolchain 满足它。 */
 export interface Media {
   decodeAnalysisWAV(source: string, dest: string, sampleRate: number, signal?: AbortSignal): Promise<void>;
+  decodeMonoFloat32PCM?(
+    source: string,
+    sampleRate: number,
+    options?: { startSec?: number; durationSec?: number; signal?: AbortSignal },
+  ): Promise<Float32Array>;
   clickTrack(music: string, dest: string, beats: number[], downbeats: number[], signal?: AbortSignal): Promise<void>;
 }
 
@@ -75,13 +100,27 @@ const rawType: StructType = {
   ],
 };
 
+function projectFps(root: string): number {
+  try {
+    return canvasOf(root, 'frame.md').fps;
+  } catch {
+    return 30;
+  }
+}
+
 /**
  * Analyze 分析已导入音乐的节拍，写出草稿网格与试听轨。
  *
  * 草稿永远不直接生效：模型会把重拍整体错位或判错拍号，只有人听过试听轨
  * 才知道，所以必须再经 onset beat confirm。
  */
-export async function analyze(root: string, env: Record<string, string>, media: Media, out: Writer, signal?: AbortSignal): Promise<Grid> {
+export async function analyze(
+  root: string,
+  env: Record<string, string>,
+  media: Media,
+  out: Writer,
+  signal?: AbortSignal,
+): Promise<Grid> {
   const config = loadConfig(root);
   let track: Track;
   try {
@@ -90,22 +129,61 @@ export async function analyze(root: string, env: Record<string, string>, media: 
     throw wrapError(`先用 beat_import() 导入音乐：${(err as Error).message}`, err);
   }
   const music = trackAudioPath(track, root);
-  const wav = localPath(root, AnalysisFile);
-  await media.decodeAnalysisWAV(music, wav, analysisSampleRate, signal);
-  const result = localPath(root, Store + '/analysis.json');
-  fs.rmSync(result, { force: true });
-  out.write(`正在用 beat-this ${AnalyzerVersion}（${config.checkpoint}）分析节拍\n`);
-  await runPython(config, env, [wav, config.checkpoint, result], signal, out);
-  const raw = readJSON<{ beats: number[] | null; downbeats: number[] | null }>(result, rawType);
-  const grid = normalizeGrid({
-    schema: 1,
-    audio_sha256: track.audio_sha256,
-    duration_seconds: track.duration_seconds,
-    source: `beat-this/${AnalyzerVersion} ${config.checkpoint}`,
-    reviewed: false,
-    beats: within(raw.beats ?? [], track.duration_seconds),
-    downbeats: within(raw.downbeats ?? [], track.duration_seconds),
-  });
+  let hasPython = true;
+  if (config.python === '') {
+    try {
+      requireEnv(env);
+    } catch (err) {
+      if (isMissing(err) && typeof media.decodeMonoFloat32PCM === 'function') {
+        hasPython = false;
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  const fps = projectFps(root);
+  const cuesPath = localPath(root, CuesFile);
+  let grid: Grid;
+  if (!hasPython) {
+    out.write('未安装可选 beat-this Python 环境，自动使用纯 Node 三频段瞬态分析（零 PyTorch）\n');
+    const pcm = await media.decodeMonoFloat32PCM!(music, AudioCuesSampleRate, { signal });
+    const cuesReport = analyzePcmAudioCues(pcm, { sampleRate: AudioCuesSampleRate, fps });
+    writeAudioCuesJSON(cuesPath, cuesReport);
+    out.write(`已写出三频段瞬态与能量包络：${CuesFile}（${cuesReport.events.length} 个瞬态事件）\n`);
+    grid = deriveGridFromAudioCues(cuesReport, track);
+  } else {
+    const wav = localPath(root, AnalysisFile);
+    await media.decodeAnalysisWAV(music, wav, analysisSampleRate, signal);
+    const result = localPath(root, Store + '/analysis.json');
+    fs.rmSync(result, { force: true });
+    out.write(`正在用 beat-this ${AnalyzerVersion}（${config.checkpoint}）分析节拍\n`);
+    await runPython(config, env, [wav, config.checkpoint, result], signal, out);
+    const raw = readJSON<{ beats: number[] | null; downbeats: number[] | null }>(result, rawType);
+    grid = normalizeGrid({
+      schema: 1,
+      audio_sha256: track.audio_sha256,
+      duration_seconds: track.duration_seconds,
+      source: `beat-this/${AnalyzerVersion} ${config.checkpoint}`,
+      reviewed: false,
+      beats: within(raw.beats ?? [], track.duration_seconds),
+      downbeats: within(raw.downbeats ?? [], track.duration_seconds),
+    });
+    if (typeof media.decodeMonoFloat32PCM === 'function') {
+      // 先清理旧音乐遗留的 cues.json，避免增强失败时把上一首歌的 cues 误当成当前曲目
+      fs.rmSync(cuesPath, { force: true });
+      try {
+        const pcm = await media.decodeMonoFloat32PCM(music, AudioCuesSampleRate, { signal });
+        const cuesReport = analyzePcmAudioCues(pcm, { sampleRate: AudioCuesSampleRate, fps });
+        writeAudioCuesJSON(cuesPath, cuesReport);
+      } catch (err) {
+        if (signal?.aborted) throw signal.reason ?? err;
+        out.write(
+          `提示：附带三频段瞬态分析未生成 ${CuesFile}（${(err as Error).message}），不影响 beat-this 网格使用\n`,
+        );
+      }
+    }
+  }
   await writeDraftAndClick(root, grid, media, signal);
   return grid;
 }
@@ -136,22 +214,47 @@ export async function writeClick(root: string, g: Grid, media: Media, signal?: A
 }
 
 /** Doctor 检查 Python 环境与固定版本，并预先下载模型权重。 */
-export async function doctor(root: string, env: Record<string, string>, out: Writer, signal?: AbortSignal): Promise<void> {
+export async function doctor(
+  root: string,
+  env: Record<string, string>,
+  out: Writer,
+  signal?: AbortSignal,
+): Promise<void> {
   const config = loadConfig(root);
-  out.write(`检查 ${pythonFor(config, env)} 中的 beat-this ${AnalyzerVersion}，首次运行会下载 ${config.checkpoint} 权重\n`);
+  out.write(
+    `检查 ${pythonFor(config, env)} 中的 beat-this ${AnalyzerVersion}，首次运行会下载 ${config.checkpoint} 权重\n`,
+  );
   await runPython(config, env, ['--doctor', config.checkpoint], signal, out);
   out.write('节拍分析环境可用\n');
 }
 
-async function runPython(config: Config, env: Record<string, string>, args: string[], signal?: AbortSignal, out?: Writer): Promise<void> {
+async function runPython(
+  config: Config,
+  env: Record<string, string>,
+  args: string[],
+  signal?: AbortSignal,
+  out?: Writer,
+): Promise<void> {
   const binary = pythonFor(config, env);
   if (process.platform === 'win32') {
-    const started = await start(binary, ['-c', analysisScript(), ...args], { env: beatRuntimeEnv(env), signal, stdio: ['ignore', 'ignore', 'pipe'] });
+    const started = await start(binary, ['-c', analysisScript(), ...args], {
+      env: beatRuntimeEnv(env),
+      signal,
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
     let tail = '';
-    started.child.stderr!.on('data', (chunk: Buffer) => { const text = chunk.toString('utf8'); tail = (tail + text).slice(-8000); out?.write(text); });
-    try { await started.wait(); } catch (error) {
+    started.child.stderr!.on('data', (chunk: Buffer) => {
+      const text = chunk.toString('utf8');
+      tail = (tail + text).slice(-8000);
+      out?.write(text);
+    });
+    try {
+      await started.wait();
+    } catch (error) {
       if (signal?.aborted) throw signal.reason ?? error;
-      throw new Error(`节拍分析失败：${lastLine(tail)}；确认 Windows 节拍环境与模型已在工具准备页安装`, { cause: error });
+      throw new Error(`节拍分析失败：${lastLine(tail)}；确认 Windows 节拍环境与模型已在工具准备页安装`, {
+        cause: error,
+      });
     }
     return;
   }
@@ -160,7 +263,12 @@ async function runPython(config: Config, env: Record<string, string>, args: stri
       resolve({ ok: false, stderr: '' });
       return;
     }
-    const child = spawn(binary, ['-c', analyzeScript, ...args], { env, signal, killSignal: 'SIGKILL', stdio: ['ignore', 'ignore', 'pipe'] });
+    const child = spawn(binary, ['-c', analyzeScript, ...args], {
+      env,
+      signal,
+      killSignal: 'SIGKILL',
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
     const chunks: Buffer[] = [];
     child.stderr?.on('data', (chunk: Buffer) => chunks.push(chunk));
     let settled = false;
@@ -176,7 +284,10 @@ async function runPython(config: Config, env: Record<string, string>, args: stri
     child.on('close', (status) => settle({ ok: status === 0, stderr: Buffer.concat(chunks).toString('utf8') }));
   });
   if (!ok) {
-    const hint = config.python === '' ? `共享环境可能损坏，删掉 ${envDir(env)} 后在工具准备页重新安装「音乐卡点」` : `确认 ${config.python} 装有 beat-this==${AnalyzerVersion}`;
+    const hint =
+      config.python === ''
+        ? `共享环境可能损坏，删掉 ${envDir(env)} 后在工具准备页重新安装「音乐卡点」`
+        : `确认 ${config.python} 装有 beat-this==${AnalyzerVersion}`;
     throw new Error(`节拍分析失败：${lastLine(stderr)}；${hint}`);
   }
 }
@@ -192,7 +303,9 @@ export function pythonFor(config: Config, env: Record<string, string>): string {
     fs.accessSync(binary, fs.constants.X_OK);
     return binary;
   } catch {
-    throw new Error(`找不到 ${ConfigFile} 指定的 Python（${config.python}）：改成存在的路径，或删掉 python 这一行改用客户端装好的共享环境`);
+    throw new Error(
+      `找不到 ${ConfigFile} 指定的 Python（${config.python}）：改成存在的路径，或删掉 python 这一行改用客户端装好的共享环境`,
+    );
   }
 }
 

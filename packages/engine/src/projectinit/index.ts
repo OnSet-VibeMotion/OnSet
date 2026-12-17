@@ -11,6 +11,7 @@ import * as baseassets from '../baseassets';
 import * as flow from '../flow';
 import * as hyperframes from '../hyperframes';
 import * as plugin from '../plugin';
+import * as preset from '../preset';
 import * as project from '../project';
 
 // 讲解形式（onset init --delivery）：就是项目的流程（片型），可选值是内置流程、内置插件登记的流程与已装的第三方插件
@@ -46,6 +47,8 @@ export interface Options {
   canvas: string;
   delivery: string;
   narration: string;
+  /** 可选帧率覆盖（30 或 60；省略或 0 时沿用画幅预设默认 30fps）。 */
+  fps?: number;
   /** 调用方另外要写进项目的文件。 */
   extra?: Record<string, Uint8Array | string>;
   /** 是否自动写出程序化零版权基础质感与基础音效到 assets/builtin/（默认 true，不覆盖已有修改）。 */
@@ -107,6 +110,9 @@ function fileThere(file: string): boolean {
  * 这里不写死片型：先看选的流程，再看目标目录里已有标记文件的别的流程。
  */
 export function validate(opts: Options): void {
+  if (opts.fps !== undefined && opts.fps !== 0 && !preset.isSupportedFps(opts.fps)) {
+    throw new Error(`无效的帧率：${opts.fps}（可选：${preset.SupportedFps.join(' | ')}）`);
+  }
   const modes = narrations();
   const mode = modes.find((n) => n.id === opts.narration);
   if (!mode) throw new Error(`无效的叙事模式：${opts.narration}（可选：${modes.map((n) => n.id).join(' ')}）`);
@@ -147,9 +153,21 @@ const bytes = (body: Uint8Array | string): Uint8Array => (typeof body === 'strin
 export function create(opts: Options): project.InitResult {
   validate(opts);
   const shared = assets.shared();
-  const canvasFiles = assets.canvas(opts.canvas);
+  const baseCanvas = assets.canvas(opts.canvas);
   const extra = new Map<string, Uint8Array>();
   for (const [file, body] of Object.entries(opts.extra ?? {})) extra.set(file, bytes(body));
+  const chosenPreset = preset.byID(opts.canvas);
+  const canvasFiles: project.SourceTree =
+    opts.fps && chosenPreset && opts.fps !== chosenPreset.canvas.fps
+      ? {
+          walkFiles: () => baseCanvas.walkFiles(),
+          readFile: (rel) => {
+            if (rel !== 'frame.md') return baseCanvas.readFile(rel);
+            const updated = baseCanvas.readText('frame.md').replace(/^(\s*fps:\s*)\d+\s*$/m, `$1${opts.fps}`);
+            return Buffer.from(updated, 'utf8');
+          },
+        }
+      : baseCanvas;
   const chosen = deliveryFlows().find((f) => f.id === opts.delivery)!;
   if (chosen.marker && !extra.has(chosen.marker.file)) extra.set(chosen.marker.file, Buffer.from(chosen.marker.body));
   const result = project.initializeWithFiles(opts.target, extra, shared, canvasFiles);

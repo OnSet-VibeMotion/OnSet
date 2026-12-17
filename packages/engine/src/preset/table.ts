@@ -1,5 +1,15 @@
 // 画幅表。
-import { AnchorBottom, AnchorFill, AnchorTop, type Box, type Platform, type Preset, type ResolvedBox } from './preset';
+import {
+  AnchorBottom,
+  AnchorFill,
+  AnchorTop,
+  type Box,
+  isSupportedFps,
+  type Platform,
+  type Preset,
+  type ResolvedBox,
+  SupportedFps,
+} from './preset';
 
 /**
  * 两套竖屏预设共用的 anchor 声明。
@@ -23,7 +33,8 @@ function verticalPlatform(): Platform {
     orientation: '竖屏',
     ui: '抖音右侧互动栏和底部 UI',
     zone: '右侧互动栏和底部 UI',
-    avoidance: (critical: ResolvedBox) => `右侧 ${critical.rightPx}px 和底部 ${critical.bottomPx}px 是抖音互动栏与底部 UI`,
+    avoidance: (critical: ResolvedBox) =>
+      `右侧 ${critical.rightPx}px 和底部 ${critical.bottomPx}px 是抖音互动栏与底部 UI`,
   };
 }
 
@@ -114,11 +125,44 @@ export function byID(id: string): Preset | undefined {
   return p && clone(p);
 }
 
-/** 供 validate 从 frame.md 的 canvas 反查预设。 */
+const ratioAliases: Readonly<Record<string, string>> = {
+  '3:4': 'vertical-3x4',
+  '3x4': 'vertical-3x4',
+  '9:16': 'vertical-9x16',
+  '9x16': 'vertical-9x16',
+  '16:9': 'landscape-16x9',
+  '16x9': 'landscape-16x9',
+};
+
+/** 按画幅 ID 或比例别名（3:4 / 9:16 / 16:9）查找预设。 */
+export function byIdOrRatio(value: string): Preset | undefined {
+  const trimmed = value.trim();
+  return byID(trimmed) ?? byID(ratioAliases[trimmed.toLowerCase()] ?? '');
+}
+
+/** 返回应用指定帧率（30 或 60）后的预设副本。 */
+export function withFps(p: Preset, fps: number): Preset {
+  if (!isSupportedFps(fps)) {
+    throw new Error(`无效帧率：${fps}（可选：${SupportedFps.join(' | ')}）`);
+  }
+  const copy = clone(p);
+  copy.canvas.fps = fps;
+  return copy;
+}
+
+/** 供 validate / studio 从 frame.md 的 canvas 反查预设（同时支持 30fps 与 60fps）。 */
 export function byCanvas(width: number, height: number, fps: number, orientation: string): Preset | undefined {
   const p = builtin.find((item) => {
     const c = item.canvas;
-    return c.widthPx === width && c.heightPx === height && c.fps === fps && c.orientation === orientation;
+    return (
+      c.widthPx === width &&
+      c.heightPx === height &&
+      c.orientation === orientation &&
+      (c.fps === fps || isSupportedFps(fps))
+    );
   });
-  return p && clone(p);
+  if (!p) return undefined;
+  const copy = clone(p);
+  copy.canvas.fps = fps;
+  return copy;
 }

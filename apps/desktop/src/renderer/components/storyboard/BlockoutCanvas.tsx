@@ -20,9 +20,9 @@ import { fallbackBlocksFor } from './ShotWireframePreview';
 
 interface Props {
   design: ShotDesign;
-  ratio: '16:9' | '9:16';
+  ratio: '16:9' | '9:16' | '3:4';
   disabled?: boolean;
-  onRatioChange: (ratio: '16:9' | '9:16') => void;
+  onRatioChange: (ratio: '16:9' | '9:16' | '3:4') => void;
   existingSketchUrl: string | null;
   sketchCleared: boolean;
   strokes: SketchStroke[];
@@ -54,7 +54,7 @@ export function BlockoutCanvas({
   onStrokesChange,
   onClearSketch,
 }: Props) {
-  const vertical = ratio === '9:16';
+  const vertical = ratio === '9:16' || ratio === '3:4';
   const blocks: ShotLayoutBlock[] =
     design.layoutBlocks && design.layoutBlocks.length > 0
       ? design.layoutBlocks
@@ -180,8 +180,8 @@ export function BlockoutCanvas({
     onStrokesChange([...strokes.slice(0, -1), { ...last, points: [...last.points, normCanvasPoint(e)] }]);
   };
 
-  const canvasW = vertical ? 360 : 640;
-  const canvasH = vertical ? 640 : 360;
+  const canvasW = ratio === '9:16' ? 360 : ratio === '3:4' ? 480 : 640;
+  const canvasH = ratio === '16:9' ? 360 : 640;
 
   return (
     <section className="sd-blockout-pane" aria-label="空间草图画布">
@@ -215,7 +215,7 @@ export function BlockoutCanvas({
       <div className="sd-bo-stage-shell">
         <div
           ref={stageRef}
-          className={`sd-bo-stage${vertical ? ' vertical' : ''}`}
+          className={`sd-bo-stage${ratio === '9:16' ? ' vertical' : ratio === '3:4' ? ' portrait-3x4' : ''}`}
           data-testid="blockout-stage"
           onPointerMove={handleStagePointerMove}
           onPointerUp={() => {
