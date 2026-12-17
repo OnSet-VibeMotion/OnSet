@@ -4,7 +4,7 @@ import { BLOCK_ROLE_SPECS, BLOCKOUT_PRESETS, MAX_LAYOUT_BLOCKS, SKETCH_COLORS } 
 interface Props {
   disabled?: boolean;
   blockCount: number;
-  ratio: '16:9' | '9:16';
+  ratio: '16:9' | '9:16' | '3:4';
   snapGrid: boolean;
   focusEnabled: boolean;
   brushMode: boolean;
@@ -12,7 +12,7 @@ interface Props {
   strokeCount: number;
   hasSavedSketch: boolean;
   onApplyPreset: (presetId: (typeof BLOCKOUT_PRESETS)[number]['id']) => void;
-  onRatioChange: (ratio: '16:9' | '9:16') => void;
+  onRatioChange: (ratio: '16:9' | '9:16' | '3:4') => void;
   onToggleSnap: () => void;
   onAddBlock: (role: LayoutBlockRole) => void;
   onToggleFocus: () => void;
@@ -62,22 +62,17 @@ export function BlockoutToolbar({
           </button>
         ))}
         <span className="sd-bo-label">画幅</span>
-        <button
-          type="button"
-          className={`sd-bo-btn${ratio === '16:9' ? ' on' : ''}`}
-          disabled={disabled}
-          onClick={() => onRatioChange('16:9')}
-        >
-          16:9
-        </button>
-        <button
-          type="button"
-          className={`sd-bo-btn${ratio === '9:16' ? ' on' : ''}`}
-          disabled={disabled}
-          onClick={() => onRatioChange('9:16')}
-        >
-          9:16
-        </button>
+        {(['16:9', '3:4', '9:16'] as const).map((r) => (
+          <button
+            key={r}
+            type="button"
+            className={`sd-bo-btn${ratio === r ? ' on' : ''}`}
+            disabled={disabled}
+            onClick={() => onRatioChange(r)}
+          >
+            {r}
+          </button>
+        ))}
         <button
           type="button"
           className={`sd-bo-btn${snapGrid ? ' on' : ''}`}

@@ -38,7 +38,7 @@ export function useShotDesigner(
       };
 
   const [draft, setDraft] = useState<ShotDesign>(initial);
-  const [ratio, setRatio] = useState<'16:9' | '9:16'>('16:9');
+  const [ratio, setRatio] = useState<'16:9' | '9:16' | '3:4'>('16:9');
   const dirtyRef = useRef(false);
   const savingRef = useRef(false);
 
@@ -80,7 +80,7 @@ export function useShotDesigner(
       if (cat) setCatalog(cat);
       if (rec) {
         setRecommend(rec);
-        setRatio(rec.ratio === '9:16' || rec.ratio === '3:4' ? '9:16' : '16:9');
+        setRatio(rec.ratio === '9:16' || rec.ratio === '3:4' ? rec.ratio : '16:9');
         if (rec.sketchUrl !== undefined) setExistingSketchUrl(rec.sketchUrl);
         if (rec.hasHtml !== undefined) setHasHtml(rec.hasHtml);
         if (rec.previewVideo) setPreviewVideo(rec.previewVideo);

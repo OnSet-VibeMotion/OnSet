@@ -29,6 +29,8 @@ export {
   locateEnergyPeakInStem,
   matchAudioTemplate,
 } from './av_backtest_signal';
+export type { DecodeMonoFloat32Options } from './beat';
+export { decodeMonoFloat32PCM, writeWAV } from './beat';
 export { drawTileBadge, sanitizeBadgeText } from './bitmap_badge';
 export type {
   BlinkAnalyzerConfig,
@@ -220,6 +222,13 @@ export {
 } from './preview_encode';
 export type { AlphaBBox, PngAlphaReport, RgbaImage } from './rgba_image';
 export { analyzePngAlpha, analyzeRgbaAlpha, decodePngRgba, encodePngRgba, resizeRgba } from './rgba_image';
+export type { SeamPairStats, SeamSheetOptions, SeamSheetReport } from './seam_sheet';
+export {
+  buildSeamSheet,
+  DefaultBoardMaxColumns,
+  DefaultBoardSampleCount,
+  DefaultSeamTileWidth,
+} from './seam_sheet';
 export type {
   InspectSfxAudioOptions,
   NormalizeSfxAudioOptions,

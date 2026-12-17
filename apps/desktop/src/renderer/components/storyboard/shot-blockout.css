@@ -132,6 +132,10 @@
   max-width: 280px;
   aspect-ratio: 9 / 16;
 }
+.sd-bo-stage.portrait-3x4 {
+  max-width: 340px;
+  aspect-ratio: 3 / 4;
+}
 .sd-bo-guides,
 .sd-bo-trajectory {
   position: absolute;

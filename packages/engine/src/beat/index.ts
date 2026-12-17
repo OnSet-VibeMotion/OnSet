@@ -26,8 +26,43 @@ export {
   resolveAnchors,
   resolveSfxPeakTiming,
 } from './anchors';
+export type {
+  AnalyzeAudioCuesOptions,
+  AnalyzePcmAudioCuesOptions,
+  AudioCueEvent,
+  AudioCuesReport,
+  BandWeights,
+  CueBand,
+  EnergyEnvelopeBin,
+} from './audio_cues';
+export {
+  AudioCuesEnvelopeBinSec,
+  AudioCuesFftSize,
+  AudioCuesHopSize,
+  AudioCuesLowMaxHz,
+  AudioCuesMidMaxHz,
+  AudioCuesSampleRate,
+  AudioCuesSchemaVersion,
+  analyzeAudioCues,
+  analyzePcmAudioCues,
+  DefaultMinRegularityForBpm,
+  deriveGridFromAudioCues,
+  fftInPlace,
+  writeAudioCuesJSON,
+} from './audio_cues';
 export type { Cue, Local, LocalHit } from './cue';
 export { CueDataFile, cueToJSON, cueType, encodeLocal, findRoot, gridRef, gridSHA, sliceGrid, verifyCue } from './cue';
+export type { DemoGrooveOptions, DemoGroovePcm, DemoGrooveResult, DemoGrooveStyle } from './demo_groove';
+export {
+  DefaultDemoGrooveBpm,
+  DefaultDemoGrooveDurationSec,
+  DemoGrooveChannels,
+  DemoGrooveSampleRate,
+  generateDemoGroove,
+  MaxDemoGroovePeakLinear,
+  synthesizeDemoGroovePcm,
+  TargetDemoGrooveRmsDbfs,
+} from './demo_groove';
 export type { EnvOptions } from './env';
 export {
   BasePythonEnv,
@@ -68,12 +103,14 @@ export {
   AnchorsFile,
   ClickFile,
   ConfigFile,
+  CuesFile,
   DefaultConfig,
   DraftFile,
   enabled,
   GridFile,
   isNotExist,
   loadConfig,
+  localPath,
   PlanFile,
   Store,
   TrackFile,

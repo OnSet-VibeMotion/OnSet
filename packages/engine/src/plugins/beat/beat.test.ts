@@ -32,11 +32,13 @@ describe('the beat plugin', () => {
         .sort(),
     ).toEqual([
       'beat_analyze',
+      'beat_audio_cues',
       'beat_av_backtest',
       'beat_bars',
       'beat_click',
       'beat_confirm',
       'beat_cues',
+      'beat_demo_bgm',
       'beat_doctor',
       'beat_import',
       'beat_init',

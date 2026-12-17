@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { find } from '../toolpath';
-import { clickTrack, decodeAnalysisWAV } from './beat';
+import { clickTrack, type DecodeMonoFloat32Options, decodeAnalysisWAV, decodeMonoFloat32PCM } from './beat';
 import { contactSheetRegion } from './contact';
 import {
   type ContactSheetOptions,
@@ -274,6 +274,10 @@ export class Toolchain {
   /** 见 beat.ts。 */
   decodeAnalysisWAV(source: string, dest: string, sampleRate: number, signal?: AbortSignal): Promise<void> {
     return decodeAnalysisWAV(this, source, dest, sampleRate, signal);
+  }
+
+  decodeMonoFloat32PCM(source: string, sampleRate: number, options?: DecodeMonoFloat32Options): Promise<Float32Array> {
+    return decodeMonoFloat32PCM(this, source, sampleRate, options);
   }
 
   clickTrack(music: string, dest: string, beats: number[], downbeats: number[], signal?: AbortSignal): Promise<void> {

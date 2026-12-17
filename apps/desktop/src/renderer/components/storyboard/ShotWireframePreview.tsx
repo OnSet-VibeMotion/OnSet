@@ -136,11 +136,13 @@ export function MiniWireframeThumb({ subject, isFx }: { subject: ShotSubject; is
   );
 }
 
+export type PreviewRatio = '16:9' | '9:16' | '3:4';
+
 interface StageProps {
   design: ShotDesign;
   defaultRatio?: ShotAspectRatio;
-  ratio?: '16:9' | '9:16';
-  onRatioChange?: (next: '16:9' | '9:16') => void;
+  ratio?: PreviewRatio;
+  onRatioChange?: (next: PreviewRatio) => void;
   narration?: string;
   hasSketch?: boolean;
   previewMode?: 'wireframe' | 'render';
@@ -173,8 +175,8 @@ export function ShotWireframeStage({
   previewError = '',
   onRunPreviewRender,
 }: StageProps) {
-  const [localRatio, setLocalRatio] = useState<'16:9' | '9:16'>(
-    defaultRatio === '9:16' || defaultRatio === '3:4' ? '9:16' : '16:9',
+  const [localRatio, setLocalRatio] = useState<PreviewRatio>(
+    defaultRatio === '9:16' || defaultRatio === '3:4' ? defaultRatio : '16:9',
   );
   const [localMode, setLocalMode] = useState<'wireframe' | 'render'>('wireframe');
   const [playing, setPlaying] = useState(true);
@@ -184,9 +186,9 @@ export function ShotWireframeStage({
   const mode = controlledMode ?? localMode;
   const setMode = onPreviewModeChange ?? setLocalMode;
 
-  const vertical = ratio === '9:16';
-  const vw = vertical ? 270 : 480;
-  const vh = vertical ? 480 : 270;
+  const vertical = ratio === '9:16' || ratio === '3:4';
+  const vw = ratio === '9:16' ? 270 : ratio === '3:4' ? 360 : 480;
+  const vh = ratio === '16:9' ? 270 : 480;
   const subject: ShotSubject = design.subject ?? 'hero-callout';
   const cameraMove: CameraMove = design.cameraMove ?? 'static';
   const mood: PacingMood = design.pacingMood ?? 'crisp-explainer';
@@ -230,20 +232,16 @@ export function ShotWireframeStage({
               </span>
             </div>
             <div className="sd-preview-controls">
-              <button
-                type="button"
-                className={`sd-pill-btn${ratio === '16:9' ? ' on' : ''}`}
-                onClick={() => setRatio('16:9')}
-              >
-                16:9
-              </button>
-              <button
-                type="button"
-                className={`sd-pill-btn${ratio === '9:16' ? ' on' : ''}`}
-                onClick={() => setRatio('9:16')}
-              >
-                9:16
-              </button>
+              {(['16:9', '3:4', '9:16'] as const).map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  className={`sd-pill-btn${ratio === r ? ' on' : ''}`}
+                  onClick={() => setRatio(r)}
+                >
+                  {r}
+                </button>
+              ))}
               <button type="button" className="sd-pill-btn" onClick={() => setPlaying((p) => !p)}>
                 {playing ? '暂停' : '播放'}
               </button>

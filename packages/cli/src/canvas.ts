@@ -36,7 +36,7 @@ export function isTerminal(input: Input | undefined): boolean {
  */
 export async function resolveCanvas(flag: string, stdin: Input | undefined, stdout: Out): Promise<preset.Preset> {
   if (flag !== '') {
-    const p = preset.byID(flag);
+    const p = preset.byIdOrRatio(flag);
     if (!p) throw new Error(`未知画幅 ${JSON.stringify(flag)}，可选：\n${canvasOptions()}`);
     return p;
   }

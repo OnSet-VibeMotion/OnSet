@@ -13,6 +13,7 @@ import * as project from '../../project';
 import * as schedule from '../../schedule';
 import { formatAVBacktestSummary, runBeatAVBacktest } from './backtest';
 import { applyBeatCues, beatCoverage } from './cues';
+import { isAudioCuesInvocation, registerBeatAudioOps, runAudioCuesOp } from './ops_audio';
 
 export { beatCoverage } from './cues';
 
@@ -255,10 +256,35 @@ export function beatOps(ctx: PluginContext): void {
     examples: ['beat_cues({"scenes": "scenes/"})'],
     params: {
       scenes: { type: 'string', description: '镜头目录的上级目录', required: true, positional: 0 },
+      start: { type: 'number', description: '音频分析模式：起始秒数', default: 0, cliOnly: true },
+      duration: { type: 'number', description: '音频分析模式：截取时长（秒，0 表示全长）', default: 0, cliOnly: true },
+      fps: {
+        type: 'number',
+        description: '音频分析模式：目标帧率（缺省读 frame.md 或 30）',
+        default: 0,
+        cliOnly: true,
+      },
+      out: { type: 'string', description: '音频分析模式：写出 cues.json 的输出路径', cliOnly: true },
       project_root: projectRoot,
     },
-    run: (p, { out }) => {
-      const result = applyBeatCues(str(p.project_root), str(p.scenes));
+    run: async (p, { out, signal }) => {
+      const target = str(p.scenes);
+      const root = str(p.project_root);
+      if (isAudioCuesInvocation(target, p)) {
+        return runAudioCuesOp(
+          {
+            audio: target,
+            startSec: num(p.start),
+            durationSec: num(p.duration),
+            fps: num(p.fps),
+            outPath: str(p.out),
+            root,
+            signal,
+          },
+          out,
+        );
+      }
+      const result = applyBeatCues(root, target);
       const anchorMsg = result.anchors ? `，同步写入 ${result.anchors.anchors.length} 个命名锚点` : '';
       out.write(`已写入 ${result.scenes} 个镜头的时长与节拍${anchorMsg}\n`);
       return {
@@ -269,6 +295,8 @@ export function beatOps(ctx: PluginContext): void {
       };
     },
   });
+
+  registerBeatAudioOps(ctx);
 
   ctx.op({
     name: 'beat_av_backtest',

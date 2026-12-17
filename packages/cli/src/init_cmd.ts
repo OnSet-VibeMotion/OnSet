@@ -25,6 +25,7 @@ export function newInitCommand(stdout: Out, stderr: Out, jsonMode: Ref<boolean> 
   const filmStyleName = ref('');
   const seriesID = ref('');
   const episodeNum = ref(0);
+  const fpsNum = ref(0);
   const initCmd = new Command({
     use: 'init [DIR]',
     short: '初始化一个可复现的视频项目',
@@ -116,6 +117,11 @@ onset setup 把它下载进缓存；缓存里没有时 onset init 写完项目�
       if (explicitEpisode && (!Number.isInteger(episodeNum.value) || episodeNum.value < 1)) {
         throw new Error('--episode 必须是正整数');
       }
+      const explicitFps = cmd.flags().changed('fps');
+      if (explicitFps && !preset.isSupportedFps(fpsNum.value)) {
+        throw new Error(`无效的 --fps: ${fpsNum.value}（可选：${preset.SupportedFps.join(' | ')}）`);
+      }
+      const resolvedFps = explicitFps ? fpsNum.value : 0;
       let seriesCfg: series.SeriesConfig | null = null;
       if (wantedSeries !== '') {
         seriesCfg = series.getSeries(seriesRoot, wantedSeries);
@@ -174,10 +180,12 @@ onset setup 把它下载进缓存；缓存里没有时 onset init 写完项目�
         canvas: chosen.id,
         delivery: resolvedDelivery,
         narration: resolvedNarration,
+        ...(resolvedFps > 0 ? { fps: resolvedFps } : {}),
         ...(Object.keys(extra).length > 0 ? { extra } : {}),
       });
+      const effectiveFps = resolvedFps || chosen.canvas.fps;
       uiOut.write(
-        `项目已初始化：${target}（画幅 ${chosen.label}，新增 ${result.created}，未变 ${result.unchanged}）\n`,
+        `项目已初始化：${target}（画幅 ${chosen.label}${effectiveFps !== chosen.canvas.fps ? ` @ ${effectiveFps}fps` : ''}，新增 ${result.created}，未变 ${result.unchanged}）\n`,
       );
       let styleKey = '';
       if (filmStyle) {
@@ -241,6 +249,7 @@ onset setup 把它下载进缓存；缓存里没有时 onset init 写完项目�
               target,
               canvas: chosen.id,
               canvas_label: chosen.label,
+              fps: effectiveFps,
               delivery: resolvedDelivery,
               narration: resolvedNarration,
               created: result.created,
@@ -291,5 +300,6 @@ onset setup 把它下载进缓存；缓存里没有时 onset init 写完项目�
   );
   flags.stringVar(seriesID, 'series', '', '新建后归入指定专栏 ID，自动继承专栏默认配置并同步跨期资产');
   flags.intVar(episodeNum, 'episode', 0, '配合 --series 指定期号（正整数；省略时取专栏 next_episode）');
+  flags.intVar(fpsNum, 'fps', 0, '目标帧率（可选：30 | 60；缺省 30fps，音乐卡点可设 60fps）');
   return initCmd;
 }
