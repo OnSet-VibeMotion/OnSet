@@ -15,7 +15,7 @@
  * | 技能 | 只有项目根 .agents/skills（onset init 装进去的那一份） |
  * | 上下文文件 | 只有项目根的 AGENTS.md（项目规则，project.rules 写的） |
  * | 提示词模板、主题 | 不要 |
- * | 遥测、归因头 | 关掉（enableInstallTelemetry 与 PI_TELEMETRY，见 runAgent） |
+ * | 遥测、归因头 | 关掉（pi 1.7.0 已移除安装遥测；归因头在 pi_runtime.ts 的 modelRuntime 里置空 attribution） |
  * | 会话 | 应用数据目录：request.agent_dir 下的 sessions/<按项目路径编码>/（与 claude 的 ~/.claude、codex 的 ~/.codex 同理），不写进项目 |
  */
 import path from 'node:path';
@@ -201,17 +201,12 @@ export const runAgent: AgentModule['runAgent'] = async (o: RunOptions) => {
   });
   await loader.reload();
 
-  // pi 的「安装遥测」开关同时管给 OpenRouter、NVIDIA、OpenCode 的请求加归因头（pi-ai 的 utils/identity.js），默认开。
-  // 环境变量 PI_TELEMETRY 优先于设置（pi-coding-agent 的 core/telemetry.js），所以两处都关：设置给 false，
-  // 这个进程里的 PI_TELEMETRY 也写成 0（--unsafe 时子进程拿到的是用户的完整环境，里面可能有 PI_TELEMETRY=1）。
-  process.env.PI_TELEMETRY = '0';
   // 编排长会话常常等待镜头渲染十几到几十分钟：Anthropic 协议默认 5 分钟短缓存会频繁过期重写，
   // 对齐 Claude CLI 的 1h 缓存策略（用户显式设了 PI_CACHE_RETENTION 时不覆盖）。
   if (req.profile !== 'renderer' && service.protocol === 'anthropic' && !process.env.PI_CACHE_RETENTION) {
     process.env.PI_CACHE_RETENTION = 'long';
   }
   const settings = SettingsManager.inMemory({
-    enableInstallTelemetry: false,
     // 只在制作任务需要时调用模型，避免后台保温额外消耗 token。
     cacheWarming: 'off',
     // 全文摘要沿用 SDK 的安全阈值，避免提前改写大量已缓存的输入。

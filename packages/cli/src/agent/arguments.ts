@@ -1,6 +1,6 @@
 import type { AssistantMessage, JsonObject } from '@earendil-works/pi-ai';
 
-// pi 1.5.2 的 parseToolCallArguments 把未解析的原文保存在这个标记后；格式不认识就不修。
+// pi 1.10.0 的 parseToolCallArguments 把未解析的原文保存在这个标记后；格式不认识就不修。
 const RawArgumentsMarker = '\n\nReceived arguments:\n';
 
 /** 只补正常 toolUse 响应缺失的最后一个 }；不猜字符串、转义、字段或更深层的括号。 */
