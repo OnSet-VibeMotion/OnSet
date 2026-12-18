@@ -16,6 +16,7 @@ export function useAppNavigation(opts: {
   chooseSession: (id: string) => void;
   setJump: (jump: { turn: string; nonce: number }) => void;
   setHomeOpen: (open: boolean) => void;
+  setUploadCenterOpen?: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setPanelOpen: (open: boolean | ((current: boolean) => boolean)) => void;
   setFilePath: (path: string) => void;
@@ -34,6 +35,7 @@ export function useAppNavigation(opts: {
     chooseSession,
     setJump,
     setHomeOpen,
+    setUploadCenterOpen,
     setSettingsOpen,
     setPanelOpen,
     setFilePath,
@@ -96,6 +98,7 @@ export function useAppNavigation(opts: {
   // 桌宠上点了某个人或某样东西：主进程已经把窗口叫到前面，这里切到那一页（与 studio_show 同一条路）。
   usePetCommands((command) => {
     if (command.kind !== 'open' || !currentId) return;
+    setUploadCenterOpen?.(false);
     setHomeOpen(false);
     openView({ page: command.page, target: command.target });
   });
@@ -103,11 +106,14 @@ export function useAppNavigation(opts: {
   // 原生菜单（客户端里才有）：新建回首页，打开文件夹走与「打开项目」同一个接口，⌘1–⌘5 切五个步骤。
   useEffect(() => {
     return window.onset?.onMenu?.((action) => {
-      if (action.type === 'new' || action.type === 'home') setHomeOpen(true);
-      else if (action.type === 'settings') setSettingsOpen(true);
+      if (action.type === 'new' || action.type === 'home') {
+        setUploadCenterOpen?.(false);
+        setHomeOpen(true);
+      } else if (action.type === 'settings') setSettingsOpen(true);
       else if (action.type === 'step') {
         const id = steps[action.index];
         if (id && currentId) {
+          setUploadCenterOpen?.(false);
           setHomeOpen(false);
           showTab(id);
         }
@@ -120,6 +126,7 @@ export function useAppNavigation(opts: {
           try {
             await post('/api/projects/open', { path: action.path });
             await loadProjects();
+            setUploadCenterOpen?.(false);
             setHomeOpen(false);
           } catch (err) {
             notify(errorText(err));
@@ -127,7 +134,7 @@ export function useAppNavigation(opts: {
         })();
       }
     });
-  }, [currentId, loadProjects, steps, showTab, setPanelOpen]);
+  }, [currentId, loadProjects, steps, showTab, setPanelOpen, setUploadCenterOpen]);
 
   return { jumpToTurn, markdownLinks, openView };
 }

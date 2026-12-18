@@ -28,6 +28,8 @@ export interface FrameProps {
   inboxId?: string;
   /** 独立上传中心模式下的发布草稿摘要（供声明了 permissions.project 的页面读取）。 */
   inboxPublish?: Record<string, unknown> | null;
+  /** 额外刷新键（例如收件箱条目的 updated_at），变化时通知插件页面重读。 */
+  refreshKey?: string | number;
 }
 
 /**
@@ -48,6 +50,7 @@ export function StationFrame({
   height,
   inboxId,
   inboxPublish,
+  refreshKey,
 }: FrameProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [pending, setPending] = useState<PendingRun | null>(null);
@@ -171,6 +174,7 @@ export function StationFrame({
             return;
           }
           case 'ask': {
+            if (inboxId) throw new Error('独立上传中心未打开制作对话，无法填写对话输入框');
             const text = String(m.text ?? '')
               .slice(0, maxAskChars)
               .trim();
@@ -180,6 +184,7 @@ export function StationFrame({
             return;
           }
           case 'send': {
+            if (inboxId) throw new Error('独立上传中心未打开制作对话，无法替用户发送对话消息');
             const text = String(m.text ?? '')
               .slice(0, maxAskChars)
               .trim();
@@ -206,10 +211,10 @@ export function StationFrame({
     // reply / onQuick 每次渲染都是新函数，按站、页面、inbox 与上下文重新挂监听即可。
   }, [station, page.id, projectName, inboxId, inboxPublish, stationBase, stationsListPath, JSON.stringify(context)]);
 
-  // 项目有变化：告诉页面重读（不重载 iframe，页面里的状态不丢）。
+  // 项目或收件箱条目有变化：告诉页面重读（不重载 iframe，页面里的状态不丢）。
   useEffect(() => {
     frame.current?.contentWindow?.postMessage({ onset: 'host', type: 'refresh' }, '*');
-  }, [version]);
+  }, [version, refreshKey]);
 
   // 执行一个请求（用户在确认条上点了「执行」，或在插件页面里亲手点了按钮）。
   const execute = (req: PendingRun) => {

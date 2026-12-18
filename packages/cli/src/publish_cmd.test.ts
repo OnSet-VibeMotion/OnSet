@@ -231,6 +231,19 @@ process.stdin.on('end', () => {
         params: { account: 'acc-2', video, title: '无项目直传标题', tags: ['AI', '片场'] },
       },
     });
+    // v2 无项目插件也支持 --bundle 来源（自动解包并解析绝对视频路径与元数据）
+    const r3 = await runJSON(['upload', 'mock-v2-upload', '--account', 'acc-3', '--bundle', bundle]);
+    expect(r3.code).toBe(0);
+    expect(r3.json.data).toMatchObject({
+      station: 'mock-v2-upload',
+      op: 'upload',
+      mode: 'projectless',
+      result: {
+        project_root: '',
+        params: { account: 'acc-3', title: 'CLI 上传测试' },
+      },
+    });
+    expect(String(r3.json.data.result.params.video)).toMatch(/media[\\/]video\.mp4$/);
   });
 
   it('keeps compact MCP eager schema delta at +0 B (CLI-only scopes)', () => {

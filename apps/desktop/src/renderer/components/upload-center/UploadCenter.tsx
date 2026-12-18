@@ -27,12 +27,12 @@ export function UploadCenter(props: Props) {
   const [savedHint, setSavedHint] = useState('');
   const [error, setError] = useState('');
 
-  const loadItems = useCallback(async (preferId?: string) => {
+  const loadItems = useCallback(async (preferId?: string, keepError = false) => {
     try {
       const res = await api<PublishInboxListResponse>('/api/publish-inbox');
       const list = res.items ?? [];
       setItems(list);
-      setError('');
+      if (!keepError) setError('');
       setSelectedId((prev) => {
         if (preferId && list.some((it) => it.id === preferId)) return preferId;
         if (prev && list.some((it) => it.id === prev)) return prev;
@@ -112,7 +112,9 @@ export function UploadCenter(props: Props) {
       await loadItems(lastId);
       props.notify(files.length > 1 ? `已导入 ${files.length} 个文件到上传中心` : `已导入 ${files[0].name}`);
     } catch (err) {
-      setError(errorText(err));
+      const msg = errorText(err);
+      if (lastId) await loadItems(lastId, true);
+      setError(msg);
     } finally {
       setBusy(false);
     }
@@ -137,8 +139,8 @@ export function UploadCenter(props: Props) {
     introduction: string;
     hashtags: string[];
     platform_titles: Record<string, string>;
-  }) => {
-    if (!selected) return;
+  }): Promise<boolean> => {
+    if (!selected) return false;
     setSaving(true);
     setError('');
     try {
@@ -148,8 +150,10 @@ export function UploadCenter(props: Props) {
       );
       setItems((prev) => prev.map((it) => (it.id === res.item.id ? res.item : it)));
       setSavedHint('已保存并同步 publish.md');
+      return true;
     } catch (err) {
       setError(errorText(err));
+      return false;
     } finally {
       setSaving(false);
     }

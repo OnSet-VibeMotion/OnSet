@@ -30,8 +30,8 @@ export function useAppTasks(opts: {
   }, []);
 
   useEffect(() => {
-    if (currentId) void loadTasks();
-  }, [currentId]);
+    void loadTasks();
+  }, [currentId, loadTasks]);
 
   // HyperFrames 官方技能：在 Studio 里新建的项目在后台装，装好之前或装失败时提示。
   const loadSkills = useCallback(async () => {
@@ -70,22 +70,21 @@ export function useAppTasks(opts: {
     }
   };
 
-  // 任务在跑时每两秒查一次，结束时刷新项目；空闲时十秒一次，顺带探测连接。
+  // 任务在跑时每两秒查一次，结束时刷新项目；空闲时十秒一次，顺带探测连接（无打开项目时也轮询独立上传中心的任务）。
   const activeTasks = tasks.some((t) => t.status === 'queued' || t.status === 'running');
   const wasActive = useRef(false);
   useEffect(() => {
-    if (wasActive.current && !activeTasks) void loadProject();
+    if (wasActive.current && !activeTasks && currentId) void loadProject();
     wasActive.current = activeTasks;
-    if (!currentId) return;
     const timer = window.setInterval(
       () => {
         void loadTasks();
-        if (!activeTasks) void loadSessions();
+        if (currentId && !activeTasks) void loadSessions();
       },
       activeTasks ? 2000 : 10000,
     );
     return () => window.clearInterval(timer);
-  }, [activeTasks, currentId]);
+  }, [activeTasks, currentId, loadProject, loadSessions, loadTasks]);
 
   const navigation = useMemo(() => ({ currentId, tab, panelOpen }), [currentId, tab, panelOpen]);
   const activeNavigation = useRef(navigation);
@@ -106,7 +105,7 @@ export function useAppTasks(opts: {
         if (activeNavigation.current === startedFrom) onAccepted?.();
         notify('已开始，进度见右上角任务。');
         await loadTasks();
-        await loadSessions();
+        if (currentId) await loadSessions();
       } catch (err) {
         notify(errorText(err));
       }

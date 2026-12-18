@@ -144,6 +144,7 @@ export function App() {
     chooseSession: data.chooseSession,
     setJump,
     setHomeOpen,
+    setUploadCenterOpen,
     setSettingsOpen,
     setPanelOpen,
     setFilePath: data.setFilePath,
@@ -208,7 +209,10 @@ export function App() {
           setPanelOpen(true);
           setTab('memory');
         }}
-        onOpenUploadCenter={() => setUploadCenterOpen((v) => !v)}
+        onOpenUploadCenter={() => {
+          if (uploadCenterOpen) setUploadCenterOpen(false);
+          else layout.guardSceneLeave(() => setUploadCenterOpen(true));
+        }}
         onOpenSettings={() => {
           setSettingsSection('');
           setSettingsOpen(true);
@@ -217,7 +221,9 @@ export function App() {
 
       {uploadCenterOpen ? (
         <UploadCenter
-          version={data.version}
+          version={
+            data.version + appTasks.tasks.filter((t) => t.status === 'succeeded' || t.status === 'failed').length
+          }
           pluginsVersion={data.pluginsVersion}
           run={appTasks.run}
           hasProject={currentId !== ''}

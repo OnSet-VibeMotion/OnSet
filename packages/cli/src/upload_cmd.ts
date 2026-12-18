@@ -119,8 +119,11 @@ defineOp({
     const again = bool(p.again);
     const tagsList = publishbundle.normalizeTags(str(p.tags));
 
-    // Phase 2 无项目直传协议：--video 且插件操作声明 project: false 与 video 参数时直接无项目执行。
-    if (videoPath && op.project === false && 'video' in op.params) {
+    // 兼容两代插件协议：
+    // - v2 无项目直传插件（op.project === false 且声明 video 参数）：无论来源是 --video、--bundle 还是 --inbox，均解析视频绝对路径与文案后以空 project_root 执行；
+    // - v1 工作区插件：以 inbox 目录或临时迷你工作区作为 project_root 执行。
+    const isV2Direct = op.project === false && 'video' in op.params;
+    if (videoPath && isV2Direct) {
       const absVideo = path.resolve(videoPath);
       if (!fs.existsSync(absVideo) || !fs.statSync(absVideo).isFile()) {
         throw new ParamError(`视频文件不存在：${absVideo}`);
@@ -140,7 +143,6 @@ defineOp({
       return { data: { station: stationId, op: op.name, mode: 'projectless', result: res.data ?? null } };
     }
 
-    // 现有插件（v1）及 --bundle / --inbox 路径：准备或复用轻量工作区（含 canonical publish.md + media/）。
     let workspaceDir = '';
     let cleanupDir = '';
     try {
@@ -167,6 +169,35 @@ defineOp({
           outPath: workspaceDir,
           dirMode: true,
         });
+      }
+
+      if (isV2Direct) {
+        const draft = publishbundle.parsePublishDraft(
+          fs.readFileSync(path.join(workspaceDir, 'publish.md'), 'utf8'),
+          path.join(workspaceDir, 'publish.md'),
+        );
+        const absVideo = path.resolve(workspaceDir, draft.video.path);
+        const absCover = draft.cover_path ? path.resolve(workspaceDir, draft.cover_path) : undefined;
+        const opParams = buildDirectParams(op, {
+          account,
+          again,
+          video: absVideo,
+          cover: absCover,
+          title: str(p.title).trim() || draft.primary_title,
+          content: str(p.content) || draft.introduction,
+          tags: tagsList.length > 0 ? tagsList : draft.hashtags,
+        });
+        const res = await flow.runStationOp('', stationId, op.name, opParams, (t) => out.write(t), signal, process.env);
+        if (!res.ok) throw new Error(res.error ?? '上传操作失败');
+        return {
+          data: {
+            station: stationId,
+            op: op.name,
+            mode: 'projectless',
+            ...(inboxId ? { inbox: inboxId } : {}),
+            result: res.data ?? null,
+          },
+        };
       }
 
       const opParams = buildDirectParams(op, { account, again });

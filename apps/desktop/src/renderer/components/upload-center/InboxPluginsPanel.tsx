@@ -16,7 +16,12 @@ interface Props {
 
 export function InboxPluginsPanel(props: Props) {
   const [stations, setStations] = useState<PublishInboxStationInfo[] | null>(null);
+  const [activePages, setActivePages] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    setActivePages({});
+  }, [props.item.id]);
 
   useEffect(() => {
     let alive = true;
@@ -88,38 +93,60 @@ export function InboxPluginsPanel(props: Props) {
         </div>
       ) : (
         <div className="station-slots uc-station-slots" data-slot="publish-inbox">
-          {slots.map(({ station, page, height }) => (
-            <section
-              key={`${props.item.id}:${station.id}:${page.id}`}
-              className="station-slot station-page"
-              data-station={station.id}
-            >
-              <div className="station-page-bar">
-                <span className="station-icon">
-                  <PluginGlyph />
-                </span>
-                <strong>{page.label}</strong>
-                <span className="station-badge">第三方插件 · {station.name}</span>
-                {station.inbox_status?.detail && (
-                  <span className={'uc-st-pill ' + station.inbox_status.status}>{station.inbox_status.detail}</span>
-                )}
-                <span className="spacer" />
-                <span className="small muted">独立上传模式 · 无项目依赖</span>
-              </div>
-              <StationFrame
-                station={station}
-                page={page}
-                context={{ slot: 'publish', inbox_id: props.item.id }}
-                inboxId={props.item.id}
-                inboxPublish={props.item.draft as unknown as Record<string, unknown>}
-                version={props.version}
-                run={props.run}
-                onQuick={() => {}}
-                projectName={props.item.draft.primary_title || props.item.label}
-                height={height}
-              />
-            </section>
-          ))}
+          {slots.map(({ station, page, height }) => {
+            const activeTab = activePages[station.id];
+            const currentPage = (activeTab && station.pages.find((p) => p.tab === activeTab)) || page;
+            const switched = currentPage.id !== page.id;
+            return (
+              <section
+                key={`${props.item.id}:${station.id}:${currentPage.id}`}
+                className="station-slot station-page"
+                data-station={station.id}
+              >
+                <div className="station-page-bar">
+                  <span className="station-icon">
+                    <PluginGlyph />
+                  </span>
+                  <strong>{currentPage.label}</strong>
+                  <span className="station-badge">第三方插件 · {station.name}</span>
+                  {station.inbox_status?.detail && (
+                    <span className={'uc-st-pill ' + station.inbox_status.status}>{station.inbox_status.detail}</span>
+                  )}
+                  <span className="spacer" />
+                  {switched && (
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() =>
+                        setActivePages((prev) => {
+                          const next = { ...prev };
+                          delete next[station.id];
+                          return next;
+                        })
+                      }
+                    >
+                      返回小窗
+                    </button>
+                  )}
+                  <span className="small muted">独立上传模式 · 无项目依赖</span>
+                </div>
+                <StationFrame
+                  station={station}
+                  page={currentPage}
+                  context={{ slot: switched ? '' : 'publish', inbox_id: props.item.id }}
+                  inboxId={props.item.id}
+                  inboxPublish={props.item.draft as unknown as Record<string, unknown>}
+                  refreshKey={props.item.updated_at}
+                  version={props.version}
+                  run={props.run}
+                  onOpen={(tab) => setActivePages((prev) => ({ ...prev, [station.id]: tab }))}
+                  onQuick={() => {}}
+                  projectName={props.item.draft.primary_title || props.item.label}
+                  height={switched ? Math.max(height, 360) : height}
+                />
+              </section>
+            );
+          })}
         </div>
       )}
     </section>

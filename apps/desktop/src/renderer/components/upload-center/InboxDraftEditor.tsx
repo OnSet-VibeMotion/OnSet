@@ -13,7 +13,7 @@ interface Props {
   item: PublishInboxItem;
   saving: boolean;
   savedHint: string;
-  onSave: (payload: DraftSavePayload) => Promise<void>;
+  onSave: (payload: DraftSavePayload) => Promise<boolean>;
   onPickCoverPath: () => Promise<void>;
   onUploadCoverFile: (file: File) => Promise<void>;
   onClearCover: () => Promise<void>;
@@ -44,15 +44,29 @@ export function InboxDraftEditor(props: Props) {
   const [douyinTitle, setDouyinTitle] = useState(item.draft.platform_titles?.douyin ?? '');
   const [biliTitle, setBiliTitle] = useState(item.draft.platform_titles?.bilibili ?? '');
   const [dirty, setDirty] = useState(false);
+  const lastItemId = useRef(item.id);
+  const dirtyRef = useRef(false);
+  const editSeqRef = useRef(0);
   const coverInput = useRef<HTMLInputElement>(null);
 
+  const markDirty = () => {
+    editSeqRef.current++;
+    dirtyRef.current = true;
+    setDirty(true);
+  };
+
   useEffect(() => {
+    const switched = lastItemId.current !== item.id;
+    lastItemId.current = item.id;
+    // 切换条目或当前没有未保存修改时才同步服务端字段，避免更换封面或保存期间丢弃正在编辑的文案。
+    if (!switched && dirtyRef.current) return;
     setTitle(item.draft.primary_title);
     setIntro(item.draft.introduction);
     setTagsText((item.draft.hashtags ?? []).join(', '));
     setXhsTitle(item.draft.platform_titles?.xiaohongshu ?? '');
     setDouyinTitle(item.draft.platform_titles?.douyin ?? '');
     setBiliTitle(item.draft.platform_titles?.bilibili ?? '');
+    dirtyRef.current = false;
     setDirty(false);
   }, [item.id, item.updated_at]);
 
@@ -61,17 +75,26 @@ export function InboxDraftEditor(props: Props) {
   const douyinCount = charLen(douyinTitle || title);
 
   const handleSave = async () => {
-    const platform_titles: Record<string, string> = {};
+    const seqAtSubmit = editSeqRef.current;
+    // 保留编辑器未直接展示的其他平台标题（例如 youtube / channels），只更新或清理这三个平台键。
+    const platform_titles: Record<string, string> = { ...(item.draft.platform_titles ?? {}) };
     if (xhsTitle.trim()) platform_titles.xiaohongshu = xhsTitle.trim();
+    else delete platform_titles.xiaohongshu;
     if (douyinTitle.trim()) platform_titles.douyin = douyinTitle.trim();
+    else delete platform_titles.douyin;
     if (biliTitle.trim()) platform_titles.bilibili = biliTitle.trim();
-    await props.onSave({
+    else delete platform_titles.bilibili;
+
+    const ok = await props.onSave({
       primary_title: title.trim(),
       introduction: intro,
       hashtags: parsedTags,
       platform_titles,
     });
-    setDirty(false);
+    if (ok && editSeqRef.current === seqAtSubmit) {
+      dirtyRef.current = false;
+      setDirty(false);
+    }
   };
 
   const specParts = [
@@ -151,7 +174,7 @@ export function InboxDraftEditor(props: Props) {
             placeholder="输入发布主标题"
             onChange={(e) => {
               setTitle(e.currentTarget.value);
-              setDirty(true);
+              markDirty();
             }}
           />
         </label>
@@ -168,7 +191,7 @@ export function InboxDraftEditor(props: Props) {
             placeholder="输入视频介绍、文案或章节要点…"
             onChange={(e) => {
               setIntro(e.currentTarget.value);
-              setDirty(true);
+              markDirty();
             }}
           />
         </label>
@@ -184,7 +207,7 @@ export function InboxDraftEditor(props: Props) {
             placeholder="例如：片场, AI视频, 效率工具"
             onChange={(e) => {
               setTagsText(e.currentTarget.value);
-              setDirty(true);
+              markDirty();
             }}
           />
           {parsedTags.length > 0 && (
@@ -212,7 +235,7 @@ export function InboxDraftEditor(props: Props) {
                 placeholder="留空则使用主标题（建议 ≤20 字）"
                 onChange={(e) => {
                   setXhsTitle(e.currentTarget.value);
-                  setDirty(true);
+                  markDirty();
                 }}
               />
             </label>
@@ -227,7 +250,7 @@ export function InboxDraftEditor(props: Props) {
                 placeholder="留空则使用主标题（建议 ≤30 字）"
                 onChange={(e) => {
                   setDouyinTitle(e.currentTarget.value);
-                  setDirty(true);
+                  markDirty();
                 }}
               />
             </label>
@@ -242,7 +265,7 @@ export function InboxDraftEditor(props: Props) {
                 placeholder="留空则使用主标题"
                 onChange={(e) => {
                   setBiliTitle(e.currentTarget.value);
-                  setDirty(true);
+                  markDirty();
                 }}
               />
             </label>
