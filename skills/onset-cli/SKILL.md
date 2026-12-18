@@ -15,7 +15,7 @@ OnSet exposes the same operation registry through two agent-friendly surfaces:
 Standalone CLI package on npm: [`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli) ([CLI README](https://github.com/OnSet-VibeMotion/OnSet/blob/main/packages/cli/README.md)).
 
 ```bash
-# Install from npm (Node.js >= 22), run via npx, or install GitHub Releases offline tarball (verify checksums.txt)
+# Install from npm (Node.js >= 22.19), run via npx, or install GitHub Releases offline tarball (verify checksums.txt)
 npm install -g @onset-vibemotion/cli
 npx @onset-vibemotion/cli --version
 npm install -g ./onset-vibemotion-cli-<version>.tgz

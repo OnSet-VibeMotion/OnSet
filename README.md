@@ -11,7 +11,7 @@
 片场现已同时提供两种形态，共享同一套 TypeScript 引擎与确定性制作操作表：
 
 - **桌面端应用（OnSet Studio，macOS / Windows）**：你在对话里说想做什么，智能体像一个剧组那样替你写稿、配音、对字幕、拆分镜、并发渲染动画镜头、拼接、出封面与发布，遇到要你拍板的地方停下来问你。手里有文章或口播稿可以直接丢给它，没有也行；也能做没有配音、画面踩着音乐节拍走的卡点片，竖屏、横屏都可以。
-- **独立 CLI（[`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli)，Node.js 22+）**：已上线 npm，面向终端用户、CI 流水线与外部 AI Agent（Claude Code、Codex、Antigravity、OpenCode 等），提供 Agent-First 命令行（全局 `--json` / `--input-json` / `@file`、`ops list/schema` 自省）、纯 CLI 自主闭环制片（`prompt guide --mode cli` + `scene run-all --skip-pilot-gate`）与 stdio MCP 工具服务（`onset studio tools-mcp`）。详见 [CLI 文档](packages/cli/README.md) 与 [Agent Skill 手册](skills/onset-cli/SKILL.md)。
+- **独立 CLI（[`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli)，Node.js 22.19+）**：已上线 npm，面向终端用户、CI 流水线与外部 AI Agent（Claude Code、Codex、Antigravity、OpenCode 等），提供 Agent-First 命令行（全局 `--json` / `--input-json` / `@file`、`ops list/schema` 自省）、纯 CLI 自主闭环制片（`prompt guide --mode cli` + `scene run-all --skip-pilot-gate`）与 stdio MCP 工具服务（`onset studio tools-mcp`）。详见 [CLI 文档](packages/cli/README.md) 与 [Agent Skill 手册](skills/onset-cli/SKILL.md)。
 
 桌面端内由你选的 AI 编排工具（Codex、Claude Code、Qoder（国内版或国际版）、CodeBuddy、OpenCode、MiniMax Code、Antigravity CLI 或内置「制作人」）完成制作，你通过对话告诉它要什么、在关卡上拍板。项目 Prompt、发布模板与技能随客户端和独立 CLI 一并内置，HyperFrames 技能按固定官方版本装进项目，项目因此自包含——整个目录拷到另一台装了片场桌面端或独立 CLI 的机器上就能接着做。
 
@@ -43,10 +43,10 @@
 独立 CLI 已发布到 npm（[`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli)，附 GitHub Actions OIDC / SLSA Provenance 溯源签名），支持四种安装方式：
 
 ```bash
-# 1. 从 npm 全局安装（需要 Node.js 22+）
+# 1. 从 npm 全局安装（需要 Node.js 22.19+）
 npm install -g @onset-vibemotion/cli
 
-# 2. 免全局安装临时运行（需要 Node.js 22+；不会把 `onset` 写入 PATH，后续命令请将 `onset` 替换为 `npx @onset-vibemotion/cli`）
+# 2. 免全局安装临时运行（需要 Node.js 22.19+；不会把 `onset` 写入 PATH，后续命令请将 `onset` 替换为 `npx @onset-vibemotion/cli`）
 npx @onset-vibemotion/cli --version
 
 # 3. 从 GitHub Releases 下载离线包安装（可用同页 checksums.txt 校验，自带 assets/ 与 SKILL.md）
@@ -123,7 +123,7 @@ onset setup --json
 
 ### 技能
 
-新建项目时，固定版本 0.8.225 的 HyperFrames 官方技能从本机缓存拷进项目的 `.agents/skills/`，与内置的 `text-to-lottie`（Lottie 图层：logo 演绎、图标、loader、SVG 描边、矢量特效）、`algorithmic-art`（算法与生成式视觉效果）、`scene-kit` 同处一个目录。技能装进项目而不是 HOME，项目之间才互不覆盖。
+新建项目时，固定版本 0.10.46 的 HyperFrames 官方技能从本机缓存拷进项目的 `.agents/skills/`，与内置的 `text-to-lottie`（Lottie 图层：logo 演绎、图标、loader、SVG 描边、矢量特效）、`algorithmic-art`（算法与生成式视觉效果）、`scene-kit` 同处一个目录。技能装进项目而不是 HOME，项目之间才互不覆盖。
 
 上游的 `hyperframes skills` 安装器直接克隆仓库默认分支，没有指定 tag 或 commit 的口子：实测 `hyperframes@0.8.1` 与 `0.8.14` 装出的技能逐字节相同、都等于当天 `main`。所以片场自己按 tag 浅克隆，校验 commit 与技能数量，并在 `.agents/skills/hyperframes-upstream.json` 记下版本、commit 与每个技能的内容摘要。
 
@@ -286,7 +286,7 @@ onset presenter remap --segments-json @segments.json --cues-json @cues.json --js
 
 ## 开发
 
-从源码构建需要 Node.js 22+：
+从源码构建需要 Node.js 22.19+：
 
 ```bash
 npm ci

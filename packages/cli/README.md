@@ -2,7 +2,7 @@
 
 OnSet (片场) standalone Agent-First CLI and MCP tool server for autonomous motion-graphics video production — sharing the same engine and operation registry as the [OnSet Studio desktop app](https://github.com/OnSet-VibeMotion/OnSet/releases/latest).
 
-> Requires **Node.js >= 22** (or reuse the bundled runtime inside the macOS OnSet Studio desktop app).
+> Requires **Node.js >= 22.19** (or reuse the bundled runtime inside the macOS OnSet Studio desktop app).
 
 ## Install & Quick Start
 

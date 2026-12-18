@@ -11,7 +11,7 @@
 OnSet (片场, "film set") now ships in two forms sharing the same TypeScript engine and deterministic operation registry:
 
 - **Desktop App (OnSet Studio, macOS & Windows)**: Say what you want in a chat, and an agent works like a film crew—writing the script, recording the voice-over, timing the subtitles, planning the shots, rendering the motion-graphics scenes in parallel, cutting them together, making covers, and getting the film ready to publish, stopping to ask you whenever a decision is yours. Hand it an article or narration script, or start from nothing; it also supports beat-synced films with no voice-over, in vertical or landscape.
-- **Standalone CLI ([`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli), Node.js 22+)**: Published on npm for terminal users, CI pipelines, and external AI agents (Claude Code, Codex, Antigravity, OpenCode, etc.). It exposes an Agent-First CLI (global `--json` / `--input-json` / `@file`, one-call `ops list/schema` introspection), autonomous end-to-end CLI production (`prompt guide --mode cli` + `scene run-all --skip-pilot-gate`), and a stdio MCP tool server (`onset studio tools-mcp`). See the [CLI README](packages/cli/README.md) and the [Agent Skill runbook](skills/onset-cli/SKILL.md).
+- **Standalone CLI ([`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli), Node.js 22.19+)**: Published on npm for terminal users, CI pipelines, and external AI agents (Claude Code, Codex, Antigravity, OpenCode, etc.). It exposes an Agent-First CLI (global `--json` / `--input-json` / `@file`, one-call `ops list/schema` introspection), autonomous end-to-end CLI production (`prompt guide --mode cli` + `scene run-all --skip-pilot-gate`), and a stdio MCP tool server (`onset studio tools-mcp`). See the [CLI README](packages/cli/README.md) and the [Agent Skill runbook](skills/onset-cli/SKILL.md).
 
 Inside the desktop app, an AI orchestrator of your choice does the production: Codex, Claude Code, Qoder (China or international edition), CodeBuddy, OpenCode, MiniMax Code, Antigravity CLI, or the built-in Producer ("制作人"). You tell it what you want in the chat and make the calls at each checkpoint. Project prompts, publishing templates, and skills ship inside both the desktop app and the standalone CLI. The HyperFrames skills are installed into the project at a pinned official release, so a project is self-contained: copy the directory to another machine with OnSet Studio or `@onset-vibemotion/cli` installed and carry on.
 
@@ -45,10 +45,10 @@ The client reads `PATH` from your login shell even when launched from Finder or 
 The standalone CLI is published on npm ([`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli)) via GitHub Actions OIDC Trusted Publishing with SLSA provenance. Four ways to install or run it:
 
 ```bash
-# 1. Install globally from npm (requires Node.js 22+)
+# 1. Install globally from npm (requires Node.js 22.19+)
 npm install -g @onset-vibemotion/cli
 
-# 2. Run on demand without global install (requires Node.js 22+; does not add `onset` to PATH—prefix later commands with `npx @onset-vibemotion/cli`)
+# 2. Run on demand without global install (requires Node.js 22.19+; does not add `onset` to PATH—prefix later commands with `npx @onset-vibemotion/cli`)
 npx @onset-vibemotion/cli --version
 
 # 3. Install the offline tarball from GitHub Releases (verify with checksums.txt; bundles assets/ and SKILL.md)
@@ -180,7 +180,7 @@ Renderers must follow `STYLE.md`, while content still comes from each scene's ow
 
 ### Skills
 
-When a project is created, the HyperFrames official skills at pinned release 0.8.225 are copied from the local cache into the project's `.agents/skills/`. They sit next to the built-in skills:
+When a project is created, the HyperFrames official skills at pinned release 0.10.46 are copied from the local cache into the project's `.agents/skills/`. They sit next to the built-in skills:
 
 - `text-to-lottie`: Lottie layers such as logo reveals, icons, loaders, SVG strokes, and vector effects
 - `algorithmic-art`: algorithmic and generative visuals
@@ -421,7 +421,7 @@ Configure `onset` as a stdio MCP server in any MCP-compatible client (default st
 
 ## Development
 
-Building from source needs Node.js 22+:
+Building from source needs Node.js 22.19+:
 
 ```bash
 npm ci

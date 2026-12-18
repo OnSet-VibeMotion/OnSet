@@ -32,6 +32,7 @@ import path from 'node:path';
 import { missing } from '../prereq';
 import { cachedTree, copySkills, pathExists, type Result, storeCache } from './cache';
 import {
+  ExcludedUpstreamSkills,
   PinnedSkillsCommit,
   PinnedSkillsCount,
   PinnedVersion,
@@ -60,7 +61,7 @@ export { cloneEnv } from './fetch';
 export interface Options {
   /** 用户项目根目录。 */
   projectDir?: string;
-  /** 要安装的上游版本，例如 "0.8.225"。技能按 tag v<version> 克隆。 */
+  /** 要安装的上游版本，例如 "0.10.46"。技能按 tag v<version> 克隆。 */
   version?: string;
   /** 技能来源仓库，留空取 SkillsRepoURL。测试用它指向本地夹具仓库。 */
   repoURL?: string;
@@ -78,6 +79,8 @@ export interface Options {
   env?: Record<string, string>;
   /** 不允许被上游同名技能覆盖的技能，即随二进制下发的那些。 */
   protectedSkills?: ReadonlySet<string>;
+  /** 校验时计入上游总数、但不拷进项目的上游技能；留空取 ExcludedUpstreamSkills。 */
+  excludedSkills?: ReadonlySet<string>;
   /** 接收安装器的进度输出。 */
   output?: Writer;
   /**
@@ -206,10 +209,17 @@ export async function install(options: Options, signal?: AbortSignal): Promise<R
       );
     }
     report({ stage: '拷进项目', percent: copyStart });
-    const result = copySkills(sources, path.join(opts.projectDir ?? '', SkillsSubdir), opts.protectedSkills, (done) => {
-      report({ stage: '拷进项目', percent: copyStart + (5 * done) / Math.max(opts.expectSkills, done) });
-    });
-    const total = result.installed.length + result.protected.length;
+    const excludedSkills = opts.excludedSkills ?? ExcludedUpstreamSkills;
+    const result = copySkills(
+      sources,
+      path.join(opts.projectDir ?? '', SkillsSubdir),
+      opts.protectedSkills,
+      (done) => {
+        report({ stage: '拷进项目', percent: copyStart + (5 * done) / Math.max(opts.expectSkills, done) });
+      },
+      excludedSkills,
+    );
+    const total = result.installed.length + result.protected.length + (result.excluded?.length ?? 0);
     if (total !== opts.expectSkills) {
       throw new Error(
         `上游 ${commit!} 拼装出 ${total} 个技能，期望 ${opts.expectSkills} 个：技能目录结构可能已变，` +

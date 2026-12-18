@@ -1,6 +1,6 @@
 {
   "speech/vertical-3x4": {
-    "sha256": "fb983ff1c82464d73f96489eb5195e17572645f424c306fa1c1db261dd215644",
+    "sha256": "493b706c08da041923ab0d859b1fd9bf13eb741c513f2f3747fa177baf4a82f8",
     "bytes": 117954,
     "stages": [
       "第一阶段：盘点输入和制作规格",
@@ -19,7 +19,7 @@
     ]
   },
   "beat/vertical-9x16": {
-    "sha256": "594012cec164a60113a32b5cb91a7bd0c55aee6ec710f95d69bb700366f2bc4f",
+    "sha256": "010cbb005bc8412def41dfc51ad457bb10b9b2ff242177b0ea2dc33f868d1bc1",
     "bytes": 68096,
     "stages": [
       "第一阶段：盘点输入和制作规格",
@@ -41,7 +41,7 @@
     "stages": []
   },
   "story/landscape-16x9": {
-    "sha256": "cfe54f7e02f1c025e01aef6da9d98ca176d6c1d1c88b7bd9e19b332921ea8b1f",
+    "sha256": "a00a9e0d4f2aa87b1e7c58d5bbcd140516cf47c667848a19960470de3c8cf24e",
     "bytes": 127489,
     "stages": [
       "第一阶段：盘点输入和制作规格",
@@ -61,7 +61,7 @@
     ]
   },
   "launch/landscape-16x9": {
-    "sha256": "d5dcfd4159309c2a6792873581d379120f5b8d84b8c8c71e61fc4d18513b31d8",
+    "sha256": "74402d22c1278b3fb85627fd4aa5e5687a556e1cc19311f58ccf21d0cde44272",
     "bytes": 65782,
     "stages": [
       "第一阶段：盘点输入和制作规格",
