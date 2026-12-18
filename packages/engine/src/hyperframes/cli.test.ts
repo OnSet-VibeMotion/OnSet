@@ -7,6 +7,7 @@ import { lookPath } from '../envutil';
 import { fakeCLI } from './hftest';
 import {
   CLIDirEnv,
+  cachedHeadlessShell,
   cliCommandFor,
   cliDir,
   cliReady,
@@ -130,13 +131,55 @@ describe('hyperframes CLI', () => {
     expect(isNodeVersionSupported('invalid')).toBe(false);
   });
 
-  it('headlessShellRoot respects HYPERFRAMES_CACHE_DIR before HOME', () => {
+  it('headlessShellRoot respects raw HYPERFRAMES_CACHE_DIR and falls back to HOME when untrusted', () => {
     expect(headlessShellRoot({ HOME: '/h' })).toBe(
       path.join('/h', '.cache', 'hyperframes', 'chrome', 'chrome-headless-shell'),
     );
     expect(headlessShellRoot({ HOME: '/h', HYPERFRAMES_CACHE_DIR: '/custom/hf-cache' })).toBe(
       path.join(path.resolve('/custom/hf-cache'), 'chrome', 'chrome-headless-shell'),
     );
+    // 与上游 hyperframesCacheDir 对齐：不做 trim，保留尾随空格与仅含空白值。
+    expect(headlessShellRoot({ HOME: '/h', HYPERFRAMES_CACHE_DIR: '/custom/hf-cache ' })).toBe(
+      path.join(path.resolve('/custom/hf-cache '), 'chrome', 'chrome-headless-shell'),
+    );
+    expect(headlessShellRoot({ HOME: '/h', HYPERFRAMES_CACHE_DIR: '   ' })).toBe(
+      path.join(path.resolve('   '), 'chrome', 'chrome-headless-shell'),
+    );
     expect(headlessShellRoot({})).toBe('');
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'cachedHeadlessShell falls back to HOME default cache when HYPERFRAMES_CACHE_DIR is group/world-writable',
+    () => {
+      const base = tempDir();
+      const home = path.join(base, 'home');
+      const platformDirs: Record<string, { dir: string; bin: string }> = {
+        'darwin/arm64': { dir: 'chrome-headless-shell-mac-arm64', bin: 'chrome-headless-shell' },
+        'darwin/x64': { dir: 'chrome-headless-shell-mac-x64', bin: 'chrome-headless-shell' },
+        'linux/x64': { dir: 'chrome-headless-shell-linux64', bin: 'chrome-headless-shell' },
+      };
+      const spec = platformDirs[`${process.platform}/${process.arch}`];
+      if (!spec) return;
+      const defaultBin = path.join(
+        home,
+        '.cache',
+        'hyperframes',
+        'chrome',
+        'chrome-headless-shell',
+        'mac_arm-158.0.8127.107',
+        spec.dir,
+        spec.bin,
+      );
+      fs.mkdirSync(path.dirname(defaultBin), { recursive: true });
+      fs.writeFileSync(defaultBin, '#!/bin/sh\n', { mode: 0o755 });
+
+      const untrusted = path.join(base, 'world-writable-cache');
+      fs.mkdirSync(untrusted, { recursive: true });
+      fs.chmodSync(untrusted, 0o777);
+
+      const env = { HOME: home, HYPERFRAMES_CACHE_DIR: untrusted };
+      expect(headlessShellRoot(env)).toBe(path.join(home, '.cache', 'hyperframes', 'chrome', 'chrome-headless-shell'));
+      expect(cachedHeadlessShell(env)).toBe(defaultBin);
+    },
+  );
 });

@@ -21,6 +21,13 @@ function tempDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'onset-hf-exclude-'));
 }
 
+let hasGit = true;
+try {
+  execFileSync('git', ['--version'], { stdio: 'ignore' });
+} catch {
+  hasGit = false;
+}
+
 function writeSkill(root: string, name: string): void {
   const dir = path.join(root, name);
   fs.mkdirSync(dir, { recursive: true });
@@ -76,42 +83,45 @@ describe('upstream skill exclusion (style-sampling)', () => {
     expect(fs.existsSync(path.join(dest, 'style-sampling'))).toBe(false);
   });
 
-  it('install verifies full upstream skill count while keeping style-sampling out of project and manifest', async () => {
-    const { url, commit } = fixtureRepo(
-      'v0.10.46',
-      ['hyperframes', 'hyperframes-cli', 'style-sampling'],
-      ['seam-craft'],
-    );
-    const cache = tempDir();
-    const project = tempDir();
-    const env = { PATH: process.env.PATH ?? '' };
+  it.skipIf(!hasGit)(
+    'install verifies full upstream skill count while keeping style-sampling out of project and manifest',
+    async () => {
+      const { url, commit } = fixtureRepo(
+        'v0.10.46',
+        ['hyperframes', 'hyperframes-cli', 'style-sampling'],
+        ['seam-craft'],
+      );
+      const cache = tempDir();
+      const project = tempDir();
+      const env = { PATH: process.env.PATH ?? '' };
 
-    await prepareSkills({
-      version: '0.10.46',
-      repoURL: url,
-      expectCommit: commit,
-      expectSkills: 4,
-      env,
-      cacheDir: cache,
-    });
-    expect(cachedTree(cache, commit, 4)).not.toBe('');
+      await prepareSkills({
+        version: '0.10.46',
+        repoURL: url,
+        expectCommit: commit,
+        expectSkills: 4,
+        env,
+        cacheDir: cache,
+      });
+      expect(cachedTree(cache, commit, 4)).not.toBe('');
 
-    const result = await install({
-      projectDir: project,
-      version: '0.10.46',
-      repoURL: url,
-      expectCommit: commit,
-      expectSkills: 4,
-      env,
-      cacheDir: cache,
-      cacheOnly: true,
-    });
-    expect(result.installed).toEqual(['hyperframes', 'hyperframes-cli', 'seam-craft']);
-    expect(result.excluded).toEqual(['style-sampling']);
-    expect(fs.existsSync(path.join(project, SkillsSubdir, 'style-sampling'))).toBe(false);
-    expect(fs.existsSync(path.join(project, SkillsSubdir, 'hyperframes', 'SKILL.md'))).toBe(true);
-    const manifest = readManifest(project);
-    expect(Object.keys(manifest.skills).sort()).toEqual(['hyperframes', 'hyperframes-cli', 'seam-craft']);
-    expect(manifest.skills['style-sampling']).toBeUndefined();
-  });
+      const result = await install({
+        projectDir: project,
+        version: '0.10.46',
+        repoURL: url,
+        expectCommit: commit,
+        expectSkills: 4,
+        env,
+        cacheDir: cache,
+        cacheOnly: true,
+      });
+      expect(result.installed).toEqual(['hyperframes', 'hyperframes-cli', 'seam-craft']);
+      expect(result.excluded).toEqual(['style-sampling']);
+      expect(fs.existsSync(path.join(project, SkillsSubdir, 'style-sampling'))).toBe(false);
+      expect(fs.existsSync(path.join(project, SkillsSubdir, 'hyperframes', 'SKILL.md'))).toBe(true);
+      const manifest = readManifest(project);
+      expect(Object.keys(manifest.skills).sort()).toEqual(['hyperframes', 'hyperframes-cli', 'seam-craft']);
+      expect(manifest.skills['style-sampling']).toBeUndefined();
+    },
+  );
 });

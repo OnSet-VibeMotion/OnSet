@@ -251,8 +251,9 @@ export function normalizeFontFamily(family: string): string {
 export function resolveCanonicalFont(family: string): CanonicalFontInfo | undefined {
   const normalized = normalizeFontFamily(family);
   if (normalized === '' || genericFontFamilies.has(normalized)) return undefined;
+  if (!Object.hasOwn(canonicalFontAliases, normalized)) return undefined;
   const slug = canonicalFontAliases[normalized];
-  return slug ? canonicalFonts[slug] : undefined;
+  return Object.hasOwn(canonicalFonts, slug) ? canonicalFonts[slug] : undefined;
 }
 
 /** 判断字体族是否属于 HyperFrames 自动内联规范清单（仅限规范名，含别名需传 includeAliases=true）。 */
@@ -260,5 +261,5 @@ export function isAutoEmbeddedFont(family: string, includeAliases = false): bool
   const normalized = normalizeFontFamily(family);
   if (normalized === '' || genericFontFamilies.has(normalized)) return false;
   if (autoEmbeddedFonts.has(normalized)) return true;
-  return includeAliases && normalized in canonicalFontAliases;
+  return includeAliases && Object.hasOwn(canonicalFontAliases, normalized);
 }

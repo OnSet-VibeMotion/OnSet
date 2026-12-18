@@ -38,15 +38,85 @@ function isExecutable(file: string): boolean {
   }
 }
 
+const groupOrWorldWrite = 0o022;
+const stickyBit = 0o1000;
+
+function lstatIfPresent(target: string): fs.Stats | undefined {
+  try {
+    return fs.lstatSync(target);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
+    throw err;
+  }
+}
+
+function resolvedExistingPath(target: string): string {
+  try {
+    return fs.realpathSync(target);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw err;
+    const parent = path.dirname(target);
+    return parent === target ? target : path.join(resolvedExistingPath(parent), path.relative(parent, target));
+  }
+}
+
+function isWithin(target: string, top: string): boolean {
+  const rel = path.relative(top, target);
+  return rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
+}
+
+function anotherAccountCanWrite(stat: fs.Stats, uid: number, insideRoot: boolean): boolean {
+  if (stat.uid !== uid && stat.uid !== 0) return true;
+  if (stat.isSymbolicLink()) return false;
+  if ((stat.mode & groupOrWorldWrite) === 0) return false;
+  return insideRoot || !(stat.isDirectory() && (stat.mode & stickyBit) !== 0);
+}
+
+function firstForeignWritable(target: string, top: string, uid: number, links = new Set<string>()): boolean {
+  for (let at = target; ; at = path.dirname(at)) {
+    const stat = lstatIfPresent(at);
+    if (stat && anotherAccountCanWrite(stat, uid, isWithin(at, top))) return true;
+    if (stat?.isSymbolicLink()) {
+      if (links.has(at)) return true;
+      links.add(at);
+      const rawLink = fs.readlinkSync(at);
+      const linkTarget = path.isAbsolute(rawLink) ? rawLink : path.resolve(path.dirname(at), rawLink);
+      if (firstForeignWritable(linkTarget, top, uid, links)) return true;
+      links.delete(at);
+    }
+    if (at === path.dirname(at)) return false;
+  }
+}
+
+/** 与上游 @hyperframes/core/cache-dir 的 trustedCacheRoot 对齐：自定义缓存根或其父路径可被其他账户写入时不可信。 */
+function isUntrustedCacheRoot(root: string): boolean {
+  const uid = process.getuid?.();
+  if (uid === undefined) return false;
+  const top = path.resolve(root);
+  try {
+    if (firstForeignWritable(top, top, uid)) return true;
+    const realTop = resolvedExistingPath(top);
+    return firstForeignWritable(realTop, realTop, uid);
+  } catch {
+    return true;
+  }
+}
+
 /**
  * HyperFrames 自己下载的 chrome-headless-shell（`hyperframes browser ensure`）放在哪里。
- * 0.10.x 起上游优先认 HYPERFRAMES_CACHE_DIR，未设置时回退到 `~/.cache/hyperframes`，
+ * 0.10.x 起上游优先认 HYPERFRAMES_CACHE_DIR（原样不做 trim，与 hyperframesCacheDir 一致），
+ * 但自定义缓存根不可信（其他账户可写）时上游 trustedCacheRoot 会回退到 `~/.cache/hyperframes`。
  * 浏览器放在 `<cacheRoot>/chrome/chrome-headless-shell/<版本>/<平台目录>/chrome-headless-shell(.exe)`。
  * 只在没有客户端自带浏览器时（单独使用命令行）才需要它。
  */
 export function headlessShellRoot(env: Record<string, string | undefined>): string {
-  const custom = env.HYPERFRAMES_CACHE_DIR?.trim();
-  if (custom) return path.join(path.resolve(custom), 'chrome', 'chrome-headless-shell');
+  const custom = env.HYPERFRAMES_CACHE_DIR;
+  if (custom) {
+    const resolved = path.resolve(custom);
+    if (!isUntrustedCacheRoot(resolved)) return path.join(resolved, 'chrome', 'chrome-headless-shell');
+  }
   const home = env.HOME ?? '';
   if (home === '') return '';
   return path.join(home, '.cache', 'hyperframes', 'chrome', 'chrome-headless-shell');

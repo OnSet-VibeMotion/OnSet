@@ -72,5 +72,10 @@ describe('HyperFrames 0.10.46 canonical fonts & aliases', () => {
     expect(resolveCanonicalFont('fangsong')).toBeUndefined();
     expect(resolveCanonicalFont('NonExistent Custom Display')).toBeUndefined();
     expect(isAutoEmbeddedFont('NonExistent Custom Display', true)).toBe(false);
+    // 原型链属性不能被误判为已登记别名。
+    for (const protoKey of ['constructor', '__proto__', 'toString']) {
+      expect(resolveCanonicalFont(protoKey), protoKey).toBeUndefined();
+      expect(isAutoEmbeddedFont(protoKey, true), protoKey).toBe(false);
+    }
   });
 });
