@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { PinnedVersion } from '@onset/engine/hyperframes';
 import * as mediaprobe from '@onset/engine/mediaprobe';
 import { previewOutputPath } from '@onset/engine/scene';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -144,7 +145,7 @@ describe('Wave 5-B CLI ops: media_blink_map, scene --preview, and +0 B MCP budge
       const fakeCliDir = path.join(dir, 'fake-hf-cli');
       const binDir = path.join(fakeCliDir, 'node_modules', '.bin');
       fs.mkdirSync(binDir, { recursive: true });
-      fs.writeFileSync(path.join(fakeCliDir, '.onset-cli'), '0.8.225');
+      fs.writeFileSync(path.join(fakeCliDir, '.onset-cli'), PinnedVersion);
       const fakeScript = path.join(binDir, 'hyperframes');
       fs.writeFileSync(
         fakeScript,

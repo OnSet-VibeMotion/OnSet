@@ -52,6 +52,18 @@ export interface CLIOptions {
   package?: string;
 }
 
+/** HyperFrames 0.10.0+ 要求的最低 Node.js 版本（客户端 Electron 45 内置 Node 24.x，天然满足）。 */
+export const MinNodeVersion = '22.19.0';
+
+/** 判断 Node 版本号是否满足 HyperFrames 0.10.x 的最低要求（>= 22.19.0）。 */
+export function isNodeVersionSupported(version: string): boolean {
+  const m = /^v?(\d+)\.(\d+)(?:\.(\d+))?/.exec(version.trim());
+  if (!m) return false;
+  const major = Number(m[1]);
+  const minor = Number(m[2]);
+  return major > 22 || (major === 22 && minor >= 19);
+}
+
 /** npm install 的尝试次数：国内网络下单次安装被掐断是常态。 */
 const cliAttempts = 3;
 
@@ -69,13 +81,18 @@ export async function ensureCLI(opts: CLIOptions, signal?: AbortSignal): Promise
   const dir = cliDir(env, version);
   if (dir === '') throw new Error(`无法确定 HyperFrames CLI 的安装目录：环境里没有 HOME，可用 ${CLIDirEnv} 指定`);
   if (cliReady(dir, version)) return dir;
+  if (!isNodeVersionSupported(process.versions.node)) {
+    throw new Error(
+      `当前 Node.js 版本 ${process.versions.node} 过低：HyperFrames ${version} 需要 Node.js >= ${MinNodeVersion}（客户端内置 Node 24，单独使用 CLI 请升级 Node.js 后重试）`,
+    );
+  }
   const report = opts.progress ?? (() => {});
   // 自带的 npm 优先（客户端随 .app 下发，用户不必装 Node），其次 PATH 里的。
   try {
     npmCommand(env, []);
   } catch (err) {
     throw new Error(
-      `找不到 npm（客户端自带一份；单独用命令行时需要 Node 22+），无法安装 HyperFrames CLI：${errorText(err)}`,
+      `找不到 npm（客户端自带一份；单独用命令行时需要 Node ${MinNodeVersion}+），无法安装 HyperFrames CLI：${errorText(err)}`,
       { cause: err },
     );
   }

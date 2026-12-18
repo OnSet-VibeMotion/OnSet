@@ -39,27 +39,31 @@ function isExecutable(file: string): boolean {
 }
 
 /**
- * HyperFrames 自己下载的 chrome-headless-shell（`hyperframes browser ensure`）放在哪里。路径是上游写死的
- * `~/.cache/hyperframes/chrome/chrome-headless-shell/<版本>/<平台目录>/chrome-headless-shell`，上游用 os.homedir()，
- * 所以跟着 HOME 走。只在没有客户端自带浏览器时（单独使用命令行）才需要它。
+ * HyperFrames 自己下载的 chrome-headless-shell（`hyperframes browser ensure`）放在哪里。
+ * 0.10.x 起上游优先认 HYPERFRAMES_CACHE_DIR，未设置时回退到 `~/.cache/hyperframes`，
+ * 浏览器放在 `<cacheRoot>/chrome/chrome-headless-shell/<版本>/<平台目录>/chrome-headless-shell(.exe)`。
+ * 只在没有客户端自带浏览器时（单独使用命令行）才需要它。
  */
 export function headlessShellRoot(env: Record<string, string | undefined>): string {
+  const custom = env.HYPERFRAMES_CACHE_DIR?.trim();
+  if (custom) return path.join(path.resolve(custom), 'chrome', 'chrome-headless-shell');
   const home = env.HOME ?? '';
   if (home === '') return '';
   return path.join(home, '.cache', 'hyperframes', 'chrome', 'chrome-headless-shell');
 }
 
-const headlessShellDirs: Record<string, string> = {
-  'darwin/arm64': 'chrome-headless-shell-mac-arm64',
-  'darwin/x64': 'chrome-headless-shell-mac-x64',
-  'linux/x64': 'chrome-headless-shell-linux64',
+const headlessShellDirs: Record<string, { dir: string; bin: string }> = {
+  'darwin/arm64': { dir: 'chrome-headless-shell-mac-arm64', bin: 'chrome-headless-shell' },
+  'darwin/x64': { dir: 'chrome-headless-shell-mac-x64', bin: 'chrome-headless-shell' },
+  'linux/x64': { dir: 'chrome-headless-shell-linux64', bin: 'chrome-headless-shell' },
+  'win32/x64': { dir: 'chrome-headless-shell-win64', bin: 'chrome-headless-shell.exe' },
 };
 
 /** 已下载的任一版本 headless-shell；没有时为空。 */
 export function cachedHeadlessShell(env: Record<string, string | undefined>): string {
   const root = headlessShellRoot(env);
-  const platformDir = headlessShellDirs[`${process.platform}/${process.arch}`];
-  if (root === '' || platformDir === undefined) return '';
+  const spec = headlessShellDirs[`${process.platform}/${process.arch}`];
+  if (root === '' || spec === undefined) return '';
   let versions: string[];
   try {
     versions = fs.readdirSync(root).sort().reverse();
@@ -67,7 +71,7 @@ export function cachedHeadlessShell(env: Record<string, string | undefined>): st
     return '';
   }
   for (const version of versions) {
-    const binary = path.join(root, version, platformDir, 'chrome-headless-shell');
+    const binary = path.join(root, version, spec.dir, spec.bin);
     try {
       if (fs.statSync(binary).size > 0) return binary;
     } catch {

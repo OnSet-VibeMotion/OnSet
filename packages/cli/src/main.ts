@@ -1,5 +1,5 @@
 /**
- * onset 命令行入口（独立包 `@onset-vibemotion/cli` 经 bin/onset.mjs 直接由 Node.js 22+ 运行，
+ * onset 命令行入口（独立包 `@onset-vibemotion/cli` 经 bin/onset.mjs 直接由 Node.js 22.19+ 运行，
  * 桌面客户端内则由应用自带的 Electron 以 ELECTRON_RUN_AS_NODE=1 运行）。Ctrl-C 取消正在进行的命令，退出码 130。
  */
 import { WorkerArg } from '@onset/engine/opworker';

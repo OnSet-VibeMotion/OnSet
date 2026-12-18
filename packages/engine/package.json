@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "description": "片场引擎：internal/* 的 TypeScript 移植，目录与 Go 包一一对应",
   "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
   "exports": {
     "./*": "./src/*/index.ts"
   },

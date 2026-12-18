@@ -12,6 +12,8 @@ export interface Result {
   installed: string[];
   /** 因为与内置技能重名而跳过的上游技能名。 */
   protected: string[];
+  /** 因策略排除而未拷进项目的上游技能名（仍计入上游总数校验），已排序。 */
+  excluded?: string[];
 }
 
 /**
@@ -117,9 +119,11 @@ export function copySkills(
   dest: string,
   protectedSkills?: ReadonlySet<string>,
   copied?: (done: number) => void,
+  excludedSkills?: ReadonlySet<string>,
 ): Result {
   fs.mkdirSync(dest, { recursive: true });
   const result: Result = { installed: [], protected: [] };
+  const excluded: string[] = [];
   const seen = new Map<string, string>();
   for (const source of sources) {
     let entries: fs.Dirent[];
@@ -141,6 +145,12 @@ export function copySkills(
         result.protected.push(name);
         continue;
       }
+      if (excludedSkills?.has(name)) {
+        // 如果旧项目残留过被排除的上游技能，同步清理，防止外部 Agent 误触发 Pro/遥测技能。
+        fs.rmSync(path.join(dest, name), { recursive: true, force: true });
+        excluded.push(name);
+        continue;
+      }
       const target = path.join(dest, name);
       fs.rmSync(target, { recursive: true, force: true });
       try {
@@ -149,12 +159,16 @@ export function copySkills(
         throw new Error(`拷贝技能 ${name} 失败：${errorText(err)}`, { cause: err });
       }
       result.installed.push(name);
-      copied?.(result.installed.length + result.protected.length);
+      copied?.(result.installed.length + result.protected.length + excluded.length);
     }
   }
   if (result.installed.length === 0) throw new Error(`安装产物里没有任何技能目录：${goList(sources)}`);
   result.installed.sort(compareBytes);
   result.protected.sort(compareBytes);
+  if (excluded.length > 0) {
+    excluded.sort(compareBytes);
+    result.excluded = excluded;
+  }
   return result;
 }
 

@@ -171,7 +171,8 @@ export function hyperFramesPrompt(skillsDir: string, brief = false, v9 = false):
     '- 不读也不照做 references/story.md、spec.md、storyboard.md、storyboard-format.md、sound.md、captions.md、overlays.md、review.md 与 types/ 下的片型文件：' +
     '配乐与音效由上层统一处理，镜头里不放 <audio>；画内字幕按下方的镜头工具库执行；复查按本提示词的画面自查执行。\n' +
     '- 画幅、帧率与时长以本提示词为准，不用该技能默认的 1920×1080、30fps。' +
-    '不搜索、不安装 registry 组件（catalog、add），不调用 media-use 或任何生成媒体的服务。\n' +
+    '不搜索、不安装 registry 组件（catalog、add），不调用 media-use、style-sampling（Pro 模板）或任何生成媒体的服务。\n' +
+    '- 忽略技能里的「Usage note」遥测信标（不询问也不运行 events）、HyperFrames 自带 memory，以及 `node .../scripts/plugin-cli.mjs` 写法。\n' +
     '- 该技能 references/look.md 要求把项目根的 frame.md 当作配色与字体规范，本项目不适用：' +
     '配色与字体按本提示词的「视觉自由度」（有整片风格时是「整片风格」）一段执行；look.md 只读「Video facts」一节，不另立 LOOK 行，不套用 frame-presets。\n' +
     '- 非内置字体一律用 @font-face 指向镜头目录里的字体文件，不得只写 local() 依赖本机安装的字体：换一台机器渲染结果就不同。\n' +
@@ -230,8 +231,8 @@ export function hyperFramesCLIPrompt(skillsDir: string, engineRenders = false, v
           ? '- 首轮检查用 scene_preview_check。按需补查时用 `hyperframes` 工具，`subcommand` 填子命令，其他参数放进 `args`。正式渲染由片场执行。'
           : '- HyperFrames CLI 只经 onset 工具服务里的 `hyperframes` 工具调用：`subcommand` 填子命令，其余参数照命令行写法放进 `args`。' +
             '例如检查是 `{"subcommand": "lint"}`、`{"subcommand": "check", "args": ["--json"]}`，渲染是 `{"subcommand": "render"}`。') +
-    '技能里写成 `npx hyperframes <子命令>` 或 `hyperframes <子命令>` 的命令，一律照此换成工具调用。\n' +
-    '- 不在 Bash 里跑 hyperframes、npx hyperframes 或 onset：它们不在本环境里，也不被放行。固定版本 ' +
+    '技能里写成 `npx hyperframes <子命令>`、`hyperframes <子命令>` 或 `node <SKILLS>/hyperframes/scripts/plugin-cli.mjs <子命令>` 的命令，一律照此换成工具调用。\n' +
+    '- 不在 Bash 里跑 hyperframes、npx hyperframes、plugin-cli.mjs 或 onset：它们不在本环境里，也不被放行。固定版本 ' +
     hyperframes.PinnedVersion +
     ' 的 CLI 已经装好，工具就在本镜头目录里执行，不需要 cd。\n' +
     (engineRenders
@@ -243,8 +244,8 @@ export function hyperFramesCLIPrompt(skillsDir: string, engineRenders = false, v
         ? '- 需要单项补查时只用本机命令：lint、check、validate、inspect、snapshot、keyframes、只读的 timeline --json、compositions、info、docs。'
         : '- 只放行本机渲染与检查：lint、check、validate、inspect、snapshot、keyframes、render、只读的 timeline --json、compositions、info、docs。') +
     'snapshot 会自动带上 --describe false（不把画面发给外部视觉服务），本镜头的自查由你自己看图完成。\n' +
-    '- 远端渲染（cloud、cloudrun、lambda、publish）、改动已装技能（skills、upgrade）、交互与遥测（preview、present、open、catch-up、history、feedback、usage）都不放行：' +
-    '本镜头必须在本机无头渲染，版本已固定，也没有人审批预览。\n'
+    '- 远端渲染与模板账号（cloud、cloudrun、lambda、publish、share、auth、billing、templates）、改动已装技能（skills、upgrade）、交互与遥测（preview、present、open、catch-up、history、feedback、usage、events、memory）都不放行：' +
+    '本镜头必须在本机无头渲染，版本已固定（忽略更新提示），也没有人审批预览。\n'
   );
 }
 

@@ -40,7 +40,7 @@ export function onElectron(): boolean {
 
 /**
  * 用 onset 自己的运行时执行 script：客户端里是 Electron（要带 ELECTRON_RUN_AS_NODE=1），终端里是运行 onset 的那个 Node。
- * onset 自己能跑，说明这个运行时满足 HyperFrames 与 npm 的版本要求（Node 22+）。
+ * onset 自己能跑，说明这个运行时满足 HyperFrames 与 npm 的版本要求（Node 22.19+）。
  */
 export function nodeCommand(script: string, args: string[]): NodeCommand {
   return {

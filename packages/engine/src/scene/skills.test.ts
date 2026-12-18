@@ -302,15 +302,22 @@ describe('skill prompts', () => {
         'cloud',
         'lambda',
         'publish',
+        'share',
+        'auth',
+        'billing',
+        'templates',
         'skills',
         'upgrade',
-        // 0.8.185 起 CLI 技能把这些交互、桌面应用与遥测命令列进了标准流程。
+        // 0.8.185 起 CLI 技能把这些交互、桌面应用与遥测命令列进了标准流程；0.10.x 又新增 events / memory / plugin-cli.mjs。
         'preview',
         'open',
         'catch-up',
         'history',
         'feedback',
         'usage',
+        'events',
+        'memory',
+        'plugin-cli.mjs',
       ]) {
         expect(section, `skillsDir=${dir} 时，CLI 提示词没有点名禁止的命令 ${forbidden}`).toContain(forbidden);
       }
@@ -341,6 +348,9 @@ describe('skill prompts', () => {
         '1920×1080',
         'catalog',
         'media-use',
+        'style-sampling',
+        'events',
+        'plugin-cli.mjs',
       ]) {
         expect(section, `skillsDir=${dir} 时，入口技能提示词缺少 ${want}`).toContain(want);
       }
@@ -410,7 +420,7 @@ describe('skill prompts', () => {
         '`hyperframes` 工具',
         '"subcommand": "render"',
         'job_wait',
-        '不在 Bash 里跑 hyperframes、npx hyperframes 或 onset',
+        '不在 Bash 里跑 hyperframes、npx hyperframes、plugin-cli.mjs 或 onset',
         '--describe false',
       ]) {
         expect(section, `skillsDir=${dir}`).toContain(want);

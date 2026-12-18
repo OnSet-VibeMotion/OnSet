@@ -2,6 +2,9 @@
   "name": "onset",
   "private": true,
   "description": "片场：TypeScript 引擎、onset 命令行与 Electron 桌面客户端",
+  "engines": {
+    "node": ">=22.19.0"
+  },
   "workspaces": [
     "apps/*",
     "packages/*"

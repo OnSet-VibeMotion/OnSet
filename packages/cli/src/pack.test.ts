@@ -88,7 +88,7 @@ describe('standalone @onset-vibemotion/cli npm pack', () => {
     expect(pkg.bugs?.url).toContain('github.com/OnSet-VibeMotion/OnSet/issues');
     expect(pkg.keywords?.length).toBeGreaterThan(0);
     expect(pkg.bin?.onset).toBe('./bin/onset.mjs');
-    expect(pkg.engines?.node).toBe('>=22');
+    expect(pkg.engines?.node).toBe('>=22.19.0');
     expect(pkg.files).toEqual(
       expect.arrayContaining([
         'README.md',

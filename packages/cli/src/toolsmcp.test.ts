@@ -177,7 +177,19 @@ describe('onset tools MCP', () => {
       '--describe',
       'false',
     ]);
-    for (const sub of ['cloud', 'publish', 'skills', 'upgrade', 'preview'])
+    for (const sub of [
+      'cloud',
+      'publish',
+      'share',
+      'auth',
+      'billing',
+      'templates',
+      'skills',
+      'upgrade',
+      'preview',
+      'events',
+      'memory',
+    ])
       expect(() => prepareCall(hf, { subcommand: sub })).toThrow(/不放行/);
     expect(() => prepareCall(hf, { subcommand: 'timeline', args: ['move'] })).toThrow(/--json/);
     expect(prepareCall(hf, { subcommand: 'timeline', args: ['--json'] }).args).toEqual(['--json']);

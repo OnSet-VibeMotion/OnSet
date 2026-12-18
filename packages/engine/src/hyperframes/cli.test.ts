@@ -4,8 +4,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { lookPath } from '../envutil';
-import { CLIDirEnv, cliCommandFor, cliDir, cliReady, ensureCLI } from './index';
 import { fakeCLI } from './hftest';
+import {
+  CLIDirEnv,
+  cliCommandFor,
+  cliDir,
+  cliReady,
+  ensureCLI,
+  headlessShellRoot,
+  isNodeVersionSupported,
+} from './index';
 
 function tempDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'onset-hyperframes-cli-'));
@@ -37,7 +45,10 @@ function fakePackage(version: string): string {
   const dir = tempDir();
   const files: Record<string, string> = {
     'package.json': `{"name":"hyperframes","version":"${version}","bin":{"hyperframes":"cli.js"}}`,
-    'cli.js': "#!/usr/bin/env node\nif (process.argv[2] === '--version') { console.log('" + version + "'); } else { console.log('ran ' + process.argv.slice(2).join(' ')); }\n",
+    'cli.js':
+      "#!/usr/bin/env node\nif (process.argv[2] === '--version') { console.log('" +
+      version +
+      "'); } else { console.log('ran ' + process.argv.slice(2).join(' ')); }\n",
   };
   for (const [name, body] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), body, { mode: 0o755 });
   return dir;
@@ -48,7 +59,11 @@ describe('hyperframes CLI', () => {
   it.skipIf(!hasNpm || node === '')('ensureCLI installs once and reuses the cache', { timeout: 120_000 }, async () => {
     const pkg = fakePackage('9.9.9');
     const dir = path.join(tempDir(), 'cli-9.9.9');
-    const env: Record<string, string> = { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', [CLIDirEnv]: dir };
+    const env: Record<string, string> = {
+      PATH: process.env.PATH ?? '',
+      HOME: process.env.HOME ?? '',
+      [CLIDirEnv]: dir,
+    };
     const got = await ensureCLI({ env, version: '9.9.9', package: 'file:' + pkg, output: new Sink() });
     // 应当装进 dir 并带完成标记。
     expect(got).toBe(dir);
@@ -66,8 +81,14 @@ describe('hyperframes CLI', () => {
   it.skipIf(!hasNpm)('ensureCLI rejects wrong version', { timeout: 300_000 }, async () => {
     const pkg = fakePackage('1.0.0');
     const dir = path.join(tempDir(), 'cli-9.9.9');
-    const env: Record<string, string> = { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', [CLIDirEnv]: dir };
-    const err = await ensureCLI({ env, version: '9.9.9', package: 'file:' + pkg, output: new Sink() }).catch((e: Error) => e);
+    const env: Record<string, string> = {
+      PATH: process.env.PATH ?? '',
+      HOME: process.env.HOME ?? '',
+      [CLIDirEnv]: dir,
+    };
+    const err = await ensureCLI({ env, version: '9.9.9', package: 'file:' + pkg, output: new Sink() }).catch(
+      (e: Error) => e,
+    );
     // 报告的版本不对时应当失败。
     expect(err).toBeInstanceOf(Error);
     expect((err as Error).message).toContain('期望 9.9.9');
@@ -94,6 +115,28 @@ describe('hyperframes CLI', () => {
     fakeCLI(dir);
     expect(cliReady(dir, PinnedVersion)).toBe(true);
     const command = cliCommandFor(dir, { PATH: process.env.PATH ?? '' }, ['lint']);
-    expect(execFileSync(command.file, command.args, { env: command.env, encoding: 'utf8' })).toBe('fake hyperframes lint\n');
+    expect(execFileSync(command.file, command.args, { env: command.env, encoding: 'utf8' })).toBe(
+      'fake hyperframes lint\n',
+    );
+  });
+
+  it('validates HyperFrames 0.10+ minimum Node version >= 22.19.0', () => {
+    expect(isNodeVersionSupported('22.19.0')).toBe(true);
+    expect(isNodeVersionSupported('v22.21.1')).toBe(true);
+    expect(isNodeVersionSupported('24.22.2')).toBe(true);
+    expect(isNodeVersionSupported('22.18.9')).toBe(false);
+    expect(isNodeVersionSupported('22.0.0')).toBe(false);
+    expect(isNodeVersionSupported('20.19.0')).toBe(false);
+    expect(isNodeVersionSupported('invalid')).toBe(false);
+  });
+
+  it('headlessShellRoot respects HYPERFRAMES_CACHE_DIR before HOME', () => {
+    expect(headlessShellRoot({ HOME: '/h' })).toBe(
+      path.join('/h', '.cache', 'hyperframes', 'chrome', 'chrome-headless-shell'),
+    );
+    expect(headlessShellRoot({ HOME: '/h', HYPERFRAMES_CACHE_DIR: '/custom/hf-cache' })).toBe(
+      path.join(path.resolve('/custom/hf-cache'), 'chrome', 'chrome-headless-shell'),
+    );
+    expect(headlessShellRoot({})).toBe('');
   });
 });

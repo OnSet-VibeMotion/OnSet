@@ -17,7 +17,7 @@ export const SetupHint =
 /** 表示某项前置资源还没准备好。 */
 export class MissingError extends Error {
   /**
-   * @param what 资源名，例如「HyperFrames CLI 0.8.225」。
+   * @param what 资源名，例如「HyperFrames CLI 0.10.46」。
    * @param detail 补充说明（缺在哪里），可以为空。
    */
   constructor(
