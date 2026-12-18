@@ -15,6 +15,7 @@ export interface TopbarProps {
   state: ProjectState | null;
   currentId: string;
   homeOpen: boolean;
+  uploadCenterOpen?: boolean;
   tab: Tab;
   panelOpen: boolean;
   route: ProgressState | null;
@@ -44,6 +45,7 @@ export interface TopbarProps {
   onCancelTask: (id: string) => void;
   onOpenSeries?: () => void;
   onOpenMemory: () => void;
+  onOpenUploadCenter?: () => void;
   onOpenSettings: () => void;
 }
 
@@ -222,6 +224,18 @@ export function Topbar(props: TopbarProps) {
         </button>
       )}
       <WindowsApplicationMenu />
+      {props.onOpenUploadCenter && (
+        <button
+          className={'ghost' + (props.uploadCenterOpen ? ' on' : '')}
+          id="upload-center-trigger"
+          title="独立上传中心（导入发布包或本地视频，无需打开项目）"
+          aria-pressed={props.uploadCenterOpen ? 'true' : undefined}
+          onClick={props.onOpenUploadCenter}
+        >
+          <Icon name="upload" size={13} />
+          <span>上传中心</span>
+        </button>
+      )}
       <Tasks tasks={tasks} onCancel={props.onCancelTask} onOpenMemory={props.onOpenMemory} />
       <button
         className="ghost icon settings-trigger"

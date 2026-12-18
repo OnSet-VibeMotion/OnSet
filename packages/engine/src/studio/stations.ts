@@ -155,8 +155,20 @@ export async function stationsAPI(s: Server, request: Request, rest: string): Pr
       } catch (err) {
         return writeError(400, 'invalid_request', err instanceof DecodeError ? err.message : (err as Error).message);
       }
-      const t = addTask(s, 'station.run', `${station.manifest.name}：${op.summary}`);
-      runTask(s, t, (signal) => runUserStationTask(s, signal, t, station, op.name, params));
+      const label = `${station.manifest.name}：${op.summary}`;
+      const t = addTask(s, 'station.run', label);
+      if (sharedStationOp(station, op)) {
+        s.beginShared(t.task_id, '', label);
+        runTask(s, t, async (signal) => {
+          try {
+            await runUserStationTask(s, signal, t, station, op.name, params);
+          } finally {
+            s.endShared(t.task_id);
+          }
+        });
+      } else {
+        runTask(s, t, (signal) => runUserStationTask(s, signal, t, station, op.name, params));
+      }
       return writeJSON(202, goMap({ task_id: t.task_id }));
     }
   }

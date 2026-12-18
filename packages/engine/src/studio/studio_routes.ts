@@ -31,6 +31,7 @@ import { polishAPI } from './polish';
 import { progressAPI } from './progress';
 import { projectZipAPI } from './projectzip';
 import { promptChecksAPI } from './promptchecks';
+import { publishInboxAPI } from './publish_inbox';
 import { renderCheckAPI } from './rendercheck';
 import { reviewCommentsAPI } from './reviewcomments';
 import { scriptAPI } from './script';
@@ -148,6 +149,8 @@ export function buildRouteTable(s: Server, host: ProjectAPIHost, health: () => R
     ['/api/review-comments', (r) => reviewCommentsAPI(s, r, '')],
     ['/api/review-comments/', (r, rest) => reviewCommentsAPI(s, r, rest)],
     ['/api/project-zip/', (r, rest) => projectZipAPI(s, r, rest)],
+    ['/api/publish-inbox', (r) => publishInboxAPI(s, r, '')],
+    ['/api/publish-inbox/', (r, rest) => publishInboxAPI(s, r, rest)],
     ['/api/skins', (r) => skinsAPI(s, r)],
     ['/api/skins/current', (r) => currentSkinAPI(s, r)],
     ['/api/setup', (r) => setupAPI(r, s.projectRoot())],

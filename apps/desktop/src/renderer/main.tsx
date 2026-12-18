@@ -36,6 +36,8 @@ declare global {
       selectDirectory?: (defaultPath?: string) => Promise<string | null>;
       /** 自定义品牌 Logo 文件选择器（.svg/.png/.webp/.jpg）。 */
       selectBrandLogo?: (defaultPath?: string) => Promise<string | null>;
+      /** 独立上传中心文件选择器（bundle / video / cover）。 */
+      selectPublishFile?: (kind: 'bundle' | 'video' | 'cover', defaultPath?: string) => Promise<string | null>;
       /** 原生菜单的动作：new / home / open（带路径）/ step（第几步）。返回取消订阅。 */
       onMenu?: (callback: (action: MenuAction) => void) => () => void;
       setBadge?: (count: number) => void;

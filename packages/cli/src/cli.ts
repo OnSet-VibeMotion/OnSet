@@ -38,6 +38,7 @@ import './patterns_cmd';
 import './phrase_frames';
 import './presenter_cmd';
 import './projectzip_cmd';
+import './publish_cmd';
 import './recreate_cmd';
 
 import './memory_cmd';
@@ -57,6 +58,7 @@ import './split_cmd';
 import './station_cmd';
 import './status_gate_cmd';
 import './ops_introspect_cmd';
+import './upload_cmd';
 import './usage_cmd';
 import './validate_cmd';
 // 内置插件登记的操作（例如发布的 validate_publish）。

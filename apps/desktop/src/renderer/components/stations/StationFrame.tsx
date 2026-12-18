@@ -24,6 +24,12 @@ export interface FrameProps {
   onOpen?: (tab: string) => void;
   projectName: string;
   height?: number;
+  /** 独立上传中心模式：把读文件、执行操作与媒体代理路由到指定 Publish Inbox 条目，不依赖打开的项目。 */
+  inboxId?: string;
+  /** 独立上传中心模式下的发布草稿摘要（供声明了 permissions.project 的页面读取）。 */
+  inboxPublish?: Record<string, unknown> | null;
+  /** 额外刷新键（例如收件箱条目的 updated_at），变化时通知插件页面重读。 */
+  refreshKey?: string | number;
 }
 
 /**
@@ -42,12 +48,22 @@ export function StationFrame({
   onOpen,
   projectName,
   height,
+  inboxId,
+  inboxPublish,
+  refreshKey,
 }: FrameProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [pending, setPending] = useState<PendingRun | null>(null);
   // 这个页面经 onset.run() 请用户确认后执行过的操作（操作名 → 点「执行」的时间）：之后的执行结果越界了，回执处要标出来。
   const [ran, setRan] = useState<Record<string, string>>({});
   const pendingRef = useRef<PendingRun | null>(null);
+  const stationBase = inboxId
+    ? `/api/publish-inbox/${encodeURIComponent(inboxId)}/stations/${encodeURIComponent(station.id)}`
+    : `/api/stations/${encodeURIComponent(station.id)}`;
+  const stationsListPath = inboxId ? `/api/publish-inbox/${encodeURIComponent(inboxId)}/stations` : '/api/stations';
+  const frameSrc = inboxId
+    ? `${page.url}${page.url.includes('?') ? '&' : '?'}inbox=${encodeURIComponent(inboxId)}`
+    : page.url;
 
   const reply = (id: number, ok: boolean, result?: unknown, error?: string) => {
     frame.current?.contentWindow?.postMessage({ onset: 'host', id, ok, result, error }, '*');
@@ -91,16 +107,21 @@ export function StationFrame({
           }
           case 'project':
             if (!station.permissions.project) throw new Error('这个插件没有申请看项目（permissions.project）');
+            if (inboxId) {
+              reply(m.id, true, {
+                name: projectName,
+                step: 'publish',
+                film_style: '',
+                scenes: [],
+                progress: null,
+                publish: inboxPublish ?? null,
+              });
+              return;
+            }
             reply(m.id, true, await projectSummary());
             return;
           case 'read':
-            reply(
-              m.id,
-              true,
-              await api(
-                `/api/stations/${encodeURIComponent(station.id)}/read?path=${encodeURIComponent(String(m.path ?? ''))}`,
-              ),
-            );
+            reply(m.id, true, await api(`${stationBase}/read?path=${encodeURIComponent(String(m.path ?? ''))}`));
             return;
           case 'list': {
             // 列表操作只读插件自己的数据（清单 ops[].list），与设置里打开弹窗时自动跑的是同一条，不用用户确认。
@@ -108,13 +129,12 @@ export function StationFrame({
             if (!op) throw new Error(`没有列表操作 ${String(m.op)}（清单 ops[].list）`);
             // 先说收到了：跑操作要几秒，别让页面按「没回应」报错。
             frame.current?.contentWindow?.postMessage({ onset: 'host', id: m.id, ack: true }, '*');
-            const id = encodeURIComponent(station.id);
             // 结果不进任务（任务会写进项目），从插件列表里这条操作的最近一次结果取。最近一次可能是同时跑的另一次
             // （设置弹窗也会自动跑列表）：那次成功的话它读的是同一份数据、不比这次旧，照用；失败了就再跑一次。
             for (let attempt = 0; ; attempt++) {
-              const t = await runAndWait(`/api/stations/${id}/ops/${encodeURIComponent(op.name)}`, { params: {} });
+              const t = await runAndWait(`${stationBase}/ops/${encodeURIComponent(op.name)}`, { params: {} });
               if (t.status !== 'succeeded') throw new Error(t.error || t.message || `${op.summary}没有成功`);
-              const r = await api<StationsResponse>('/api/stations');
+              const r = await api<StationsResponse>(stationsListPath);
               const last = r.stations.find((x) => x.id === station.id)?.ops.find((o) => o.name === op.name)?.last_run;
               if (last?.ok) {
                 reply(m.id, true, last.data ?? {});
@@ -139,6 +159,7 @@ export function StationFrame({
             return;
           }
           case 'call': {
+            if (inboxId) throw new Error('独立上传中心未打开制作项目，无法调用项目制作操作');
             const op = String(m.op ?? '');
             if (!station.permissions.uses.includes(op)) {
               throw new Error(`这个插件没有申请调用 ${op}（permissions.uses）`);
@@ -153,6 +174,7 @@ export function StationFrame({
             return;
           }
           case 'ask': {
+            if (inboxId) throw new Error('独立上传中心未打开制作对话，无法填写对话输入框');
             const text = String(m.text ?? '')
               .slice(0, maxAskChars)
               .trim();
@@ -162,6 +184,7 @@ export function StationFrame({
             return;
           }
           case 'send': {
+            if (inboxId) throw new Error('独立上传中心未打开制作对话，无法替用户发送对话消息');
             const text = String(m.text ?? '')
               .slice(0, maxAskChars)
               .trim();
@@ -185,13 +208,13 @@ export function StationFrame({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-    // reply / onQuick 每次渲染都是新函数，按站、页面与上下文重新挂监听即可。
-  }, [station, page.id, projectName, JSON.stringify(context)]);
+    // reply / onQuick 每次渲染都是新函数，按站、页面、inbox 与上下文重新挂监听即可。
+  }, [station, page.id, projectName, inboxId, inboxPublish, stationBase, stationsListPath, JSON.stringify(context)]);
 
-  // 项目有变化：告诉页面重读（不重载 iframe，页面里的状态不丢）。
+  // 项目或收件箱条目有变化：告诉页面重读（不重载 iframe，页面里的状态不丢）。
   useEffect(() => {
     frame.current?.contentWindow?.postMessage({ onset: 'host', type: 'refresh' }, '*');
-  }, [version]);
+  }, [version, refreshKey]);
 
   // 执行一个请求（用户在确认条上点了「执行」，或在插件页面里亲手点了按钮）。
   const execute = (req: PendingRun) => {
@@ -200,9 +223,10 @@ export function StationFrame({
       reply(req.id, true, { sent: true });
       return;
     }
-    const base = `/api/stations/${encodeURIComponent(station.id)}`;
     run(
-      req.kind === 'run' ? `${base}/ops/${encodeURIComponent(req.op)}` : `${base}/call/${encodeURIComponent(req.op)}`,
+      req.kind === 'run'
+        ? `${stationBase}/ops/${encodeURIComponent(req.op)}`
+        : `/api/stations/${encodeURIComponent(station.id)}/call/${encodeURIComponent(req.op)}`,
       { params: req.params },
     );
     if (req.kind === 'run') setRan((r) => ({ ...r, [req.op]: new Date().toISOString() }));
@@ -247,7 +271,7 @@ export function StationFrame({
             <button onClick={() => decide(false)}>不执行</button>
           </div>
         )}
-        <iframe ref={frame} className="station-frame" title={page.label} sandbox="allow-scripts" src={page.url} />
+        <iframe ref={frame} className="station-frame" title={page.label} sandbox="allow-scripts" src={frameSrc} />
       </div>
       {/* 越界提醒排在页面下面，理由同确认条：不能把页面往下推。 */}
       {station.ops

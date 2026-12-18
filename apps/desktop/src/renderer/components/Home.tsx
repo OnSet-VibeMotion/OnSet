@@ -45,6 +45,7 @@ interface Props {
   onRemove: (id: string) => Promise<void>;
   onProjectsChanged?: () => Promise<unknown>;
   onBrowse: () => void;
+  onUploadCenter?: () => void;
   /** 新项目建好、制作已经开始：切到项目，打开这个会话。 */
   onStarted: (projectId: string, sessionId: string) => Promise<void>;
   onBack?: () => void;
@@ -299,6 +300,7 @@ export function Home(props: Props) {
         onOpen={props.onOpen}
         onRemove={props.onRemove}
         onBrowse={props.onBrowse}
+        onUploadCenter={props.onUploadCenter}
         onBack={props.onBack}
         onGuide={props.onGuide}
       />

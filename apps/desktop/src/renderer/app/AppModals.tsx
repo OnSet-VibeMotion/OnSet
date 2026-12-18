@@ -10,6 +10,7 @@ export interface AppModalsProps {
   setupOpen: boolean;
   onCloseSetup: () => void;
   settingsOpen: boolean;
+  settingsSection?: string;
   onCloseSettings: () => void;
   version: number;
   currentId: string;
@@ -58,6 +59,7 @@ export function AppModals(props: AppModalsProps) {
                 version={props.version}
                 run={props.run}
                 project={props.currentId !== ''}
+                initialSection={props.settingsSection}
                 onOpenPage={(page) => props.onOpenSettingsPage(page as Tab)}
                 onAgentsChanged={props.onAgentsChanged}
                 onPluginsChanged={props.onPluginsChanged}
