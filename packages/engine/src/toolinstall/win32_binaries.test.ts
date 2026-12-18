@@ -79,14 +79,21 @@ describe('win32/x64 binary specs and mirror rewriting', () => {
     }
   });
 
-  it('defines immutable pinned zip specs for win32/x64 and win32/arm64 uv', () => {
-    for (const key of ['win32/x64', 'win32/arm64'] as const) {
+  it('defines immutable pinned specs for all 6 uv platforms', () => {
+    for (const [key, format] of [
+      ['darwin/arm64', 'tar.gz'],
+      ['darwin/x64', 'tar.gz'],
+      ['win32/x64', 'zip'],
+      ['win32/arm64', 'zip'],
+      ['linux/x64', 'tar.gz'],
+      ['linux/arm64', 'tar.gz'],
+    ] as const) {
       const spec = uvAssetFor(key);
       expect(spec).toBeDefined();
-      expect(spec!.format).toBe('zip');
+      expect(spec!.format).toBe(format);
       expect(spec!.url).toMatch(/^https:\/\/github\.com\/astral-sh\/uv\/releases\/download\//);
       expect(spec!.url).toContain(`/${UVVersion}/`);
-      expect(spec!.url).toMatch(/\.zip$/);
+      expect(spec!.url.endsWith(`.${format}`)).toBe(true);
       expect(spec!.url).not.toContain('/latest/');
       expect(spec!.sha256).toMatch(SHA256_RE);
       expect(spec!.size).toBeGreaterThan(5_000_000);

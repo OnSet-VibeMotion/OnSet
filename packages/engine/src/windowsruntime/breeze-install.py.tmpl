@@ -14,13 +14,13 @@ downloads = runtime / 'downloads'
 downloads.mkdir(exist_ok=True)
 model_dir = runtime / 'models' / 'Breeze-TTS-2-GGUF'
 model_dir.mkdir(parents=True, exist_ok=True)
-binary_dir = runtime / 'tools' / 'audio-cpp' / 'v0.9.4'
+binary_dir = runtime / 'tools' / 'audio-cpp' / 'v0.9.8'
 binary_dir.mkdir(parents=True, exist_ok=True)
 revision = '73ce4162f6cce370dd533c6782b772135c1b2a8e'
 base_url = 'https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/' + revision + '/Breeze-TTS-2-GGUF/'
 assets = [
-    ('https://github.com/0xShug0/audio.cpp/releases/download/v0.9.4/audio-v0.9.4-bin-windows-x64-cuda12.4.zip', downloads / 'audio-v0.9.4-bin-windows-x64-cuda12.4.zip', 'e85d829e121a424a960d9ad293536b7ada74ea845b1c12fcf2991ec09a224d1e'),
-    ('https://github.com/0xShug0/audio.cpp/releases/download/v0.9.4/audio-v0.9.4-cudart-windows-x64-cuda12.4.zip', downloads / 'audio-v0.9.4-cudart-windows-x64-cuda12.4.zip', 'efb58667b95bcb32e89ddf87811664e6ffdced3fe7015ddcc077599ed5f44bb2'),
+    ('https://github.com/0xShug0/audio.cpp/releases/download/v0.9.8/audio-v0.9.8-bin-windows-x64-cuda12.4.zip', downloads / 'audio-v0.9.8-bin-windows-x64-cuda12.4.zip', '5236e4919ea3f1f567a85ae1732ce0ec591edc8805c014bec6ee413131cf2801'),
+    ('https://github.com/0xShug0/audio.cpp/releases/download/v0.9.8/audio-v0.9.8-cudart-windows-x64-cuda12.4.zip', downloads / 'audio-v0.9.8-cudart-windows-x64-cuda12.4.zip', 'b40bf8279d8bcbe2547eafa8eb0c8acbb9b4d281c002e0a6abbf3daadeeaf08e'),
     (base_url + 'breeze-tts-2-q8_0.gguf', model_dir / 'breeze-tts-2-q8_0.gguf', 'b17b89b1c21107c44e8d556ab0a856d7acd06bdd0c914e68e0e57f6e33f555a3'),
 ]
 
@@ -38,8 +38,8 @@ def parallel_fetch(asset):
             raise RuntimeError('Existing file hash mismatch; preserved ' + str(target))
         return {'file': str(target), 'sha256': expected, 'reused': True}
     sizes = {'breeze-tts-2-q8_0.gguf': 5079670336,
-             'audio-v0.9.4-bin-windows-x64-cuda12.4.zip': 467800419,
-             'audio-v0.9.4-cudart-windows-x64-cuda12.4.zip': 607273675}
+             'audio-v0.9.8-bin-windows-x64-cuda12.4.zip': 475886833,
+             'audio-v0.9.8-cudart-windows-x64-cuda12.4.zip': 607273675}
     size = asset[3] if len(asset) > 3 else sizes[target.name]
     part = target.with_name(target.name + '.part')
     chunks = target.with_name(target.name + '.chunks')
@@ -131,7 +131,7 @@ for name in ['LICENSE', 'NOTICE']:
     if not target.exists():
         target.write_bytes(urllib.request.urlopen(base_url + name, timeout=30).read())
     results.append({'file': str(target), 'sha256': digest(target)})
-manifest = {'source_runtime': 'https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.4', 'source_model': 'audio-cpp/audio.cpp-gguf', 'revision': revision, 'files': results, 'runtime_ready': False, 'synthesis_verified': False}
+manifest = {'source_runtime': 'https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.8', 'source_model': 'audio-cpp/audio.cpp-gguf', 'revision': revision, 'files': results, 'runtime_ready': False, 'synthesis_verified': False}
 (runtime / 'tools/breeze').mkdir(parents=True, exist_ok=True)
 (runtime / 'tools/breeze/files.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
 print(json.dumps({'stage': 'files-verified', 'runtime': str(binary_dir), 'model': str(model_dir)}, ensure_ascii=False), flush=True)
