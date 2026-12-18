@@ -33,6 +33,7 @@ const paths = {
   more: <path d="M2.5 6h.01M6 6h.01M9.5 6h.01" strokeWidth="2" />,
   pointer: <path d="M2 1.5l3.4 8.5 1.3-3.4 3.4-1.3z" />,
   up: <path d="M6 9.5V2.5M2.5 6L6 2.5 9.5 6" />,
+  upload: <path d="M6 8V2M3 4.8L6 2l3 2.8M2 9.5h8" />,
   folder: <path d="M1.5 3.5h3l1 1.2h5v5.3h-9z" />,
   spark: <path d="M6 1.5l1.1 3.4 3.4 1.1-3.4 1.1L6 10.5 4.9 7.1 1.5 6l3.4-1.1z" />,
   'eye-off': (

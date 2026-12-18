@@ -93,6 +93,7 @@ export function Settings({
   onAgentsChanged,
   project,
   onOpenPage,
+  initialSection,
 }: {
   version: number;
   run: RunAction;
@@ -100,6 +101,7 @@ export function Settings({
   onAgentsChanged?: () => void;
   project?: boolean;
   onOpenPage?: (tab: string) => void;
+  initialSection?: string;
 }) {
   const [data, setData] = useState<SettingsResponse | null>(null);
   // 每家工具能调哪些选项（推理强度、快速模式……）在 /api/agents 的 option_specs 里。
@@ -110,7 +112,8 @@ export function Settings({
     return api<AgentsResponse>('/api/agents').then(setAgents, (err) => setAgentsError(errorText(err)));
   };
   const [error, setError] = useState('');
-  const [active, setActive] = useState(groups[0].id);
+  const [active, setActive] = useState(initialSection || groups[0].id);
+  const jumpedRef = useRef('');
   // 哪几项点了「只给这个项目换」：没单独改过的项默认只露一个下拉框。
   const [opened, setOpened] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState<Set<string>>(new Set());
@@ -129,6 +132,14 @@ export function Settings({
     void reload();
     void loadAgents();
   }, [version]);
+  useEffect(() => {
+    if (!data || !initialSection || jumpedRef.current === initialSection) return;
+    jumpedRef.current = initialSection;
+    setActive(initialSection);
+    body.current
+      ?.querySelector(`[data-group="${initialSection}"]`)
+      ?.scrollIntoView({ behavior: 'auto', block: 'start' });
+  }, [data, initialSection]);
 
   if (!data) return <div className="empty">{error || '正在读取设置…'}</div>;
 

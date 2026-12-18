@@ -17,6 +17,7 @@ export function HomeRail(props: {
   onOpen: (id: string) => Promise<void>;
   onRemove: (id: string) => Promise<void>;
   onBrowse: () => void;
+  onUploadCenter?: () => void;
   onBack?: () => void;
   onGuide?: () => void;
 }) {
@@ -149,6 +150,12 @@ export function HomeRail(props: {
         <Icon name="folder" size={14} />
         打开文件夹…
       </button>
+      {props.onUploadCenter && (
+        <button className="rail-btn" id="open-upload-center" onClick={props.onUploadCenter}>
+          <Icon name="upload" size={14} />
+          上传中心
+        </button>
+      )}
       {props.onGuide && (
         <button className="rail-btn" id="open-guide" onClick={props.onGuide}>
           <Icon name="route" size={14} />

@@ -7,6 +7,7 @@ export * from './types/media';
 export * from './types/memory';
 export * from './types/progress';
 export * from './types/project';
+export * from './types/publishInbox';
 export * from './types/scene';
 export * from './types/series';
 export * from './types/shotdesign';

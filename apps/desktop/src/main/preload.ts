@@ -20,6 +20,10 @@ contextBridge.exposeInMainWorld('onset', {
   selectBrandLogo(defaultPath?: string): Promise<string | null> {
     return ipcRenderer.invoke('onset:select-brand-logo', defaultPath);
   },
+  /** 独立上传中心文件选择器（发布包 / 本地视频 / 封面图）；取消时返回 null。 */
+  selectPublishFile(kind: 'bundle' | 'video' | 'cover', defaultPath?: string): Promise<string | null> {
+    return ipcRenderer.invoke('onset:select-publish-file', kind, defaultPath);
+  },
   onMenu(callback: (action: unknown) => void): () => void {
     const listener = (_event: unknown, action: unknown) => callback(action);
     ipcRenderer.on('onset:menu', listener);

@@ -19,6 +19,7 @@ import { pageView } from './components/pageViews';
 import { useSetup } from './components/SetupGuide';
 import { SeriesAssetsPanel } from './components/series/SeriesAssetsPanel';
 import { updateNeedsAttention, useUpdateState } from './components/Updates';
+import { UploadCenter } from './components/upload-center/UploadCenter';
 import { setRevealErrorHandler } from './reveal';
 import type { AgentsResponse, Attachment } from './types';
 
@@ -29,6 +30,8 @@ export function App() {
   const setup = useSetup();
   const [setupOpen, setSetupOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState('');
+  const [uploadCenterOpen, setUploadCenterOpen] = useState(false);
   const [seriesPanelOpen, setSeriesPanelOpen] = useState(false);
   // 顶栏只数要一起装的（必需项与配音、对齐工具）；节拍环境、风格来源这些按需的另算。
   const setupCore =
@@ -167,7 +170,8 @@ export function App() {
         project={data.project}
         state={state}
         currentId={currentId}
-        homeOpen={homeOpen}
+        homeOpen={homeOpen || uploadCenterOpen}
+        uploadCenterOpen={uploadCenterOpen}
         tab={tab}
         panelOpen={panelOpen}
         route={route}
@@ -188,7 +192,10 @@ export function App() {
         tasks={appTasks.tasks}
         updateDot={updateDot}
         connected={data.connected}
-        onHome={() => setHomeOpen(true)}
+        onHome={() => {
+          setUploadCenterOpen(false);
+          setHomeOpen(true);
+        }}
         onOpenDialog={() => setDialog(true)}
         onShowTab={showTab}
         onOpenSetup={() => setSetupOpen(true)}
@@ -197,13 +204,31 @@ export function App() {
         onCancelTask={(id) => void appTasks.run(`/api/tasks/${id}/cancel`)}
         onOpenSeries={() => setSeriesPanelOpen(true)}
         onOpenMemory={() => {
+          setUploadCenterOpen(false);
           setPanelOpen(true);
           setTab('memory');
         }}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenUploadCenter={() => setUploadCenterOpen((v) => !v)}
+        onOpenSettings={() => {
+          setSettingsSection('');
+          setSettingsOpen(true);
+        }}
       />
 
-      {data.loaded && (!currentId || homeOpen) && guideOpen ? (
+      {uploadCenterOpen ? (
+        <UploadCenter
+          version={data.version}
+          pluginsVersion={data.pluginsVersion}
+          run={appTasks.run}
+          hasProject={currentId !== ''}
+          onBack={() => setUploadCenterOpen(false)}
+          onOpenMarket={() => {
+            setSettingsSection('plugins');
+            setSettingsOpen(true);
+          }}
+          notify={notify}
+        />
+      ) : data.loaded && (!currentId || homeOpen) && guideOpen ? (
         <Onboarding
           setup={setup}
           projectCount={data.projects.length}
@@ -240,6 +265,7 @@ export function App() {
           }}
           onProjectsChanged={loadProjects}
           onBrowse={() => setDialog(true)}
+          onUploadCenter={() => setUploadCenterOpen(true)}
           onStarted={async (projectId, startedSession) => {
             remember(projectId, startedSession);
             await loadProjects();
@@ -320,7 +346,11 @@ export function App() {
         setupOpen={setupOpen}
         onCloseSetup={() => setSetupOpen(false)}
         settingsOpen={settingsOpen}
-        onCloseSettings={() => setSettingsOpen(false)}
+        settingsSection={settingsSection}
+        onCloseSettings={() => {
+          setSettingsOpen(false);
+          setSettingsSection('');
+        }}
         version={data.version}
         currentId={currentId}
         run={appTasks.run}
@@ -349,6 +379,7 @@ export function App() {
         onProjectOpened={async () => {
           setDialog(false);
           setHomeOpen(false);
+          setUploadCenterOpen(false);
           await loadProjects();
         }}
         toast={toast}

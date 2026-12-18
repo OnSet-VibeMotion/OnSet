@@ -42,6 +42,14 @@ export function put<T>(path: string, payload: unknown = {}): Promise<T> {
   });
 }
 
+export function patch<T>(path: string, payload: unknown = {}): Promise<T> {
+  return api<T>(path, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
 export function del<T>(path: string): Promise<T> {
   return api<T>(path, { method: 'DELETE' });
 }

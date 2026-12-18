@@ -32,6 +32,8 @@ process.env[CLIDirEnv] = cli;
 process.env.ONSET_VOICES_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-voices-test-'));
 // 专栏库同理：用户建好的专栏配置与跨期资产不能被测试污染。
 process.env.ONSET_SERIES_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-series-test-'));
+// 独立发布收件箱同理：用户待上传视频不能被测试污染。
+process.env.ONSET_PUBLISH_INBOX_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-publish-inbox-test-'));
 setInstallOfficialSkills(async () => {});
 
 const temps: string[] = [];

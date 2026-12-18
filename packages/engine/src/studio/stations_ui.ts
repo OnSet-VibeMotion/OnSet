@@ -6,6 +6,7 @@ import path from 'node:path';
 import * as flow from '../flow';
 import { isEnvFile } from './api_ui';
 import { goMap, methodNotAllowed, notFound, serveFile, writeError, writeJSON } from './http';
+import { isValidInboxId, resolveInboxItemDir } from './publish_inbox_store';
 import { containedPath } from './sessions';
 import { petPageIDs } from './skins';
 
@@ -61,6 +62,10 @@ export const pageSDK = `// 片场插件页面 SDK：页面在沙箱里，只能�
 (() => {
   // 本站 id：页面地址 /station-ui/<站>/…
   const STATION = decodeURIComponent((location.pathname.split('/')[2]) || '');
+  const INBOX = (() => {
+    const m = /(?:^|[?&])inbox=([^&]+)/.exec(String(location.search || ''));
+    return m ? decodeURIComponent(m[1]) : '';
+  })();
   let seq = 0;
   const pending = new Map();
   const refreshers = [];
@@ -112,8 +117,8 @@ export const pageSDK = `// 片场插件页面 SDK：页面在沙箱里，只能�
     project: () => call('project', {}),
     /** 请用户确认后调用一条 onset 自带的操作（清单 permissions.uses 申请过的），例如 scene_run、review。 */
     call: (op, params) => call('call', { op, params: params || {} }),
-    /** 项目里视频、图片的地址（可以直接放进 <video>/<img>，只给声明过能读的文件）。 */
-    mediaURL: (path) => '/station-media/' + encodeURIComponent(STATION) + '/' + String(path).split('/').map(encodeURIComponent).join('/'),
+    /** 项目（或独立发布收件箱）里视频、图片的地址（可以直接放进 <video>/<img>，只给声明过能读的文件）。 */
+    mediaURL: (path) => '/station-media/' + encodeURIComponent(STATION) + '/' + String(path).split('/').map(encodeURIComponent).join('/') + (INBOX ? '?inbox=' + encodeURIComponent(INBOX) : ''),
     /** 打开本站的另一个页面。 */
     open: (page) => call('open', { page }),
     /** 读一个项目文件（清单里声明过的）：{ path, size, text }，图片另有 data_url。 */
@@ -176,6 +181,16 @@ function withPetDrag(html: string): string {
   return at >= 0 ? html.slice(0, at) + tag + html.slice(at) : html + tag;
 }
 
+function inboxRootFromQuery(request: Request): string | null {
+  const id = new URL(request.url).searchParams.get('inbox')?.trim() ?? '';
+  if (!id || !isValidInboxId(id)) return null;
+  try {
+    return resolveInboxItemDir(id);
+  } catch {
+    return null;
+  }
+}
+
 /** GET /station-ui/_sdk.js 与 /station-ui/<站>/<文件>：只给页面 entry 所在目录里的文件。 */
 export function stationUIAPI(s: { projectOr404(): unknown }, request: Request, rest: string): Response {
   if (request.method !== 'GET' && request.method !== 'HEAD') return methodNotAllowed('GET');
@@ -197,9 +212,11 @@ export function stationUIAPI(s: { projectOr404(): unknown }, request: Request, r
       },
     });
   }
-  // 插件页面只在打开的项目里用（它要的项目数据经宿主转交）。
-  const p = s.projectOr404();
-  if (p instanceof Response) return p;
+  // 插件页面可在打开的项目里用，也可在独立上传中心带有效 ?inbox=<id> 时使用。
+  if (!inboxRootFromQuery(request)) {
+    const p = s.projectOr404();
+    if (p instanceof Response) return p;
+  }
   const cut = rest.indexOf('/');
   if (cut <= 0) return notFound();
   const id = rest.slice(0, cut);
@@ -232,12 +249,18 @@ export function stationUIAPI(s: { projectOr404(): unknown }, request: Request, r
   return serveFile(request, real, headers);
 }
 
-/** GET /station-media/<站>/<项目里的路径>：插件页面放项目里的视频、图片（只给声明过能读的，支持拖动）。 */
+/** GET /station-media/<站>/<路径>[?inbox=<id>]：插件页面放项目或独立收件箱里的视频、图片（只给声明过能读的，支持拖动）。 */
 export function stationMediaAPI(s: { projectOr404(): unknown }, request: Request, rest: string): Response {
   if (request.method !== 'GET' && request.method !== 'HEAD') return methodNotAllowed('GET');
-  const p = s.projectOr404();
-  if (p instanceof Response) return p;
-  const root = (p as { path: string }).path;
+  const inboxRoot = inboxRootFromQuery(request);
+  let root: string;
+  if (inboxRoot) {
+    root = inboxRoot;
+  } else {
+    const p = s.projectOr404();
+    if (p instanceof Response) return p;
+    root = (p as { path: string }).path;
+  }
   const cut = rest.indexOf('/');
   if (cut <= 0) return notFound();
   const station = flow.loadStations().stations.find((x) => x.manifest.id === rest.slice(0, cut));
