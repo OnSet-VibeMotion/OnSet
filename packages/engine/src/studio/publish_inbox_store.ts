@@ -1,9 +1,9 @@
 /**
- * 用户级独立发布收件箱（<dataDir>/publish-inbox/<id>/，ONSET_PUBLISH_INBOX_DIR 可覆盖）。
+ * 用户级独立发布收件箱核心存储（<dataDir>/publish-inbox/<id>/，ONSET_PUBLISH_INBOX_DIR 可覆盖）。
  *
- * 与 projects.json 完全隔离：独立上传条目绝不污染项目列表，每个条目目录自身是自包含的轻量迷你工作区
- * （inbox.json + 自动同步的 publish.md + media/video.* + 可选 media/cover.* + 插件写入的 production/<station>/），
- * 使全部现有上传插件（xiaohongshu-upload / douyin-upload / bilibili-upload）无需改动即可直接运行。
+ * 与 projects.json 完全隔离：每个条目目录必须为真实子目录（拒绝符号链接逃逸），
+ * 媒体保存为独立快照（优先写时复制，绝不硬链接或保留外部符号链接），
+ * 更新草稿/封面时保证 inbox.json 与 publish.md 一致提交并在失败时回滚。
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -11,16 +11,7 @@ import path from 'node:path';
 import { dataDir } from '../envutil';
 import { atomicWrite, removeTree } from '../fsutil';
 import { compareBytes, marshalIndent } from '../gojson';
-import {
-  buildPublishMarkdown,
-  normalizeTags,
-  type PublishDraftData,
-  parsePublishDraft,
-  probeVideoMeta,
-  SupportedCoverExtensions,
-  SupportedVideoExtensions,
-  unpackPublishBundle,
-} from '../publishbundle';
+import { buildPublishMarkdown, normalizeTags, type PublishDraftData, SupportedCoverExtensions } from '../publishbundle';
 
 export const PublishInboxDirEnv = 'ONSET_PUBLISH_INBOX_DIR';
 export const PublishInboxMetaFile = 'inbox.json';
@@ -74,8 +65,7 @@ export function isValidInboxId(id: string): boolean {
   return InboxIdPattern.test(id);
 }
 
-/** 生成不冲突的收件箱条目 ID。 */
-function generateInboxId(): string {
+export function generateInboxId(): string {
   const stamp = new Date()
     .toISOString()
     .replace(/[-:T.Z]/g, '')
@@ -84,32 +74,82 @@ function generateInboxId(): string {
   return `pub-${stamp}-${rand}`;
 }
 
-/** 解析已存在的收件箱条目目录，拒绝非法 ID 与越界路径。 */
+/** 解析已存在的收件箱条目目录，拒绝符号链接条目与任何越出收件箱根目录的路径。 */
 export function resolveInboxItemDir(id: string, env: Record<string, string | undefined> = process.env): string {
   if (!isValidInboxId(id)) throw new Error(`无效的收件箱条目 ID：${id}`);
   const root = publishInboxDir(env);
-  const dir = path.resolve(root, id);
-  if (path.dirname(dir) !== path.resolve(root)) throw new Error(`无效的收件箱条目路径：${id}`);
-  if (!fs.existsSync(path.join(dir, PublishInboxMetaFile))) {
+  if (!fs.existsSync(root)) throw new Error(`找不到发布收件箱条目：${id}`);
+  const realRoot = fs.realpathSync(root);
+  const candidate = path.join(realRoot, id);
+  let lst: fs.Stats;
+  try {
+    lst = fs.lstatSync(candidate);
+  } catch {
     throw new Error(`找不到发布收件箱条目：${id}`);
   }
-  return fs.realpathSync(dir);
+  if (lst.isSymbolicLink() || !lst.isDirectory()) {
+    throw new Error(`无效的收件箱条目目录（不允许符号链接）：${id}`);
+  }
+  const realDir = fs.realpathSync(candidate);
+  if (path.dirname(realDir) !== realRoot) {
+    throw new Error(`收件箱条目越出收件箱根目录：${id}`);
+  }
+  const metaPath = path.join(realDir, PublishInboxMetaFile);
+  let metaStat: fs.Stats;
+  try {
+    metaStat = fs.lstatSync(metaPath);
+  } catch {
+    throw new Error(`找不到发布收件箱条目：${id}`);
+  }
+  if (metaStat.isSymbolicLink() || !metaStat.isFile()) {
+    throw new Error(`收件箱条目元数据文件非法：${id}`);
+  }
+  return realDir;
 }
 
-/** 优先同盘硬链接（零拷贝、仍作为真实普通文件落在 inbox 目录内），跨盘退回复制。 */
-function copyOrLinkFile(src: string, dest: string): void {
+/** 解析源路径真实目标并复制为独立快照文件（支持时优先 CoW clone，绝不硬链接或保留符号链接）。 */
+export function copySnapshotFile(src: string, dest: string): void {
+  const realSrc = fs.realpathSync(src);
+  if (!fs.statSync(realSrc).isFile()) throw new Error(`源文件不是普通文件：${src}`);
   fs.mkdirSync(path.dirname(dest), { recursive: true });
-  if (fs.existsSync(dest)) fs.unlinkSync(dest);
   try {
-    fs.linkSync(src, dest);
+    fs.copyFileSync(realSrc, dest, fs.constants.COPYFILE_FICLONE);
   } catch {
-    fs.copyFileSync(src, dest);
+    fs.copyFileSync(realSrc, dest);
   }
 }
 
-function writeMetaAndPublishMd(dir: string, meta: PublishInboxMeta): void {
-  atomicWrite(path.join(dir, PublishInboxMetaFile), marshalIndent(meta) + '\n', 0o644);
-  atomicWrite(path.join(dir, 'publish.md'), buildPublishMarkdown(meta.draft), 0o644);
+export function normalizeCoverExt(fileNameOrPath: string): string {
+  const ext = path.extname(fileNameOrPath).toLowerCase();
+  if (!SupportedCoverExtensions.has(ext)) {
+    throw new Error(`不支持的封面格式（仅支持 png / jpg / jpeg / webp）：${fileNameOrPath}`);
+  }
+  return ext === '.jpeg' ? '.jpg' : ext;
+}
+
+/**
+ * 同步写入 publish.md 与 inbox.json：先准备全部文本，写入 publish.md 后再写 inbox.json；
+ * 若第二步失败则回滚第一步，避免两者分裂成不同版本的文案。
+ */
+export function writeMetaAndPublishMd(dir: string, meta: PublishInboxMeta): void {
+  const mdFile = path.join(dir, 'publish.md');
+  const metaFile = path.join(dir, PublishInboxMetaFile);
+  const nextMd = buildPublishMarkdown(meta.draft);
+  const nextMeta = marshalIndent(meta) + '\n';
+  const prevMd = fs.existsSync(mdFile) ? fs.readFileSync(mdFile) : null;
+
+  atomicWrite(mdFile, nextMd, 0o644);
+  try {
+    atomicWrite(metaFile, nextMeta, 0o644);
+  } catch (err) {
+    try {
+      if (prevMd !== null) atomicWrite(mdFile, prevMd, 0o644);
+      else fs.rmSync(mdFile, { force: true });
+    } catch {
+      // 尽力恢复 publish.md。
+    }
+    throw err;
+  }
 }
 
 /** 读取单条收件箱元数据。 */
@@ -129,7 +169,7 @@ export function listInboxMetas(env: Record<string, string | undefined> = process
   const entries = fs.readdirSync(root, { withFileTypes: true }).sort((a, b) => compareBytes(a.name, b.name));
   const out: PublishInboxMeta[] = [];
   for (const entry of entries) {
-    if (!entry.isDirectory() || !isValidInboxId(entry.name)) continue;
+    if (!entry.isDirectory() || entry.isSymbolicLink() || !isValidInboxId(entry.name)) continue;
     const metaFile = path.join(root, entry.name, PublishInboxMetaFile);
     if (!fs.existsSync(metaFile)) continue;
     try {
@@ -143,167 +183,39 @@ export function listInboxMetas(env: Record<string, string | undefined> = process
   return out;
 }
 
-/** 导入便携发布包（.onset-publish.zip）到收件箱。 */
-export function importBundleToInbox(
-  bundlePath: string,
-  opts: { label?: string } = {},
-  env: Record<string, string | undefined> = process.env,
-): PublishInboxMeta {
-  const root = publishInboxDir(env);
-  fs.mkdirSync(root, { recursive: true });
-  const id = generateInboxId();
-  const dest = path.join(root, id);
-  const unpacked = unpackPublishBundle(bundlePath, dest);
-  const now = new Date().toISOString();
-  const label = opts.label?.trim() || unpacked.draft.primary_title.trim() || path.basename(bundlePath, '.zip');
-  const meta: PublishInboxMeta = {
-    schema: 1,
-    id,
-    created_at: now,
-    updated_at: now,
-    label,
-    source_kind: 'bundle',
-    source_path: path.resolve(bundlePath),
-    draft: unpacked.draft,
-  };
-  writeMetaAndPublishMd(dest, meta);
-  return meta;
-}
-
-/** 导入未压缩的便携发布目录（需包含 publish.md 与视频文件）到收件箱。 */
-export function importFolderToInbox(
-  folderPath: string,
-  opts: { label?: string } = {},
-  env: Record<string, string | undefined> = process.env,
-): PublishInboxMeta {
-  const absFolder = fs.realpathSync(path.resolve(folderPath));
-  const publishFile = path.join(absFolder, 'publish.md');
-  if (!fs.existsSync(publishFile)) throw new Error(`目录缺少 publish.md：${absFolder}`);
-  const parsed = parsePublishDraft(fs.readFileSync(publishFile, 'utf8'), publishFile);
-  if (!parsed.video.path) throw new Error(`publish.md 缺少 video.path：${publishFile}`);
-  const srcVideo = path.resolve(absFolder, parsed.video.path);
-  const realVideo = fs.realpathSync(srcVideo);
-  if (realVideo !== absFolder && !realVideo.startsWith(absFolder + path.sep)) {
-    throw new Error(`视频路径越出源目录：${parsed.video.path}`);
-  }
-  let srcCover: string | undefined;
-  if (parsed.cover_path) {
-    const candidate = path.resolve(absFolder, parsed.cover_path);
-    if (fs.existsSync(candidate)) {
-      const realCover = fs.realpathSync(candidate);
-      if (realCover === absFolder || realCover.startsWith(absFolder + path.sep)) srcCover = realCover;
+/** 把指向旧主封面的 platform_covers / cover_images 引用重映射到新主封面（或清除时移除），保留其他平台独立封面。 */
+function remapPrimaryCoverRefs(
+  draft: PublishDraftData,
+  oldCover: string | undefined,
+  newCover: string | undefined,
+): void {
+  if (!oldCover || oldCover === newCover) return;
+  if (draft.platform_covers) {
+    const next: Record<string, string> = {};
+    for (const [plat, rel] of Object.entries(draft.platform_covers)) {
+      if (rel === oldCover) {
+        if (newCover) next[plat] = newCover;
+      } else {
+        next[plat] = rel;
+      }
     }
+    draft.platform_covers = Object.keys(next).length > 0 ? next : undefined;
   }
-  const meta = addLocalVideoToInbox(
-    {
-      videoPath: realVideo,
-      coverPath: srcCover,
-      title: parsed.primary_title,
-      content: parsed.introduction,
-      tags: parsed.hashtags,
-      platform: parsed.platform,
-      platformTitles: parsed.platform_titles,
-      platformHashtags: parsed.platform_hashtags,
-      label: opts.label?.trim() || parsed.primary_title || path.basename(absFolder),
-    },
-    env,
-  );
-  meta.source_kind = 'folder';
-  meta.source_path = absFolder;
-  const dir = resolveInboxItemDir(meta.id, env);
-  writeMetaAndPublishMd(dir, meta);
-  return meta;
-}
-
-function assertRegular(filePath: string, label: string): string {
-  const abs = path.resolve(filePath);
-  if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) throw new Error(`${label}不存在或不是普通文件：${abs}`);
-  return abs;
-}
-
-/** 从任意本地视频（+ 可选封面与文案）创建收件箱条目。 */
-export function addLocalVideoToInbox(
-  input: AddLocalVideoInput,
-  env: Record<string, string | undefined> = process.env,
-): PublishInboxMeta {
-  const absVideo = assertRegular(input.videoPath, '视频文件');
-  const videoExt = path.extname(absVideo).toLowerCase();
-  if (!SupportedVideoExtensions.has(videoExt)) {
-    throw new Error(`不支持的视频格式（仅支持 mp4 / mov / mkv / webm / m4v）：${absVideo}`);
-  }
-  const absCover = input.coverPath?.trim() ? assertRegular(input.coverPath, '封面文件') : undefined;
-  const coverExt = absCover ? normalizeCoverExt(absCover) : '';
-
-  const root = publishInboxDir(env);
-  fs.mkdirSync(root, { recursive: true });
-  const id = generateInboxId();
-  const dir = path.join(root, id);
-  fs.mkdirSync(path.join(dir, 'media'), { recursive: true });
-
-  try {
-    const videoRel = `media/video${videoExt}`;
-    const destVideo = path.join(dir, 'media', `video${videoExt}`);
-    copyOrLinkFile(absVideo, destVideo);
-
-    let coverRel: string | undefined;
-    if (absCover) {
-      coverRel = `media/cover${coverExt}`;
-      fs.copyFileSync(absCover, path.join(dir, 'media', `cover${coverExt}`));
-    }
-
-    const videoMeta = probeVideoMeta(destVideo, videoRel);
-    const defaultTitle = path.basename(absVideo, path.extname(absVideo));
-    const title = input.title?.trim() || defaultTitle;
-    const now = new Date().toISOString();
-    const draft: PublishDraftData = {
-      publish_status: 'ready',
-      platform: input.platform?.trim() || 'unspecified',
-      workflow: 'standalone',
-      generated_at: now,
-      primary_title: title,
-      introduction: input.content ?? '',
-      hashtags: normalizeTags(input.tags),
-      ...(input.platformTitles && Object.keys(input.platformTitles).length > 0
-        ? { platform_titles: input.platformTitles }
-        : {}),
-      ...(input.platformHashtags && Object.keys(input.platformHashtags).length > 0
-        ? { platform_hashtags: input.platformHashtags }
-        : {}),
-      video: videoMeta,
-      ...(coverRel ? { cover_path: coverRel } : {}),
-    };
-    const meta: PublishInboxMeta = {
-      schema: 1,
-      id,
-      created_at: now,
-      updated_at: now,
-      label: input.label?.trim() || title,
-      source_kind: 'local-video',
-      source_path: absVideo,
-      draft,
-    };
-    writeMetaAndPublishMd(dir, meta);
-    return meta;
-  } catch (err) {
-    removeTree(dir);
-    throw err;
+  if (draft.cover_images) {
+    const next = draft.cover_images.filter((img) => img.path !== oldCover).map((img) => ({ ...img }));
+    draft.cover_images = next.length > 0 ? next : undefined;
   }
 }
 
-function clearOldCovers(dir: string): void {
+function cleanupObsoletePrimaryCovers(dir: string, keepRel?: string): void {
   const mediaDir = path.join(dir, 'media');
   if (!fs.existsSync(mediaDir)) return;
+  const keepBase = keepRel ? path.basename(keepRel) : '';
   for (const name of fs.readdirSync(mediaDir)) {
-    if (/^cover\.(png|jpg|jpeg|webp)$/i.test(name)) fs.rmSync(path.join(mediaDir, name), { force: true });
+    if (/^cover\.(png|jpg|jpeg|webp)$/i.test(name) && name !== keepBase) {
+      fs.rmSync(path.join(mediaDir, name), { force: true });
+    }
   }
-}
-
-function normalizeCoverExt(fileNameOrPath: string): string {
-  const ext = path.extname(fileNameOrPath).toLowerCase();
-  if (!SupportedCoverExtensions.has(ext)) {
-    throw new Error(`不支持的封面格式（仅支持 png / jpg / jpeg / webp）：${fileNameOrPath}`);
-  }
-  return ext === '.jpeg' ? '.jpg' : ext;
 }
 
 /** 更新收件箱条目的文案、标签、平台标题或封面，并原子重生成 publish.md。 */
@@ -315,6 +227,8 @@ export function updateInboxItem(
   const dir = resolveInboxItemDir(id, env);
   const meta = readInboxMeta(id, env);
   const draft: PublishDraftData = { ...meta.draft };
+  const oldCover = draft.cover_path;
+  let coverChanged = false;
 
   if (patch.primary_title !== undefined) draft.primary_title = patch.primary_title;
   if (patch.introduction !== undefined) draft.introduction = patch.introduction;
@@ -336,36 +250,52 @@ export function updateInboxItem(
     );
     draft.platform_hashtags = Object.keys(clean).length > 0 ? clean : undefined;
   }
+
   if (patch.cover_path !== undefined) {
     if (patch.cover_path.trim() === '') {
-      clearOldCovers(dir);
+      remapPrimaryCoverRefs(draft, oldCover, undefined);
       draft.cover_path = undefined;
-      draft.platform_covers = undefined;
-      draft.cover_images = undefined;
+      coverChanged = true;
     } else {
       const absCover = path.resolve(patch.cover_path);
       if (!fs.existsSync(absCover) || !fs.statSync(absCover).isFile()) throw new Error(`封面文件不存在：${absCover}`);
-      const ext = normalizeCoverExt(absCover);
-      clearOldCovers(dir);
-      fs.mkdirSync(path.join(dir, 'media'), { recursive: true });
-      fs.copyFileSync(absCover, path.join(dir, 'media', `cover${ext}`));
-      draft.cover_path = `media/cover${ext}`;
-      draft.cover_images = undefined;
+      const realCover = fs.realpathSync(absCover);
+      const currentCoverAbs = oldCover ? path.join(dir, oldCover) : '';
+      const sameFile = Boolean(
+        currentCoverAbs && fs.existsSync(currentCoverAbs) && fs.realpathSync(currentCoverAbs) === realCover,
+      );
+      if (!sameFile) {
+        const ext = normalizeCoverExt(absCover);
+        const nextRel = `media/cover${ext}`;
+        const destCover = path.join(dir, 'media', `cover${ext}`);
+        const tmpCover = path.join(dir, 'media', `.cover-tmp-${crypto.randomBytes(4).toString('hex')}${ext}`);
+        copySnapshotFile(realCover, tmpCover);
+        try {
+          fs.renameSync(tmpCover, destCover);
+        } catch (err) {
+          fs.rmSync(tmpCover, { force: true });
+          throw err;
+        }
+        remapPrimaryCoverRefs(draft, oldCover, nextRel);
+        draft.cover_path = nextRel;
+        coverChanged = true;
+      }
     }
   }
 
   const now = new Date().toISOString();
   const next: PublishInboxMeta = {
     ...meta,
-    label: patch.label?.trim() || draft.primary_title.trim() || meta.label,
+    label: patch.label !== undefined ? patch.label.trim() || meta.label : meta.label,
     updated_at: now,
     draft: { ...draft, generated_at: now },
   };
   writeMetaAndPublishMd(dir, next);
+  if (coverChanged) cleanupObsoletePrimaryCovers(dir, next.draft.cover_path);
   return next;
 }
 
-/** 通过已读字节替换收件箱条目的封面图（供 multipart 上传用）。 */
+/** 通过已读字节替换收件箱条目的封面图（先写新图并提交元数据，成功后再清理旧主封面）。 */
 export function replaceInboxCoverBuffer(
   id: string,
   fileName: string,
@@ -375,16 +305,22 @@ export function replaceInboxCoverBuffer(
   const dir = resolveInboxItemDir(id, env);
   const meta = readInboxMeta(id, env);
   const ext = normalizeCoverExt(fileName || 'cover.png');
-  clearOldCovers(dir);
+  const nextRel = `media/cover${ext}`;
+  const destCover = path.join(dir, 'media', `cover${ext}`);
   fs.mkdirSync(path.join(dir, 'media'), { recursive: true });
-  atomicWrite(path.join(dir, 'media', `cover${ext}`), content, 0o644);
+  atomicWrite(destCover, content, 0o644);
+
+  const draft: PublishDraftData = { ...meta.draft };
+  remapPrimaryCoverRefs(draft, meta.draft.cover_path, nextRel);
+  draft.cover_path = nextRel;
   const now = new Date().toISOString();
   const next: PublishInboxMeta = {
     ...meta,
     updated_at: now,
-    draft: { ...meta.draft, generated_at: now, cover_path: `media/cover${ext}`, cover_images: undefined },
+    draft: { ...draft, generated_at: now },
   };
   writeMetaAndPublishMd(dir, next);
+  cleanupObsoletePrimaryCovers(dir, nextRel);
   return next;
 }
 

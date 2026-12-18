@@ -59,6 +59,11 @@ export interface PublishCoverImage {
   height_px?: number;
 }
 
+export interface PublishManualCheck {
+  status: string;
+  note?: string;
+}
+
 export interface PublishDraftData {
   publish_status?: 'draft' | 'pending_manual_checks' | 'blocked' | 'ready';
   platform?: string;
@@ -76,6 +81,7 @@ export interface PublishDraftData {
   cover_title_lines?: string[];
   credits_required?: boolean;
   credits_text?: string;
+  manual_checks?: Record<string, PublishManualCheck>;
 }
 
 export interface PackPublishBundleOptions {

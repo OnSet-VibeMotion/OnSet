@@ -1,104 +1,19 @@
 /**
- * 规范 publish.md 的读写与视频探测辅助。
+ * 规范 publish.md 的读写。
  *
  * 生成的 YAML frontmatter 与正文同时兼容：
  * - OnSet 内置发布校验（plugins/publishing/publish.ts）
  * - Desktop 发布页（PublishTab）
  * - 全部官方上传插件（xiaohongshu-upload / douyin-upload / bilibili-upload 的 readDraft()）
  */
-import crypto from 'node:crypto';
-import fs from 'node:fs';
 import { stringify as stringifyYAML } from 'yaml';
-import { envMap } from '../envutil';
 import { compareBytes } from '../gojson';
-import { newToolchain, videoFPS } from '../mediaprobe';
 import { parseFrontmatter } from '../validate/validate';
 import { toPlain } from '../validate/yamlany';
-import type { PublishCoverImage, PublishDraftData, PublishVideoMeta } from './types';
+import { assertSafeYamlFrontmatter, normalizeTags, probeVideoMeta, sha256Buffer, sha256File } from './draft_probe';
+import type { PublishCoverImage, PublishDraftData, PublishManualCheck } from './types';
 
-/** 规范化话题标签：支持数组或逗号/顿号/换行分隔的字符串，去掉前导 # 与重复项。 */
-export function normalizeTags(raw: string[] | string | undefined): string[] {
-  if (!raw) return [];
-  const items = Array.isArray(raw) ? raw : raw.split(/[,，、\n]+/);
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const part of items) {
-    const clean = String(part).trim().replace(/^#+/, '').trim();
-    if (!clean || seen.has(clean)) continue;
-    seen.add(clean);
-    out.push(clean);
-  }
-  return out;
-}
-
-/** 计算文件 SHA-256（十六进制小写）。 */
-export function sha256File(filePath: string): string {
-  const hash = crypto.createHash('sha256');
-  const fd = fs.openSync(filePath, 'r');
-  try {
-    const buf = Buffer.allocUnsafe(1 << 20);
-    let bytesRead = 0;
-    while ((bytesRead = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
-      hash.update(buf.subarray(0, bytesRead));
-    }
-  } finally {
-    fs.closeSync(fd);
-  }
-  return hash.digest('hex');
-}
-
-/** 计算 Buffer 的 SHA-256。 */
-export function sha256Buffer(buf: Buffer): string {
-  return crypto.createHash('sha256').update(buf).digest('hex');
-}
-
-/**
- * 探测视频文件元数据：始终计算 SHA-256；若本机 ffprobe 可用且文件为有效视频，则补齐时长、宽高、帧率与编解码信息。
- * ffprobe 缺失或合成测试字节时优雅退回空规格，不阻塞打包与单测。
- */
-export function probeVideoMeta(absPath: string, relPath: string): PublishVideoMeta {
-  const meta: PublishVideoMeta = {
-    path: relPath,
-    sha256: sha256File(absPath),
-    duration_seconds: null,
-    width_px: null,
-    height_px: null,
-    fps: null,
-    video_codec: '',
-    pixel_format: '',
-    audio_codec: 'none',
-    audio_sample_rate_hz: null,
-    audio_channels: null,
-  };
-  try {
-    const media = newToolchain(envMap()).probe(absPath);
-    const v = media.video;
-    const a = media.audio;
-    if (Number.isFinite(media.duration_seconds) && media.duration_seconds > 0) {
-      meta.duration_seconds = Math.round(media.duration_seconds * 1000) / 1000;
-    }
-    if (v) {
-      if (v.width_px > 0 && v.height_px > 0) {
-        meta.width_px = v.width_px;
-        meta.height_px = v.height_px;
-      }
-      const fps = videoFPS(v);
-      if (Number.isFinite(fps) && fps > 0) {
-        meta.fps = Math.round(fps * 1000) / 1000;
-      }
-      meta.video_codec = v.codec || '';
-      meta.pixel_format = v.pixel_format || '';
-    }
-    if (a) {
-      meta.audio_codec = a.codec || 'unknown';
-      meta.audio_sample_rate_hz = a.sample_rate > 0 ? a.sample_rate : null;
-      meta.audio_channels = a.channels > 0 ? a.channels : null;
-    }
-  } catch {
-    // 无 ffprobe 或非真实视频字节时保留 path 与 sha256。
-  }
-  return meta;
-}
+export { normalizeTags, probeVideoMeta, sha256Buffer, sha256File };
 
 function cleanStringRecord(raw: Record<string, string> | undefined): Record<string, string> | undefined {
   if (!raw) return undefined;
@@ -139,7 +54,6 @@ export function buildPublishMarkdown(input: PublishDraftData): string {
     ...(img.height_px !== undefined ? { height_px: img.height_px } : {}),
   }));
 
-  const hasAudio = Boolean(input.video.audio_codec && input.video.audio_codec !== 'none');
   const videoBlock: Record<string, unknown> = {
     path: input.video.path,
     sha256: input.video.sha256 ?? '',
@@ -150,7 +64,7 @@ export function buildPublishMarkdown(input: PublishDraftData): string {
     video_codec: input.video.video_codec ?? '',
     pixel_format: input.video.pixel_format ?? '',
     replacement_in_progress: false,
-    audio_codec: input.video.audio_codec ?? 'none',
+    audio_codec: input.video.audio_codec ?? '',
     audio_sample_rate_hz: input.video.audio_sample_rate_hz ?? null,
     audio_channels: input.video.audio_channels ?? null,
   };
@@ -174,6 +88,23 @@ export function buildPublishMarkdown(input: PublishDraftData): string {
     ...(platformHashtags ? { platform_hashtags: platformHashtags } : {}),
   };
 
+  const audioKnownNone = input.video.audio_codec === 'none';
+  const defaultAudioCheck: PublishManualCheck = audioKnownNone
+    ? { status: 'not_applicable', note: 'no_audio_track' }
+    : { status: 'pending', note: '' };
+  const keepCheck = (key: string, fallback: PublishManualCheck): PublishManualCheck => {
+    const existing = input.manual_checks?.[key];
+    if (!existing || typeof existing.status !== 'string' || existing.status.trim() === '') return { ...fallback };
+    if ((key === 'headphones' || key === 'phone_speaker') && audioKnownNone) return { ...defaultAudioCheck };
+    return { status: existing.status.trim(), note: existing.note ?? '' };
+  };
+  const manualChecks: Record<string, PublishManualCheck> = {
+    headphones: keepCheck('headphones', defaultAudioCheck),
+    phone_speaker: keepCheck('phone_speaker', defaultAudioCheck),
+    cover_preview: keepCheck('cover_preview', { status: 'pending', note: '' }),
+    rights_confirmed: keepCheck('rights_confirmed', { status: 'pending', note: '' }),
+  };
+
   const frontmatterObj: Record<string, unknown> = {
     schema_version: 1,
     workflow,
@@ -183,16 +114,8 @@ export function buildPublishMarkdown(input: PublishDraftData): string {
     video: videoBlock,
     cover: coverBlock,
     copy: copyBlock,
-    credits: {
-      required: Boolean(input.credits_required),
-      text: input.credits_text ?? '',
-    },
-    manual_checks: {
-      headphones: { status: hasAudio ? 'passed' : 'not_applicable', note: hasAudio ? '' : 'no_audio_track' },
-      phone_speaker: { status: hasAudio ? 'passed' : 'not_applicable', note: hasAudio ? '' : 'no_audio_track' },
-      cover_preview: { status: coverPath ? 'passed' : 'pending', note: '' },
-      rights_confirmed: { status: 'passed', note: '' },
-    },
+    credits: { required: Boolean(input.credits_required), text: input.credits_text ?? '' },
+    manual_checks: manualChecks,
     evidence: {
       approval: '',
       machine_qc: '',
@@ -203,7 +126,7 @@ export function buildPublishMarkdown(input: PublishDraftData): string {
     },
   };
 
-  const yamlText = stringifyYAML(frontmatterObj, { lineWidth: 0 }).trimEnd();
+  const yamlText = stringifyYAML(frontmatterObj, { lineWidth: 0, aliasDuplicateObjects: false }).trimEnd();
   const fmtVal = (v: unknown) => (v === null || v === undefined ? 'null' : String(v));
   const tagLine = hashtags.map((t) => `#${t}`).join(' ');
   const todo: string[] = [];
@@ -282,10 +205,10 @@ export function buildPublishMarkdown(input: PublishDraftData): string {
     '',
     '| 检查 | 状态 | 备注 |',
     '| --- | --- | --- |',
-    `| headphones | ${hasAudio ? 'passed' : 'not_applicable'} | ${hasAudio ? '' : 'no_audio_track'} |`,
-    `| phone_speaker | ${hasAudio ? 'passed' : 'not_applicable'} | ${hasAudio ? '' : 'no_audio_track'} |`,
-    `| cover_preview | ${coverPath ? 'passed' : 'pending'} |  |`,
-    '| rights_confirmed | passed |  |',
+    `| headphones | ${manualChecks.headphones.status} | ${manualChecks.headphones.note ?? ''} |`,
+    `| phone_speaker | ${manualChecks.phone_speaker.status} | ${manualChecks.phone_speaker.note ?? ''} |`,
+    `| cover_preview | ${manualChecks.cover_preview.status} | ${manualChecks.cover_preview.note ?? ''} |`,
+    `| rights_confirmed | ${manualChecks.rights_confirmed.status} | ${manualChecks.rights_confirmed.note ?? ''} |`,
     '',
     '## 未完成事项',
     '',
@@ -308,12 +231,20 @@ function asNumOrNull(v: unknown): number | null {
 
 /** 解析 publish.md 的 YAML frontmatter，还原结构化 PublishDraftData。 */
 export function parsePublishDraft(markdown: string, fileLabel = 'publish.md'): PublishDraftData {
+  assertSafeYamlFrontmatter(markdown, fileLabel);
   const [raw] = parseFrontmatter(fileLabel, markdown);
   const data = asObj(raw === null ? {} : toPlain(raw));
   const video = asObj(data.video);
   const cover = asObj(data.cover);
   const copy = asObj(data.copy);
   const credits = asObj(data.credits);
+
+  const rawChecks = asObj(data.manual_checks);
+  const manualChecks: Record<string, PublishManualCheck> = {};
+  for (const [k, v] of Object.entries(rawChecks)) {
+    const obj = asObj(v);
+    if (asStr(obj.status)) manualChecks[k] = { status: asStr(obj.status), note: asStr(obj.note) };
+  }
 
   const rawImages = Array.isArray(cover.images) ? cover.images : [];
   const coverImages: PublishCoverImage[] = rawImages
@@ -375,7 +306,7 @@ export function parsePublishDraft(markdown: string, fileLabel = 'publish.md'): P
       fps: asNumOrNull(video.fps),
       video_codec: asStr(video.video_codec),
       pixel_format: asStr(video.pixel_format),
-      audio_codec: asStr(video.audio_codec) || 'none',
+      audio_codec: asStr(video.audio_codec),
       audio_sample_rate_hz: asNumOrNull(video.audio_sample_rate_hz),
       audio_channels: asNumOrNull(video.audio_channels),
     },
@@ -385,5 +316,6 @@ export function parsePublishDraft(markdown: string, fileLabel = 'publish.md'): P
     ...(Array.isArray(cover.title_lines) ? { cover_title_lines: cover.title_lines.map(String) } : {}),
     credits_required: credits.required === true,
     credits_text: asStr(credits.text),
+    ...(Object.keys(manualChecks).length > 0 ? { manual_checks: manualChecks } : {}),
   };
 }

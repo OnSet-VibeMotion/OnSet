@@ -34,7 +34,32 @@ export function isPublishStation(station: flow.LoadedStation): boolean {
   );
 }
 
-/** 评估已安装发布类插件在指定收件箱目录下的上传状态（读声明式 nodes[].state 或 outputs）。 */
+interface NodeEval {
+  status: 'todo' | 'doing' | 'done' | 'invalid';
+  detail: string;
+  waiting?: 'user' | 'ai';
+}
+
+function evaluateNode(inboxRoot: string, node: flow.ManifestNode): NodeEval {
+  if (node.outputs.length > 0 && node.outputs.every((o) => fs.existsSync(path.join(inboxRoot, o)))) {
+    return { status: 'done', detail: '已上传' };
+  }
+  if (node.state) {
+    const reading = flow.readDeclaredState(inboxRoot, node.state);
+    return {
+      status: reading.branch === 'invalid' ? 'invalid' : reading.outcome.status,
+      detail: reading.outcome.detail ?? '',
+      ...(reading.outcome.waiting ? { waiting: reading.outcome.waiting } : {}),
+    };
+  }
+  return { status: 'todo', detail: '' };
+}
+
+/**
+ * 评估已安装发布类插件在指定收件箱目录下的上传状态：
+ * 仅依据发布相关节点（step === 'publish'），不拿前置封面/素材节点的产物误判成「已上传」；
+ * 多个发布节点时汇总判定（全部 done 才算 done，任意 invalid/doing 按优先级上浮）。
+ */
 export function evaluateInboxStationStatuses(
   inboxRoot: string,
   env: Record<string, string | undefined> = process.env,
@@ -42,27 +67,21 @@ export function evaluateInboxStationStatuses(
   const { stations } = flow.loadStations(env);
   const uploaders = stations.filter(isPublishStation);
   return uploaders.map((station) => {
-    for (const node of station.manifest.nodes) {
-      if (node.outputs.length > 0 && node.outputs.every((o) => fs.existsSync(path.join(inboxRoot, o)))) {
-        return {
-          station_id: station.manifest.id,
-          station_name: station.manifest.name,
-          status: 'done',
-          detail: '已上传',
-        };
-      }
-      if (node.state) {
-        const reading = flow.readDeclaredState(inboxRoot, node.state);
-        return {
-          station_id: station.manifest.id,
-          station_name: station.manifest.name,
-          status: reading.branch === 'invalid' ? 'invalid' : reading.outcome.status,
-          detail: reading.outcome.detail ?? '',
-          ...(reading.outcome.waiting ? { waiting: reading.outcome.waiting } : {}),
-        };
-      }
+    const publishNodes = station.manifest.nodes.filter((n) => n.step === 'publish');
+    if (publishNodes.length === 0) {
+      return { station_id: station.manifest.id, station_name: station.manifest.name, status: 'todo', detail: '' };
     }
-    return { station_id: station.manifest.id, station_name: station.manifest.name, status: 'todo', detail: '' };
+    const evals = publishNodes.map((node) => evaluateNode(inboxRoot, node));
+    const invalid = evals.find((e) => e.status === 'invalid');
+    if (invalid) return { station_id: station.manifest.id, station_name: station.manifest.name, ...invalid };
+    const doing = evals.find((e) => e.status === 'doing');
+    if (doing) return { station_id: station.manifest.id, station_name: station.manifest.name, ...doing };
+    if (evals.every((e) => e.status === 'done')) {
+      const detail = evals.map((e) => e.detail).find(Boolean) || '已上传';
+      return { station_id: station.manifest.id, station_name: station.manifest.name, status: 'done', detail };
+    }
+    const todo = evals.find((e) => e.status === 'todo') ?? evals[0];
+    return { station_id: station.manifest.id, station_name: station.manifest.name, ...todo };
   });
 }
 

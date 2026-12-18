@@ -61,11 +61,40 @@ describe('publish & upload CLI commands', () => {
     expect(fs.existsSync(path.join(unpackedDir, 'publish.md'))).toBe(true);
     expect(fs.readFileSync(path.join(unpackedDir, 'media', 'video.mp4'), 'utf8')).toBe('CLI-VIDEO-BYTES');
 
-    // 4. inbox add / list / remove
+    // 4. inbox add / list / remove (不传覆盖参数时保留原 title / introduction / hashtags!)
     const added = await runJSON(['publish', 'inbox', 'add', bundle]);
     expect(added.code).toBe(0);
     const id = added.json.data.item.id as string;
     expect(id).toMatch(/^pub-/);
+    expect(added.json.data.item.draft.primary_title).toBe('CLI 打包测试');
+    expect(added.json.data.item.draft.introduction).toBe('正文内容');
+    expect(added.json.data.item.draft.hashtags).toEqual(['片场', 'CLI']);
+
+    // 4b. 目录导入同时支持显式覆盖参数
+    const folderAdded = await runJSON([
+      'publish',
+      'inbox',
+      'add',
+      unpackedDir,
+      '--title',
+      '目录覆盖标题',
+      '--tags',
+      '新标签',
+    ]);
+    expect(folderAdded.code).toBe(0);
+    expect(folderAdded.json.data.item.draft.primary_title).toBe('目录覆盖标题');
+    expect(folderAdded.json.data.item.draft.introduction).toBe('正文内容');
+    expect(folderAdded.json.data.item.draft.hashtags).toEqual(['新标签']);
+    await runJSON(['publish', 'inbox', 'remove', folderAdded.json.data.item.id as string]);
+
+    // 4c. 项目打包不传 --content/--tags 时保留原 publish.md 的简介与标签
+    const projBundle = path.join(root, 'from-proj.onset-publish.zip');
+    const projPacked = await runJSON(['publish', 'pack', '--project', unpackedDir, '--out', projBundle]);
+    expect(projPacked.code).toBe(0);
+    const projInspected = await runJSON(['publish', 'inspect', projBundle]);
+    expect(projInspected.json.data.draft.primary_title).toBe('CLI 打包测试');
+    expect(projInspected.json.data.draft.introduction).toBe('正文内容');
+    expect(projInspected.json.data.draft.hashtags).toEqual(['片场', 'CLI']);
 
     const listed = await runJSON(['publish', 'inbox', 'list']);
     expect(listed.code).toBe(0);

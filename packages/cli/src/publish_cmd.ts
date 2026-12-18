@@ -11,7 +11,7 @@ import * as publishbundle from '@onset/engine/publishbundle';
 import * as studio from '@onset/engine/studio';
 import { defineGroup } from './ops/cli';
 import { bool, str } from './ops/common';
-import { defineOp, ParamError } from './ops/op';
+import { defineOp, isParamProvided, ParamError } from './ops/op';
 
 defineGroup({
   path: ['publish'],
@@ -75,11 +75,11 @@ defineOp({
     const res = publishbundle.packPublishBundle({
       projectDir: resolvedProject || undefined,
       videoPath: videoPath || undefined,
-      coverPath: str(p.cover).trim() || undefined,
-      title: p.title !== undefined ? str(p.title) : undefined,
-      content: p.content !== undefined ? str(p.content) : undefined,
-      tags: p.tags !== undefined ? str(p.tags) : undefined,
-      platform: str(p.platform).trim() || undefined,
+      coverPath: isParamProvided(p, 'cover') ? str(p.cover).trim() || undefined : undefined,
+      title: isParamProvided(p, 'title') ? str(p.title) : undefined,
+      content: isParamProvided(p, 'content') ? str(p.content) : undefined,
+      tags: isParamProvided(p, 'tags') ? str(p.tags) : undefined,
+      platform: isParamProvided(p, 'platform') ? str(p.platform).trim() || undefined : undefined,
       platformTitles: collectPlatformTitles(p),
       outPath,
       dirMode,
@@ -194,41 +194,47 @@ defineOp({
       throw new ParamError('请提供发布包路径（--bundle）、本地视频路径（--video）或位置参数');
     }
 
+    const applyExplicitOverrides = (base: studio.PublishInboxMeta): studio.PublishInboxMeta => {
+      const platformTitles = collectPlatformTitles(p);
+      const hasPatch =
+        isParamProvided(p, 'title') ||
+        isParamProvided(p, 'content') ||
+        isParamProvided(p, 'tags') ||
+        isParamProvided(p, 'cover') ||
+        isParamProvided(p, 'platform') ||
+        Boolean(platformTitles);
+      if (!hasPatch) return base;
+      return studio.updateInboxItem(base.id, {
+        ...(isParamProvided(p, 'title') ? { primary_title: str(p.title) } : {}),
+        ...(isParamProvided(p, 'content') ? { introduction: str(p.content) } : {}),
+        ...(isParamProvided(p, 'tags') ? { hashtags: str(p.tags) } : {}),
+        ...(isParamProvided(p, 'platform') ? { platform: str(p.platform) } : {}),
+        ...(isParamProvided(p, 'cover') ? { cover_path: str(p.cover).trim() } : {}),
+        ...(platformTitles ? { platform_titles: platformTitles } : {}),
+      });
+    };
+
     let meta: studio.PublishInboxMeta;
     const isZip = (f: string) => f.toLowerCase().endsWith('.zip');
     if (bundleArg || (source && isZip(source))) {
-      meta = studio.importBundleToInbox(bundleArg || source, { label: str(p.label).trim() || undefined });
-      const platformTitles = collectPlatformTitles(p);
-      if (
-        p.title !== undefined ||
-        p.content !== undefined ||
-        p.tags !== undefined ||
-        p.cover !== undefined ||
-        platformTitles
-      ) {
-        meta = studio.updateInboxItem(meta.id, {
-          ...(p.title !== undefined ? { primary_title: str(p.title) } : {}),
-          ...(p.content !== undefined ? { introduction: str(p.content) } : {}),
-          ...(p.tags !== undefined ? { hashtags: str(p.tags) } : {}),
-          ...(str(p.cover).trim() ? { cover_path: str(p.cover).trim() } : {}),
-          ...(platformTitles ? { platform_titles: platformTitles } : {}),
-        });
-      }
+      meta = applyExplicitOverrides(
+        studio.importBundleToInbox(bundleArg || source, { label: str(p.label).trim() || undefined }),
+      );
     } else if (
       !videoArg &&
       source &&
       fs.existsSync(path.resolve(source)) &&
       fs.statSync(path.resolve(source)).isDirectory()
     ) {
-      meta = studio.importFolderToInbox(source, { label: str(p.label).trim() || undefined });
+      meta = applyExplicitOverrides(studio.importFolderToInbox(source, { label: str(p.label).trim() || undefined }));
     } else {
       meta = studio.addLocalVideoToInbox({
         videoPath: videoArg || source,
         coverPath: str(p.cover).trim() || undefined,
-        title: str(p.title).trim() || undefined,
-        content: p.content !== undefined ? str(p.content) : undefined,
-        tags: p.tags !== undefined ? str(p.tags) : undefined,
-        platform: str(p.platform).trim() || undefined,
+        title: isParamProvided(p, 'title') ? str(p.title).trim() || undefined : undefined,
+        content: isParamProvided(p, 'content') ? str(p.content) : undefined,
+        tags: isParamProvided(p, 'tags') ? str(p.tags) : undefined,
+        platform: isParamProvided(p, 'platform') ? str(p.platform).trim() || undefined : undefined,
         platformTitles: collectPlatformTitles(p),
         label: str(p.label).trim() || undefined,
       });

@@ -112,7 +112,15 @@ describe('publish inbox API (projectless standalone upload center)', () => {
     const mpJson = (await mpRes.json()) as { item: { id: string; label: string } };
     expect(mpJson.item.label).toBe('拖入的发布包');
 
-    // 7. 删除条目
+    // 7. POST /cover 空对象返回 400（不误删已有封面），非法 path 类型返回 400（非 500）
+    expect((await studioRequest(s, 'POST', `/api/publish-inbox/${item.id}/cover`, '{}')).status).toBe(400);
+    expect((await studioRequest(s, 'POST', '/api/publish-inbox/import-bundle', '{"path":123}')).status).toBe(400);
+    // 修改原始本地视频不应篡改收件箱里的独立快照
+    fs.writeFileSync(localVideo, Buffer.from('MUTATED-SOURCE-VIDEO'));
+    const snapRes = await send(s, 'GET', `/api/publish-inbox/${item2.id}/media?role=video`);
+    expect(await snapRes.text()).toBe('LOCAL-VIDEO-CLIP2');
+
+    // 8. 删除条目
     const delRes = await studioRequest(s, 'DELETE', `/api/publish-inbox/${item2.id}`);
     expect(delRes.status).toBe(200);
     expect(delRes.body.deleted).toBe(item2.id);

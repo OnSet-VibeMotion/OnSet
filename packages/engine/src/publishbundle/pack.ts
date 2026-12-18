@@ -10,9 +10,17 @@ import { atomicWrite, removeTree } from '../fsutil';
 import { compareBytes, marshalIndent } from '../gojson';
 import { assertSafeZipPath, buildZip } from '../projectzip';
 import { decodeConfig } from '../validate/imageconfig';
-import { safeRelative } from '../validate/validate';
 import { compatVersion } from '../version';
 import { buildPublishMarkdown, normalizeTags, parsePublishDraft, probeVideoMeta, sha256Buffer } from './draft';
+import {
+  assertContainedRegularFile,
+  assertRegularFile,
+  findFallbackCover,
+  findProjectVideo,
+  mergeDraftOverrides,
+  sanitizeCoverExt,
+  sanitizeVideoExt,
+} from './pack_helpers';
 import {
   type PackPublishBundleOptions,
   type PackPublishBundleResult,
@@ -22,101 +30,8 @@ import {
   PublishBundleZipLimits,
   type PublishCoverImage,
   type PublishDraftData,
-  SupportedCoverExtensions,
-  SupportedVideoExtensions,
 } from './types';
 import { validatePublishBundleBytes } from './unpack';
-
-function assertRegularFile(filePath: string, label: string): string {
-  const abs = path.resolve(filePath);
-  let st: fs.Stats;
-  try {
-    st = fs.statSync(abs);
-  } catch (err) {
-    throw new Error(`${label}不存在或无法访问：${abs}`, { cause: err });
-  }
-  if (!st.isFile()) throw new Error(`${label}不是普通文件：${abs}`);
-  return abs;
-}
-
-function assertContainedRegularFile(root: string, rel: string, label: string): string {
-  safeRelative(root, rel);
-  const full = path.resolve(root, rel);
-  const realRoot = fs.realpathSync(root);
-  let realFull: string;
-  try {
-    realFull = fs.realpathSync(full);
-  } catch (err) {
-    throw new Error(`${label}不存在：${rel}`, { cause: err });
-  }
-  if (realFull !== realRoot && !realFull.startsWith(realRoot + path.sep)) {
-    throw new Error(`${label}越出项目目录：${rel}`);
-  }
-  if (!fs.statSync(realFull).isFile()) throw new Error(`${label}不是普通文件：${rel}`);
-  return realFull;
-}
-
-function findProjectVideo(projectRoot: string, draftVideoPath?: string): string {
-  const candidates = [draftVideoPath, 'final.mp4', 'production/audio/candidate.mp4'].filter((x): x is string =>
-    Boolean(x && x.trim() !== ''),
-  );
-  for (const rel of candidates) {
-    try {
-      return assertContainedRegularFile(projectRoot, rel, '成片视频');
-    } catch {
-      // 尝试下一个候选路径。
-    }
-  }
-  throw new Error(`项目目录里找不到成片视频（检查了 ${candidates.join('、')}）：${projectRoot}`);
-}
-
-function findFallbackCover(projectRoot: string): string | undefined {
-  const coversDir = path.join(projectRoot, 'covers');
-  if (!fs.existsSync(coversDir) || !fs.statSync(coversDir).isDirectory()) return undefined;
-  const entries = fs.readdirSync(coversDir).sort(compareBytes);
-  for (const name of entries) {
-    const ext = path.extname(name).toLowerCase();
-    if (!SupportedCoverExtensions.has(ext)) continue;
-    const rel = `covers/${name}`;
-    try {
-      return assertContainedRegularFile(projectRoot, rel, '封面图片');
-    } catch {
-      // 跳过异常条目。
-    }
-  }
-  return undefined;
-}
-
-function sanitizeCoverExt(filePath: string): string {
-  const ext = path.extname(filePath).toLowerCase();
-  if (!SupportedCoverExtensions.has(ext)) {
-    throw new Error(`不支持的封面图片格式（仅支持 png / jpg / jpeg / webp）：${filePath}`);
-  }
-  return ext === '.jpeg' ? '.jpg' : ext;
-}
-
-function sanitizeVideoExt(filePath: string): string {
-  const ext = path.extname(filePath).toLowerCase();
-  if (!SupportedVideoExtensions.has(ext)) {
-    throw new Error(`不支持的视频格式（仅支持 mp4 / mov / mkv / webm / m4v）：${filePath}`);
-  }
-  return ext;
-}
-
-function mergeDraftOverrides(base: PublishDraftData, opts: PackPublishBundleOptions): PublishDraftData {
-  const next: PublishDraftData = { ...base };
-  if (opts.title !== undefined && opts.title.trim() !== '') next.primary_title = opts.title.trim();
-  if (opts.content !== undefined) next.introduction = opts.content;
-  if (opts.tags !== undefined) next.hashtags = normalizeTags(opts.tags);
-  if (opts.platform !== undefined && opts.platform.trim() !== '') next.platform = opts.platform.trim();
-  if (opts.platformTitles && Object.keys(opts.platformTitles).length > 0) {
-    next.platform_titles = { ...(next.platform_titles ?? {}), ...opts.platformTitles };
-  }
-  if (opts.platformHashtags && Object.keys(opts.platformHashtags).length > 0) {
-    next.platform_hashtags = { ...(next.platform_hashtags ?? {}), ...opts.platformHashtags };
-  }
-  return next;
-}
 
 /** 打包便携发布包（.onset-publish.zip 或未压缩目录）。 */
 export function packPublishBundle(opts: PackPublishBundleOptions): PackPublishBundleResult {
@@ -143,36 +58,50 @@ export function packPublishBundle(opts: PackPublishBundleOptions): PackPublishBu
   if (hasProject) {
     const projectRoot = fs.realpathSync(path.resolve(opts.projectDir!));
     const publishFile = path.join(projectRoot, 'publish.md');
-    const existingDraft = fs.existsSync(publishFile)
-      ? parsePublishDraft(fs.readFileSync(publishFile, 'utf8'), publishFile)
-      : {
-          publish_status: 'ready' as const,
-          platform: 'unspecified',
-          workflow: 'project',
-          primary_title: path.basename(projectRoot),
-          introduction: '',
-          hashtags: [],
-          video: { path: 'final.mp4' },
-        };
+    let existingDraft: PublishDraftData;
+    if (fs.existsSync(publishFile) || fs.lstatSync(publishFile, { throwIfNoEntry: false })) {
+      const realPublish = assertContainedRegularFile(projectRoot, 'publish.md', '发布草稿');
+      existingDraft = parsePublishDraft(fs.readFileSync(realPublish, 'utf8'), realPublish);
+    } else {
+      existingDraft = {
+        publish_status: 'ready' as const,
+        platform: 'unspecified',
+        workflow: 'project',
+        primary_title: path.basename(projectRoot),
+        introduction: '',
+        hashtags: [],
+        video: { path: 'final.mp4' },
+      };
+    }
     absVideo = findProjectVideo(projectRoot, existingDraft.video.path);
     const videoExt = sanitizeVideoExt(absVideo);
     const videoRel = `media/video${videoExt}`;
     const videoMeta = probeVideoMeta(absVideo, videoRel);
-    const mergedVideo = {
-      ...existingDraft.video,
-      ...videoMeta,
-      path: videoRel,
-      sha256: videoMeta.sha256,
-      duration_seconds: videoMeta.duration_seconds ?? existingDraft.video.duration_seconds ?? null,
-      width_px: videoMeta.width_px ?? existingDraft.video.width_px ?? null,
-      height_px: videoMeta.height_px ?? existingDraft.video.height_px ?? null,
-      fps: videoMeta.fps ?? existingDraft.video.fps ?? null,
-      video_codec: videoMeta.video_codec || existingDraft.video.video_codec || '',
-      pixel_format: videoMeta.pixel_format || existingDraft.video.pixel_format || '',
-      audio_codec: videoMeta.audio_codec !== 'none' ? videoMeta.audio_codec : existingDraft.video.audio_codec || 'none',
-      audio_sample_rate_hz: videoMeta.audio_sample_rate_hz ?? existingDraft.video.audio_sample_rate_hz ?? null,
-      audio_channels: videoMeta.audio_channels ?? existingDraft.video.audio_channels ?? null,
-    };
+    // 仅在旧草稿的 video.sha256 与实际打包字节的哈希一致时复用旧规格，避免回退视频继承另一份视频的规格。
+    const sameVideo = Boolean(existingDraft.video.sha256 && existingDraft.video.sha256 === videoMeta.sha256);
+    const mergedVideo = sameVideo
+      ? {
+          ...existingDraft.video,
+          ...videoMeta,
+          path: videoRel,
+          sha256: videoMeta.sha256,
+          duration_seconds: videoMeta.duration_seconds ?? existingDraft.video.duration_seconds ?? null,
+          width_px: videoMeta.width_px ?? existingDraft.video.width_px ?? null,
+          height_px: videoMeta.height_px ?? existingDraft.video.height_px ?? null,
+          fps: videoMeta.fps ?? existingDraft.video.fps ?? null,
+          video_codec: videoMeta.video_codec || existingDraft.video.video_codec || '',
+          pixel_format: videoMeta.pixel_format || existingDraft.video.pixel_format || '',
+          audio_codec: videoMeta.audio_codec || existingDraft.video.audio_codec || '',
+          audio_sample_rate_hz:
+            videoMeta.audio_codec === 'none'
+              ? null
+              : (videoMeta.audio_sample_rate_hz ?? existingDraft.video.audio_sample_rate_hz ?? null),
+          audio_channels:
+            videoMeta.audio_codec === 'none'
+              ? null
+              : (videoMeta.audio_channels ?? existingDraft.video.audio_channels ?? null),
+        }
+      : videoMeta;
 
     // 解析主封面与平台封面
     let primaryCoverAbs: string | undefined;
@@ -188,10 +117,12 @@ export function packPublishBundle(opts: PackPublishBundleOptions): PackPublishBu
       primaryCoverAbs = findFallbackCover(projectRoot);
     }
 
+    const usedCoverKeys = new Set<string>();
     let primaryCoverRel: string | undefined;
     if (primaryCoverAbs) {
       primaryCoverRel = `media/cover${sanitizeCoverExt(primaryCoverAbs)}`;
       extraCovers.set(primaryCoverAbs, primaryCoverRel);
+      usedCoverKeys.add(primaryCoverRel.normalize('NFC').toLowerCase());
     }
 
     const mappedImages: PublishCoverImage[] = [];
@@ -203,11 +134,18 @@ export function packPublishBundle(opts: PackPublishBundleOptions): PackPublishBu
         if (already) return already;
         extraSeq++;
         const ext = sanitizeCoverExt(abs);
-        const stem = path
-          .basename(abs, path.extname(abs))
-          .replace(/[^a-zA-Z0-9_-]/g, '_')
-          .slice(0, 40);
-        const dest = `media/covers/${stem || `cover-${extraSeq}`}${ext}`;
+        const baseStem =
+          path
+            .basename(abs, path.extname(abs))
+            .replace(/[^a-zA-Z0-9_-]/g, '_')
+            .slice(0, 40) || `cover-${extraSeq}`;
+        let dest = `media/covers/${baseStem}${ext}`;
+        let suffix = 2;
+        while (usedCoverKeys.has(dest.normalize('NFC').toLowerCase())) {
+          dest = `media/covers/${baseStem}-${suffix}${ext}`;
+          suffix++;
+        }
+        usedCoverKeys.add(dest.normalize('NFC').toLowerCase());
         extraCovers.set(abs, dest);
         return dest;
       } catch {
@@ -273,6 +211,22 @@ export function packPublishBundle(opts: PackPublishBundleOptions): PackPublishBu
     );
   }
 
+  // 预检文件数与体积上限：在 readFileSync 分配内存之前拦截超限素材，ZIP 与目录模式统一生效。
+  const plannedFiles = 1 + extraCovers.size + 2; // video + covers + publish.md + manifest
+  if (plannedFiles > limits.maxFiles) {
+    throw new Error(`发布包文件数超过上限（${limits.maxFiles}）`);
+  }
+  let budgetBytes = fs.statSync(absVideo).size;
+  if (budgetBytes > limits.maxBytes) {
+    throw new Error(`视频文件超过发布包大小上限（${limits.maxBytes} 字节）：${absVideo}`);
+  }
+  for (const absCover of extraCovers.keys()) {
+    budgetBytes += fs.statSync(absCover).size;
+    if (budgetBytes > limits.maxBytes) {
+      throw new Error(`发布包素材总大小超过上限（${limits.maxBytes} 字节）`);
+    }
+  }
+
   const videoRel = assertSafeZipPath(draft.video.path);
   const videoBuf = fs.readFileSync(absVideo);
   files.set(videoRel, videoBuf);
@@ -283,8 +237,8 @@ export function packPublishBundle(opts: PackPublishBundleOptions): PackPublishBu
     files.set(assertSafeZipPath(relCover), fs.readFileSync(absCover));
   }
 
-  const publishMdText = buildPublishMarkdown(draft);
-  files.set('publish.md', Buffer.from(publishMdText, 'utf8'));
+  const publishMdBuf = Buffer.from(buildPublishMarkdown(draft), 'utf8');
+  files.set('publish.md', publishMdBuf);
 
   const sortedPaths = [...files.keys()].sort(compareBytes);
   const manifest: PublishBundleManifest = {
@@ -305,6 +259,10 @@ export function packPublishBundle(opts: PackPublishBundleOptions): PackPublishBu
   };
 
   const manifestBuf = Buffer.from(marshalIndent(manifest) + '\n', 'utf8');
+  const totalWithMeta = budgetBytes + publishMdBuf.length + manifestBuf.length;
+  if (totalWithMeta > limits.maxBytes) {
+    throw new Error(`发布包总大小超过上限（${limits.maxBytes} 字节）`);
+  }
   const absOut = path.resolve(opts.outPath);
 
   if (opts.dirMode) {

@@ -7,6 +7,7 @@
  * - 预览视频与封面（支持 Range 拖动）
  * - 以 inbox 目录作为工作上下文运行已安装的发布类插件（零破坏兼容全部现有插件）
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as flow from '../flow';
@@ -70,6 +71,16 @@ export async function publishInboxAPI(s: Server, request: Request, rest: string)
     return writeError(404, 'not_found', (err as Error).message);
   }
 
+  const withHostWrite = <T>(fn: () => T): T => {
+    const token = `inbox-edit-${crypto.randomBytes(4).toString('hex')}`;
+    s.beginShared(token, inboxRoot, '更新发布信息');
+    try {
+      return fn();
+    } finally {
+      s.endShared(token);
+    }
+  };
+
   if (parts.length === 1) {
     if (request.method === 'GET') {
       return writeJSON(200, goMap({ item: serializeInboxItem(readInboxMeta(id)) }));
@@ -96,7 +107,7 @@ export async function publishInboxAPI(s: Server, request: Request, rest: string)
       if (body.platform_hashtags !== undefined) patch.platform_hashtags = asTagsRecord(body.platform_hashtags) ?? {};
       if (typeof body.cover_path === 'string') patch.cover_path = body.cover_path;
       try {
-        const updated = updateInboxItem(id, patch);
+        const updated = withHostWrite(() => updateInboxItem(id, patch));
         return writeJSON(200, goMap({ item: serializeInboxItem(updated) }));
       } catch (err) {
         return writeError(400, 'update_failed', (err as Error).message);
@@ -112,7 +123,7 @@ export async function publishInboxAPI(s: Server, request: Request, rest: string)
     return methodNotAllowed('GET, PATCH, DELETE');
   }
 
-  if (parts.length === 2 && parts[1] === 'cover') return handleCoverUpdate(id, request);
+  if (parts.length === 2 && parts[1] === 'cover') return handleCoverUpdate(id, request, withHostWrite);
 
   if (parts.length === 2 && parts[1] === 'media') {
     if (request.method !== 'GET' && request.method !== 'HEAD') return methodNotAllowed('GET');

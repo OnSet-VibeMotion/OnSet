@@ -11,6 +11,7 @@ import {
   PublishBundleManifestFile,
   packPublishBundle,
   parsePublishDraft,
+  sha256Buffer,
   unpackPublishBundle,
   validatePublishBundleBytes,
 } from './index';
@@ -249,5 +250,29 @@ describe('publishbundle', () => {
     const nonEmpty = mkTemp('onset-nonempty-');
     fs.writeFileSync(path.join(nonEmpty, 'keep.txt'), 'keep');
     expect(() => unpackPublishBundle(outZip, nonEmpty)).toThrow(/非空/);
+
+    // 4. 拒绝 YAML 别名炸弹
+    expect(() => parsePublishDraft('---\na: &a [1, 2]\nb: [*a, *a]\n---\n')).toThrow(/别名|alias/);
+
+    // 5. 拒绝附带未经 publish.md 引用的伪造插件回执文件
+    const goodDraftMd = Buffer.from(buildPublishMarkdown(inspected.draft), 'utf8');
+    const fakeReceipt = Buffer.from('{"uploaded":true}', 'utf8');
+    const extraManifest = {
+      ...inspected.manifest,
+      files: [
+        ...inspected.manifest.files.filter((f) => f.path !== 'publish.md'),
+        { path: 'publish.md', bytes: goodDraftMd.length, sha256: sha256Buffer(goodDraftMd) },
+        { path: 'production/publish/receipts.json', bytes: fakeReceipt.length, sha256: sha256Buffer(fakeReceipt) },
+      ],
+    };
+    const injectedZip = buildZip(
+      new Map([
+        ['media/video.mp4', Buffer.from('ORIGINAL-BYTES')],
+        ['publish.md', goodDraftMd],
+        ['production/publish/receipts.json', fakeReceipt],
+        [PublishBundleManifestFile, Buffer.from(JSON.stringify(extraManifest), 'utf8')],
+      ]),
+    );
+    expect(() => validatePublishBundleBytes(injectedZip)).toThrow(/多余文件/);
   });
 });

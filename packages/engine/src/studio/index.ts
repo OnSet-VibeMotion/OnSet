@@ -18,6 +18,7 @@ export {
   resetGate,
   storyboardGateFor,
 } from './progress';
+export { addLocalVideoToInbox, importBundleToInbox, importFolderToInbox } from './publish_inbox_import';
 export {
   evaluateInboxStationStatuses,
   type InboxStationStatus,
@@ -26,10 +27,7 @@ export {
 } from './publish_inbox_status';
 export {
   type AddLocalVideoInput,
-  addLocalVideoToInbox,
   deleteInboxItem,
-  importBundleToInbox,
-  importFolderToInbox,
   isValidInboxId,
   listInboxMetas,
   PublishInboxDirEnv,
