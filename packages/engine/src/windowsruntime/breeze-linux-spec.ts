@@ -16,20 +16,20 @@ export const BreezeModelRevision = '73ce4162f6cce370dd533c6782b772135c1b2a8e';
 
 export const LinuxBreezeCudaBinAsset: Asset = {
   url: `https://github.com/0xShug0/audio.cpp/releases/download/v${BreezeLinuxVersion}/audio-v${BreezeLinuxVersion}-bin-ubuntu-x64-cuda12.8-colab.tar.gz`,
-  sha256: '5b6708aa781a8a7b08d506abc6104ff9e642cb33c4271c768e81205c4c8df686',
-  size: 229825141,
+  sha256: '412fd386ad79e722378edd07d6227682bcff096834e11aefa9227c11c75fac6d',
+  size: 236328304,
 };
 
 export const LinuxBreezeCudaRtAsset: Asset = {
   url: `https://github.com/0xShug0/audio.cpp/releases/download/v${BreezeLinuxVersion}/audio-v${BreezeLinuxVersion}-cudart-ubuntu-x64-cuda12.8.tar.gz`,
-  sha256: '48ab6515a4a924c128309bdeebed10c8e6a647f0399e66d46c986c6ba4e7c50f',
-  size: 787014404,
+  sha256: '56dd1dbc08d0da2b6455234c5940bf422fda0b107bcc9e2978d840507b37d158',
+  size: 787021645,
 };
 
 export const LinuxBreezeCpuBinAsset: Asset = {
   url: `https://github.com/0xShug0/audio.cpp/releases/download/v${BreezeLinuxVersion}/audio-v${BreezeLinuxVersion}-bin-ubuntu-x64-cpu-portable.tar.gz`,
-  sha256: '02756c556d78ccca8040cab6fbc6c7bf57d4f6ed70fe534e8a9e846bab464687',
-  size: 70154506,
+  sha256: '40e5535ba091ddb4f9e7daaa9ea46eea95d7c6b05b1f70634e34770d080a0bca',
+  size: 77739307,
 };
 
 export const LinuxCudaRuntimeFiles = [

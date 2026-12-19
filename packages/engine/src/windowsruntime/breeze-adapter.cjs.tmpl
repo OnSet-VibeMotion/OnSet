@@ -1,4 +1,4 @@
-// Native Breeze TTS 2 adapter (Windows CUDA & Linux CUDA/CPU): audio.cpp 0.9.4 + Q8_0 GGUF.
+// Native Breeze TTS 2 adapter (Windows CUDA & Linux CUDA/CPU): audio.cpp 0.9.8 + Q8_0 GGUF.
 const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
@@ -44,17 +44,17 @@ function resolveBackend(flagValue) {
     // Fall back to checking installed runtime directories.
   }
   const base = path.join(home, 'tools', 'audio-cpp');
-  if (fs.existsSync(path.join(base, 'v0.9.4-cuda'))) return 'cuda';
-  if (fs.existsSync(path.join(base, 'v0.9.4-cpu'))) return 'cpu';
+  if (fs.existsSync(path.join(base, 'v0.9.8-cuda'))) return 'cuda';
+  if (fs.existsSync(path.join(base, 'v0.9.8-cpu'))) return 'cpu';
   return 'cpu';
 }
 
 function resolveBinaryDir(backend) {
   const base = path.join(home, 'tools', 'audio-cpp');
-  if (isWin) return path.join(base, 'v0.9.4');
-  const perBackend = path.join(base, 'v0.9.4-' + backend);
+  if (isWin) return path.join(base, 'v0.9.8');
+  const perBackend = path.join(base, 'v0.9.8-' + backend);
   if (fs.existsSync(perBackend)) return perBackend;
-  return path.join(base, 'v0.9.4');
+  return path.join(base, 'v0.9.8');
 }
 
 function childEnvFor(binaryDir) {
@@ -298,7 +298,7 @@ async function main() {
   const backend = resolveBackend(values['--backend']);
   const binaryDir = resolveBinaryDir(backend);
   const instruction = values['--instruct'] || values['--instruction'];
-  console.error('[onset-breeze] backend=' + backend + '; Breeze TTS 2 Q8_0; audio.cpp 0.9.4');
+  console.error('[onset-breeze] backend=' + backend + '; Breeze TTS 2 Q8_0; audio.cpp 0.9.8');
 
   const cliBin = path.join(binaryDir, isWin ? 'audiocpp_cli.exe' : 'audiocpp_cli');
   if (isWin || fs.existsSync(cliBin)) {

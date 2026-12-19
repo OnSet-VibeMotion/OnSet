@@ -90,7 +90,7 @@ const ffmpegAssets: Record<string, FFmpegPlatformAssets> = {
 };
 
 /** uv（astral-sh/uv）：给 Python 类工具建环境，它自己下载独立的 Python，不依赖系统 Python。 */
-export const UVVersion = '0.13.1';
+export const UVVersion = '0.14.0';
 
 export type UVPlatformAsset = (Asset & { format: 'tar.gz'; dir: string }) | (Asset & { format: 'zip' });
 
@@ -98,41 +98,41 @@ const uvAssets: Record<string, UVPlatformAsset> = {
   'darwin/arm64': {
     format: 'tar.gz',
     url: `https://github.com/astral-sh/uv/releases/download/${UVVersion}/uv-aarch64-apple-darwin.tar.gz`,
-    sha256: 'cfe454573412ff7380d15fc7dae5997ab53ffce72fce0a78e91ddbc84001acd2',
-    size: 14280170,
+    sha256: '9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1',
+    size: 14761448,
     dir: 'uv-aarch64-apple-darwin',
   },
   'darwin/x64': {
     format: 'tar.gz',
     url: `https://github.com/astral-sh/uv/releases/download/${UVVersion}/uv-x86_64-apple-darwin.tar.gz`,
-    sha256: 'bb7b805bdcf3d0bc8c74ceb94569e6b3e8aa35bd492acdbb9d46bf46d9d4ff6b',
-    size: 17491796,
+    sha256: '07fdb9ee2c47f75a690aa112499a47795d16f4d4c6003e1fb039d129a7f75f45',
+    size: 17705571,
     dir: 'uv-x86_64-apple-darwin',
   },
   'win32/x64': {
     format: 'zip',
     url: `https://github.com/astral-sh/uv/releases/download/${UVVersion}/uv-x86_64-pc-windows-msvc.zip`,
-    sha256: '3b2661a463a5baea7f5076ea2b25ab71d77f36a6c0d809e5350651792f80a672',
-    size: 15308685,
+    sha256: '4599e5fcab7f4eb1c1524c2ead0a95f825971b5d32015cdc22477193b4b7e27f',
+    size: 15809813,
   },
   'win32/arm64': {
     format: 'zip',
     url: `https://github.com/astral-sh/uv/releases/download/${UVVersion}/uv-aarch64-pc-windows-msvc.zip`,
-    sha256: 'ec7846a5939b4654afee24f2d82bf6fde71bd7a6952d7748f1135ab301dd0a49',
-    size: 15802989,
+    sha256: '8499027486706f43a068b484e8ff22cc2eafe84d9207da46de848832544ff404',
+    size: 16033577,
   },
   'linux/x64': {
     format: 'tar.gz',
     url: `https://github.com/astral-sh/uv/releases/download/${UVVersion}/uv-x86_64-unknown-linux-gnu.tar.gz`,
-    sha256: 'eadd9d27c134ab5ac1ffd4473b97a741407f3ea238288f03121fc4deddf90220',
-    size: 16738706,
+    sha256: '5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9',
+    size: 17300110,
     dir: 'uv-x86_64-unknown-linux-gnu',
   },
   'linux/arm64': {
     format: 'tar.gz',
     url: `https://github.com/astral-sh/uv/releases/download/${UVVersion}/uv-aarch64-unknown-linux-gnu.tar.gz`,
-    sha256: '9041c73c99fdc5892cf128140beb354eca9231d502068cc36e6cb53a8e59ad14',
-    size: 15838367,
+    sha256: '8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef',
+    size: 16372297,
     dir: 'uv-aarch64-unknown-linux-gnu',
   },
 };
