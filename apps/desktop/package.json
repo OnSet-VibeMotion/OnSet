@@ -17,26 +17,26 @@
     "test:e2e": "npm run build -w @onset-vibemotion/cli && npm run build && playwright test"
   },
   "devDependencies": {
-    "@playwright/test": "^1.64.1",
+    "@playwright/test": "^1.66.1",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
-    "@testing-library/user-event": "14.6.8",
-    "@types/node": "^22.20.5",
-    "@types/react": "^19.3.0",
+    "@testing-library/user-event": "14.6.15",
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.2.1",
-    "dompurify": "3.4.18",
-    "electron": "45.2.3",
+    "@vitejs/plugin-react": "^6.3.1",
+    "dompurify": "3.5.1",
+    "electron": "45.8.2",
     "electron-builder": "^26.18.0",
     "electron-updater": "6.8.12",
     "esbuild": "^0.28.2",
     "jsdom": "30.1.3",
-    "marked": "18.1.1",
+    "marked": "18.4.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^5.9.3",
-    "vite": "^8.3.6",
-    "vitest": "^5.1.0"
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
   },
   "build": {
     "appId": "com.chouheiwa.onset",
@@ -116,7 +116,7 @@
       }
     ],
     "asar": true,
-    "electronVersion": "45.2.3"
+    "electronVersion": "45.8.2"
   },
   "author": "chouheiwa"
 }

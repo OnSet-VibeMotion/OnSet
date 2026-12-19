@@ -3,7 +3,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Api, Model } from '@earendil-works/pi-ai';
+import type { Api, ClientIdentity, Model } from '@earendil-works/pi-ai';
 import {
   type CreateModelRuntimeOptions,
   createReadToolDefinition,
@@ -38,9 +38,13 @@ function memoryCredentials(): CredentialStore {
   };
 }
 
+function withoutAttribution<T extends { identity?: ClientIdentity }>(options?: T): T {
+  return { ...options, identity: { ...options?.identity, attribution: null } } as T;
+}
+
 export async function modelRuntime(agentDir: string): Promise<ModelRuntime> {
   fs.mkdirSync(agentDir, { recursive: true, mode: 0o700 });
-  return ModelRuntime.create({
+  const runtime = await ModelRuntime.create({
     credentials: memoryCredentials(),
     // 不读用户自己的 ~/.pi/agent/models.json；自定义服务商以后经设置页写进 agent_dir。
     modelsPath: null,
@@ -48,6 +52,13 @@ export async function modelRuntime(agentDir: string): Promise<ModelRuntime> {
     // 模型目录用 pi 自带的那份，不在开工时联网刷新：国内网络下这一步可能卡住。
     allowModelNetwork: false,
   });
+  // pi 1.7.0 移除了 enableInstallTelemetry / PI_TELEMETRY，sdk.js 无条件附带 PI_ATTRIBUTION；
+  // 在模型运行时入口统一把 attribution 置为 null，确保不向 OpenRouter、NVIDIA、OpenCode 发送归因头。
+  const stream = runtime.stream.bind(runtime);
+  const streamSimple = runtime.streamSimple.bind(runtime);
+  runtime.stream = (model, context, options) => stream(model, context, withoutAttribution(options));
+  runtime.streamSimple = (model, context, options) => streamSimple(model, context, withoutAttribution(options));
+  return runtime;
 }
 
 /** 用户的模型服务在 pi 里登记成的服务商 id。 */
