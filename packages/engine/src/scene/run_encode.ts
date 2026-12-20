@@ -15,7 +15,7 @@ import { fingerprint, refreshRecordOutput, writeRecord } from './record';
 import { type EncodeScenePreviewResult, encodeScenePreview } from './run_preview';
 import { verifyOutput, type Writer } from './run_verify';
 import { sandboxAvailable, sandboxed, sandboxProfile } from './sandbox';
-import { contained, findProjectRoot, outputPath, type Scene, sceneCanvas } from './scene';
+import { contained, findProjectRoot, outputPath, type Scene, sceneCanvas, withMotionBlur } from './scene';
 import { resolveAllSkills, skillsEnvironment } from './skills';
 
 /** SIGTERM 之后等渲染器进程组自行退出的时间（毫秒）。 */
@@ -140,6 +140,20 @@ export async function encodeScene(
       if (mbConfig.mode !== 'off') {
         const canvas = sceneCanvas(s);
         const totalFrames = Math.max(1, goRound(s.duration_seconds * canvas.fps));
+        const projectRoot = findProjectRoot(s.directory);
+        let wrapBrowserLaunch: ((argv: string[]) => string[]) | undefined;
+        if (!unsafe && projectRoot !== '' && sandboxAvailable()) {
+          const profile = sandboxProfile({
+            sceneDir: s.directory,
+            projectRoot,
+            env: { ...baseEnv, ...renderEnv },
+            toolStateDirs: [],
+            readDirs: sandboxReadDirs(browser, childEnv, cliEnv),
+          });
+          // macOS Seatbelt prohibits nested sandbox_init() inside Chromium GPU/renderer helpers;
+          // outer sandboxProfile enforces filesystem isolation, so pass --no-sandbox to Chromium.
+          wrapBrowserLaunch = (argv) => sandboxed([...argv, '--no-sandbox'], profile);
+        }
         userOutput.write(
           `[${s.id}] 正在以线性光快门运动模糊直接出片（mode=${mbConfig.mode}，shutter=${mbConfig.shutterAngle}°，${canvas.widthPx}×${canvas.heightPx} @ ${canvas.fps}fps，${totalFrames} 帧）…\n`,
         );
@@ -154,6 +168,7 @@ export async function encodeScene(
           toolchain: mediaprobe.newToolchain(baseEnv),
           motionBlur: mbConfig,
           signal,
+          wrapBrowserLaunch,
         });
       } else {
         const cli = hyperframes.requireCLI(cliEnv);
@@ -207,16 +222,26 @@ export async function encodeScene(
       const destination = contained(s.directory, s.output, 'output');
       fs.mkdirSync(path.dirname(destination), { recursive: true });
       fs.renameSync(outputPath(candidate), destination);
-      if (!refreshRecordOutput(s)) {
-        const renderer = s.renderer !== '' ? s.renderer : cfg.renderer;
-        if (renderer) {
-          try {
-            const skillEnv = skillsEnvironment(baseEnv, cfg.overlay);
-            const resolvedSkills = resolveAllSkills(renderer, s.directory, skillEnv, s);
-            writeRecord(s, fingerprint(s, renderer, resolvedSkills, undefined, skillEnv));
-          } catch {
-            // 没有旧记录且算不出技能指纹时保留新视频，不阻断直接出片。
-          }
+      const recordedScene = mbConfig.mode !== 'off' ? withMotionBlur(s, mbConfig) : s;
+      const renderer = s.renderer !== '' ? s.renderer : cfg.renderer;
+      let recordUpdated = false;
+      if (mbConfig.mode !== 'off' && renderer) {
+        try {
+          const skillEnv = skillsEnvironment(baseEnv, cfg.overlay);
+          const resolvedSkills = resolveAllSkills(renderer, s.directory, skillEnv, recordedScene);
+          writeRecord(recordedScene, fingerprint(recordedScene, renderer, resolvedSkills, undefined, skillEnv));
+          recordUpdated = true;
+        } catch {
+          // 算不出技能指纹时退回刷新产物摘要，不阻断直接出片。
+        }
+      }
+      if (!recordUpdated && !refreshRecordOutput(s) && renderer) {
+        try {
+          const skillEnv = skillsEnvironment(baseEnv, cfg.overlay);
+          const resolvedSkills = resolveAllSkills(renderer, s.directory, skillEnv, recordedScene);
+          writeRecord(recordedScene, fingerprint(recordedScene, renderer, resolvedSkills, undefined, skillEnv));
+        } catch {
+          // 没有旧记录且算不出技能指纹时保留新视频，不阻断直接出片。
         }
       }
       if (mbStats) {

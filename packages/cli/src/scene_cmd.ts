@@ -256,11 +256,12 @@ strict_coverage 让它在渲染前直接失败——漏掉一镜要等全部渲�
       if (!unstarted.has(s.id)) scene.verifyBlockInputs(s);
       scene.verifyTimingInputs(s);
     }
-    // 召回在判定复用之前做：召回的记忆是输入指纹的一项，记忆变了镜头要能被判成 Stale。
+    // 召回在判定复用之前做：召回的记忆与非 off 运动模糊都是输入指纹的一项，变了要能被判成 Stale。
     const run = newRunID();
     for (let i = 0; i < scenes.length; i++) {
       if (unstarted.has(scenes[i].id)) continue;
       scenes[i] = attachMemory(scenes[i], cfg, err, run);
+      if (motionBlur) scenes[i] = scene.withMotionBlur(scenes[i], motionBlur);
       if (bool(p.fresh)) scenes[i] = { ...scenes[i], fresh: true };
     }
     // 每个镜头这一批里全部尝试（含重试）的用量，渲染结束后填进报告。
@@ -344,7 +345,6 @@ strict_coverage 让它在渲染前直接失败——漏掉一镜要等全部渲�
           const outcome = initial.get(s.id);
           if (outcome) throw outcome;
           s = scene.withRenderWorkers(s, workers);
-          if (motionBlur) s = scene.withMotionBlur(s, motionBlur);
           try {
             await scene.run(s, cfg, envutil.isUnsafe(unsafe), currentEnvironment(), out, tolerance, sig);
           } catch (e) {

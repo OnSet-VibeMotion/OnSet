@@ -180,8 +180,15 @@ export class SmearAccumulator {
 
     const meanRatio = highCount > 0 ? round4(ratios.reduce((a, b) => a + b, 0) / highCount) : null;
     const medianRatio = highCount > 0 ? round4(medianOf(ratios)!) : null;
-    const minRatio = highCount > 0 ? round4(Math.min(...ratios)) : null;
-    const maxRatio = highCount > 0 ? round4(Math.max(...ratios)) : null;
+    let minVal = Number.POSITIVE_INFINITY;
+    let maxVal = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < ratios.length; i++) {
+      const r = ratios[i]!;
+      if (r < minVal) minVal = r;
+      if (r > maxVal) maxVal = r;
+    }
+    const minRatio = highCount > 0 ? round4(minVal) : null;
+    const maxRatio = highCount > 0 ? round4(maxVal) : null;
     const meanSpeed = highCount > 0 ? round4(this.samples.reduce((a, s) => a + s.motion_speed_px, 0) / highCount) : 0;
     const strobingRatio = highCount > 0 ? round4(strobingFrames / highCount) : 0;
 

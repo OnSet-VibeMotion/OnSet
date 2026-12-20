@@ -126,7 +126,8 @@ export interface Scene {
    */
   designOnly?: boolean;
   /**
-   * 物理快门线性光运动模糊配置（来自 CLI --motion-blur / --shutter-angle），不来自 scene.json、不参与输入指纹。
+   * 物理快门线性光运动模糊配置（来自 CLI --motion-blur / --shutter-angle），不来自 scene.json；
+   * 仅非 off 模式进入渲染指纹，off 保持缺省与老记录逐字节兼容。
    */
   motionBlur?: MotionBlurConfig;
   /**

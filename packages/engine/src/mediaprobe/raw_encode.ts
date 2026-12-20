@@ -140,7 +140,8 @@ export async function encodeRawRgbVideoFromPipe(t: Toolchain, opts: EncodeRawRgb
       if (pipeDone || stdin.destroyed || stdin.writableEnded) {
         throw pipeError ?? new Error('FFmpeg 输入管道已关闭');
       }
-      const chunk = Buffer.from(rgb.buffer, rgb.byteOffset, rgb.byteLength);
+      // Copy frame bytes before queueing so callers can safely reuse their output buffer immediately.
+      const chunk = Buffer.from(rgb);
       if (!stdin.write(chunk)) {
         await new Promise<void>((resolve, reject) => {
           if (pipeDone) {

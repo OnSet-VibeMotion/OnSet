@@ -95,8 +95,11 @@ export async function executeRender(ctx: RenderExecutionContext): Promise<void> 
       toolchain: mediaprobe.newToolchain(baseEnv),
       motionBlur: mbConfig!,
       signal,
+      wrapBrowserLaunch: (argv) => {
+        const wrapped = confine({ argv, env: {}, stdin: '' }).argv;
+        return wrapped[0]?.endsWith('sandbox-exec') ? [...wrapped, '--no-sandbox'] : wrapped;
+      },
     });
-    mbApplied = true;
     userOutput.write(
       `[${s.id}] 运动模糊渲染完成（mode=${stats.mode}，shutter=${stats.shutter_angle}°，模糊 ${stats.blurred_frames}/${stats.total_frames} 帧，采样 ${stats.total_captures} 次）\n`,
     );
@@ -163,6 +166,7 @@ export async function executeRender(ctx: RenderExecutionContext): Promise<void> 
       fs.mkdirSync(path.dirname(destination), { recursive: true });
       const finalDestination = contained(s.directory, s.output, 'output');
       fs.renameSync(outputPath(candidate), finalDestination);
+      if (mbEnabled) mbApplied = true;
     } finally {
       fs.rmSync(stage, { recursive: true, force: true });
       writeLive(s.directory, s.id, live);
@@ -174,6 +178,7 @@ export async function executeRender(ctx: RenderExecutionContext): Promise<void> 
       await encodeHandoff(stderrFile, userFile);
     } catch (error) {
       if (signal?.aborted || error instanceof RenderLogError) throw error;
+      mbApplied = false;
       const detail = (error as Error).message.slice(0, 4000);
       show(RenderRepairMessage, userFile);
       userOutput.write(`[${s.id}] ${detail.split('\n')[0]}\n`);

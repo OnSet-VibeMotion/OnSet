@@ -40,8 +40,10 @@ defineOp({
   },
   run: async (p, { out, signal }) => {
     const video = str(p.video);
-    const strobingThreshold = num(p.strobing_threshold) || mediaprobe.DefaultSmearStrobingThreshold;
-    const blurredThreshold = num(p.blurred_threshold) || mediaprobe.DefaultSmearBlurredThreshold;
+    const strobingThreshold =
+      p.strobing_threshold === undefined ? mediaprobe.DefaultSmearStrobingThreshold : num(p.strobing_threshold);
+    const blurredThreshold =
+      p.blurred_threshold === undefined ? mediaprobe.DefaultSmearBlurredThreshold : num(p.blurred_threshold);
     if (!(blurredThreshold > 0 && strobingThreshold > blurredThreshold)) {
       throw new ParamError('参数无效：必须满足 0 < blurred_threshold < strobing_threshold');
     }
@@ -69,9 +71,15 @@ defineOp({
     );
     if (outPath) out.write(`报告：${outPath}\n`);
     if (bool(p.strict) && !report.passed) {
-      throw new Error(
-        `方向拖影探针未通过：高速运动帧呈现锐利频闪（median_smear_ratio=${medianText} >= ${strobingThreshold}）`,
-      );
+      const reasons: string[] = [];
+      if (s.median_smear_ratio !== null && s.median_smear_ratio >= strobingThreshold) {
+        reasons.push(`median_smear_ratio=${medianText} >= ${strobingThreshold}`);
+      }
+      if (s.strobing_ratio >= 0.5) {
+        reasons.push(`strobing_ratio=${formatFixed(s.strobing_ratio, 3)} >= 0.500`);
+      }
+      const detail = reasons.length > 0 ? reasons.join('，') : `verdict=${s.verdict}`;
+      throw new Error(`方向拖影探针未通过：高速运动帧呈现锐利频闪（${detail}）`);
     }
     return { data: report };
   },

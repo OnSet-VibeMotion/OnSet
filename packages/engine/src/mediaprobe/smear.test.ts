@@ -263,6 +263,40 @@ describe('mediaprobe directional smear verification probe', () => {
     expect(dBlur.summary.median_smear_ratio!).toBeLessThan(dSharp.summary.median_smear_ratio!);
   });
 
+  it('does not falsely flag blurred diagonal axis-aligned boxes as strobing while keeping horizontal control strict', () => {
+    const diagBox = {
+      width: 280,
+      height: 220,
+      totalFrames: 12,
+      fps: 30,
+      startX: 50,
+      startY: 45,
+      vxPerFrame: 12,
+      vyPerFrame: 12,
+      boxW: 52,
+      boxH: 52,
+    };
+    const diag1x = analyzeSmearFrames(synthesizeMovingSequence({ ...diagBox, samples: 1 }).grayFrames, 280, 220);
+    const diag4x = analyzeSmearFrames(synthesizeMovingSequence({ ...diagBox, samples: 4 }).grayFrames, 280, 220);
+    const diag8x = analyzeSmearFrames(synthesizeMovingSequence({ ...diagBox, samples: 8 }).grayFrames, 280, 220);
+    // Directional sector filtering separates true diagonal blur flanks from 45°-coupled axis-aligned edges
+    expect(diag1x.passed).toBe(false);
+    expect(diag1x.summary.verdict).toBe('strobing');
+    expect(diag4x.passed).toBe(true);
+    expect(diag4x.summary.verdict).toBe('blurred');
+    expect(diag4x.summary.median_smear_ratio!).toBeLessThan(DefaultSmearBlurredThreshold);
+    expect(diag8x.passed).toBe(true);
+    expect(diag8x.summary.verdict).toBe('blurred');
+    expect(diag8x.summary.median_smear_ratio!).toBeLessThan(DefaultSmearBlurredThreshold);
+
+    // Horizontal control still cleanly distinguishes 1x strobing vs 4x blurred
+    const horiz = { ...diagBox, vyPerFrame: 0, startY: 110 };
+    const hSharp = analyzeSmearFrames(synthesizeMovingSequence({ ...horiz, samples: 1 }).grayFrames, 280, 220);
+    const hBlur = analyzeSmearFrames(synthesizeMovingSequence({ ...horiz, samples: 4 }).grayFrames, 280, 220);
+    expect(hSharp.summary.verdict).toBe('strobing');
+    expect(hBlur.summary.verdict).toBe('blurred');
+  });
+
   it.skipIf(!hasFfmpeg)('probes real H.264 MP4s encoded via encodeRawRgbVideoFromPipe', async () => {
     const dir = tempDir();
     const toolchain = newToolchain(process.env as Record<string, string>);

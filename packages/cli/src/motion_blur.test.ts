@@ -92,6 +92,24 @@ describe('Wave 10-A CLI & MCP wiring: motion blur flags + media_smear_probe (+0 
     expect(badAngle.code).toBe(1);
     expect(JSON.parse(badAngle.out).error).toContain('shutter_angle');
 
+    for (const cmdArgs of [
+      ['scene', 'encode', dir, '--motion-blur', 'auto', '--shutter-angle', '0', '--json'],
+      ['scene', 'run', dir, '--motion-blur', 'auto', '--shutter-angle', '0', '--json'],
+      ['scene', 'run-all', dir, '--motion-blur', 'auto', '--shutter-angle', '0', '--json'],
+    ]) {
+      const zeroAngle = await runCmd(cmdArgs);
+      expect(zeroAngle.code).toBe(1);
+      expect(JSON.parse(zeroAngle.out).error).toContain('shutter_angle');
+    }
+
+    const zeroBlurred = await runCmd(['media', 'smear-probe', dir, '--blurred-threshold', '0', '--json']);
+    expect(zeroBlurred.code).toBe(1);
+    expect(JSON.parse(zeroBlurred.out).error).toContain('blurred_threshold');
+
+    const zeroStrobing = await runCmd(['media', 'smear-probe', dir, '--strobing-threshold', '0', '--json']);
+    expect(zeroStrobing.code).toBe(1);
+    expect(JSON.parse(zeroStrobing.out).error).toContain('strobing_threshold');
+
     const previewConflict = await runCmd(['scene', 'encode', dir, '--preview', '--motion-blur', 'auto', '--json']);
     expect(previewConflict.code).toBe(1);
     expect(JSON.parse(previewConflict.out).error).toContain('preview');

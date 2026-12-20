@@ -1,4 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { fingerprint, load as loadScene, withMotionBlur } from '../scene';
+import { resolveServedFile } from '../sceneqa';
 import {
   accumulateLinearRgb,
   DefaultAutoMadThreshold,
@@ -228,5 +233,59 @@ describe('motionblur shutter-angle temporal window & adaptive velocity gating', 
     const x8Res = await runMode('8x');
     expect(x8Res.stats.blurred_frames).toBe(totalFrames);
     expect(x8Res.stats.total_captures).toBe(totalFrames * 8);
+  });
+});
+
+describe('motionblur security & fingerprint integration', () => {
+  const temps: string[] = [];
+  afterEach(() => {
+    for (const d of temps.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  it('blocks .env and .env.* in scene static server', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-mb-sec-'));
+    temps.push(dir);
+    fs.writeFileSync(path.join(dir, 'index.html'), '<html></html>');
+    fs.writeFileSync(path.join(dir, '.env'), 'SECRET=1\n');
+    fs.writeFileSync(path.join(dir, '.env.local'), 'SECRET=2\n');
+    fs.mkdirSync(path.join(dir, 'nested'));
+    fs.writeFileSync(path.join(dir, 'nested', '.env.production'), 'SECRET=3\n');
+    const real = fs.realpathSync(dir);
+
+    expect(resolveServedFile(real, '', '/index.html')).toBe(path.join(real, 'index.html'));
+    expect(resolveServedFile(real, '', '/.env')).toBeNull();
+    expect(resolveServedFile(real, '', '/.env.local')).toBeNull();
+    expect(resolveServedFile(real, '', '/nested/.env.production')).toBeNull();
+  });
+
+  it('preserves off fingerprint byte-compatibility while differentiating non-off motion blur configs', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-mb-fp-'));
+    temps.push(dir);
+    const sceneDir = path.join(dir, 'scenes', 'scene-001');
+    fs.mkdirSync(sceneDir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'onset.conf'), 'RENDERER=claude\n');
+    fs.writeFileSync(path.join(dir, 'frame.md'), '---\ncanvas:\n  width_px: 1920\n  height_px: 1080\n  fps: 30\n---\n');
+    fs.writeFileSync(path.join(sceneDir, 'transcript.srt'), '1\n00:00:00,000 --> 00:00:01,000\nhi\n');
+    fs.writeFileSync(
+      path.join(sceneDir, 'scene.json'),
+      JSON.stringify({
+        id: 'scene-001',
+        duration_seconds: 1,
+        output: 'out.mp4',
+        transcript: 'transcript.srt',
+        text: 'hi',
+      }),
+    );
+    const s = loadScene(sceneDir);
+    const fpDefault = fingerprint(s, 'claude', {});
+    const fpOff = fingerprint(withMotionBlur(s, { mode: 'off' }), 'claude', {});
+    const fpAuto = fingerprint(withMotionBlur(s, { mode: 'auto', shutterAngle: 180 }), 'claude', {});
+    const fp4x = fingerprint(withMotionBlur(s, { mode: '4x', shutterAngle: 180 }), 'claude', {});
+
+    expect(fpOff.fingerprint).toBe(fpDefault.fingerprint);
+    expect(fpOff.parts).toEqual(fpDefault.parts);
+    expect(fpAuto.fingerprint).not.toBe(fpDefault.fingerprint);
+    expect(fp4x.fingerprint).not.toBe(fpAuto.fingerprint);
+    expect(fp4x.parts?.motion_blur).toBeTruthy();
   });
 });

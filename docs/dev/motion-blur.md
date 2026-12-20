@@ -25,14 +25,18 @@
 
 - **高速帧判定**：相邻帧灰度 MAD `>= 1.5`、块匹配主导位移速度 `>= 3.0 px/帧`（扫描宽默认 480px）、双角方向一致性 `coherence >= 0.35`。
 - **方向梯度比（`smear_ratio`）**：将 3×3 Sobel 梯度 `(Gx, Gy)` 投影到主导运动单位向量 `dir` 及其正交轴，分别对有效边缘像素（`|g| >= 6.0`）统计沿运动轴与垂直运动轴的均方梯度能量，取 `sqrt(along_energy / cross_energy)`，消除物体宽高比偏置。
-- **判定阈值**：
-  - `smear_ratio >= 0.85`：高速锐利频闪（`strobing`，`passed = false`）；
-  - `smear_ratio < 0.78`：真实方向运动模糊（`blurred`，`passed = true`）；
-  - `[0.78, 0.85)`：边界区（`borderline`）；无高速帧时返回 `no_high_motion`（`passed = true`）。
+- **判定阈值与顺序**：
+  - **单帧 `verdict`**：`smear_ratio >= 0.85` 记为 `strobing`；`< 0.78` 记为 `blurred`；`[0.78, 0.85)` 记为 `borderline`（约 45° 退化的轴对齐边缘在方向扇区过滤后样本不足，不计入高速帧）。
+  - **整体 `summary.verdict` 与 `passed`**（按优先级依次判定）：
+    1. `high_motion_frames === 0` → `no_high_motion`（`passed = true`）；
+    2. `median_smear_ratio >= 0.85` **或** 频闪样本占比 `strobing_ratio >= 0.5` → `strobing`（`passed = false`，即使中位数低于 `0.78` 也会被占比条件拦截）；
+    3. `median_smear_ratio < 0.78` → `blurred`（`passed = true`）；
+    4. 其余情况 → `borderline`（`passed = true`）。
 
 ## CLI 与 MCP 预算约束
 
 - `onset scene encode <scene> --motion-blur off|auto|4x|8x [--shutter-angle 180]`：`scene_encode` 不在 `CompactCoreOps` 中，经 `tool_search` + `tool_call` 按需暴露。
 - `onset scene run` / `onset scene run-all` 上的 `--motion-blur` 与 `--shutter-angle` 标记 `cliOnly: true`，保证编排档位顶层紧凑 MCP Schema 增量严格为 `+0 B`。
 - `onset media smear-probe <video> [--out smear-probe.json] [--strict] --json`：对应 `media_smear_probe`（归入 `media` 类，不在 `CompactCoreOps`，`+0 B` 预算）。
-- 运动模糊属于渲染期运行选项（`Scene.motionBlur`），不落盘进 `scene.json`，且在 `scene.fingerprint` 中清零，不破坏老镜头指纹兼容。
+- 运动模糊属于渲染期运行选项（`Scene.motionBlur`），不落盘进 `scene.json`；`off` 模式保持老指纹逐字节兼容，非 `off` 模式写入指纹的 `motion_blur` 项以确保复用与恢复路径不会静默复用旧的 `off` 产物。
+- 运动模糊的 CDP 渲染链同样受 macOS `sandboxProfile` 与 `static_server` 隔离约束，静态服务明确拒绝 `.env` 与 `.env.*`。

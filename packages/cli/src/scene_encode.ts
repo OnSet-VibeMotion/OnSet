@@ -35,7 +35,8 @@ export function motionBlurParams(cliOnly = false): Record<string, ParamSpec> {
 export function parseSceneMotionBlur(p: Record<string, unknown>): motionblur.MotionBlurConfig | undefined {
   try {
     const mode = motionblur.parseMotionBlurMode(str(p.motion_blur) || 'off');
-    const shutterAngle = motionblur.validateShutterAngle(num(p.shutter_angle) || motionblur.DefaultShutterAngle);
+    const rawAngle = p.shutter_angle === undefined ? motionblur.DefaultShutterAngle : num(p.shutter_angle);
+    const shutterAngle = motionblur.validateShutterAngle(rawAngle);
     return mode === 'off' ? undefined : { mode, shutterAngle };
   } catch (err) {
     throw new ParamError((err as Error).message);

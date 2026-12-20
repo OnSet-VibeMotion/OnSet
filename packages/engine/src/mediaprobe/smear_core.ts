@@ -224,12 +224,18 @@ export function measureDirectionalSmearRatio(
       const gy = (-tl - 2 * tm - tr + bl + 2 * bm + br) * 0.125;
       const gAlong = gx * dirX + gy * dirY;
       const gCross = -gx * dirY + gy * dirX;
+      const absAlong = Math.abs(gAlong);
+      const absCross = Math.abs(gCross);
 
-      if (Math.abs(gAlong) >= edgeMinGrad) {
+      // Directional sector filter (±30° cones around along/cross axes; tan(60°) ≈ 1.732):
+      // excludes [30°, 60°] diagonal edges where gAlong and gCross are coupled ~1:1
+      // (e.g. axis-aligned rectangles moving diagonally), so degenerate geometry returns
+      // undetermined instead of falsely flagging blurred diagonal motion as strobing.
+      if (absAlong >= edgeMinGrad && absAlong >= absCross * 1.732) {
         sumAlongSq += gAlong * gAlong;
         countAlong++;
       }
-      if (Math.abs(gCross) >= edgeMinGrad) {
+      if (absCross >= edgeMinGrad && absCross >= absAlong * 1.732) {
         sumCrossSq += gCross * gCross;
         countCross++;
       }

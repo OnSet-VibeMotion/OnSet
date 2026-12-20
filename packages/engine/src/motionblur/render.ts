@@ -32,6 +32,8 @@ export interface RenderMotionBlurOptions {
   crf?: number;
   preset?: string;
   signal?: AbortSignal;
+  /** Optional launch wrapper (e.g. macOS sandbox-exec) applied to the headless browser argv. */
+  wrapBrowserLaunch?: (argv: string[]) => string[];
 }
 
 export interface MotionBlurRenderStats {
@@ -201,6 +203,12 @@ export async function streamMotionBlurFrames(opts: {
   return stats;
 }
 
+function assertEvalOk(res: Record<string, unknown>, what: string): void {
+  if (!res.exceptionDetails) return;
+  const d = res.exceptionDetails as { text?: string; exception?: { description?: string } };
+  throw new Error(`${what}：${d.exception?.description ?? d.text ?? 'Runtime.evaluate failed'}`);
+}
+
 /**
  * Render an HTML scene (`index.html`) deterministically via headless Chromium CDP
  * with linear-light physical shutter motion blur and encode to H.264 MP4.
@@ -209,8 +217,27 @@ export async function renderSceneWithMotionBlur(opts: RenderMotionBlurOptions): 
   const config = resolveMotionBlurConfig(opts.motionBlur);
   const server = await startSceneStaticServer(opts.sceneDir);
   let transport: Awaited<ReturnType<typeof launchCDPBrowser>> | null = null;
+  let onAbortClose: (() => void) | null = null;
   try {
-    transport = await launchCDPBrowser(opts.browserEnv, opts.widthPx, opts.heightPx, undefined, opts.signal);
+    transport = await launchCDPBrowser(
+      opts.browserEnv,
+      opts.widthPx,
+      opts.heightPx,
+      undefined,
+      opts.signal,
+      opts.wrapBrowserLaunch,
+    );
+    // Host-side cancellation guard: immediately close CDP transport on abort even if the page main thread hangs.
+    onAbortClose = () => {
+      void transport?.close().catch(() => {});
+    };
+    if (opts.signal) {
+      if (opts.signal.aborted) {
+        onAbortClose();
+        opts.signal.throwIfAborted();
+      }
+      opts.signal.addEventListener('abort', onAbortClose, { once: true });
+    }
     const { targetId } = (await transport.send('Target.createTarget', { url: 'about:blank' })) as { targetId: string };
     const { sessionId } = (await transport.send('Target.attachToTarget', { targetId, flatten: true })) as {
       sessionId: string;
@@ -248,19 +275,35 @@ export async function renderSceneWithMotionBlur(opts: RenderMotionBlurOptions): 
       clearTimeout(loadTimer);
       opts.signal?.removeEventListener('abort', onAbortLoad);
 
-      const readyRes = (await transport.send(
-        'Runtime.evaluate',
-        { expression: buildWaitReadyScript(15_000), awaitPromise: true, returnByValue: true },
-        sessionId,
-      )) as { result?: { value?: { ok?: boolean; timedOut?: boolean; reason?: string } } };
-      const readyVal = readyRes.result?.value;
+      // Host-side deadline around buildWaitReadyScript so a hung main thread cannot stall cleanup or lease release.
+      let readyTimer: ReturnType<typeof setTimeout> | null = null;
+      const readyTimeout = new Promise<never>((_, reject) => {
+        readyTimer = setTimeout(() => {
+          void transport?.close().catch(() => {});
+          reject(new Error('运动模糊等待合成就绪超时（20s）'));
+        }, 20_000);
+      });
+      const readyRes = await Promise.race([
+        transport.send(
+          'Runtime.evaluate',
+          { expression: buildWaitReadyScript(15_000), awaitPromise: true, returnByValue: true },
+          sessionId,
+        ),
+        readyTimeout,
+      ]).finally(() => {
+        if (readyTimer) clearTimeout(readyTimer);
+      });
+      opts.signal?.throwIfAborted();
+      assertEvalOk(readyRes, '等待合成就绪失败');
+      const readyVal = (readyRes as { result?: { value?: { ok?: boolean; timedOut?: boolean; reason?: string } } })
+        .result?.value;
       if (readyVal?.timedOut) {
         throw new Error(readyVal.reason || '合成初始化等待超时');
       }
 
       const source: FrameCaptureSource = {
         captureAt: async (atSeconds: number, frameValue: number): Promise<Uint8Array> => {
-          await transport!.send(
+          const seekRes = await transport!.send(
             'Runtime.evaluate',
             {
               expression: buildDeterministicSeekScript(atSeconds, frameValue),
@@ -269,6 +312,7 @@ export async function renderSceneWithMotionBlur(opts: RenderMotionBlurOptions): 
             },
             sessionId,
           );
+          assertEvalOk(seekRes, `运动模糊 seek 失败（t=${atSeconds.toFixed(4)}s）`);
           const shot = await transport!.send('Page.captureScreenshot', { format: 'png', fromSurface: true }, sessionId);
           if (typeof shot.data !== 'string' || shot.data.length === 0) {
             throw new Error(`运动模糊捕获失败：t=${atSeconds.toFixed(4)}s 截图为空`);
@@ -312,6 +356,7 @@ export async function renderSceneWithMotionBlur(opts: RenderMotionBlurOptions): 
       off();
     }
   } finally {
+    if (onAbortClose) opts.signal?.removeEventListener('abort', onAbortClose);
     if (transport) await transport.close().catch(() => {});
     await server.close().catch(() => {});
   }
