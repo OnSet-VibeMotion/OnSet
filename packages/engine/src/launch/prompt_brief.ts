@@ -7,8 +7,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import * as flow from '../flow';
+import { readOneTakeBeatSheet } from './onetake_store';
 import { launchBriefPath, launchEnabled, readLaunchBrief, readLaunchStoryboard } from './store';
-import { type LaunchBrief, LaunchFlow, type LaunchStoryboard } from './types';
+import { type LaunchBrief, LaunchFlow, type LaunchOneTakeBeatSheet, type LaunchStoryboard } from './types';
 
 export interface LaunchPromptBrief {
   active: boolean;
@@ -77,6 +78,21 @@ function formatStoryboardSummary(sb: LaunchStoryboard): string[] {
   return lines;
 }
 
+function formatOneTakeSummary(sheet: LaunchOneTakeBeatSheet): string[] {
+  const selected = sheet.concepts.find((c) => c.id === sheet.selected_concept_id);
+  const lines: string[] = [
+    `### 已保存一镜到底节拍表（${sheet.title} · ${sheet.total_duration_seconds}s · ${sheet.beats.length} 拍 · one_take）`,
+  ];
+  if (selected) lines.push(`- 选定单句概念（\`${selected.id}\`）：${selected.one_liner}`);
+  for (const beat of sheet.beats) {
+    lines.push(
+      `- \`${beat.id}\` [${beat.act} · ${beat.duration_seconds}s · hold ${beat.hold_ms}ms] ${beat.headline}` +
+        (beat.carry_anchor ? ` → carry \`${beat.carry_anchor}\`` : ''),
+    );
+  }
+  return lines;
+}
+
 /** 为产品发布项目生成动态注入的简报与分镜摘要；非产品发布项目返回空。 */
 export function launchPromptBrief(root: string): LaunchPromptBrief {
   const rec = flow.flowRecord(root);
@@ -85,8 +101,10 @@ export function launchPromptBrief(root: string): LaunchPromptBrief {
 
   const briefRes = readLaunchBrief(root);
   const sbRes = readLaunchStoryboard(root, briefRes.brief);
+  const otRes = readOneTakeBeatSheet(root, briefRes.brief);
   const sections: string[] = [];
   if (briefRes.brief) sections.push(formatBriefLines(briefRes.brief).join('\n'));
+  if (otRes.beatSheet) sections.push(formatOneTakeSummary(otRes.beatSheet).join('\n'));
   if (sbRes.storyboard) sections.push(formatStoryboardSummary(sbRes.storyboard).join('\n'));
   if (sections.length === 0) return { active: false, text: '', digest: '' };
 

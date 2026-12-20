@@ -5,10 +5,10 @@ import { assetsBase } from '../assets';
 import * as filmstyle from '../filmstyle';
 import { compareBytes } from '../gojson';
 import * as renderassets from '../renderassets';
-import { shotDesignNeedsThreeForDir } from '../shotdesign';
 import { stageResourceMounts, stageWaitingMessage } from '../stage';
 import { missingComponents, sceneComponentPlan } from './component-plan';
 import { componentMounts } from './components';
+import { oneTakeResourceMounts, showcaseFxNeedsThree } from './resources_onetake';
 import { contained, findProjectRoot, type Scene } from './scene';
 import { allSkills, FilmStyleOwnKey, Layered25DSkillName, ShowcaseFxSkillName } from './skills';
 import { VerificationError } from './verification';
@@ -91,22 +91,9 @@ export function resourceFiles(s: Scene, resolved: Record<string, string>): rende
     addRuntime('showcase-fx');
     if (showcaseFxNeedsThree(s)) addRuntime('three');
   }
+  mounts.push(...oneTakeResourceMounts(s, root, mountedRuntimes));
   mounts.push(...stageResourceMounts(root, s.stage ?? null, mountedRuntimes));
   return renderassets.collect(mounts);
-}
-
-const showcaseFxThreeRe =
-  /\b(?:globe[- ]?arcs|dolly[- ]?zoom|three\.?js|showcase[- ]?fx\/index\.js)\b|地球航线|希区柯克变焦/i;
-
-function showcaseFxNeedsThree(s: Scene): boolean {
-  if (s.directory && shotDesignNeedsThreeForDir(s.directory, s.id)) return true;
-  if (s.motion_effects.some((item) => showcaseFxThreeRe.test(item))) return true;
-  try {
-    const f = path.join(s.directory, 'prompt.md');
-    return fs.lstatSync(f).isFile() && showcaseFxThreeRe.test(fs.readFileSync(f, 'utf8'));
-  } catch {
-    return false;
-  }
 }
 
 /** 自动按已挂载字体生成的 @font-face 样式表（font-display: block），省去每镜手写与出错返工。 */

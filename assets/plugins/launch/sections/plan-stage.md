@@ -27,12 +27,16 @@
 
 {{MOTION_MENU}}
 
-### 4. 保存并校验五幕快切分镜
+### 4. 保存并校验分镜 / 一镜到底节拍表
 
-调用 `launch_storyboard_set({"storyboard_json": "<JSON>"})` 原子落盘 `production/launch/storyboard.json` 并自动生成可读的 `production/launch/storyboard.md`。校验会核对：
-
-- 总时长落在 15–30 秒且与各镜之和一致；
-- 镜头 `id` 唯一安全、五幕结构完整、单镜节奏尽量落在 1.5–3.5 秒；
-- `asset_ids` 全部引用 `launch-brief.json` 中已核实的素材 ID；
-- `sfx_cues` 落点均在对应镜头时长范围内；
-- 无 PPT 列表化长文案。
+- **五幕快切模式（`hypercut`，默认）**：调用 `launch_storyboard_set({"storyboard_json": "<JSON>"})` 原子落盘 `production/launch/storyboard.json` 并自动生成可读的 `production/launch/storyboard.md`。校验会核对：
+  - 总时长落在 15–30 秒且与各镜之和一致；
+  - 镜头 `id` 唯一安全、五幕结构完整、单镜节奏尽量落在 1.5–3.5 秒；
+  - `asset_ids` 全部引用 `launch-brief.json` 中已核实的素材 ID；
+  - `sfx_cues` 落点均在对应镜头时长范围内；
+  - 无 PPT 列表化长文案。
+- **一镜到底单舞台模式（`one_take`，可选）**：当 `launch.yaml` 设为 `production_mode: one_take` 时，先构思 3 条互异的单句视觉概念并拍板 1 条（`selected_concept_id`），再调用 `launch_onetake_set({"beats_json": "<JSON>", "sync_storyboard": true})` 原子写入 `production/launch/onetake-beats.json` 并同步单舞台 `storyboard.json`。校验强制门禁：
+  - 恰好 3 条互异单句视觉概念且已选定 1 条；
+  - 节拍时长变异系数 `CV >= 0.25`（禁止等长幻灯片式节拍）；
+  - 每个相邻节拍边界均显式声明 `carry_anchor`（延续变形元素）与各拍 `hold_ms`（含至少 2 处有意静止停顿拍）；
+  - 完整单舞台运镜与高清 HTML UI 复刻规范见 `assets/plugins/launch/SKILL.md`。
