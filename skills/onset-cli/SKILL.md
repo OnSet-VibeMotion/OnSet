@@ -82,7 +82,7 @@ onset scene run scenes/<scene-id> --json   # repair any flagged scene, then re-c
 # Offline-first default: procedural Foley via `sfx render-events` (when sfx-events.json or ambience is configured);
 # optional online CC0 real-world SFX: `onset sfx search "<cue>" --license cc0 --json` -> `onset sfx get <id> --out assets/sfx --normalize --json` (inspect via `onset sfx inspect <file> --json`)
 onset sfx render-events --json
-onset audio mix --json
+onset audio mix --json   # optional: --room <dry|intimate|studio|hall> --duck-events <file.json|auto> --duck-db -10
 
 # 7. Review candidate.mp4, atomically promote to root final.mp4, validate & deliver summary in one reply
 onset review production/audio/candidate.mp4 --scenes scenes/ --out production/review --json
