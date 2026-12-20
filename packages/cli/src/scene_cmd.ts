@@ -30,7 +30,7 @@ import './inputs_cmd';
 import './media';
 import './review_cmd';
 import './scene_cues';
-import { runScenePreviewData } from './scene_encode';
+import { motionBlurParams, parseSceneMotionBlur, runScenePreviewData } from './scene_encode';
 import './scene_prepare';
 import './scene_repair';
 
@@ -101,10 +101,13 @@ defineOp({
       default: false,
       cliOnly: true,
     },
+    ...motionBlurParams(true),
   },
   run: async (p, { out, err, signal, unsafe }) => {
     const tolerance = num(p.duration_tolerance);
     validateTolerance(tolerance);
+    const motionBlur = parseSceneMotionBlur(p);
+    if (bool(p.preview) && motionBlur) throw new Error('快速预览模式（--preview）不能同时开启 --motion-blur');
     const cfg = config.load('.', null);
     let s = scene.load(str(p.scene));
     if (bool(p.preview)) {
@@ -114,6 +117,7 @@ defineOp({
     assertSingleSceneGates(s.directory, currentEnvironment());
     const budget = schedule.renderBudget(os.availableParallelism(), schedule.systemMemory(), os.freemem(), 1, 1);
     s = scene.withRenderWorkers(s, budget.workers);
+    if (motionBlur) s = scene.withMotionBlur(s, motionBlur);
     s = attachMemory(s, cfg, err, newRunID());
     if (bool(p.fresh)) s = { ...s, fresh: true };
     await scene.run(s, cfg, envutil.isUnsafe(unsafe), currentEnvironment(), out, tolerance, signal);
@@ -199,10 +203,12 @@ strict_coverage 让它在渲染前直接失败——漏掉一镜要等全部渲�
       description: '纯 CLI 自主模式下跳过单镜打样闸门（客户端托管会话禁止使用）',
       cliOnly: true,
     },
+    ...motionBlurParams(true),
   },
   run: async (p, { out, err, signal, unsafe, invocation }) => {
     const srtPath = str(p.srt);
     const tolerance = num(p.duration_tolerance);
+    const motionBlur = parseSceneMotionBlur(p);
     let jobs = num(p.jobs);
     const retries = num(p.retries);
     const force = bool(p.force);
@@ -338,6 +344,7 @@ strict_coverage 让它在渲染前直接失败——漏掉一镜要等全部渲�
           const outcome = initial.get(s.id);
           if (outcome) throw outcome;
           s = scene.withRenderWorkers(s, workers);
+          if (motionBlur) s = scene.withMotionBlur(s, motionBlur);
           try {
             await scene.run(s, cfg, envutil.isUnsafe(unsafe), currentEnvironment(), out, tolerance, sig);
           } catch (e) {

@@ -91,6 +91,7 @@ export function fingerprint(
     continuation: null,
     fresh: false,
     designOnly: false,
+    motionBlur: undefined,
   };
   const resolved = resolvedSkills ?? {};
   let prompt = buildPrompt(s, resolved, false, env);

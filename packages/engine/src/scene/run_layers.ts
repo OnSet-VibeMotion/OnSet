@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as mediaprobe from '../mediaprobe';
+import * as motionblur from '../motionblur';
 import { verify as verifyResources } from '../renderassets';
 import { type AgentOptions, type Invocation, type RendererSession, sessionBaseline, type Usage } from '../tools';
 import type { Attempt } from './attempt';
@@ -75,8 +76,31 @@ export async function executeRender(ctx: RenderExecutionContext): Promise<void> 
   } = ctx;
 
   const state = { handoff: false };
+  const mbConfig = s.motionBlur ? motionblur.resolveMotionBlurConfig(s.motionBlur) : null;
+  const mbEnabled = mbConfig !== null && mbConfig.mode !== 'off';
+  let mbApplied = false;
   const compositionCtx = { s, cliEnv, childEnv, confine, signal };
   const spawnCtx = { s, renderer, childEnv, attempt, usage, signal, show, state };
+
+  async function renderMotionBlurTo(destPath: string): Promise<void> {
+    const canvas = sceneCanvas(s);
+    const stats = await motionblur.renderSceneWithMotionBlur({
+      sceneDir: s.directory,
+      widthPx: canvas.widthPx,
+      heightPx: canvas.heightPx,
+      fps: canvas.fps,
+      totalFrames: Math.max(1, frameCount),
+      dest: destPath,
+      browserEnv: cliEnv,
+      toolchain: mediaprobe.newToolchain(baseEnv),
+      motionBlur: mbConfig!,
+      signal,
+    });
+    mbApplied = true;
+    userOutput.write(
+      `[${s.id}] 运动模糊渲染完成（mode=${stats.mode}，shutter=${stats.shutter_angle}°，模糊 ${stats.blurred_frames}/${stats.total_frames} 帧，采样 ${stats.total_captures} 次）\n`,
+    );
+  }
 
   function show(message: string, userFile: number): void {
     fs.writeSync(userFile, message + '\n');
@@ -87,6 +111,22 @@ export async function executeRender(ctx: RenderExecutionContext): Promise<void> 
   async function finish(): Promise<void> {
     if (design) {
       verifyDesign(s);
+      return;
+    }
+    if (mbEnabled && !mbApplied && fs.existsSync(contained(s.directory, 'index.html', '合成入口'))) {
+      const stage = fs.mkdtempSync(path.join(s.directory, '.onset-encode-'));
+      try {
+        const candidate = { ...s, output: path.relative(s.directory, path.join(stage, path.basename(s.output))) };
+        await renderMotionBlurTo(outputPath(candidate));
+        await verifyRendered(candidate);
+        signal?.throwIfAborted();
+        const destination = contained(s.directory, s.output, 'output');
+        fs.mkdirSync(path.dirname(destination), { recursive: true });
+        fs.renameSync(outputPath(candidate), destination);
+      } finally {
+        fs.rmSync(stage, { recursive: true, force: true });
+      }
+      writeRecord(s, inputs);
       return;
     }
     await verifyRendered(s);
@@ -115,7 +155,8 @@ export async function executeRender(ctx: RenderExecutionContext): Promise<void> 
     try {
       writeLive(s.directory, s.id, { ...live, encoding: true });
       const candidate = { ...s, output: path.relative(s.directory, path.join(stage, path.basename(s.output))) };
-      await renderComposition(compositionCtx, stderrFile, candidate.output, true);
+      if (mbEnabled) await renderMotionBlurTo(outputPath(candidate));
+      else await renderComposition(compositionCtx, stderrFile, candidate.output, true);
       await verifyRendered(candidate);
       signal?.throwIfAborted();
       const destination = contained(s.directory, s.output, 'output');
