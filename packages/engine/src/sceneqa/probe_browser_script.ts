@@ -349,7 +349,15 @@ export function buildFrameProbeScript(frame: number, atSeconds: number): string 
     (document.body && document.body.getAttribute('data-qa-static') === 'true')
   );
 
-  return {
+  let stageTelemetry = null;
+  try {
+    const rawTel =
+      (qaRaw && typeof qaRaw === 'object' && qaRaw.telemetry && typeof qaRaw.telemetry === 'object' && qaRaw.telemetry) ||
+      (typeof window.__onsetStageTelemetry === 'function' ? window.__onsetStageTelemetry() : null);
+    if (rawTel && typeof rawTel === 'object') stageTelemetry = JSON.parse(JSON.stringify(rawTel));
+  } catch (_) {}
+
+  const out = {
     frame,
     at_seconds: atSeconds,
     texts,
@@ -358,5 +366,7 @@ export function buildFrameProbeScript(frame: number, atSeconds: number): string 
     runtime_errors: drainErrors(),
     is_static: isStatic,
   };
+  if (stageTelemetry) out.stage_telemetry = stageTelemetry;
+  return out;
 })()`;
 }

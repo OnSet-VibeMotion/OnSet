@@ -5,7 +5,7 @@ This built-in style plugin ships two original offline 3D shader styles powered b
 1. **OnSet `onset-fx` Runtime & `shader3d-styles` Templates**
    - Author: OnSet Contributors
    - License: MIT License (see `LICENSE`)
-   - Modules: `assets/runtime/onset-fx/{materials.js, post.js, vfx.js, stage-host.js}`
+   - Modules: `assets/runtime/onset-fx/{materials.js, post.js, vfx.js, stage-host.js, budget-guard.js, texture-cache.js}`
    - Templates: `templates/template-cel-3d.html`, `templates/template-iso-dither-3d.html`
 
 2. **three.js & Curated ESM Addons**

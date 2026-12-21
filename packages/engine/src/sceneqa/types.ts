@@ -72,6 +72,8 @@ export interface QAProbeReport {
   contact_sheet?: QAContactSheetSummary;
   /** 可选：启用 checkBlink 时的帧间亮度/色度频闪诊断摘要。 */
   blink_map?: BlinkMapSummary;
+  /** 可选：3D 舞台运行时遥测（视线避障决策、场景资源配额与程序化贴图缓存）。 */
+  stage_telemetry?: Record<string, unknown>;
 }
 
 /** 浏览器内采集的可见文本叶子元素边界框。 */
@@ -135,6 +137,8 @@ export interface RawFrameSample {
   runtime_errors: RawRuntimeError[];
   /** 镜头显式声明为静态画面（排除时序静止帧判定）。 */
   is_static?: boolean;
+  /** 可选：单帧采集的 3D 舞台运行时遥测快照。 */
+  stage_telemetry?: Record<string, unknown>;
 }
 
 /** 规则判定阈值常量。 */
