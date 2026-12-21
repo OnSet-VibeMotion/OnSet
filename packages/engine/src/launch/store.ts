@@ -18,6 +18,7 @@ import {
   type LaunchLanguage,
   LaunchMaxDurationSeconds,
   LaunchMinDurationSeconds,
+  type LaunchProductionMode,
   type LaunchStoryboard,
   LaunchStoryboardFile,
   LaunchStoryboardMdFile,
@@ -25,6 +26,7 @@ import {
   type LaunchVerifiedAsset,
   ValidLaunchAudioModes,
   ValidLaunchLanguages,
+  ValidLaunchProductionModes,
 } from './types';
 import { type ValidateBriefOptions, validateLaunchBrief } from './validate_brief';
 import { validateLaunchStoryboard } from './validate_storyboard';
@@ -61,6 +63,7 @@ function yamlStr(value: string): string {
 export function formatLaunchConfig(cfg: LaunchConfig): string {
   const lines = [
     `schema: ${cfg.schema}`,
+    ...(cfg.production_mode ? [`production_mode: ${cfg.production_mode}`] : []),
     `audio_mode: ${cfg.audio_mode}`,
     `language: ${cfg.language}`,
     `duration_seconds: ${cfg.duration_seconds}`,
@@ -88,6 +91,11 @@ export function readLaunchConfig(root: string): LaunchConfig | null {
   if (obj.schema !== undefined && obj.schema !== 1) {
     throw new Error(`${LaunchConfigFile} 的 schema 必须为 1`);
   }
+  const rawProductionMode = typeof obj.production_mode === 'string' ? obj.production_mode.trim() : '';
+  if (rawProductionMode && !ValidLaunchProductionModes.has(rawProductionMode as LaunchProductionMode)) {
+    throw new Error(`${LaunchConfigFile} 的 production_mode 必须为 hypercut 或 one_take`);
+  }
+  const productionMode = (rawProductionMode || undefined) as LaunchProductionMode | undefined;
   const audioMode = (typeof obj.audio_mode === 'string' ? obj.audio_mode.trim() : 'music_sfx') as LaunchAudioMode;
   if (!ValidLaunchAudioModes.has(audioMode)) {
     throw new Error(`${LaunchConfigFile} 的 audio_mode 必须为 music_sfx 或 voiceover`);
@@ -106,6 +114,7 @@ export function readLaunchConfig(root: string): LaunchConfig | null {
   const sourceUrl = typeof obj.source_url === 'string' ? obj.source_url.trim() : '';
   return {
     schema: 1,
+    ...(productionMode ? { production_mode: productionMode } : {}),
     audio_mode: audioMode,
     language,
     duration_seconds: dur,

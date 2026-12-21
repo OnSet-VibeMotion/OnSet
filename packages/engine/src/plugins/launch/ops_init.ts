@@ -52,6 +52,11 @@ export function registerLaunchInitAndBriefOps(ctx: PluginContext): void {
     ],
     params: {
       project_root: projectRoot,
+      production_mode: {
+        type: 'string',
+        description: '制作形态：hypercut（五幕多镜快切，默认）或 one_take（连续单舞台一镜到底 + HTML UI 复刻）',
+        enum: ['hypercut', 'one_take'],
+      },
       audio_mode: {
         type: 'string',
         description: '声音形态：music_sfx（纯音乐+节奏音效无旁白）或 voiceover（精炼短口播）',
@@ -85,6 +90,9 @@ export function registerLaunchInitAndBriefOps(ctx: PluginContext): void {
       }
 
       const existing = launch.readLaunchConfig(root);
+      const rawProdMode = str(p.production_mode).trim();
+      const productionMode: launch.LaunchProductionMode | undefined =
+        rawProdMode === 'hypercut' || rawProdMode === 'one_take' ? rawProdMode : existing?.production_mode;
       const rawAudio = str(p.audio_mode).trim();
       const audioMode: launch.LaunchAudioMode =
         rawAudio === 'music_sfx' || rawAudio === 'voiceover' ? rawAudio : (existing?.audio_mode ?? 'music_sfx');
@@ -108,6 +116,7 @@ export function registerLaunchInitAndBriefOps(ctx: PluginContext): void {
 
       const savedCfg = launch.writeLaunchConfig(root, {
         schema: 1,
+        ...(productionMode ? { production_mode: productionMode } : {}),
         audio_mode: audioMode,
         language,
         duration_seconds: duration,
@@ -142,6 +151,7 @@ export function registerLaunchInitAndBriefOps(ctx: PluginContext): void {
       const cfg = launch.readLaunchConfig(root);
       const briefRes = launch.readLaunchBrief(root, { checkFiles: true });
       const sbRes = launch.readLaunchStoryboard(root, briefRes.brief);
+      const otRes = launch.readOneTakeBeatSheet(root, briefRes.brief);
       const cuesFile = launch.launchCuesPath(root);
       let cues: launch.LaunchCuesSummary | null = null;
       if (fs.existsSync(cuesFile)) {
@@ -173,6 +183,17 @@ export function registerLaunchInitAndBriefOps(ctx: PluginContext): void {
           total_duration_seconds: sbRes.storyboard?.total_duration_seconds ?? 0,
           errors: sbRes.result.errors,
           warnings: sbRes.result.warnings,
+        },
+        onetake: {
+          exists: fs.existsSync(otRes.path),
+          ok: otRes.result.ok,
+          path: otRes.path,
+          title: otRes.beatSheet?.title ?? '',
+          beats: otRes.beatSheet?.beats.length ?? 0,
+          duration_cv: otRes.metrics.duration_cv,
+          rest_beat_count: otRes.metrics.rest_beat_count,
+          errors: otRes.result.errors,
+          warnings: otRes.result.warnings,
         },
         cues: cues
           ? {

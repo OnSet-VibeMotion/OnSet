@@ -21,6 +21,10 @@ export const LaunchBriefFile = 'production/launch/launch-brief.json';
 export const LaunchStoryboardFile = 'production/launch/storyboard.json';
 export const LaunchStoryboardMdFile = 'production/launch/storyboard.md';
 
+/** 一镜到底单舞台节拍表（One-Take Beat Sheet）JSON 与人类可读 Markdown。 */
+export const LaunchOneTakeBeatSheetFile = 'production/launch/onetake-beats.json';
+export const LaunchOneTakeBeatSheetMdFile = 'production/launch/onetake-beats.md';
+
 /** 由分镜表换算出的帧精确镜头时长与音效时间表。 */
 export const LaunchCuesFile = 'production/launch/cues.json';
 
@@ -41,6 +45,7 @@ export const LaunchSceneIdPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 /** 严格十六进制颜色（#RGB / #RRGGBB / #RRGGBBAA）。 */
 export const LaunchHexColorPattern = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 
+export type LaunchProductionMode = 'hypercut' | 'one_take';
 export type LaunchAudioMode = 'music_sfx' | 'voiceover';
 export type LaunchLanguage = 'zh' | 'en';
 export type LaunchAspectRatio = '16:9' | '9:16';
@@ -51,6 +56,7 @@ export type LaunchSfxKind = 'whoosh' | 'click' | 'impact' | 'riser' | 'chime' | 
 
 export const LaunchActOrder: readonly LaunchAct[] = ['hook', 'contrast', 'reveal', 'proof', 'cta'];
 
+export const ValidLaunchProductionModes = new Set<LaunchProductionMode>(['hypercut', 'one_take']);
 export const ValidLaunchAudioModes = new Set<LaunchAudioMode>(['music_sfx', 'voiceover']);
 export const ValidLaunchLanguages = new Set<LaunchLanguage>(['zh', 'en']);
 export const ValidLaunchAspectRatios = new Set<LaunchAspectRatio>(['16:9', '9:16']);
@@ -92,6 +98,7 @@ export const DefaultLaunchConfig = [
 /** launch.yaml 解析后的项目配置。 */
 export interface LaunchConfig {
   schema: 1;
+  production_mode?: LaunchProductionMode;
   audio_mode: LaunchAudioMode;
   language: LaunchLanguage;
   duration_seconds: number;
@@ -152,6 +159,7 @@ export interface LaunchBrief {
   aspect_ratio: LaunchAspectRatio;
   language: LaunchLanguage;
   audio_mode: LaunchAudioMode;
+  production_mode?: LaunchProductionMode;
   source_url?: string;
   brand_kit_id?: string;
   palette: LaunchPalette;
@@ -189,6 +197,7 @@ export interface LaunchShot {
 /** 五幕快切分镜表（production/launch/storyboard.json，schema: 1）。 */
 export interface LaunchStoryboard {
   schema: 1;
+  production_mode?: LaunchProductionMode;
   title: string;
   audio_mode: LaunchAudioMode;
   language: LaunchLanguage;
@@ -229,4 +238,62 @@ export interface LaunchValidationResult {
   ok: boolean;
   errors: string[];
   warnings: string[];
+}
+
+/** 一镜到底视觉概念三选一中的单条概念。 */
+export interface OneTakeConceptOption {
+  id: string;
+  one_liner: string;
+  visual_hook?: string;
+}
+
+/** 一镜到底单拍相机聚焦目标。 */
+export interface OneTakeCameraTarget {
+  x?: number;
+  y?: number;
+  zoom?: number;
+  rotate_deg?: number;
+  focus_selector?: string;
+}
+
+/** 一镜到底连续舞台中的单个节拍。 */
+export interface OneTakeBeat {
+  id: string;
+  act: LaunchAct;
+  duration_seconds: number;
+  hold_ms: number;
+  headline: string;
+  visual_direction: string;
+  carry_anchor?: string;
+  carry_to_anchor?: string;
+  camera?: OneTakeCameraTarget;
+  ui_components?: string[];
+  asset_ids?: string[];
+  sfx_cues?: LaunchSfxCue[];
+  recoil_at_seconds?: number[];
+}
+
+/** 一镜到底单舞台节拍表（production/launch/onetake-beats.json，schema: 1）。 */
+export interface LaunchOneTakeBeatSheet {
+  schema: 1;
+  mode: 'one_take';
+  title: string;
+  audio_mode: LaunchAudioMode;
+  language: LaunchLanguage;
+  total_duration_seconds: number;
+  concepts: OneTakeConceptOption[];
+  selected_concept_id: string;
+  beats: OneTakeBeat[];
+  updated_at?: string;
+}
+
+/** 一镜到底节拍表量化校验指标。 */
+export interface OneTakeValidationMetrics {
+  duration_cv: number;
+  total_duration_seconds: number;
+  beat_count: number;
+  rest_beat_count: number;
+  total_hold_ms: number;
+  boundary_count: number;
+  carried_boundaries: number;
 }

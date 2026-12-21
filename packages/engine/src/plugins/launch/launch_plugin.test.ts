@@ -42,6 +42,11 @@ describe('launch builtin plugin', () => {
       narration: 'solo',
       canvas: 'landscape-16x9',
     });
+    expect(presets.find((p) => p.id === 'launch-onetake')).toMatchObject({
+      delivery: 'launch',
+      narration: 'solo',
+      canvas: 'landscape-16x9',
+    });
     expect(presets.find((p) => p.id === 'launch-vertical')).toMatchObject({
       delivery: 'launch',
       narration: 'solo',
