@@ -47,6 +47,7 @@ CI（`.github/workflows/ci.yml`）跑类型检查、引擎、命令行与客户�
 | `docs/dev/media-checks.md` | 媒体校验与拼接 | `mediaprobe`、`concat`、产物校验、确定性扫描、`review`、阅读时间检查 |
 | `docs/dev/film-continuity-qa.md` | 全片连贯度、节奏呼吸与 3D 文字可读性质检 | `sceneqa/{continuity,rhythm,legibility}`、`review_film`、`__onsetTrack`/`__onsetLegible` |
 | `docs/dev/audio-room-ducking.md` | 共享空间混响与精准闪避 | 拟音与实录音效共享空间混响总线（`room_reverb`）、事件驱动侧链 BGM 闪避（`ducking`） |
+| `docs/dev/musicscore.md` | 离线多轨代码编曲引擎 | `musicscore` 乐谱 DSL、小节门控、情绪强度分层、12 种离线合成音色、4 套预设与 `beat_score` |
 | `docs/dev/motion-blur.md` | 运动模糊与方向拖影探针 | `motionblur`（IEC 61966-2-1 线性光 180° 快门超采样、自适应门控）与 `mediaprobe/smear` 方向拖影探针 |
 | `docs/dev/scene-timing-and-reuse.md` | 镜头时长、局部数据与复用 | 对齐、`scene_cues`、交接与修接缝、共用组件、镜头扩展块、指纹与渲染记录、续接、用量 |
 | `docs/dev/render-memory.md` | 渲染记忆 | `memory` 包、记忆面板、进化页 |

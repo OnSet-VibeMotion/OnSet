@@ -43,6 +43,7 @@ describe('the beat plugin', () => {
       'beat_import',
       'beat_init',
       'beat_regrid',
+      'beat_score',
       'validate_beat',
     ]);
     expect(owned(plugin.pluginPages()).map((p) => p.id)).toEqual(['beat']);

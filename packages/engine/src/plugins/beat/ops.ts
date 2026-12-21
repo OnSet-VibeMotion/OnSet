@@ -14,6 +14,7 @@ import * as schedule from '../../schedule';
 import { formatAVBacktestSummary, runBeatAVBacktest } from './backtest';
 import { applyBeatCues, beatCoverage } from './cues';
 import { isAudioCuesInvocation, registerBeatAudioOps, runAudioCuesOp } from './ops_audio';
+import { registerBeatScoreOp } from './ops_score';
 
 export { beatCoverage } from './cues';
 
@@ -297,6 +298,7 @@ export function beatOps(ctx: PluginContext): void {
   });
 
   registerBeatAudioOps(ctx);
+  registerBeatScoreOp(ctx);
 
   ctx.op({
     name: 'beat_av_backtest',

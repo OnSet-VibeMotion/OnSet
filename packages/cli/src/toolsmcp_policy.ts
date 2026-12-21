@@ -132,9 +132,9 @@ export function allowedForProjectFlow(opName: string, root: string): boolean {
   if (!rec) return true;
   const id = rec.id;
   if (id === 'speech') {
-    // 保留 song_init（已有项目转歌曲讲解入口）、story_init（已有项目转讲故事入口）、launch_init（已有项目转产品发布入口）与 cast_*/dialogue_*（同一会话里 cast_new 后可立即使用）。
+    // 保留 song_init（已有项目转歌曲讲解入口）、story_init（已有项目转讲故事入口）、launch_init（已有项目转产品发布入口）、beat_score（跨流程离线多轨编曲）与 cast_*/dialogue_*（同一会话里 cast_new 后可立即使用）。
     if (
-      opName.startsWith('beat_') ||
+      (opName.startsWith('beat_') && opName !== 'beat_score') ||
       (opName.startsWith('song_') && opName !== 'song_init') ||
       (opName.startsWith('story_') && opName !== 'story_init') ||
       (opName.startsWith('launch_') && opName !== 'launch_init') ||
@@ -146,7 +146,7 @@ export function allowedForProjectFlow(opName: string, root: string): boolean {
   }
   if (id === 'story') {
     if (
-      opName.startsWith('beat_') ||
+      (opName.startsWith('beat_') && opName !== 'beat_score') ||
       opName.startsWith('song_') ||
       opName.startsWith('launch_') ||
       opName === 'validate_beat' ||
@@ -157,7 +157,7 @@ export function allowedForProjectFlow(opName: string, root: string): boolean {
   }
   if (id === 'launch') {
     if (
-      opName.startsWith('beat_') ||
+      (opName.startsWith('beat_') && opName !== 'beat_score') ||
       opName.startsWith('song_') ||
       opName.startsWith('story_') ||
       opName.startsWith('cast_') ||
@@ -188,7 +188,7 @@ export function allowedForProjectFlow(opName: string, root: string): boolean {
   }
   if (id === 'song') {
     if (
-      opName.startsWith('beat_') ||
+      (opName.startsWith('beat_') && opName !== 'beat_score') ||
       opName.startsWith('voice_') ||
       opName.startsWith('align_') ||
       opName.startsWith('story_') ||
