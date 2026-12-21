@@ -1,0 +1,6 @@
+{
+  "id": "analog-fx-styles",
+  "version": "1",
+  "name": "模拟胶片与故障后处理（MIT）",
+  "description": "按物理信号链路建模的纯代码离线 WebGL 2 多 Pass GLSL 后处理与转场风格库（带确定性 Canvas 2D 回退）：内置 8 个核心模拟滤镜与转场（vhs-tape、crt-tube、chroma-lens、film-grain、scan-synth、tape-glitch-wipe、signal-dropout、anamorphic-bloom）、4 套 16:9/9:16 组合模板（复古记录带、赛博 CRT 终端、胶片叙事、故障切换开场），配备声明式滤镜链 DSL 与机器可读 filters.json 参数目录，零 CDN、零外链、逐帧确定。"
+}

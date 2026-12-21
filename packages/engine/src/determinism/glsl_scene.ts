@@ -35,7 +35,7 @@ export interface GlslSceneOptions {
   files?: readonly string[];
 }
 
-interface ExtractedShader {
+export interface ExtractedShader {
   source: string;
   line: number;
   stage: GlslStage;
@@ -51,7 +51,7 @@ const NONDET_UNIFORM_RES = [
   new RegExp(`\\b(?:uTime|u_time|iTime|uSeed|u_seed)\\s*:\\s*\\{[^}\\n]*value\\s*:[^}\\n]*${NONDET_EXPR_SRC}`),
 ];
 
-function extractShadersFromText(raw: string, ext: string): ExtractedShader[] {
+export function extractShadersFromText(raw: string, ext: string): ExtractedShader[] {
   const out: ExtractedShader[] = [];
   if (ext === '.glsl' || ext === '.vert' || ext === '.frag') {
     const stage: GlslStage = ext === '.vert' ? 'vertex' : ext === '.frag' ? 'fragment' : inferGlslStage(raw);

@@ -8,6 +8,7 @@
  */
 import { deferBuiltin } from '../plugin/registry';
 import { algorithmicArt } from './algorithmic-art';
+import { analogFxStyles } from './analog-fx-styles';
 import { anidoodleStyles } from './anidoodle-styles';
 import { beatPlugin } from './beat';
 import { castPlugin } from './cast';
@@ -43,6 +44,7 @@ deferBuiltin(pixelcoreStyles);
 deferBuiltin(shader3dStyles);
 deferBuiltin(storyTheaterStyles);
 deferBuiltin(stickmanStyles);
+deferBuiltin(analogFxStyles);
 deferBuiltin(skinsPlugin);
 deferBuiltin(stagePlugin);
 deferBuiltin(storyPlugin);

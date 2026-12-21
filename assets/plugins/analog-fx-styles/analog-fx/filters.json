@@ -1,0 +1,326 @@
+{
+  "schema_version": 1,
+  "version": "analog-fx@1.0.0",
+  "license": "MIT",
+  "dsl_syntax": "filterA+filterB?filterA.param=value&filterB.param=value",
+  "filters": [
+    {
+      "id": "vhs-tape",
+      "cn": "VHS 磁带信号链",
+      "en": "VHS Magnetic Tape",
+      "category": "tape",
+      "stage_order": 10,
+      "summary": "模拟 VHS 磁带 YIQ 色度亚采样串色、磁头切换行抖动、磁带跟踪条纹与色相漂移。",
+      "params": {
+        "track": {
+          "type": "number",
+          "default": 0.4,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05,
+          "description": "磁带跟踪误差条纹与水平撕裂偏移强度"
+        },
+        "chroma": {
+          "type": "number",
+          "default": 0.45,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05,
+          "description": "YIQ 色度通道低通模糊与水平串色偏移"
+        },
+        "jitter": {
+          "type": "number",
+          "default": 0.25,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05,
+          "description": "逐行水平同步微抖动幅度"
+        },
+        "wear": {
+          "type": "number",
+          "default": 0.3,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05,
+          "description": "磁粉老化底噪与亮度响铃衰减"
+        }
+      }
+    },
+    {
+      "id": "crt-tube",
+      "cn": "CRT 显像管",
+      "en": "CRT Shadow-Mask Tube",
+      "category": "display",
+      "stage_order": 60,
+      "summary": "模拟阴极射线管球面桶形畸变、RGB 荧光粉槽栅、水平扫描线、光晕暗角与微弱亮度刷新脉动。",
+      "params": {
+        "scanline": {
+          "type": "number",
+          "default": 0.45,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05,
+          "description": "水平电子束扫描线暗槽对比强度"
+        },
+        "curvature": {
+          "type": "number",
+          "default": 0.22,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05,
+          "description": "球面显像管边缘桶形弯曲系数"
+        },
+        "mask": {
+          "type": "number",
+          "default": 0.32,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05,
+          "description": "Aperture Grille RGB 荧光粉三色点阵强度"
+        },
+        "vignette": {
+          "type": "number",
+          "default": 0.35,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05,
+          "description": "显像管四角玻璃压暗与柔和边角衰减"
+        }
+      }
+    },
+    {
+      "id": "chroma-lens",
+      "cn": "镜头色散与畸变",
+      "en": "Chromatic Aberration Lens",
+      "category": "optics",
+      "stage_order": 20,
+      "summary": "模拟复古光学镜头横向 RGB 径向色散、边缘微枕形/桶形畸变与周边照度自然滚落。",
+      "params": {
+        "aberration": {
+          "type": "number",
+          "default": 0.3,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05,
+          "description": "红蓝通道相对绿通道的径向色散分离量"
+        },
+        "distortion": {
+          "type": "number",
+          "default": 0.12,
+          "min": -0.5,
+          "max": 0.5,
+          "step": 0.02,
+          "description": "镜片径向光学畸变（正值桶形，负值枕形）"
+        },
+        "falloff": {
+          "type": "number",
+          "default": 0.24,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05,
+          "description": "余弦四次方镜头渐晕暗角强度"
+        }
+      }
+    },
+    {
+      "id": "film-grain",
+      "cn": "银盐胶片颗粒",
+      "en": "Photochemical Film Grain",
+      "category": "film",
+      "stage_order": 40,
+      "summary": "模拟 16mm/35mm 银盐胶片按中灰亮度加权的确定性颗粒、柔和红橙光晕与印片曲线。",
+      "params": {
+        "amount": {
+          "type": "number",
+          "default": 0.32,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05,
+          "description": "银盐颗粒整体可见度与中灰峰值强度"
+        },
+        "size": {
+          "type": "number",
+          "default": 1.35,
+          "min": 0.5,
+          "max": 3.0,
+          "step": 0.1,
+          "description": "颗粒晶簇尺度（16mm 粗颗粒到 35mm 细颗粒）"
+        },
+        "halation": {
+          "type": "number",
+          "default": 0.25,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05,
+          "description": "高光穿透片基反射形成的暖红橙光晕"
+        },
+        "warmth": {
+          "type": "number",
+          "default": 0.18,
+          "min": -0.5,
+          "max": 0.5,
+          "step": 0.05,
+          "description": "印片色温偏置（正值暖钨丝，负值冷日光）"
+        }
+      }
+    },
+    {
+      "id": "scan-synth",
+      "cn": "扫描线视频合成器",
+      "en": "Analog Scanline Synthesizer",
+      "category": "synth",
+      "stage_order": 30,
+      "summary": "受 Rutt-Etra 模拟视频合成器启发，用画面亮度调制扫描线垂直偏移与荧光栅格脉动。",
+      "params": {
+        "displacement": {
+          "type": "number",
+          "default": 0.3,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05,
+          "description": "亮度驱动的扫描线垂直偏转幅度"
+        },
+        "density": {
+          "type": "number",
+          "default": 0.5,
+          "min": 0.1,
+          "max": 1.0,
+          "step": 0.05,
+          "description": "合成器扫描束条纹密度"
+        },
+        "phase": {
+          "type": "number",
+          "default": 0.25,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05,
+          "description": "水平正弦载波同步相位调制速度"
+        },
+        "tint": {
+          "type": "number",
+          "default": 0.4,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05,
+          "description": "荧光青/琥珀示波器着色混合比例"
+        }
+      }
+    },
+    {
+      "id": "tape-glitch-wipe",
+      "cn": "磁带跟踪故障转场",
+      "en": "Tape Tracking Glitch Wipe",
+      "category": "transition",
+      "stage_order": 50,
+      "summary": "用于开场切入或镜头交接的磁带跟踪撕裂转场：滚动跟踪带、水平块错位、色同步丢失与硬切擦除。",
+      "params": {
+        "progress": {
+          "type": "number",
+          "default": 0.35,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.02,
+          "description": "转场推进度（0 为静默，0.5 为撕裂峰值，1 为切入完成）"
+        },
+        "blocks": {
+          "type": "number",
+          "default": 0.55,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05,
+          "description": "水平宏块错位密度与最大剪切偏移"
+        },
+        "desync": {
+          "type": "number",
+          "default": 0.45,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05,
+          "description": "色副载波失步导致的通道分离与单色闪断强度"
+        }
+      }
+    },
+    {
+      "id": "signal-dropout",
+      "cn": "射频与磁粉丢帧噪点",
+      "en": "RF Signal Dropout",
+      "category": "tape",
+      "stage_order": 25,
+      "summary": "模拟模拟磁带磁粉脱落与射频瞬时丢包产生的水平白/黑划痕脉冲与局部雪花带。",
+      "params": {
+        "intensity": {
+          "type": "number",
+          "default": 0.28,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05,
+          "description": "丢帧水平亮条与局部雪花噪点对比度"
+        },
+        "rate": {
+          "type": "number",
+          "default": 0.35,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05,
+          "description": "单帧内触发随机确定性丢帧行的密度"
+        },
+        "streak": {
+          "type": "number",
+          "default": 0.5,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05,
+          "description": "水平划痕脉冲长度比例"
+        }
+      }
+    },
+    {
+      "id": "anamorphic-bloom",
+      "cn": "变形宽银幕眩光",
+      "en": "Anamorphic Streak Bloom",
+      "category": "optics",
+      "stage_order": 35,
+      "summary": "模拟电影变形宽银幕镜头（Anamorphic）在高光区域拉出的水平青/暖光 Streak 与柔和光晕。",
+      "params": {
+        "threshold": {
+          "type": "number",
+          "default": 0.68,
+          "min": 0.1,
+          "max": 0.98,
+          "step": 0.02,
+          "description": "触发宽银幕拉丝眩光的亮度阈值"
+        },
+        "intensity": {
+          "type": "number",
+          "default": 0.4,
+          "min": 0.0,
+          "max": 1.5,
+          "step": 0.05,
+          "description": "水平眩光与辉光叠加增益"
+        },
+        "streak": {
+          "type": "number",
+          "default": 0.55,
+          "min": 0.0,
+          "max": 1.0,
+          "step": 0.05,
+          "description": "水平方向拉丝展宽尺度"
+        },
+        "tint": {
+          "type": "number",
+          "default": 0.35,
+          "min": -1.0,
+          "max": 1.0,
+          "step": 0.05,
+          "description": "眩光镀膜色偏（正值经典蓝青，负值复古琥珀暖金）"
+        }
+      }
+    }
+  ],
+  "presets": {
+    "retro-vhs-tape": "vhs-tape+chroma-lens+signal-dropout?vhs-tape.track=0.45&vhs-tape.chroma=0.5&chroma-lens.aberration=0.22&signal-dropout.intensity=0.24",
+    "cyber-crt-terminal": "crt-tube+scan-synth+anamorphic-bloom?crt-tube.scanline=0.55&crt-tube.curvature=0.28&scan-synth.displacement=0.26&anamorphic-bloom.intensity=0.42",
+    "cinema-film-narrative": "film-grain+chroma-lens+anamorphic-bloom?film-grain.amount=0.36&film-grain.halation=0.3&chroma-lens.aberration=0.18&anamorphic-bloom.intensity=0.38&anamorphic-bloom.tint=-0.3",
+    "glitch-wipe-opener": "tape-glitch-wipe+vhs-tape+crt-tube?tape-glitch-wipe.progress=0.35&vhs-tape.track=0.58&crt-tube.scanline=0.34"
+  }
+}

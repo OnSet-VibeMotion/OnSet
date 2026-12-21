@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Retro VHS Camcorder Tape</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #120e16; }
+  #root { position: relative; width: __W__px; height: __H__px; overflow: hidden; }
+  #c { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="__DUR__" data-width="__W__" data-height="__H__" data-no-timeline>
+  <canvas id="c" width="__W__" height="__H__"></canvas>
+</div>
+<script src="./onset-scene.js"></script>
+<script src="./scene-kit.js"></script>
+<script type="module">
+import { bindAnalogStage } from './analog-fx/engine.js';
+
+const pad2 = (n) => String(Math.floor(n)).padStart(2, '0');
+
+bindAnalogStage(
+  document.getElementById('c'),
+  {
+    chain: 'vhs-tape+chroma-lens+signal-dropout?vhs-tape.track=0.45&vhs-tape.chroma=0.5&chroma-lens.aberration=0.22&signal-dropout.intensity=0.24',
+    seed: 1994,
+  },
+  (ctx, t, { width, height, safe, portrait }) => {
+    const grad = ctx.createLinearGradient(0, 0, 0, height);
+    grad.addColorStop(0, '#1e1633');
+    grad.addColorStop(0.55, '#43254a');
+    grad.addColorStop(1, '#19131f');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+
+    // 复古暖色夕阳地平线与网格
+    const horizonY = safe.y + safe.h * (portrait ? 0.56 : 0.62);
+    const sunR = Math.min(safe.w, safe.h) * 0.2;
+    const sunX = safe.x + safe.w * 0.5;
+    const sunY = horizonY - sunR * 0.35;
+    const sunGrad = ctx.createLinearGradient(sunX, sunY - sunR, sunX, sunY + sunR);
+    sunGrad.addColorStop(0, '#ffe082');
+    sunGrad.addColorStop(0.55, '#ff8a5b');
+    sunGrad.addColorStop(1, '#d6456b');
+    ctx.fillStyle = sunGrad;
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 地面透视格线（确定性时间滚动）
+    ctx.strokeStyle = 'rgba(255, 198, 130, 0.28)';
+    ctx.lineWidth = 2;
+    const scroll = (t * 0.45) % 1;
+    for (let i = 0; i < 8; i++) {
+      const k = Math.pow((i + scroll) / 8, 1.7);
+      const y = horizonY + k * (height - horizonY);
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+      ctx.stroke();
+    }
+
+    // 家用录影机 OSD 取景框（REC / SP / 时间码）
+    ctx.strokeStyle = 'rgba(244, 240, 224, 0.72)';
+    ctx.lineWidth = 3;
+    const corner = Math.round(Math.min(width, height) * 0.04);
+    const rx = safe.x;
+    const ry = safe.y;
+    const rw = safe.w;
+    const rh = safe.h;
+    ctx.beginPath();
+    ctx.moveTo(rx, ry + corner); ctx.lineTo(rx, ry); ctx.lineTo(rx + corner, ry);
+    ctx.moveTo(rx + rw - corner, ry); ctx.lineTo(rx + rw, ry); ctx.lineTo(rx + rw, ry + corner);
+    ctx.moveTo(rx, ry + rh - corner); ctx.lineTo(rx, ry + rh); ctx.lineTo(rx + corner, ry + rh);
+    ctx.moveTo(rx + rw - corner, ry + rh); ctx.lineTo(rx + rw, ry + rh); ctx.lineTo(rx + rw, ry + rh - corner);
+    ctx.stroke();
+
+    const fontPx = Math.round(Math.min(width, height) * (portrait ? 0.036 : 0.032));
+    ctx.font = `700 ${fontPx}px monospace`;
+    ctx.fillStyle = '#f8f5e6';
+    const blink = Math.floor(t * 2) % 2 === 0;
+    if (blink) {
+      ctx.fillStyle = '#ff4b5c';
+      ctx.beginPath();
+      ctx.arc(rx + fontPx * 0.9, ry + fontPx * 1.15, fontPx * 0.34, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#f8f5e6';
+    ctx.fillText('PLAY  SP', rx + fontPx * 1.6, ry + fontPx * 1.4);
+    const tc = `00:${pad2(t / 60)}:${pad2(t % 60)}:${pad2((t * 30) % 30)}`;
+    ctx.fillText(tc, rx + fontPx * 0.6, ry + rh - fontPx * 0.6);
+  },
+);
+</script>
+</body>
+</html>

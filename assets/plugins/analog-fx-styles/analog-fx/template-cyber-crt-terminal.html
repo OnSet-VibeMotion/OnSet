@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cyber CRT Terminal</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #040b10; }
+  #root { position: relative; width: __W__px; height: __H__px; overflow: hidden; }
+  #c { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="__DUR__" data-width="__W__" data-height="__H__" data-no-timeline>
+  <canvas id="c" width="__W__" height="__H__"></canvas>
+</div>
+<script src="./onset-scene.js"></script>
+<script src="./scene-kit.js"></script>
+<script type="module">
+import { bindAnalogStage } from './analog-fx/engine.js';
+
+bindAnalogStage(
+  document.getElementById('c'),
+  {
+    chain: 'crt-tube+scan-synth+anamorphic-bloom?crt-tube.scanline=0.55&crt-tube.curvature=0.28&scan-synth.displacement=0.26&anamorphic-bloom.intensity=0.42',
+    seed: 2077,
+  },
+  (ctx, t, { width, height, safe, portrait }) => {
+    ctx.fillStyle = '#051018';
+    ctx.fillRect(0, 0, width, height);
+
+    // 终端微弱荧光背景栅格
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.12)';
+    ctx.lineWidth = 1.5;
+    const step = Math.round(Math.min(width, height) * 0.06);
+    for (let x = safe.x; x <= safe.x + safe.w; x += step) {
+      ctx.beginPath(); ctx.moveTo(x, safe.y); ctx.lineTo(x, safe.y + safe.h); ctx.stroke();
+    }
+    for (let y = safe.y; y <= safe.y + safe.h; y += step) {
+      ctx.beginPath(); ctx.moveTo(safe.x, y); ctx.lineTo(safe.x + safe.w, y); ctx.stroke();
+    }
+
+    // 示波器波形与数据卡片框
+    const boxX = safe.x + safe.w * 0.05;
+    const boxY = safe.y + safe.h * 0.14;
+    const boxW = safe.w * 0.9;
+    const boxH = safe.h * (portrait ? 0.56 : 0.62);
+    ctx.strokeStyle = '#38e8ff';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+    // 确定性复合正弦信号波形
+    ctx.beginPath();
+    ctx.strokeStyle = '#7ef9ff';
+    ctx.lineWidth = 3.2;
+    const midY = boxY + boxH * 0.52;
+    const amp = boxH * 0.24;
+    for (let i = 0; i <= 120; i++) {
+      const u = i / 120;
+      const px = boxX + 20 + u * (boxW - 40);
+      const sig = Math.sin(u * 14 + t * 3.8) * 0.55 + Math.cos(u * 29 - t * 2.4) * 0.35;
+      const py = midY + sig * amp;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+
+    // 终端状态条与标题
+    const fontPx = Math.round(Math.min(width, height) * (portrait ? 0.032 : 0.028));
+    ctx.font = `700 ${fontPx}px monospace`;
+    ctx.fillStyle = '#a5f3fc';
+    ctx.fillText('SYS://ANALOG-CRT // SIGNAL LOCK', boxX + 18, boxY + fontPx * 1.4);
+    ctx.fillStyle = '#fbbf24';
+    const pct = Math.min(100, Math.round(((t * 28) % 100)));
+    ctx.fillText(`CH-01 SYNC ${String(pct).padStart(3, '0')}%`, boxX + 18, boxY + boxH - fontPx * 0.7);
+  },
+);
+</script>
+</body>
+</html>
