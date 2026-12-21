@@ -227,22 +227,21 @@ describe('shader3d-styles install, shared runtime mounting, determinism & VFX ou
     },
   );
 
-  it('keeps all 4 onset-fx runtime modules 100% deterministic under direct determinism.scan (outside vendor/)', () => {
+  it('keeps all 6 onset-fx runtime modules 100% deterministic under direct determinism.scan (outside vendor/)', () => {
     const dir = tempDir();
     const fxSrc = path.join(assetsBase(), 'assets', 'runtime', 'onset-fx');
-    for (const file of ['materials.js', 'post.js', 'vfx.js', 'stage-host.js']) {
+    const fxFiles = ['materials.js', 'post.js', 'vfx.js', 'stage-host.js', 'budget-guard.js', 'texture-cache.js'];
+    for (const file of fxFiles) {
       fs.copyFileSync(path.join(fxSrc, file), path.join(dir, file));
     }
     fs.writeFileSync(
       path.join(dir, 'index.html'),
-      '<!doctype html><script type="module">' +
-        'import "./materials.js"; import "./post.js"; import "./vfx.js"; import "./stage-host.js";' +
-        '</script>',
+      '<!doctype html><script type="module">' + fxFiles.map((f) => `import "./${f}";`).join(' ') + '</script>',
     );
     const scan = determinism.scan(dir);
     expect(scan.ok, JSON.stringify(scan.findings)).toBe(true);
     expect(scan.findings).toEqual([]);
-    expect(scan.files).toEqual(['index.html', 'materials.js', 'post.js', 'stage-host.js', 'vfx.js']);
+    expect(scan.files).toEqual(['index.html', ...fxFiles].sort());
   });
 
   it('evaluates all 6 onset-fx VFX presets deterministically with zero residual state on out-of-order seek(0)', async () => {

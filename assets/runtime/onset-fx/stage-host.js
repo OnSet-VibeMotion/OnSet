@@ -7,7 +7,9 @@
  * - 原生接好 window.__hf.buildReady 与 hf-seek，支持任意乱序帧精确求值。
  */
 import * as THREE from 'three';
+import { createStageBudgetGuard } from './budget-guard.js';
 import { createPostPipeline } from './post.js';
+import { createProceduralTextureCache } from './texture-cache.js';
 
 function patch2DWillReadFrequently() {
   const patch = (proto) => {
@@ -80,6 +82,8 @@ export function createStageHost({
   antialias = true,
   shadows = true,
   post = null,
+  budgetGuard = null,
+  textureCache = true,
   registerQA = true,
 } = {}) {
   patch2DWillReadFrequently();
@@ -133,6 +137,20 @@ export function createStageHost({
         ? { preset: post, antialias }
         : { antialias, ...post };
   const pipeline = postConfig ? createPostPipeline(renderer, scene, camera, postConfig) : null;
+  const ownsTextureCache =
+    textureCache !== false && textureCache !== null && typeof textureCache?.getOrCreate !== 'function';
+  const activeTextureCache =
+    textureCache === false || textureCache === null
+      ? null
+      : ownsTextureCache
+        ? createProceduralTextureCache(textureCache === true ? {} : textureCache)
+        : textureCache;
+  const activeBudgetGuard =
+    budgetGuard === false || budgetGuard === null || budgetGuard === undefined
+      ? null
+      : typeof budgetGuard?.audit === 'function'
+        ? budgetGuard
+        : createStageBudgetGuard(budgetGuard === true ? {} : budgetGuard);
   const seekHooks = [];
   const heroes = [];
 
@@ -151,15 +169,26 @@ export function createStageHost({
     }
   };
 
+  let currentTime = 0;
+  let activeDirector = null;
+
+  const collectTelemetry = () => ({
+    lineOfSight:
+      activeDirector && typeof activeDirector.getLineOfSightTelemetry === 'function'
+        ? activeDirector.getLineOfSightTelemetry()
+        : null,
+    budget: activeBudgetGuard ? activeBudgetGuard.getSummary() : null,
+    textureCache: activeTextureCache ? activeTextureCache.getStats() : null,
+  });
+
   if (registerQA && typeof window !== 'undefined') {
     window.__onsetQA = () => ({
       camera,
       heroes: heroes.map((h) => ({ id: h.id, object: h.object })),
+      telemetry: collectTelemetry(),
     });
+    window.__onsetStageTelemetry = collectTelemetry;
   }
-
-  let currentTime = 0;
-  let activeDirector = null;
 
   const attachDirector = (director) => {
     if (!director || typeof director.seek !== 'function') {
@@ -197,11 +226,30 @@ export function createStageHost({
     };
     for (const fn of seekHooks) fn(currentTime, frameIndex, ctx);
     if (activeDirector) activeDirector.seek(currentTime);
-    renderFrame(currentTime);
+    if (activeBudgetGuard) {
+      activeBudgetGuard.measureFrame(() => renderFrame(currentTime), scene, {
+        frame: frameIndex,
+        time: currentTime,
+        renderer,
+      });
+    } else {
+      renderFrame(currentTime);
+    }
     return currentTime;
   };
 
+  const auditBudget = (opts = {}) => {
+    const guard = activeBudgetGuard || createStageBudgetGuard(opts);
+    return guard.audit(scene, {
+      frame: Math.round(currentTime * frame.fps),
+      time: currentTime,
+      renderer,
+      ...opts,
+    });
+  };
+
   const dispose = () => {
+    if (ownsTextureCache && activeTextureCache) activeTextureCache.dispose();
     if (pipeline) pipeline.dispose();
     renderer.dispose();
   };
@@ -216,9 +264,13 @@ export function createStageHost({
     post: pipeline,
     frame,
     heroes,
+    textureCache: activeTextureCache,
+    budgetGuard: activeBudgetGuard,
     registerHero,
     setHeroes,
     attachDirector,
+    auditBudget,
+    getTelemetry: collectTelemetry,
     get director() {
       return activeDirector;
     },

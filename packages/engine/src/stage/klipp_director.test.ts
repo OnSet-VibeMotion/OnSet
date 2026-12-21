@@ -41,14 +41,15 @@ async function loadKlippRuntime() {
   const rewriteThree = (src: string) =>
     src.replaceAll('"three"', JSON.stringify(threeURL)).replaceAll("'three'", JSON.stringify(threeURL));
 
-  fs.writeFileSync(
-    path.join(tmp, 'klipp-three.module.js'),
-    rewriteThree(fs.readFileSync(path.join(runtimeDir, 'klipp', 'klipp-three.module.js'), 'utf8')),
-  );
-  fs.writeFileSync(
-    path.join(tmp, 'cutscene-director.js'),
-    rewriteThree(fs.readFileSync(path.join(runtimeDir, 'klipp', 'cutscene-director.js'), 'utf8')),
-  );
+  for (const file of [
+    'klipp-three.module.js',
+    'line-of-sight.js',
+    'los-telemetry.js',
+    'camera-builders.js',
+    'cutscene-director.js',
+  ]) {
+    fs.writeFileSync(path.join(tmp, file), rewriteThree(fs.readFileSync(path.join(runtimeDir, 'klipp', file), 'utf8')));
+  }
 
   // biome-ignore lint/suspicious/noExplicitAny: dynamic ESM runtime test loader
   const THREE = (await import(threeURL)) as any;
@@ -70,8 +71,18 @@ describe('klipp runtime packaging & determinism invariants', () => {
     const licenseText = fs.readFileSync(path.join(klippDir, 'LICENSE'), 'utf8');
     expect(licenseText).toContain('MIT License');
     expect(licenseText).toContain('@pmndrs/klipp');
+    expect(licenseText).toContain('v0.20.1');
+    const attributionText = fs.readFileSync(path.join(klippDir, 'ATTRIBUTION.md'), 'utf8');
+    expect(attributionText).toContain('@pmndrs/klipp@0.20.1');
 
-    for (const file of ['klipp-three.module.js', 'cutscene-director.js']) {
+    const klippJsFiles = [
+      'klipp-three.module.js',
+      'line-of-sight.js',
+      'los-telemetry.js',
+      'camera-builders.js',
+      'cutscene-director.js',
+    ];
+    for (const file of klippJsFiles) {
       const code = fs.readFileSync(path.join(klippDir, file), 'utf8');
       expect(code).not.toMatch(/from\s+['"](?:react|@react-three\/fiber|vue|@tresjs\/core)['"]/);
       expect(code).not.toMatch(/https?:\/\//);
@@ -79,8 +90,9 @@ describe('klipp runtime packaging & determinism invariants', () => {
 
     // 直接放在非 vendor 目录接受 determinism.scan，确认零违规、零豁免
     const scanDir = tempDir('onset-klipp-scan-');
-    fs.copyFileSync(path.join(klippDir, 'klipp-three.module.js'), path.join(scanDir, 'klipp-three.module.js'));
-    fs.copyFileSync(path.join(klippDir, 'cutscene-director.js'), path.join(scanDir, 'cutscene-director.js'));
+    for (const file of klippJsFiles) {
+      fs.copyFileSync(path.join(klippDir, file), path.join(scanDir, file));
+    }
     fs.writeFileSync(
       path.join(scanDir, 'index.html'),
       '<!doctype html><script type="module">import "./cutscene-director.js";</script>',
@@ -333,5 +345,438 @@ describe('klipp CutsceneDirector: VirtualCamera priority blending, rigs, ClearSh
       expect(actual.quaternion, `frame ${f} quaternion`).toEqual(ref[f]!.quaternion);
       expect(actual.fov, `frame ${f} fov`).toBe(ref[f]!.fov);
     }
+  });
+});
+
+describe('klipp v0.20.1 Line-of-Sight: Deoccluder, Decollider, ClearShot telemetry, velocity continuity & ImpulseClock', () => {
+  it('pulls camera in front of occluder with DeoccluderExtension, recovers when clear, and records telemetry', async () => {
+    const { THREE, createCutsceneDirector } = await loadKlippRuntime();
+
+    const cam = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 200);
+    const hero = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+    hero.position.set(0, 1, 0);
+
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(4, 4, 0.6), new THREE.MeshBasicMaterial());
+    wall.name = 'fg-pillar';
+    wall.position.set(0, 1, 4); // blocks hero (0,1,0) <-> camera (0,1,10)
+
+    const director = createCutsceneDirector({
+      camera: cam,
+      fps: 30,
+      simFps: 60,
+      lineOfSight: {
+        enabled: true,
+        occluders: [wall],
+        deocclude: {
+          cameraRadius: 0.25,
+          minimumDistanceFromTarget: 0.4,
+          dampingWhenOccluded: 0.05,
+          damping: 0.08,
+        },
+      },
+      cameras: [
+        {
+          id: 'hero-cam',
+          priority: 10,
+          position: [0, 1, 10],
+          aim: { type: 'hardLookAt', target: hero },
+          fov: 40,
+        },
+      ],
+      onStep: (t: number) => {
+        // Wall blocks camera for t in [0.5, 1.8), then moves aside
+        wall.position.set(t >= 0.5 && t < 1.8 ? 0 : 20, 1, 4);
+      },
+    });
+
+    expect(director.klippVersion).toBe('0.20.1');
+
+    // Before wall enters: camera stays at z = 10
+    const before = director.seek(0.2);
+    expect(before.pose.position[2]).toBeCloseTo(10, 3);
+    expect(before.lineOfSight.deoccluders['hero-cam'].occluded).toBe(false);
+
+    // While wall blocks LOS at z = 4 (front face at z = 3.7): camera pulls in front of wall (z < 3.7)
+    const occluded = director.seek(1.2);
+    expect(occluded.lineOfSight.deoccluders['hero-cam'].occluded).toBe(true);
+    expect(occluded.lineOfSight.deoccluders['hero-cam'].pullInDistance).toBeGreaterThan(5);
+    expect(occluded.pose.position[2]).toBeLessThan(3.7);
+    expect(occluded.pose.position[2]).toBeGreaterThan(0.5);
+
+    // After wall clears at t = 1.8: camera smoothly recovers back toward z = 10
+    const recovered = director.seek(3.0);
+    expect(recovered.lineOfSight.deoccluders['hero-cam'].occluded).toBe(false);
+    expect(recovered.pose.position[2]).toBeGreaterThan(9.8);
+
+    const tel = director.getLineOfSightTelemetry();
+    expect(tel.klippVersion).toBe('0.20.1');
+    expect(tel.summary.deoccludeActivations).toBeGreaterThanOrEqual(1);
+    expect(tel.summary.maxPullInDistance).toBeGreaterThan(5);
+    expect(
+      tel.events.some(
+        (e: { kind: string; strategy: string }) => e.kind === 'deocclude_enter' && e.strategy === 'deoccluder',
+      ),
+    ).toBe(true);
+    expect(
+      tel.events.some(
+        (e: { kind: string; strategy: string }) => e.kind === 'deocclude_exit' && e.strategy === 'deoccluder',
+      ),
+    ).toBe(true);
+  });
+
+  it('ignores hidden occluder meshes by default and records ClearShot before/after quality telemetry deterministically', async () => {
+    const { THREE, createCutsceneDirector } = await loadKlippRuntime();
+
+    const cam = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 200);
+    const hero = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+    hero.position.set(0, 1, 0);
+
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(3, 4, 0.8), new THREE.MeshBasicMaterial());
+    wall.position.set(0, 1, 4);
+
+    const director = createCutsceneDirector({
+      camera: cam,
+      fps: 30,
+      simFps: 60,
+      defaultBlend: { style: 'easeInOut', duration: 0.35 },
+      lineOfSight: {
+        enabled: true,
+        occluders: [wall],
+        shotQuality: { optimalDistance: 8, nearLimit: 2, farLimit: 20, maxQualityBoost: 0.25 },
+      },
+      clearShots: [
+        {
+          id: 'cs-main',
+          priority: 20,
+          target: hero,
+          cameras: [
+            { id: 'front', priority: 10, position: [0, 1, 8], target: hero, fov: 36 },
+            { id: 'side', priority: 5, position: [8, 1.5, 0], target: hero, fov: 44 },
+          ],
+        },
+      ],
+      onStep: (t: number) => {
+        // Hidden at t < 0.5 -> visible and blocking for t >= 0.5
+        wall.visible = t >= 0.5;
+      },
+    });
+
+    const f0 = director.seek(0.2);
+    expect(f0.activeCamera).toBe('front');
+    expect(f0.clearShots['cs-main'].obstructed.front).toBe(false);
+
+    const fBlocked = director.seek(1.2);
+    expect(fBlocked.activeCamera).toBe('side');
+    expect(fBlocked.clearShots['cs-main'].obstructed.front).toBe(true);
+    expect(fBlocked.clearShots['cs-main'].qualities.front).toBeLessThan(fBlocked.clearShots['cs-main'].qualities.side);
+
+    const telA = director.getLineOfSightTelemetry();
+    expect(telA.summary.clearShotSwitches).toBeGreaterThanOrEqual(1);
+    const sw = telA.events.find((e: { kind: string }) => e.kind === 'clearshot_switch');
+    expect(sw).toBeDefined();
+    expect(sw.strategy).toBe('clearShot');
+    expect(sw.fromCamera).toBe('front');
+    expect(sw.toCamera).toBe('side');
+    expect(sw.qualityBefore).toBeLessThan(sw.qualityAfter);
+
+    // Out-of-order seek back and forward yields identical telemetry
+    director.seek(0.1);
+    director.seek(1.2);
+    expect(director.getLineOfSightTelemetry()).toEqual(telA);
+  });
+
+  it('keeps camera position & velocity continuous when interrupting a blend between moving cameras (v0.20.1)', async () => {
+    const { THREE, createCutsceneDirector } = await loadKlippRuntime();
+
+    const cam = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 200);
+    const moverA = new THREE.Object3D();
+    const moverB = new THREE.Object3D();
+    const moverC = new THREE.Object3D();
+
+    const director = createCutsceneDirector({
+      camera: cam,
+      fps: 30,
+      simFps: 60,
+      defaultBlend: { style: 'easeInOut', duration: 0.8 },
+      cameras: [
+        {
+          id: 'cam-a',
+          priority: 10,
+          body: { type: 'follow', target: moverA, offset: [0, 2, 8], damping: 0.05 },
+          aim: { type: 'hardLookAt', target: moverA },
+        },
+        {
+          id: 'cam-b',
+          priority: 5,
+          body: { type: 'follow', target: moverB, offset: [4, 2.5, 6], damping: 0.05 },
+          aim: { type: 'hardLookAt', target: moverB },
+        },
+        {
+          id: 'cam-c',
+          priority: 2,
+          body: { type: 'follow', target: moverC, offset: [-5, 3, 7], damping: 0.05 },
+          aim: { type: 'hardLookAt', target: moverC },
+        },
+      ],
+      cues: [
+        // Start blending cam-a -> cam-b at t = 0.5s, interrupt mid-blend at t = 0.85s -> cam-c
+        { at: 0.5, camera: 'cam-b', priority: 20 },
+        { at: 0.85, camera: 'cam-c', priority: 30 },
+      ],
+      onStep: (t: number) => {
+        moverA.position.set(t * 2.0, 1, 0);
+        moverB.position.set(2 + Math.cos(t * 1.5) * 1.5, 1, Math.sin(t * 1.5) * 1.5);
+        moverC.position.set(-2 + t * 1.2, 1.2, -1);
+      },
+    });
+
+    // Sample every sim step around the mid-blend interruption (t = 0.70s .. 1.05s)
+    const positions: number[][] = [];
+    for (let step = 42; step <= 63; step++) {
+      positions.push(director.seek(step / 60).pose.position);
+    }
+
+    const velocities: [number, number, number][] = [];
+    for (let i = 1; i < positions.length; i++) {
+      const a = positions[i - 1]!;
+      const b = positions[i]!;
+      velocities.push([(b[0]! - a[0]!) * 60, (b[1]! - a[1]!) * 60, (b[2]! - a[2]!) * 60]);
+    }
+
+    // No teleport jump across the interruption boundary (step 51 = 0.85s -> index 9)
+    const maxStepJump = Math.max(...velocities.map((v) => Math.hypot(v[0], v[1], v[2]) / 60));
+    expect(maxStepJump).toBeLessThan(0.35);
+
+    // 3D velocity vector change at interruption boundary stays bounded (catches sudden direction reversals too)
+    const idxAtCut = 51 - 42;
+    const vBefore = velocities[idxAtCut - 1]!;
+    const vAt = velocities[idxAtCut]!;
+    const dvNorm = Math.hypot(vAt[0] - vBefore[0], vAt[1] - vBefore[1], vAt[2] - vBefore[2]);
+    expect(dvNorm).toBeLessThan(2.5);
+  });
+
+  it('drives ImpulseField from explicit deterministic simTime clock with zero wall-clock drift', async () => {
+    const { THREE, createCutsceneDirector } = await loadKlippRuntime();
+
+    const cam = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 200);
+    const hero = new THREE.Object3D();
+    hero.position.set(0, 1, 0);
+
+    const director = createCutsceneDirector({
+      camera: cam,
+      fps: 30,
+      simFps: 60,
+      cameras: [
+        {
+          id: 'main',
+          priority: 10,
+          position: [0, 2, 8],
+          aim: { type: 'hardLookAt', target: hero },
+          impulseListener: { gain: 1.0 },
+        },
+      ],
+      cues: [
+        {
+          at: 0.5,
+          impulse: { position: [0, 2, 8], direction: [0, 1.2, 0], shape: 'bump', duration: 0.4 },
+        },
+      ],
+    });
+
+    const before = director.seek(0.25).pose;
+    const peak = director.seek(0.62).pose;
+    const after = director.seek(1.2).pose;
+
+    expect(peak.position[1]).toBeGreaterThan(before.position[1] + 0.3);
+    expect(after.position[1]).toBeCloseTo(before.position[1], 4);
+
+    // Out-of-order replay matches bit-for-bit
+    expect(director.seek(0.62).pose).toEqual(peak);
+    expect(director.seek(0.25).pose).toEqual(before);
+  });
+
+  it('keeps camera above terrain mesh using DecolliderExtension and records decollider telemetry', async () => {
+    const { THREE, createCutsceneDirector } = await loadKlippRuntime();
+
+    const cam = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 200);
+    const hero = new THREE.Object3D();
+    hero.position.set(0, 2, 0);
+
+    // Flat floor slab at y = 0 (top surface at y = 0.5)
+    const ground = new THREE.Mesh(new THREE.BoxGeometry(30, 1, 30), new THREE.MeshBasicMaterial());
+    ground.position.set(0, 0, 0);
+
+    const director = createCutsceneDirector({
+      camera: cam,
+      fps: 30,
+      simFps: 60,
+      lineOfSight: {
+        enabled: true,
+        terrain: [ground],
+        decollide: { cameraRadius: 0.4 },
+      },
+      cameras: [
+        {
+          id: 'low-cam',
+          priority: 10,
+          body: { type: 'follow', target: hero, offset: [0, -2.5, 6], damping: 0 },
+          aim: { type: 'hardLookAt', target: hero },
+        },
+      ],
+    });
+
+    // Target is at y = 2 with offset y = -2.5 (raw camera y = -0.5, below top of floor y = 0.5).
+    // Decollider lifts camera above terrain surface (y >= 0.5 + cameraRadius = 0.9).
+    const state = director.seek(0.2);
+    expect(state.pose.position[1]).toBeGreaterThanOrEqual(0.85);
+    expect(state.lineOfSight.decolliders['low-cam'].lift).toBeGreaterThan(1.0);
+    expect(director.getLineOfSightTelemetry().summary.decollideActivations).toBeGreaterThanOrEqual(1);
+  });
+
+  it('scopes auto-ignore per subject, respects ancestor visibility, preserves holdSeconds occlusion bypass, rotationComposer local offset & actual deoccluder quality telemetry', async () => {
+    const { THREE, createCutsceneDirector } = await loadKlippRuntime();
+
+    // 1. Two ClearShot groups watching A and B where B physically blocks A's primary camera:
+    // B must NOT be globally ignored for group A!
+    const cam1 = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 200);
+    const actorA = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+    actorA.position.set(0, 1, 0);
+    const actorB = new THREE.Mesh(new THREE.BoxGeometry(3, 3, 1), new THREE.MeshBasicMaterial());
+    actorB.position.set(0, 1, 4); // right between A's front cam (0,1,8) and actorA (0,1,0)
+
+    const dirMulti = createCutsceneDirector({
+      camera: cam1,
+      obstacles: [actorA, actorB],
+      clearShots: [
+        {
+          id: 'grp-a',
+          priority: 20,
+          target: actorA,
+          cameras: [
+            { id: 'a-front', priority: 10, position: [0, 1, 8], target: actorA },
+            { id: 'a-side', priority: 5, position: [8, 1, 0], target: actorA },
+          ],
+        },
+        {
+          id: 'grp-b',
+          priority: 5,
+          active: false,
+          target: actorB,
+          cameras: [{ id: 'b-front', priority: 10, position: [0, 1, 12], target: actorB }],
+        },
+      ],
+    });
+    const resMulti = dirMulti.seek(0);
+    expect(resMulti.clearShots['grp-a'].obstructed['a-front']).toBe(true);
+    expect(resMulti.clearShots['grp-a'].winner).toBe('a-side');
+
+    // 2. Ancestor visibility: parentGroup.visible = false hides wall even when wall.visible === true
+    const cam2 = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 200);
+    const parentGroup = new THREE.Group();
+    parentGroup.visible = false;
+    const hiddenChildWall = new THREE.Mesh(new THREE.BoxGeometry(4, 4, 1), new THREE.MeshBasicMaterial());
+    hiddenChildWall.visible = true;
+    hiddenChildWall.position.set(0, 1, 4);
+    parentGroup.add(hiddenChildWall);
+
+    const dirAncestor = createCutsceneDirector({
+      camera: cam2,
+      obstacles: [hiddenChildWall],
+      clearShots: [
+        {
+          id: 'grp-anc',
+          priority: 20,
+          target: actorA,
+          cameras: [
+            { id: 'anc-front', priority: 10, position: [0, 1, 8], target: actorA },
+            { id: 'anc-side', priority: 5, position: [8, 1, 0], target: actorA },
+          ],
+        },
+      ],
+    });
+    expect(dirAncestor.seek(0).clearShots['grp-anc'].obstructed['anc-front']).toBe(false);
+    expect(dirAncestor.seek(0).clearShots['grp-anc'].winner).toBe('anc-front');
+
+    // 3. Legacy holdSeconds: allows immediate switch when current winner becomes occluded at t=0.5s (< holdSeconds=3)
+    const cam3 = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 200);
+    const movingWall = new THREE.Mesh(new THREE.BoxGeometry(4, 4, 1), new THREE.MeshBasicMaterial());
+    const dirHold = createCutsceneDirector({
+      camera: cam3,
+      obstacles: [movingWall],
+      clearShots: [
+        {
+          id: 'grp-hold',
+          priority: 20,
+          holdSeconds: 3,
+          target: actorA,
+          cameras: [
+            { id: 'h-front', priority: 10, position: [0, 1, 8], target: actorA },
+            { id: 'h-side', priority: 5, position: [8, 1, 0], target: actorA },
+          ],
+        },
+      ],
+      onStep: (t: number) => {
+        movingWall.position.set(t >= 0.5 ? 0 : 20, 1, 4);
+      },
+    });
+    expect(dirHold.seek(0.2).activeCamera).toBe('h-front');
+    expect(dirHold.seek(0.6).activeCamera).toBe('h-side');
+
+    // 4. rotationComposer preserves target-local targetOffset rotation
+    const cam4 = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 200);
+    const rotatedTarget = new THREE.Object3D();
+    rotatedTarget.position.set(0, 0, 0);
+    rotatedTarget.rotation.set(0, Math.PI / 2, 0); // local +X maps to world -Z
+    rotatedTarget.updateMatrixWorld(true);
+    const dirRot = createCutsceneDirector({
+      camera: cam4,
+      cameras: [
+        {
+          id: 'rc',
+          priority: 10,
+          position: [0, 0, 10],
+          aim: { type: 'rotationComposer', target: rotatedTarget, targetOffset: [2, 0, 0], damping: 0 },
+        },
+      ],
+    });
+    const dirRotZero = createCutsceneDirector({
+      camera: new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 200),
+      cameras: [
+        {
+          id: 'rc0',
+          priority: 10,
+          position: [0, 0, 10],
+          aim: { type: 'rotationComposer', target: rotatedTarget, targetOffset: [0, 0, 0], damping: 0 },
+        },
+      ],
+    });
+    // Local +X rotated 90 deg around Y points along world -Z, collinear with camera at (0,0,10) -> same look dir!
+    // (World-axis addition would aim at (+2, 0, 0), producing a non-zero Y yaw.)
+    const qRot = dirRot.seek(0.1).pose.quaternion;
+    const qZero = dirRotZero.seek(0.1).pose.quaternion;
+    expect(qRot[1]).toBeCloseTo(qZero[1]!, 3);
+
+    // 5. Deoccluder telemetry uses actual observed qualityBefore/qualityAfter (no hardcoded 1 when minimumOcclusionTime delays pull-in)
+    const cam5 = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 200);
+    const delayWall = new THREE.Mesh(new THREE.BoxGeometry(4, 4, 1), new THREE.MeshBasicMaterial());
+    const dirDelay = createCutsceneDirector({
+      camera: cam5,
+      lineOfSight: {
+        enabled: true,
+        occluders: [delayWall],
+        deocclude: { minimumOcclusionTime: 1.0, dampingWhenOccluded: 0.05 },
+      },
+      cameras: [{ id: 'd-cam', priority: 10, position: [0, 1, 10], aim: { type: 'hardLookAt', target: actorA } }],
+      onStep: (t: number) => {
+        delayWall.position.set(t >= 0.2 ? 0 : 20, 1, 4);
+      },
+    });
+    dirDelay.seek(0.3);
+    const enterEvt = dirDelay
+      .getLineOfSightTelemetry()
+      .events.find((e: { kind: string }) => e.kind === 'deocclude_enter');
+    expect(enterEvt).toBeDefined();
+    expect(enterEvt.qualityBefore).toBeCloseTo(1, 4);
+    expect(enterEvt.qualityAfter).toBeCloseTo(0.8, 4);
   });
 });
