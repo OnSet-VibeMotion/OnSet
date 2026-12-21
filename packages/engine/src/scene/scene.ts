@@ -1,4 +1,5 @@
 import path from 'node:path';
+import type { MotionBlurConfig } from '../motionblur';
 import type { Attempt } from './attempt';
 import type { Continuation } from './resume';
 import type { ExemplarRecall, MemoryRecall } from './scene_prompt_sections';
@@ -125,6 +126,11 @@ export interface Scene {
    */
   designOnly?: boolean;
   /**
+   * 物理快门线性光运动模糊配置（来自 CLI --motion-blur / --shutter-angle），不来自 scene.json；
+   * 仅非 off 模式进入渲染指纹，off 保持缺省与老记录逐字节兼容。
+   */
+  motionBlur?: MotionBlurConfig;
+  /**
    * 本次渲染带上的参考范例（人在试镜里选中的同类镜头的合成代码，audition 包按学习关系挑），
    * 不来自 scene.json；没有时提示词与指纹都与引入之前一致。
    */
@@ -139,6 +145,11 @@ export function withRetryNote(s: Scene, note: string): Scene {
 /** 返回指定渲染 worker 数的副本，不修改原镜头。 */
 export function withRenderWorkers(s: Scene, workers: number): Scene {
   return { ...s, renderWorkers: workers };
+}
+
+/** 返回带运动模糊配置的副本，不修改原镜头。 */
+export function withMotionBlur(s: Scene, motionBlur: MotionBlurConfig | undefined): Scene {
+  return { ...s, motionBlur };
 }
 
 export function outputPath(s: Scene): string {
