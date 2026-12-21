@@ -116,7 +116,7 @@ export function toolCategory(name: string, external?: boolean): ToolCategorySpec
   if (name.startsWith('review_comments_')) return categoryById.get('review_comments')!;
   if (name.startsWith('cast_') || name.startsWith('dialogue_') || name === 'validate_cast')
     return categoryById.get('cast')!;
-  if (name.startsWith('validate_') || name === 'review' || name === 'review_seams')
+  if (name.startsWith('validate_') || name === 'review' || name === 'review_seams' || name === 'review_film')
     return categoryById.get('validate')!;
   if (
     name === 'concat' ||

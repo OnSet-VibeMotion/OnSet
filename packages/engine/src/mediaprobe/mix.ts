@@ -1,7 +1,10 @@
 import path from 'node:path';
+import type { DuckEnvelopeOptions, DuckEvent } from '../foley/ducking';
+import type { RoomPresetId } from '../foley/room_reverb';
 import { formatFixed, goRound } from './gofmt';
 import { parseLoudnorm, SilenceFloorDB } from './loudness';
 import { AudioAbsent, AudioPresent } from './mediaprobe';
+import { applyMixStemDsp } from './mix_dsp';
 import { commandError } from './run';
 import type { Toolchain } from './toolchain';
 
@@ -54,6 +57,12 @@ export interface MixOptions {
   cuePeakCeilingDB?: number;
   /** 全局关闭入轨真峰值防削波夹取（兼容旧行为），默认 false。 */
   allowCueClip?: boolean;
+  /** 可选：共享空间算法混响总线预设（仅作用于 sfx.wav，voice.wav 保持干爽）。 */
+  room?: RoomPresetId;
+  /** 可选：事件驱动精准侧链 BGM 闪避事件列表（作用于 music.wav）。 */
+  duckEvents?: readonly DuckEvent[];
+  /** 可选：事件闪避默认参数覆盖（如 defaultDuckDb）。 */
+  duckOptions?: DuckEnvelopeOptions;
   signal?: AbortSignal;
 }
 
@@ -265,25 +274,26 @@ export async function mixProgram(t: Toolchain, opts: MixOptions) {
   const guard = await applyCuePeakGuard(t, opts.cues, cuePeakCeilingDB, Boolean(opts.allowCueClip), signal);
   const guardedCues = guard.cues;
 
+  const musicCues = guardedCues.filter((cue) => cue.kind === 'music');
+  const sfxCues = guardedCues.filter((cue) => cue.kind === 'sfx');
   if (opts.primaryMusic) {
-    if (guardedCues.some((cue) => cue.kind === 'music')) throw new Error('已指定主音乐，cue sheet 只填写音效');
+    if (musicCues.length > 0) throw new Error('已指定主音乐，cue sheet 只填写音效');
     await t.transcode(music, ['-i', opts.primaryMusic, '-af', `${format},${pad(samples)}`, ...pcm], signal);
   } else {
-    await mixStem(
-      t,
-      guardedCues.filter((cue) => cue.kind === 'music'),
-      samples,
-      music,
-      signal,
-    );
+    await mixStem(t, musicCues, samples, music, signal);
   }
-  await mixStem(
-    t,
-    guardedCues.filter((cue) => cue.kind === 'sfx'),
+  await mixStem(t, sfxCues, samples, sfx, signal);
+  const stemDsp = await applyMixStemDsp(t, {
+    musicWav: music,
+    sfxWav: sfx,
+    hasMusic: Boolean(opts.primaryMusic) || musicCues.length > 0,
+    hasSfx: sfxCues.length > 0,
     samples,
-    sfx,
+    room: opts.room,
+    duckEvents: opts.duckEvents,
+    duckOptions: opts.duckOptions,
     signal,
-  );
+  });
   const premix = path.join(opts.directory, 'premix.wav');
   const mix = opts.voice
     ? {
@@ -377,6 +387,7 @@ export async function mixProgram(t: Toolchain, opts: MixOptions) {
     encoded_gain_db,
     limiter_limit_db,
     limiter_passes,
+    ...stemDsp,
     clamped_cues: guard.clamped,
     fps,
     total_frames: frames,

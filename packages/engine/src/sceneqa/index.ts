@@ -28,9 +28,14 @@ import type {
 } from './types';
 
 export { launchCDPBrowser, PipeCDPTransport, resolveServedFile, startSceneStaticServer } from './cdp_client';
+export * from './cdp_session';
+export * from './continuity';
 export * from './evaluate';
+export * from './film_qa_types';
+export * from './legibility';
 export { type DecodedPngFrame, decodePngFrame, decodePngGrayStats } from './png_stats';
 export { buildFrameProbeScript, buildWaitReadyScript, initProbeScript, waitReadyScript } from './probe_browser_script';
+export * from './rhythm';
 export * from './types';
 
 /** 默认采样 5 帧：0、25%、50%、75%、末帧（去重排序）。 */

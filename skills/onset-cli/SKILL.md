@@ -74,6 +74,7 @@ onset scene run-all scenes --skip-pilot-gate --json
 
 # 5. Automated QA & targeted repair loop (probe suspect scenes / QC assembled frames, then re-render flagged scenes)
 onset scene qa-probe scenes/<scene-id> --json
+onset scene encode scenes/<scene-id> --motion-blur auto --shutter-angle 180 --json && onset media smear-probe scenes/<scene-id>/out.mp4 --json
 onset concat scenes/ --out production/silent-master.mp4 --json
 onset media frame-qc production/silent-master.mp4 --scenes scenes/ --out production/review/frame-qc.json --json
 onset scene run scenes/<scene-id> --json   # repair any flagged scene, then re-concat
@@ -82,7 +83,7 @@ onset scene run scenes/<scene-id> --json   # repair any flagged scene, then re-c
 # Offline-first default: procedural Foley via `sfx render-events` (when sfx-events.json or ambience is configured);
 # optional online CC0 real-world SFX: `onset sfx search "<cue>" --license cc0 --json` -> `onset sfx get <id> --out assets/sfx --normalize --json` (inspect via `onset sfx inspect <file> --json`)
 onset sfx render-events --json
-onset audio mix --json
+onset audio mix --json   # optional: --room <dry|intimate|studio|hall> --duck-events <file.json|auto> --duck-db -10
 
 # 7. Review candidate.mp4, atomically promote to root final.mp4, validate & deliver summary in one reply
 onset review production/audio/candidate.mp4 --scenes scenes/ --out production/review --json
@@ -146,6 +147,8 @@ onset layer prepare hero.png --out work/25d --ratio auto --json && onset layer g
 onset init dance --delivery beat --canvas vertical-3x4 --fps 60 --skip-hyperframes --json
 onset beat demo-bgm --out demo.wav --duration 12 --bpm 118 --style funk --json && onset beat cues demo.wav --fps 60 --out cues.json --json
 onset review seams candidate.mp4 --frames 120,240 --out seam-sheet.png --json && onset review seams candidate.mp4 --board --out board.png --json
+# Film QA: --scenes supplies shot durations for --rhythm; --continuity & --legibility inspect --scene (scene-001) only
+onset review film --scene scenes/scene-001 --scenes scenes/ --video production/audio/candidate.mp4 --continuity --rhythm --legibility --json
 # Portable Publish Bundles & Standalone Upload (cross-device / projectless)
 onset publish pack --project . --out demo.onset-publish.zip --json && onset publish inspect demo.onset-publish.zip --json
 onset publish inbox add demo.onset-publish.zip --json && onset publish inbox list --json
