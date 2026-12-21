@@ -71,6 +71,10 @@ interface ResolvedTarget {
   realPath: string;
 }
 
+function isBlockedEnvSegment(segment: string): boolean {
+  return /^\.env($|\.)/i.test(segment);
+}
+
 function resolveServedTarget(realRoot: string, poolDir: string, urlPath: string): ResolvedTarget | null {
   let pathname: string;
   try {
@@ -81,6 +85,7 @@ function resolveServedTarget(realRoot: string, poolDir: string, urlPath: string)
   if (pathname.includes('\0') || pathname.includes('\\')) return null;
   const cleaned = path.posix.normalize('/' + pathname).slice(1);
   if (cleaned === '' || cleaned === '..' || cleaned.startsWith('../')) return null;
+  if (cleaned.split('/').some(isBlockedEnvSegment)) return null;
   const candidate = path.resolve(realRoot, cleaned);
   if (!isInside(realRoot, candidate)) return null;
   // 中间目录段不得经符号链接逃出镜头目录。
@@ -100,6 +105,7 @@ function resolveServedTarget(realRoot: string, poolDir: string, urlPath: string)
   } catch {
     return null;
   }
+  if (isBlockedEnvSegment(path.basename(resolved))) return null;
   const allowed = isInside(realRoot, resolved) || (poolDir !== '' && isInside(poolDir, resolved));
   if (!allowed) return null;
   try {

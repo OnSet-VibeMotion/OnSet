@@ -220,6 +220,8 @@ export {
   PreviewX264Preset,
   transcodeHalfResPreview,
 } from './preview_encode';
+export type { EncodeRawRgbMp4Options } from './raw_encode';
+export { DefaultRawEncodeCRF, DefaultRawEncodePreset, encodeRawRgbVideoFromPipe } from './raw_encode';
 export type { AlphaBBox, PngAlphaReport, RgbaImage } from './rgba_image';
 export { analyzePngAlpha, analyzeRgbaAlpha, decodePngRgba, encodePngRgba, resizeRgba } from './rgba_image';
 export type { SeamPairStats, SeamSheetOptions, SeamSheetReport } from './seam_sheet';
@@ -249,6 +251,33 @@ export {
   inspectSfxAudio,
   normalizeSfxAudio,
 } from './sfx_audio';
+export type {
+  SmearAnalyzerConfig,
+  SmearFrameSample,
+  SmearFrameVerdict,
+  SmearOverallVerdict,
+  SmearProbeOptions,
+  SmearReport,
+  SmearSummary,
+} from './smear';
+export {
+  analyzeDirectionalSmear,
+  analyzeSmearFrames,
+  DefaultSmearBlurredThreshold,
+  DefaultSmearChangePixelThreshold,
+  DefaultSmearEdgeMinGrad,
+  DefaultSmearMinCoherence,
+  DefaultSmearMinEdgePixels,
+  DefaultSmearMinSpeedPx,
+  DefaultSmearMotionMadThreshold,
+  DefaultSmearScanWidth,
+  DefaultSmearStrobingThreshold,
+  estimateDominantMotion,
+  measureDirectionalSmearRatio,
+  SmearAccumulator,
+  SmearProbeSchemaVersion,
+  writeSmearReportJSON,
+} from './smear';
 export type { VerifyOptions } from './toolchain';
 export { newToolchain, Toolchain } from './toolchain';
 export { patchVoice } from './voicepatch';
