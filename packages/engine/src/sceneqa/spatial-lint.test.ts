@@ -149,4 +149,52 @@ describe('spatial-lint browser-free 3D static pre-check', () => {
     writeSpatialLintReportJSON(report, outPath);
     expect(JSON.parse(fs.readFileSync(outPath, 'utf8')).ok).toBe(true);
   });
+
+  it('handles JS regex literals containing quotes, ignores commented HTML scripts, and expands local script src for HTML file targets', () => {
+    // 1. Regex literal /"/ must not swallow subsequent Math.random()
+    const regexCode = `
+      const quote = /"/;
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(45, 1.77, 0.1, 100);
+      camera.position.set(0, 2, 6);
+      const r = Math.random();
+    `;
+    const regexReport = lintSpatialSource([{ file: 'scene.js', content: regexCode }]);
+    expect(regexReport.is_three_scene).toBe(true);
+    expect(regexReport.ok).toBe(false);
+    expect(regexReport.errors.some((e) => e.rule === 'spatial.nondeterministic_random' && e.line === 6)).toBe(true);
+
+    // 2. HTML commented-out <script> must not trigger Three.js detection
+    const commentedHtml = `<!doctype html><html><body>
+      <!-- <script>new THREE.PerspectiveCamera(200, 1, 0, -5);</script> -->
+      <div>Pure 2D page</div>
+    </body></html>`;
+    const commentedReport = lintSpatialSource([{ file: 'page.html', content: commentedHtml }]);
+    expect(commentedReport.is_three_scene).toBe(false);
+    expect(commentedReport.ok).toBe(true);
+
+    // 3. Single HTML file entry expands local <script src="./scene.js"> while skipping vendor/three.min.js
+    const dir = mkTmp();
+    fs.mkdirSync(path.join(dir, 'vendor'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'vendor', 'three.min.js'), '/* MIT License */ window.x = Math.random();');
+    fs.writeFileSync(
+      path.join(dir, 'scene.js'),
+      `const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(45, 1.77, 0, 100);
+      const m = new THREE.MeshStandardMaterial({ color: 0xffffff });`,
+    );
+    const htmlFile = path.join(dir, 'index.html');
+    fs.writeFileSync(
+      htmlFile,
+      `<!doctype html><html><body>
+        <script src="./vendor/three.min.js"></script>
+        <script type="module" src="./scene.js"></script>
+      </body></html>`,
+    );
+    const fileEntryReport = lintSpatialScene(htmlFile);
+    expect(fileEntryReport.is_three_scene).toBe(true);
+    expect(fileEntryReport.ok).toBe(false);
+    expect(fileEntryReport.files_checked).toEqual(['index.html', 'scene.js']);
+    expect(fileEntryReport.errors.some((e) => e.file === 'scene.js' && e.rule === 'spatial.missing_light')).toBe(true);
+  });
 });

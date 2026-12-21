@@ -21,6 +21,7 @@ import {
   type DeliverReceipt,
   hashFileSha256Sync,
   inspectEvidenceJson,
+  locateEvidenceSource,
   type RecordDeliverReceiptOptions,
   resolveNowMs,
   type VerifyDeliverGateOptions,
@@ -37,21 +38,28 @@ export function recordDeliverReceipt(opts: RecordDeliverReceiptOptions): {
   if (!fs.existsSync(videoResolved) || !fs.statSync(videoResolved).isFile()) {
     throw new Error(`找不到成品视频文件，无法签发交付证据锁：${opts.videoPath}`);
   }
-  const stat = fs.statSync(videoResolved);
-  const videoSha = hashFileSha256Sync(videoResolved);
-  const nowMs = resolveNowMs(opts.now);
-  const recordedAt = new Date(nowMs).toISOString();
-  const expiresAt =
-    opts.ttlHours && opts.ttlHours > 0 ? new Date(nowMs + opts.ttlHours * 3600 * 1000).toISOString() : undefined;
-
   const evidence: DeliverEvidenceEntry[] = [
     ...(opts.evidencePaths ?? []).map(inspectEvidenceJson),
     ...(opts.evidenceEntries ?? []).map((entry) => ({ ...entry })),
   ];
+  if (evidence.length === 0) {
+    throw new Error('签发交付证据锁至少需要提供 1 份质检证据（如 review.json / join-profile.json），禁止空证据清单');
+  }
+
+  const stat = fs.statSync(videoResolved);
+  const videoSha = hashFileSha256Sync(videoResolved);
+  const nowMs = resolveNowMs(opts.now);
 
   const blockingErrors: string[] = [];
+  let oldestEvidenceMs = nowMs;
   for (const ev of evidence) {
-    if (ev.video_sha256 && ev.video_sha256 !== videoSha) {
+    if (ev.recorded_at) {
+      const parsedMs = Date.parse(ev.recorded_at);
+      if (Number.isFinite(parsedMs) && parsedMs < oldestEvidenceMs) oldestEvidenceMs = parsedMs;
+    }
+    if (ev.requires_video_sha256 && !ev.video_sha256) {
+      blockingErrors.push(`证据 ${ev.name} 为视频质检报告但缺少 video_sha256，无法证明针对当前成品`);
+    } else if (ev.video_sha256 && ev.video_sha256 !== videoSha) {
       blockingErrors.push(`证据 ${ev.name} 绑定的视频哈希与当前成品不一致`);
     }
     if (!ev.ok) {
@@ -62,6 +70,14 @@ export function recordDeliverReceipt(opts: RecordDeliverReceiptOptions): {
       }
     }
   }
+
+  // 保留最早复查证据的时间戳作为收据基准时间，防止通过重复签发绕过陈旧证据的过期检查。
+  const effectiveRecordedMs = Math.min(nowMs, oldestEvidenceMs);
+  const recordedAt = new Date(effectiveRecordedMs).toISOString();
+  const expiresAt =
+    opts.ttlHours && opts.ttlHours > 0
+      ? new Date(effectiveRecordedMs + opts.ttlHours * 3600 * 1000).toISOString()
+      : undefined;
 
   const root = opts.projectRoot ? path.resolve(opts.projectRoot) : path.dirname(videoResolved);
   const receiptPath = opts.receiptPath ? path.resolve(opts.receiptPath) : path.join(root, DefaultQaReceiptFile);
@@ -82,34 +98,6 @@ export function recordDeliverReceipt(opts: RecordDeliverReceiptOptions): {
   fs.mkdirSync(path.dirname(receiptPath), { recursive: true });
   atomicWrite(receiptPath, marshalIndent(receipt) + '\n', 0o644);
   return { receipt, receiptPath };
-}
-
-function locateEvidenceSource(
-  opts: VerifyDeliverGateOptions,
-  videoResolved: string,
-): { path: string; kind: 'receipt' | 'review' } | null {
-  if (opts.receiptPath) {
-    const p = path.resolve(opts.receiptPath);
-    return fs.existsSync(p) ? { path: p, kind: 'receipt' } : null;
-  }
-  const root = opts.projectRoot ? path.resolve(opts.projectRoot) : path.dirname(videoResolved);
-  const candidates: Array<{ path: string; kind: 'receipt' | 'review' }> = [
-    { path: path.join(root, DefaultQaReceiptFile), kind: 'receipt' },
-    { path: path.join(path.dirname(videoResolved), DefaultQaReceiptFile), kind: 'receipt' },
-    { path: path.join(root, 'production', 'review', DefaultQaReceiptFile), kind: 'receipt' },
-  ];
-  if (opts.reviewPath) {
-    candidates.push({ path: path.resolve(opts.reviewPath), kind: 'review' });
-  } else {
-    candidates.push(
-      { path: path.join(root, 'production', 'review', 'review.json'), kind: 'review' },
-      { path: path.join(path.dirname(videoResolved), 'review.json'), kind: 'review' },
-    );
-  }
-  for (const c of candidates) {
-    if (fs.existsSync(c.path) && fs.statSync(c.path).isFile()) return c;
-  }
-  return null;
 }
 
 /** 校验成品视频 SHA-256 与项目质检/审片证据锁是否一致、未过期且无阻断级错误。 */
@@ -182,10 +170,6 @@ export function verifyDeliverGate(opts: VerifyDeliverGateOptions): DeliverGateRe
   const expectedSha =
     typeof obj.video_sha256 === 'string' && obj.video_sha256.trim() !== '' ? obj.video_sha256.trim() : undefined;
   const nowMs = resolveNowMs(opts.now);
-  const recordedAtStr =
-    typeof obj.recorded_at === 'string' ? obj.recorded_at : new Date(fs.statSync(located.path).mtimeMs).toISOString();
-  const recordedMs = Date.parse(recordedAtStr);
-  const ageSeconds = Number.isFinite(recordedMs) ? Math.max(0, goRound((nowMs - recordedMs) / 1000)) : undefined;
 
   let status: DeliverGateStatus = 'passed';
   const order: Record<DeliverGateStatus, number> = {
@@ -198,6 +182,27 @@ export function verifyDeliverGate(opts: VerifyDeliverGateOptions): DeliverGateRe
   const elevate = (next: DeliverGateStatus) => {
     if (order[next] > order[status]) status = next;
   };
+
+  let recordedAtStr: string | undefined;
+  let recordedMs = Number.NaN;
+  if (obj.recorded_at !== undefined) {
+    if (typeof obj.recorded_at !== 'string' || !Number.isFinite(Date.parse(obj.recorded_at))) {
+      elevate('failed_floor');
+      issues.push({
+        code: 'failed_floor',
+        severity: 'error',
+        message: `质检证据的 recorded_at 时间格式无效：${String(obj.recorded_at)}`,
+        suggestion: '重新签发含合法 ISO 8601 时间戳的 .onset-qa-receipt.json',
+      });
+    } else {
+      recordedAtStr = obj.recorded_at;
+      recordedMs = Date.parse(obj.recorded_at);
+    }
+  } else {
+    recordedAtStr = new Date(fs.statSync(located.path).mtimeMs).toISOString();
+    recordedMs = Date.parse(recordedAtStr);
+  }
+  const ageSeconds = Number.isFinite(recordedMs) ? Math.max(0, goRound((nowMs - recordedMs) / 1000)) : undefined;
 
   if (!expectedSha) {
     elevate('stale_hash');
@@ -218,16 +223,27 @@ export function verifyDeliverGate(opts: VerifyDeliverGateOptions): DeliverGateRe
   }
 
   const maxAgeHours = opts.maxAgeHours ?? DefaultDeliverMaxAgeHours;
-  const expiresAtMs = typeof obj.expires_at === 'string' ? Date.parse(obj.expires_at) : Number.NaN;
-  if (Number.isFinite(expiresAtMs) && nowMs > expiresAtMs) {
-    elevate('expired');
-    issues.push({
-      code: 'expired',
-      severity: 'error',
-      message: `质检证据已超过有效期（expires_at=${String(obj.expires_at)}）`,
-      suggestion: '重新复核成品并更新 .onset-qa-receipt.json',
-    });
-  } else if (maxAgeHours > 0 && ageSeconds !== undefined && ageSeconds > maxAgeHours * 3600) {
+  if (obj.expires_at !== undefined) {
+    const expiresAtMs = typeof obj.expires_at === 'string' ? Date.parse(obj.expires_at) : Number.NaN;
+    if (!Number.isFinite(expiresAtMs)) {
+      elevate('failed_floor');
+      issues.push({
+        code: 'failed_floor',
+        severity: 'error',
+        message: `质检证据的 expires_at 时间格式无效：${String(obj.expires_at)}`,
+        suggestion: '重新签发含合法过期时间的 .onset-qa-receipt.json',
+      });
+    } else if (nowMs > expiresAtMs) {
+      elevate('expired');
+      issues.push({
+        code: 'expired',
+        severity: 'error',
+        message: `质检证据已超过有效期（expires_at=${String(obj.expires_at)}）`,
+        suggestion: '重新复核成品并更新 .onset-qa-receipt.json',
+      });
+    }
+  }
+  if (maxAgeHours > 0 && ageSeconds !== undefined && ageSeconds > maxAgeHours * 3600) {
     elevate('expired');
     issues.push({
       code: 'expired',
@@ -238,6 +254,16 @@ export function verifyDeliverGate(opts: VerifyDeliverGateOptions): DeliverGateRe
   }
 
   const evidenceList = Array.isArray(obj.evidence) ? (obj.evidence as DeliverEvidenceEntry[]) : [];
+  if (located.kind === 'receipt' && evidenceList.length === 0) {
+    elevate('missing');
+    issues.push({
+      code: 'missing',
+      severity: 'error',
+      message: `交付证据清单不包含任何质检证据记录（${located.path}）`,
+      suggestion: '签发 .onset-qa-receipt.json 时必须附带至少一份通过的质检报告（如 review.json）',
+    });
+  }
+
   if (obj.ok !== true) {
     elevate('failed_floor');
     const errs = Array.isArray(obj.blocking_errors)
@@ -255,7 +281,15 @@ export function verifyDeliverGate(opts: VerifyDeliverGateOptions): DeliverGateRe
 
   for (const ev of evidenceList) {
     if (!ev || typeof ev !== 'object') continue;
-    if (ev.video_sha256 && ev.video_sha256 !== actualSha) {
+    if (ev.requires_video_sha256 && !ev.video_sha256) {
+      elevate('stale_hash');
+      issues.push({
+        code: 'stale_hash',
+        severity: 'error',
+        message: `子证据 ${ev.name} 为视频质检报告但缺少 video_sha256 绑定`,
+        suggestion: `针对当前成品重新运行 ${ev.name} 并签发新证据清单`,
+      });
+    } else if (ev.video_sha256 && ev.video_sha256 !== actualSha) {
       elevate('stale_hash');
       issues.push({
         code: 'stale_hash',
@@ -263,6 +297,26 @@ export function verifyDeliverGate(opts: VerifyDeliverGateOptions): DeliverGateRe
         message: `子证据 ${ev.name} 的视频哈希与当前成品不匹配`,
         suggestion: `针对当前成品重新运行 ${ev.name} 并更新证据清单`,
       });
+    }
+    if (ev.recorded_at !== undefined) {
+      const evMs = typeof ev.recorded_at === 'string' ? Date.parse(ev.recorded_at) : Number.NaN;
+      if (!Number.isFinite(evMs)) {
+        elevate('failed_floor');
+        issues.push({
+          code: 'failed_floor',
+          severity: 'error',
+          message: `子证据 ${ev.name} 的 recorded_at 时间格式无效`,
+          suggestion: `重新生成 ${ev.name} 报告并重新签发证据清单`,
+        });
+      } else if (maxAgeHours > 0 && nowMs - evMs > maxAgeHours * 3600 * 1000) {
+        elevate('expired');
+        issues.push({
+          code: 'expired',
+          severity: 'error',
+          message: `子证据 ${ev.name} 自身已超过 ${maxAgeHours} 小时有效期（recorded_at=${ev.recorded_at}）`,
+          suggestion: `重新执行 ${ev.name} 复查后再签发新证据清单`,
+        });
+      }
     }
     if (ev.ok === false) {
       elevate('failed_floor');
@@ -304,7 +358,7 @@ export function verifyDeliverGate(opts: VerifyDeliverGateOptions): DeliverGateRe
     ...(expectedSha ? { expected_sha256: expectedSha } : {}),
     receipt_path: located.path,
     receipt_kind: located.kind,
-    recorded_at: recordedAtStr,
+    ...(recordedAtStr ? { recorded_at: recordedAtStr } : {}),
     ...(ageSeconds !== undefined ? { age_seconds: ageSeconds } : {}),
     evidence_checked: located.kind === 'receipt' ? evidenceList.length : 1,
     issues,

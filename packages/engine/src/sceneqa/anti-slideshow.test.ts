@@ -211,4 +211,59 @@ describe('anti-slideshow director gate', () => {
     expect(report.verdict).toBe('fail');
     expect(report.violations.some((v) => v.code === 'anti_slideshow.consecutive_basic_transitions')).toBe(true);
   });
+
+  it('rejects empty/invalid shot lists, avoids treating act/visual_role as layout, and prefers explicit scene backgrounds', () => {
+    expect(() => analyzeAntiSlideshow({ shots: [] })).toThrow(/至少 1 个有效镜头/);
+
+    const dir = mkTmp();
+    const badJson = path.join(dir, 'bad.json');
+    fs.writeFileSync(badJson, JSON.stringify({ shots: [null, 1] }));
+    expect(() => analyzeAntiSlideshowPath(badJson)).toThrow(/JSON 对象/);
+
+    // 同一 proof 幕连续 3 镜未声明 layout 时不得误报 repeated_layout
+    const launchJson = path.join(dir, 'launch.json');
+    fs.writeFileSync(
+      launchJson,
+      JSON.stringify({
+        shots: [
+          { id: 'p1', act: 'proof', duration_seconds: 1.8 },
+          { id: 'p2', act: 'proof', duration_seconds: 3.4, transition_in: 'carry' },
+          { id: 'p3', act: 'proof', duration_seconds: 2.2, transition_in: 'match_cut' },
+          { id: 'p4', act: 'cta', duration_seconds: 4.5, transition_in: 'push_in' },
+        ],
+      }),
+    );
+    const launchRep = analyzeAntiSlideshowPath(launchJson);
+    expect(launchRep.ok).toBe(true);
+    expect(launchRep.violations.some((v) => v.code === 'anti_slideshow.repeated_layout')).toBe(false);
+
+    // scene.json 中显式 timing.look.background 应优先于 scene-plan.json 默认 look.background
+    const proj = mkTmp();
+    fs.mkdirSync(path.join(proj, 'production'), { recursive: true });
+    fs.writeFileSync(
+      path.join(proj, 'production', 'scene-plan.json'),
+      JSON.stringify({
+        schema: 1,
+        look: { background: '#050505', ink: '#ffffff', accent: '#38bdf8' },
+        scenes: [
+          { id: 's1', dir: 'scenes/s1', handoff: null },
+          { id: 's2', dir: 'scenes/s2', handoff: { device: 'carry', bridge: 'icon', style_shift: '' } },
+          { id: 's3', dir: 'scenes/s3', handoff: { device: 'match', bridge: 'ring', style_shift: '' } },
+          { id: 's4', dir: 'scenes/s4', handoff: { device: 'flood', bridge: 'bar', style_shift: '' } },
+        ],
+      }),
+    );
+    const bgs = ['#112233', '#f5f2eb', '#1e293b', '#fff7ed'];
+    bgs.forEach((bg, idx) => {
+      const id = `s${idx + 1}`;
+      fs.mkdirSync(path.join(proj, 'scenes', id), { recursive: true });
+      fs.writeFileSync(
+        path.join(proj, 'scenes', id, 'scene.json'),
+        JSON.stringify({ id, duration_seconds: 2 + idx * 1.1, timing: { look: { background: bg } } }),
+      );
+    });
+    const merged = analyzeAntiSlideshowPath(proj);
+    expect(merged.dominant_background_ratio).toBe(0.25);
+    expect(merged.violations.some((v) => v.code === 'anti_slideshow.monotone_background')).toBe(false);
+  });
 });

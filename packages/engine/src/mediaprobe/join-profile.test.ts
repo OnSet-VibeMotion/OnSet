@@ -136,6 +136,45 @@ describe('join-profile pure frame analysis', () => {
     expect(report.joins[0]!.kind).toBe('soft_join');
     expect(report.joins[0]!.deltaBeforeAfter).toBeGreaterThan(0.25);
   });
+
+  it('merges consecutive high-delta ramp frames into a single soft_join rather than multiple hard cuts', () => {
+    const levels = [0, 0, 64, 128, 192, 255, 255, 255, 255, 255];
+    const frames = levels.map((v) => solidFrame(v, v, v));
+    const report = analyzeJoinProfileFrames(frames, { fps: 30 });
+    expect(report.summary.hardCutCount).toBe(0);
+    expect(report.summary.softJoinCount).toBe(1);
+    expect(report.joins[0]!.startFrame).toBe(2);
+    expect(report.joins[0]!.endFrame).toBe(5);
+  });
+
+  it('detects a soft crossfade even after >3s of uninterrupted localized in-shot motion', () => {
+    const sceneA = solidFrame(16, 36, 92);
+    const sceneB = solidFrame(220, 180, 40);
+    const frames: Uint8Array[] = [];
+    // 105 frames (>3.5s at 30fps) of uninterrupted 20-pixel localized oscillation
+    for (let i = 0; i < 105; i++) {
+      const bright = i % 2 === 0 ? 255 : 10;
+      frames.push(withBox(sceneA, 2, 2, 5, 4, bright, bright, bright));
+    }
+    // Followed immediately (no quiet gap) by a 16-frame crossfade to Scene B
+    for (let i = 1; i <= 16; i++) {
+      const base = blendFrames(sceneA, sceneB, i / 16);
+      const bright = (105 + i) % 2 === 0 ? 255 : 10;
+      frames.push(withBox(base, 2, 2, 5, 4, bright, bright, bright));
+    }
+    // Continued localized motion in Scene B
+    for (let i = 0; i < 15; i++) {
+      const bright = i % 2 === 0 ? 255 : 10;
+      frames.push(withBox(sceneB, 2, 2, 5, 4, bright, bright, bright));
+    }
+
+    const report = analyzeJoinProfileFrames(frames, { fps: 30 });
+    expect(report.summary.hardCutCount).toBe(0);
+    expect(report.summary.softJoinCount).toBe(1);
+    expect(report.joins[0]!.startFrame).toBeGreaterThanOrEqual(103);
+    expect(report.joins[0]!.endFrame).toBeLessThanOrEqual(123);
+    expect(report.joins[0]!.deltaBeforeAfter).toBeGreaterThan(0.35);
+  });
 });
 
 describe('join-profile real FFmpeg integration', () => {

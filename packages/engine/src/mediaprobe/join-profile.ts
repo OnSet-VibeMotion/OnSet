@@ -83,6 +83,7 @@ export async function analyzeJoinProfile(videoPath: string, opts: JoinProfileOpt
     hardCutMaxFrames: opts.hardCutMaxFrames,
   });
 
+  const shaBefore = hashFileSha256(videoPath);
   let pending = Buffer.alloc(0);
   const res = await runStream(
     t.ffmpegPath(),
@@ -121,7 +122,10 @@ export async function analyzeJoinProfile(videoPath: string, opts: JoinProfileOpt
     throw new Error(`镜间过渡剖面扫描失败：${videoPath}（${firstLine(res.stderrTail || res.error)}）`);
   }
 
-  const sha = hashFileSha256(videoPath) ?? undefined;
+  const sha = hashFileSha256(videoPath);
+  if (shaBefore === null || sha === null || shaBefore !== sha) {
+    throw new Error(`镜间过渡剖面分析失败：扫描期间视频已变化或无法读取（${videoPath}）`);
+  }
   const report = acc.finalize({ path: videoPath, videoSha256: sha });
   if (opts.outPath) writeJoinProfileReportJSON(report, opts.outPath);
   return report;

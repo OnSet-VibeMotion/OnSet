@@ -44,16 +44,7 @@ export function lintSpatialSource(
       ok: true,
       elapsed_ms: Date.now() - startedAt,
       files_checked: files.map((f) => f.file),
-      metrics: {
-        primitive_count: 0,
-        custom_geometry_count: 0,
-        group_count: 0,
-        material_variety: 0,
-        light_count: 0,
-        has_camera: false,
-        has_ground_anchor: false,
-        primitive_ratio: 0,
-      },
+      metrics: sp.emptySpatialMetrics(),
       errors: [],
       warnings: [],
       diagnostics: [],
@@ -373,7 +364,12 @@ export function lintSpatialScene(targetPath: string, opts: SpatialLintOptions = 
   if (!fs.existsSync(resolved)) throw new Error(`3D 空间静态预检找不到目标路径：${targetPath}`);
   const stat = fs.statSync(resolved);
   if (stat.isFile()) {
-    return lintSpatialSource([{ file: path.basename(resolved), content: fs.readFileSync(resolved, 'utf8') }], {
+    const ext = path.extname(resolved).toLowerCase();
+    const files =
+      ext === '.html' || ext === '.htm'
+        ? sp.collectHtmlEntryFiles(resolved)
+        : [{ file: path.basename(resolved), content: fs.readFileSync(resolved, 'utf8') }];
+    return lintSpatialSource(files, {
       ...opts,
       target: targetPath,
     });

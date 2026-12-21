@@ -107,16 +107,40 @@ export function compareRgbFrames(
 
 interface PendingBurst {
   startFrame: number;
-  endFrame: number;
+  lastActiveFrame: number;
   peakAdjDelta: number;
   beforeFrame: Uint8Array;
   quietStreak: number;
-  lastActiveFrame: number;
-  abandoned: boolean;
+  hadGlobalChange: boolean;
+  globalChangeOnsetFrame: number | null;
+  stableAfterChangeStreak: number;
+  stableAnchorFrame: Uint8Array | null;
+  lastGlobalChangeFrame: number | null;
+}
+
+function newBurst(startFrame: number, beforeFrame: Uint8Array, peakAdjDelta: number): PendingBurst {
+  return {
+    startFrame,
+    lastActiveFrame: startFrame,
+    peakAdjDelta,
+    beforeFrame,
+    quietStreak: 0,
+    hadGlobalChange: false,
+    globalChangeOnsetFrame: null,
+    stableAfterChangeStreak: 0,
+    stableAnchorFrame: null,
+    lastGlobalChangeFrame: null,
+  };
+}
+
+interface RingEntry {
+  frameIndex: number;
+  rgb: Uint8Array;
 }
 
 /**
- * 流式镜间过渡剖面累加器：仅保留极小滑动锚点帧，零像素落盘、常数内存。
+ * 流式镜间过渡剖面累加器：保留有界滑动窗口（常数内存、零像素落盘），
+ * 合并连续高差值帧避免将短渐变误拆为多次硬切，并在持续局部运动期间滚动更新锚点以防吞并后续软过渡。
  */
 export class JoinProfileAccumulator {
   readonly width: number;
@@ -131,17 +155,16 @@ export class JoinProfileAccumulator {
   private readonly gapToleranceFrames: number;
   private readonly maxSoftJoinFrames: number;
   private readonly hardCutMaxFrames: number;
+  private readonly ringCap: number;
 
   private totalFrames = 0;
   private prevFrame: Uint8Array | null = null;
-  private prevPrevFrame: Uint8Array | null = null;
+  private readonly ring: RingEntry[] = [];
   private sumAdjDelta = 0;
   private adjCount = 0;
   private maxAdjDelta = 0;
   private inShotMotionBursts = 0;
   private readonly joins: JoinEvent[] = [];
-
-  private pendingHardCut: { frame: number; peakDelta: number; beforeFrame: Uint8Array } | null = null;
   private activeBurst: PendingBurst | null = null;
 
   constructor(cfg: JoinProfileConfig) {
@@ -158,14 +181,17 @@ export class JoinProfileAccumulator {
     const maxSec = cfg.maxSoftJoinSeconds ?? DefaultMaxSoftJoinSeconds;
     this.maxSoftJoinFrames = Math.max(4, Math.ceil(maxSec * this.fps));
     this.hardCutMaxFrames = Math.max(1, cfg.hardCutMaxFrames ?? DefaultHardCutMaxFrames);
+    this.ringCap = this.maxSoftJoinFrames + this.gapToleranceFrames + 6;
   }
 
-  /** 推入一帧 RGB24 原始数据（内部拷贝必要锚点，调用方可复用缓冲区）。 */
+  /** 推入一帧 RGB24 原始数据（内部拷贝必要帧，调用方可复用缓冲区）。 */
   pushFrame(buf: Uint8Array, offset = 0): void {
     const frameIndex = this.totalFrames;
     const frame = new Uint8Array(this.frameBytes);
     frame.set(buf.subarray(offset, offset + this.frameBytes));
     this.totalFrames++;
+    this.ring.push({ frameIndex, rgb: frame });
+    if (this.ring.length > this.ringCap) this.ring.shift();
 
     if (!this.prevFrame) {
       this.prevFrame = frame;
@@ -177,52 +203,25 @@ export class JoinProfileAccumulator {
     this.adjCount++;
     if (adj > this.maxAdjDelta) this.maxAdjDelta = adj;
 
-    // 1. 先核验上一帧登记的候选硬切：用当前帧作为切后稳定锚点，剔除 1 帧闪白/闪黑。
-    if (this.pendingHardCut) {
-      const hc = this.pendingHardCut;
-      this.pendingHardCut = null;
-      const cmp = compareRgbFrames(hc.beforeFrame, frame, this.cellDiffThreshold);
-      if (cmp.mad >= this.minSceneDelta && cmp.changedCellRatio >= this.minChangedCellRatio) {
-        this.emitJoin(hc.frame, hc.frame, 'hard_cut', hc.peakDelta, cmp.mad, cmp.changedCellRatio);
-      } else {
-        this.inShotMotionBursts++;
-      }
+    // 低运动脉冲中突然出现单帧硬切尖峰时，先结算前面的局部运动段，避免微动吞并真实硬切。
+    if (
+      this.activeBurst &&
+      adj >= this.hardCutPeak &&
+      this.activeBurst.peakAdjDelta < this.hardCutPeak * 0.5 &&
+      !this.activeBurst.hadGlobalChange
+    ) {
+      this.closeBurst(this.prevFrame);
     }
 
-    // 2. 硬切尖峰优先切分：避免镜内微动吞并真实硬切。
-    const isHardSpike = adj >= this.hardCutPeak;
-    if (isHardSpike) {
-      if (this.activeBurst) {
-        this.closeBurst(this.prevFrame);
-      }
-      const anchorBefore = this.prevPrevFrame ?? this.prevFrame;
-      this.pendingHardCut = { frame: frameIndex, peakDelta: adj, beforeFrame: anchorBefore };
-      this.prevPrevFrame = this.prevFrame;
-      this.prevFrame = frame;
-      return;
-    }
-
-    // 3. 软过渡 / 镜内运动脉冲追踪
     if (adj >= this.activeDelta) {
       if (!this.activeBurst) {
-        this.activeBurst = {
-          startFrame: frameIndex,
-          endFrame: frameIndex,
-          peakAdjDelta: adj,
-          beforeFrame: this.prevFrame,
-          quietStreak: 0,
-          lastActiveFrame: frameIndex,
-          abandoned: false,
-        };
+        this.activeBurst = newBurst(frameIndex, this.prevFrame, adj);
       } else {
         this.activeBurst.lastActiveFrame = frameIndex;
-        this.activeBurst.endFrame = frameIndex;
         this.activeBurst.quietStreak = 0;
         if (adj > this.activeBurst.peakAdjDelta) this.activeBurst.peakAdjDelta = adj;
-        if (frameIndex - this.activeBurst.startFrame + 1 > this.maxSoftJoinFrames) {
-          this.activeBurst.abandoned = true;
-        }
       }
+      this.inspectOngoingBurst(frameIndex, frame);
     } else if (this.activeBurst) {
       this.activeBurst.quietStreak++;
       if (this.activeBurst.quietStreak > this.gapToleranceFrames) {
@@ -230,24 +229,93 @@ export class JoinProfileAccumulator {
       }
     }
 
-    this.prevPrevFrame = this.prevFrame;
     this.prevFrame = frame;
+  }
+
+  /** 在持续活动脉冲期间检测全局场景切换与局部长运动滚动窗口，防止长动画吞并后续渐变。 */
+  private inspectOngoingBurst(frameIndex: number, frame: Uint8Array): void {
+    const b = this.activeBurst;
+    if (!b) return;
+    const cmp = compareRgbFrames(b.beforeFrame, frame, this.cellDiffThreshold);
+    const isGlobalChange = cmp.mad >= this.minSceneDelta && cmp.changedCellRatio >= this.minChangedCellRatio;
+
+    if (isGlobalChange) {
+      if (!b.hadGlobalChange) {
+        b.hadGlobalChange = true;
+        b.globalChangeOnsetFrame = this.locateOnsetFrame(b.beforeFrame, b.startFrame, frameIndex);
+        b.stableAnchorFrame = frame;
+        b.stableAfterChangeStreak = 0;
+        b.lastGlobalChangeFrame = frameIndex;
+      } else if (b.stableAnchorFrame) {
+        const settleCmp = compareRgbFrames(b.stableAnchorFrame, frame, this.cellDiffThreshold);
+        if (settleCmp.mad < this.minSceneDelta * 0.35 && settleCmp.changedCellRatio < this.minChangedCellRatio * 0.5) {
+          b.stableAfterChangeStreak++;
+          if (b.stableAfterChangeStreak > this.gapToleranceFrames) {
+            const endF = b.lastGlobalChangeFrame ?? b.lastActiveFrame;
+            const startF = b.globalChangeOnsetFrame ?? b.startFrame;
+            const finalCmp = compareRgbFrames(b.beforeFrame, frame, this.cellDiffThreshold);
+            const span = endF - startF + 1;
+            const kind: JoinKind =
+              span <= this.hardCutMaxFrames && b.peakAdjDelta >= this.hardCutPeak * 0.85 ? 'hard_cut' : 'soft_join';
+            this.emitJoin(startF, endF, kind, b.peakAdjDelta, finalCmp.mad, finalCmp.changedCellRatio);
+            this.activeBurst = newBurst(frameIndex, frame, 0);
+            return;
+          }
+        } else {
+          b.stableAnchorFrame = frame;
+          b.stableAfterChangeStreak = 0;
+          b.lastGlobalChangeFrame = frameIndex;
+        }
+      }
+      return;
+    }
+
+    // 尚未出现全局换景且脉冲超过最大软过渡窗口：确认为持续局部镜内运动，滚动推进锚点而非丢弃后续帧。
+    if (!b.hadGlobalChange && frameIndex - b.startFrame + 1 > this.maxSoftJoinFrames) {
+      this.inShotMotionBursts++;
+      const keepBack = Math.min(Math.max(4, Math.floor(this.fps * 0.25)), this.ring.length - 1);
+      const anchor = this.ring[this.ring.length - 1 - keepBack] ?? this.ring[0]!;
+      b.beforeFrame = anchor.rgb;
+      b.startFrame = anchor.frameIndex + 1;
+      b.peakAdjDelta = 0;
+    }
+  }
+
+  /** 在环缓冲中向前追溯全局背景开始明显偏离 beforeFrame 的起始帧，精确定位渐变起点。 */
+  private locateOnsetFrame(beforeFrame: Uint8Array, burstStart: number, currentFrame: number): number {
+    let onset = currentFrame;
+    for (let i = this.ring.length - 1; i >= 0; i--) {
+      const entry = this.ring[i]!;
+      if (entry.frameIndex < burstStart) break;
+      const cmp = compareRgbFrames(beforeFrame, entry.rgb, this.cellDiffThreshold);
+      if (
+        cmp.changedCellRatio >= Math.max(0.15, this.minChangedCellRatio * 0.45) ||
+        cmp.mad >= this.minSceneDelta * 0.35
+      ) {
+        onset = entry.frameIndex;
+      } else {
+        break;
+      }
+    }
+    return onset;
   }
 
   private closeBurst(afterFrame: Uint8Array): void {
     const burst = this.activeBurst;
     this.activeBurst = null;
     if (!burst) return;
-    if (burst.abandoned) {
+    const startF = burst.globalChangeOnsetFrame ?? burst.startFrame;
+    const endF = burst.lastActiveFrame;
+    const spanFrames = endF - startF + 1;
+    if (spanFrames > this.maxSoftJoinFrames) {
       this.inShotMotionBursts++;
       return;
     }
-    const spanFrames = burst.lastActiveFrame - burst.startFrame + 1;
     const cmp = compareRgbFrames(burst.beforeFrame, afterFrame, this.cellDiffThreshold);
     if (cmp.mad >= this.minSceneDelta && cmp.changedCellRatio >= this.minChangedCellRatio) {
       const kind: JoinKind =
         spanFrames <= this.hardCutMaxFrames && burst.peakAdjDelta >= this.hardCutPeak * 0.85 ? 'hard_cut' : 'soft_join';
-      this.emitJoin(burst.startFrame, burst.lastActiveFrame, kind, burst.peakAdjDelta, cmp.mad, cmp.changedCellRatio);
+      this.emitJoin(startF, endF, kind, burst.peakAdjDelta, cmp.mad, cmp.changedCellRatio);
     } else {
       this.inShotMotionBursts++;
     }
@@ -279,19 +347,7 @@ export class JoinProfileAccumulator {
   }
 
   finalize(meta: { path?: string; videoSha256?: string } = {}): JoinProfileReport {
-    if (this.pendingHardCut && this.prevFrame) {
-      const hc = this.pendingHardCut;
-      this.pendingHardCut = null;
-      const cmp = compareRgbFrames(hc.beforeFrame, this.prevFrame, this.cellDiffThreshold);
-      if (cmp.mad >= this.minSceneDelta && cmp.changedCellRatio >= this.minChangedCellRatio) {
-        this.emitJoin(hc.frame, hc.frame, 'hard_cut', hc.peakDelta, cmp.mad, cmp.changedCellRatio);
-      } else {
-        this.inShotMotionBursts++;
-      }
-    }
-    if (this.activeBurst && this.prevFrame) {
-      this.closeBurst(this.prevFrame);
-    }
+    if (this.activeBurst && this.prevFrame) this.closeBurst(this.prevFrame);
 
     const hardCutCount = this.joins.filter((j) => j.kind === 'hard_cut').length;
     const softJoins = this.joins.filter((j) => j.kind === 'soft_join');
@@ -334,12 +390,7 @@ export function analyzeJoinProfileFrames(
 ): JoinProfileReport {
   const width = cfg.width ?? DefaultJoinProfileWidth;
   const height = cfg.height ?? DefaultJoinProfileHeight;
-  const acc = new JoinProfileAccumulator({
-    ...cfg,
-    width,
-    height,
-    fps: cfg.fps ?? 30,
-  });
+  const acc = new JoinProfileAccumulator({ ...cfg, width, height, fps: cfg.fps ?? 30 });
   for (const frame of frames) acc.pushFrame(frame);
   return acc.finalize();
 }

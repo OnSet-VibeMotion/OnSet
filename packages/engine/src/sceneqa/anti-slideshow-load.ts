@@ -98,9 +98,11 @@ function readJsonFile(filePath: string): unknown {
   return JSON.parse(fs.readFileSync(filePath, 'utf8'));
 }
 
-function parseShotObject(raw: unknown, idx: number, defaultBg: string, defaultFps: number): AntiSlideshowShot | null {
+function parseShotObject(raw: unknown, idx: number, defaultFps: number): AntiSlideshowShot {
   const obj = toRecord(raw);
-  if (!obj) return null;
+  if (!obj) {
+    throw new Error(`分镜计划第 ${idx + 1} 个镜头条目必须是 JSON 对象`);
+  }
   const id = pickStr(obj, ['id', 'sceneId', 'scene_id', 'name']) ?? `shot-${String(idx + 1).padStart(2, '0')}`;
   const timing = toRecord(obj.timing);
   const enter = toRecord(timing?.enter);
@@ -131,22 +133,21 @@ function parseShotObject(raw: unknown, idx: number, defaultBg: string, defaultFp
     pickStr(obj, ['handoff_bridge', 'bridge']) ??
     (handoff ? pickStr(handoff, ['bridge']) : undefined) ??
     (enter ? pickStr(enter, ['bridge']) : undefined);
-  const layout =
-    pickStr(obj, [
-      'layout',
-      'layout_type',
-      'layoutType',
-      'subject',
-      'visual_role',
-      'template',
-      'patternId',
-      'pattern_id',
-      'fxComponent',
-    ]) ?? (typeof obj.act === 'string' && obj.act.trim() !== '' ? `act:${obj.act.trim()}` : undefined);
+  // 仅取真实布局/构图字段，不将 LaunchShot.act（幕次）或 visual_role（叙事角色）冒充为布局，避免误判 repeated_layout。
+  const layout = pickStr(obj, [
+    'layout',
+    'layout_type',
+    'layoutType',
+    'subject',
+    'template',
+    'patternId',
+    'pattern_id',
+    'fxComponent',
+  ]);
+  // 仅记录本镜头显式声明的背景色，默认背景留给 default_background，避免合并 scene.json 时覆盖单镜显式配色。
   const background =
     pickStr(obj, ['background', 'background_color', 'backgroundColor', 'bg']) ??
-    (look ? pickStr(look, ['background', 'bg']) : undefined) ??
-    (defaultBg || undefined);
+    (look ? pickStr(look, ['background', 'bg']) : undefined);
   const cameraMove = pickStr(obj, ['camera_move', 'cameraMove', 'camera']);
   const chapter = pickStr(obj, ['chapter', 'act']);
 
@@ -165,9 +166,7 @@ function parseShotObject(raw: unknown, idx: number, defaultBg: string, defaultFp
 
 function parseInputFromJson(parsed: unknown, source: string, fpsFallback: number): AntiSlideshowInput {
   if (Array.isArray(parsed)) {
-    const shots = parsed
-      .map((item, idx) => parseShotObject(item, idx, '', fpsFallback))
-      .filter((s): s is AntiSlideshowShot => s !== null);
+    const shots = parsed.map((item, idx) => parseShotObject(item, idx, fpsFallback));
     return { source, fps: fpsFallback, shots };
   }
   const obj = toRecord(parsed);
@@ -181,9 +180,7 @@ function parseInputFromJson(parsed: unknown, source: string, fpsFallback: number
 
   const list = obj.shots ?? obj.scenes ?? obj.storyboard;
   if (Array.isArray(list)) {
-    const shots = list
-      .map((item, idx) => parseShotObject(item, idx, defaultBg, fps))
-      .filter((s): s is AntiSlideshowShot => s !== null);
+    const shots = list.map((item, idx) => parseShotObject(item, idx, fps));
     return { source, fps, default_background: defaultBg || undefined, shots };
   }
   const scenesMap = toRecord(obj.scenes);
@@ -192,9 +189,9 @@ function parseInputFromJson(parsed: unknown, source: string, fpsFallback: number
       .sort()
       .map((k, idx) => {
         const entry = toRecord(scenesMap[k]);
-        return entry ? parseShotObject({ id: k, ...entry }, idx, defaultBg, fps) : null;
-      })
-      .filter((s): s is AntiSlideshowShot => s !== null);
+        if (!entry) throw new Error(`分镜计划 scenes.${k} 必须是 JSON 对象`);
+        return parseShotObject({ id: k, ...entry }, idx, fps);
+      });
     return { source, fps, default_background: defaultBg || undefined, shots };
   }
   throw new Error(`分镜计划中缺少 shots / scenes / storyboard 字段：${source}`);
@@ -226,9 +223,8 @@ export function loadAntiSlideshowInput(targetPath: string, fpsFallback = 30): An
       const brief = toRecord(readJsonFile(launchBrief));
       const palette = toRecord(brief?.palette);
       const bg = palette ? pickStr(palette, ['bg', 'background']) : undefined;
-      if (bg) {
+      if (bg && !base.default_background) {
         base.default_background = bg;
-        for (const s of base.shots) if (!s.background) s.background = bg;
       }
     }
   } else if (fs.existsSync(prodPlan)) {
@@ -245,11 +241,9 @@ export function loadAntiSlideshowInput(targetPath: string, fpsFallback = 30): An
       if (!entry.isDirectory()) continue;
       const sf = path.join(scenesDir, entry.name, 'scene.json');
       if (!fs.existsSync(sf)) continue;
-      const parsed = parseShotObject(readJsonFile(sf), sceneOrder.length, base?.default_background ?? '', fpsFallback);
-      if (parsed) {
-        sceneById.set(parsed.id, parsed);
-        sceneOrder.push(parsed.id);
-      }
+      const parsed = parseShotObject(readJsonFile(sf), sceneOrder.length, fpsFallback);
+      sceneById.set(parsed.id, parsed);
+      sceneOrder.push(parsed.id);
     }
   }
 
@@ -270,7 +264,7 @@ export function loadAntiSlideshowInput(targetPath: string, fpsFallback = 30): An
         transition_in: shot.transition_in ?? fromScene?.transition_in ?? fromDesign?.transition_in,
         handoff_bridge: shot.handoff_bridge ?? fromScene?.handoff_bridge,
         duration_seconds: shot.duration_seconds ?? fromScene?.duration_seconds,
-        background: shot.background ?? fromScene?.background ?? base.default_background,
+        background: shot.background ?? fromScene?.background,
         camera_move: fromDesign?.camera_move ?? shot.camera_move,
       };
     });

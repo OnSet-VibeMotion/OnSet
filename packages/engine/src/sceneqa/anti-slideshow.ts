@@ -35,6 +35,9 @@ export function analyzeAntiSlideshow(input: AntiSlideshowInput, opts: AntiSlides
   const minCarriedWarn = opts.minCarriedRatioWarn ?? 0.45;
   const shots = input.shots ?? [];
   const shotCount = shots.length;
+  if (shotCount === 0) {
+    throw new Error('反幻灯片检查需要至少 1 个有效镜头（shots 为空）');
+  }
   const totalDuration = shots.reduce(
     (acc, s) => acc + (s.duration_seconds && s.duration_seconds > 0 ? s.duration_seconds : 0),
     0,

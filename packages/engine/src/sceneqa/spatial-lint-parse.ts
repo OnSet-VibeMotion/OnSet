@@ -1,6 +1,7 @@
 /**
- * 免浏览器 3D 空间静态预检（spatial-lint）的类型定义、脚本提取与词法剥离工具。
+ * 免浏览器 3D 空间静态预检（spatial-lint）的类型定义、脚本提取、依赖展开与词法剥离工具。
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import * as determinism from '../determinism';
 
@@ -83,11 +84,51 @@ export const RAF_RE = /\brequestAnimationFrame\s*\(/g;
 export const EXTERNAL_NET_RE =
   /\b(?:fetch|WebSocket|EventSource)\s*\(\s*['"]https?:\/\/|\.\s*load\s*\(\s*['"]https?:\/\//g;
 
-/** 剥离 JS 注释并保留换行以维持精确行号；可选同时清空字符串内容。 */
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  'return',
+  'case',
+  'throw',
+  'in',
+  'of',
+  'typeof',
+  'void',
+  'delete',
+  'new',
+  'else',
+  'do',
+  'yield',
+  'await',
+]);
+const REGEX_PRECEDING_PUNCT = new Set([
+  '(',
+  '[',
+  '{',
+  ',',
+  ';',
+  ':',
+  '=',
+  '!',
+  '&',
+  '|',
+  '?',
+  '+',
+  '-',
+  '*',
+  '%',
+  '^',
+  '~',
+  '<',
+  '>',
+]);
+
+/** 剥离 JS 注释与正则字面量并保留换行以维持精确行号；可选同时清空字符串内容。 */
 export function stripJs(source: string, stripStrings: boolean): string {
   const out: string[] = [];
   let i = 0;
   const n = source.length;
+  let lastSigChar = '';
+  let lastWord = '';
+
   while (i < n) {
     const ch = source[i]!;
     const next = i + 1 < n ? source[i + 1] : '';
@@ -133,12 +174,60 @@ export function stripJs(source: string, stripStrings: boolean): string {
         out.push(c === '\n' ? '\n' : stripStrings ? ' ' : c);
         i++;
       }
+      lastSigChar = quote;
+      lastWord = '';
       continue;
     }
+    if (
+      ch === '/' &&
+      (lastSigChar === '' || REGEX_PRECEDING_PUNCT.has(lastSigChar) || REGEX_PRECEDING_KEYWORDS.has(lastWord))
+    ) {
+      // 消费正则字面量（尊重转义与 [...] 字符类），防止 /"/ 把后续代码误吞成字符串。
+      out.push(stripStrings ? ' ' : '/');
+      i++;
+      let inClass = false;
+      while (i < n && source[i] !== '\n') {
+        const c = source[i]!;
+        if (c === '\\' && i + 1 < n && source[i + 1] !== '\n') {
+          out.push(stripStrings ? '  ' : c + source[i + 1]!);
+          i += 2;
+          continue;
+        }
+        if (c === '[') inClass = true;
+        else if (c === ']') inClass = false;
+        else if (c === '/' && !inClass) {
+          out.push(stripStrings ? ' ' : '/');
+          i++;
+          while (i < n && /[a-z]/i.test(source[i]!)) {
+            out.push(stripStrings ? ' ' : source[i]!);
+            i++;
+          }
+          break;
+        }
+        out.push(stripStrings ? ' ' : c);
+        i++;
+      }
+      lastSigChar = '/';
+      lastWord = '';
+      continue;
+    }
+
     out.push(ch);
+    if (/[A-Za-z0-9_$]/.test(ch)) {
+      lastWord = /[A-Za-z0-9_$]/.test(lastSigChar) ? lastWord + ch : ch;
+      lastSigChar = ch;
+    } else if (!/\s/.test(ch)) {
+      lastSigChar = ch;
+      lastWord = '';
+    }
     i++;
   }
   return out.join('');
+}
+
+/** 按原位置屏蔽 HTML 注释（保留换行），防止注释内的 `<script>` 误触发检测。 */
+export function maskHtmlComments(raw: string): string {
+  return raw.replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/[^\n]/g, ' '));
 }
 
 export function lineAt(source: string, offset: number): number {
@@ -154,9 +243,10 @@ export function extractScripts(file: string, raw: string): ExtractedScript {
   if (ext !== '.html' && ext !== '.htm') {
     return { file, rawLines, codeWithStrings: stripJs(raw, false), codeOnly: stripJs(raw, true) };
   }
-  const mask: string[] = raw.split('').map((c) => (c === '\n' ? '\n' : ' '));
+  const unCommented = maskHtmlComments(raw);
+  const mask: string[] = unCommented.split('').map((c) => (c === '\n' ? '\n' : ' '));
   const scriptRe = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
-  for (const m of raw.matchAll(scriptRe)) {
+  for (const m of unCommented.matchAll(scriptRe)) {
     const attrs = m[1] ?? '';
     const body = m[2] ?? '';
     if (/\bsrc\s*=/i.test(attrs)) continue;
@@ -168,6 +258,69 @@ export function extractScripts(file: string, raw: string): ExtractedScript {
   }
   const combined = mask.join('');
   return { file, rawLines, codeWithStrings: stripJs(combined, false), codeOnly: stripJs(combined, true) };
+}
+
+function isVendoredScript(relPath: string, content: string): boolean {
+  const norm = relPath.replace(/\\/g, '/').toLowerCase();
+  if (/(?:^|\/)(?:vendor|vendors|lib|libs|third_party|node_modules)\//.test(norm)) return true;
+  if (/\.(?:min|bundle|umd)\.(?:m?js|cjs)$/.test(norm)) return true;
+  const head = content.slice(0, 400);
+  if (/^\/\*[\s\S]*?(?:MIT License|Apache License|Copyright \(c\)|@license)/i.test(head)) return true;
+  return false;
+}
+
+function resolveLocalScriptRef(rootDir: string, fromFile: string, ref: string): string | null {
+  const clean = ref.trim().split(/[?#]/)[0] ?? '';
+  if (!clean || /^(?:https?:|data:|blob:|mailto:|\/\/)/i.test(clean)) return null;
+  const abs = path.resolve(path.dirname(fromFile), clean);
+  const rel = path.relative(rootDir, abs);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  const ext = path.extname(abs).toLowerCase();
+  if (!['.js', '.mjs', '.cjs', '.ts'].includes(ext)) return null;
+  if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return null;
+  return abs;
+}
+
+/** 从单个 HTML 文件出发展开其同目录本地 `<script src>` 与 ES `import` 场景脚本（跳过第三方库）。 */
+export function collectHtmlEntryFiles(htmlAbsPath: string): Array<{ file: string; content: string }> {
+  const rootDir = path.dirname(htmlAbsPath);
+  const seen = new Set<string>();
+  const queue: string[] = [htmlAbsPath];
+  const out: Array<{ file: string; content: string }> = [];
+
+  while (queue.length > 0) {
+    const abs = queue.shift()!;
+    if (seen.has(abs)) continue;
+    seen.add(abs);
+    const rel = path.relative(rootDir, abs).split(path.sep).join('/');
+    const content = fs.readFileSync(abs, 'utf8');
+    const ext = path.extname(abs).toLowerCase();
+
+    if (ext !== '.html' && ext !== '.htm' && isVendoredScript(rel, content)) continue;
+    out.push({ file: rel, content });
+
+    if (ext === '.html' || ext === '.htm') {
+      const cleaned = maskHtmlComments(content);
+      for (const m of cleaned.matchAll(/<script\b([^>]*)>/gi)) {
+        const src = /\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(m[1] ?? '');
+        const ref = src ? (src[1] ?? src[2] ?? src[3] ?? '') : '';
+        const next = resolveLocalScriptRef(rootDir, abs, ref);
+        if (next && !seen.has(next)) queue.push(next);
+      }
+      const inline = extractScripts(rel, content).codeWithStrings;
+      for (const m of inline.matchAll(/\b(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/g)) {
+        const next = resolveLocalScriptRef(rootDir, abs, m[1] ?? '');
+        if (next && !seen.has(next)) queue.push(next);
+      }
+    } else {
+      const stripped = stripJs(content, false);
+      for (const m of stripped.matchAll(/\b(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/g)) {
+        const next = resolveLocalScriptRef(rootDir, abs, m[1] ?? '');
+        if (next && !seen.has(next)) queue.push(next);
+      }
+    }
+  }
+  return out;
 }
 
 export function isLineExempt(lines: string[], line: number): boolean {
@@ -200,4 +353,17 @@ export function findBlockHasExit(code: string, braceStart: number): boolean {
     }
   }
   return /\b(?:break|return|throw)\b/.test(code.slice(braceStart, end));
+}
+
+export function emptySpatialMetrics(): SpatialLintMetrics {
+  return {
+    primitive_count: 0,
+    custom_geometry_count: 0,
+    group_count: 0,
+    material_variety: 0,
+    light_count: 0,
+    has_camera: false,
+    has_ground_anchor: false,
+    primitive_ratio: 0,
+  };
 }

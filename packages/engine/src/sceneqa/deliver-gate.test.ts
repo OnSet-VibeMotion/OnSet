@@ -106,10 +106,104 @@ describe('deliver-gate SHA-256 evidence lock', () => {
     expect(failed.status).toBe('failed_floor');
 
     // Clean receipt that expires after 2 hours
-    recordDeliverReceipt({ videoPath: video, projectRoot: dir, ttlHours: 2, now });
+    const goodEv = path.join(dir, 'review.json');
+    fs.writeFileSync(
+      goodEv,
+      JSON.stringify({
+        ok: true,
+        video_sha256: hashFileSha256Sync(video),
+        recorded_at: new Date(now).toISOString(),
+        problems: [],
+      }),
+    );
+    recordDeliverReceipt({ videoPath: video, projectRoot: dir, evidencePaths: [goodEv], ttlHours: 2, now });
     const expired = verifyDeliverGate({ videoPath: video, projectRoot: dir, now: now + 3 * 3600 * 1000 });
     expect(expired.ok).toBe(false);
     expect(expired.status).toBe('expired');
+  });
+
+  it('rejects empty evidence, unknown JSON objects, unbound video review.json, invalid recorded_at, and re-recording expired review', () => {
+    const dir = mkTmp();
+    const video = path.join(dir, 'final.mp4');
+    fs.writeFileSync(video, 'video-payload');
+    const sha = hashFileSha256Sync(video);
+
+    // 1. Empty evidence refused
+    expect(() => recordDeliverReceipt({ videoPath: video, projectRoot: dir })).toThrow(/至少需要提供 1 份质检证据/);
+
+    // 2. Unknown empty object {} rejected as evidence
+    const emptyJson = path.join(dir, 'empty.json');
+    fs.writeFileSync(emptyJson, '{}');
+    const { receipt: badUnknown } = recordDeliverReceipt({
+      videoPath: video,
+      projectRoot: dir,
+      evidencePaths: [emptyJson],
+    });
+    expect(badUnknown.ok).toBe(false);
+    expect(verifyDeliverGate({ videoPath: video, projectRoot: dir }).status).toBe('failed_floor');
+
+    // 3. Video review.json without video_sha256 rejected during recording too
+    const unboundReview = path.join(dir, 'review.json');
+    fs.writeFileSync(unboundReview, JSON.stringify({ ok: true, problems: [], sheets: [] }));
+    const { receipt: badUnbound } = recordDeliverReceipt({
+      videoPath: video,
+      projectRoot: dir,
+      evidencePaths: [unboundReview],
+    });
+    expect(badUnbound.ok).toBe(false);
+    expect(verifyDeliverGate({ videoPath: video, projectRoot: dir }).ok).toBe(false);
+
+    // 4. Valid join-profile.json (no boolean ok field, bound video_sha256) accepted
+    const jpPath = path.join(dir, 'join-profile.json');
+    const now = Date.parse('2026-12-21T12:00:00.000Z');
+    fs.writeFileSync(
+      jpPath,
+      JSON.stringify({
+        schema_version: 1,
+        video_sha256: sha,
+        recorded_at: new Date(now).toISOString(),
+        joins: [],
+        summary: { totalFrames: 60 },
+      }),
+    );
+    const { receipt: jpRec } = recordDeliverReceipt({
+      videoPath: video,
+      projectRoot: dir,
+      evidencePaths: [jpPath],
+      now,
+    });
+    expect(jpRec.ok).toBe(true);
+    expect(verifyDeliverGate({ videoPath: video, projectRoot: dir, now: now + 60_000 }).ok).toBe(true);
+
+    // 5. Re-recording an old (>72h) review.json preserves original review timestamp and still fails expiration
+    const oldTime = now - 100 * 3600 * 1000;
+    const oldReview = path.join(dir, 'old-review.json');
+    fs.writeFileSync(
+      oldReview,
+      JSON.stringify({ ok: true, video_sha256: sha, recorded_at: new Date(oldTime).toISOString(), problems: [] }),
+    );
+    recordDeliverReceipt({ videoPath: video, projectRoot: dir, evidencePaths: [oldReview], now });
+    const reRecordedCheck = verifyDeliverGate({ videoPath: video, projectRoot: dir, now, maxAgeHours: 72 });
+    expect(reRecordedCheck.ok).toBe(false);
+    expect(reRecordedCheck.status).toBe('expired');
+
+    // 6. Invalid recorded_at string is rejected instead of skipping age checks
+    const badReceipt = path.join(dir, DefaultQaReceiptFile);
+    fs.writeFileSync(
+      badReceipt,
+      JSON.stringify({
+        schema_version: 1,
+        video_path: 'final.mp4',
+        video_sha256: sha,
+        recorded_at: 'invalid-date',
+        ok: true,
+        blocking_errors: [],
+        evidence: [{ name: 'review', ok: true, video_sha256: sha }],
+      }),
+    );
+    const invalidDate = verifyDeliverGate({ videoPath: video, projectRoot: dir, now });
+    expect(invalidDate.ok).toBe(false);
+    expect(invalidDate.status).toBe('failed_floor');
   });
 
   it('reuses existing review.json when no receipt exists and requires matching video_sha256', () => {
