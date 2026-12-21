@@ -45,6 +45,7 @@ CI（`.github/workflows/ci.yml`）跑类型检查、引擎、命令行与客户�
 | `docs/dev/third-party-plugins.md` | 第三方站 | 插件清单、装与升级、插件中心、操作与页面沙箱、钩子、渲染技能、风格库 |
 | `docs/dev/builtin-plugins.md` | 内置插件 | `plugin` 登记表、`plugins/<id>/`、卡点 / 歌曲 / 多角色 / 发布的登记 |
 | `docs/dev/media-checks.md` | 媒体校验与拼接 | `mediaprobe`、`concat`、产物校验、确定性扫描、`review`、阅读时间检查 |
+| `docs/dev/audio-room-ducking.md` | 共享空间混响与精准闪避 | 拟音与实录音效共享空间混响总线（`room_reverb`）、事件驱动侧链 BGM 闪避（`ducking`） |
 | `docs/dev/motion-blur.md` | 运动模糊与方向拖影探针 | `motionblur`（IEC 61966-2-1 线性光 180° 快门超采样、自适应门控）与 `mediaprobe/smear` 方向拖影探针 |
 | `docs/dev/scene-timing-and-reuse.md` | 镜头时长、局部数据与复用 | 对齐、`scene_cues`、交接与修接缝、共用组件、镜头扩展块、指纹与渲染记录、续接、用量 |
 | `docs/dev/render-memory.md` | 渲染记忆 | `memory` 包、记忆面板、进化页 |

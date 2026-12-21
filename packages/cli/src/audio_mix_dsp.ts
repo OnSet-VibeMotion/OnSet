@@ -1,0 +1,173 @@
+/**
+ * audio_mix 的共享空间混响与事件驱动 BGM 闪避选项解析：
+ * - CLI 参数（--room / --duck-events / --duck-db，标记 cliOnly 以保持紧凑 MCP Schema +0 B）；
+ * - 同步支持 cue-sheet.json 顶层可选字段 room / duck_events / duck_db，供 MCP 与自动化管线零成本配置；
+ * - 支持 duck_events="auto" 自动从 foley-report.json 与非音床 SFX cue 提取精准闪避事件。
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  DefaultFoleyReportRelPath,
+  type DuckEnvelopeOptions,
+  type DuckEvent,
+  extractDuckEventsFromFoleyTraces,
+  extractDuckEventsFromMixCues,
+  isRoomPreset,
+  parseDuckEvents,
+  type RoomPresetId,
+  RoomPresetIds,
+  readDuckEventsFile,
+} from '@onset/engine/foley';
+import { type MixCue, MixSampleRate } from '@onset/engine/mediaprobe';
+import { rejectSymlinkPath } from '@onset/engine/project';
+import { asObject, inputFile, readProjectJSON } from './audio_mix_cues';
+import { num, str } from './ops/common';
+import { isParamProvided, ParamError, type ParamSpec, type ParamValues } from './ops/op';
+
+/** 挂在 audio_mix 上的 CLI 专用混响/闪避参数（cliOnly: true，严格保证紧凑 MCP Schema +0 B）。 */
+export const MixDspCliParams: Record<string, ParamSpec> = {
+  room: {
+    type: 'string',
+    enum: RoomPresetIds,
+    cliOnly: true,
+    description: '共享空间混响预设（dry/intimate/studio/hall，仅作用于 SFX）',
+  },
+  duck_events: {
+    type: 'string',
+    cliOnly: true,
+    description: '事件驱动 BGM 闪避 JSON 路径，或传 auto 从拟音/SFX cue 提取',
+  },
+  duck_db: {
+    type: 'number',
+    cliOnly: true,
+    description: '覆盖事件驱动 BGM 闪避默认深度（dB，-36..0）',
+  },
+};
+
+export interface ResolvedMixDsp {
+  room?: RoomPresetId;
+  duckEvents: DuckEvent[];
+  duckOptions?: DuckEnvelopeOptions;
+  signaturePart: Record<string, unknown>;
+}
+
+function readAutoFoleyDuckEvents(root: string, overrides?: DuckEnvelopeOptions): DuckEvent[] {
+  const reportPath = path.join(root, DefaultFoleyReportRelPath);
+  if (!fs.existsSync(reportPath)) return [];
+  rejectSymlinkPath(root, reportPath);
+  if (!fs.statSync(reportPath).isFile()) return [];
+  const raw = asObject(JSON.parse(fs.readFileSync(reportPath, 'utf8')), DefaultFoleyReportRelPath);
+  if (!Array.isArray(raw.events)) return [];
+  const sampleRate =
+    typeof raw.sample_rate === 'number' && Number.isFinite(raw.sample_rate) && raw.sample_rate > 0
+      ? raw.sample_rate
+      : MixSampleRate;
+  return extractDuckEventsFromFoleyTraces(
+    raw.events as Array<{
+      preset: string;
+      start_sample: number;
+      duration_samples: number;
+      status: string;
+      gain_db?: number;
+    }>,
+    sampleRate,
+    overrides,
+  );
+}
+
+function readAutoCueDuckEvents(
+  sheet: Record<string, unknown>,
+  cues: readonly MixCue[],
+  overrides?: DuckEnvelopeOptions,
+): DuckEvent[] {
+  const rawCues = Array.isArray(sheet.cues) ? sheet.cues : [];
+  const annotated = cues.map((cue, idx) => {
+    const raw = rawCues[idx];
+    const isBed = Boolean(
+      raw && typeof raw === 'object' && !Array.isArray(raw) && (raw as { bed?: unknown }).bed === true,
+    );
+    return { ...cue, isBed };
+  });
+  return extractDuckEventsFromMixCues(annotated, MixSampleRate, overrides);
+}
+
+/** 解析 CLI 标志与 cue-sheet.json 中的空间混响和事件驱动闪避配置；均未启用时返回空 signaturePart 保持缓存零变动。 */
+export function resolveMixDspOptions(
+  root: string,
+  sheetRel: string,
+  cues: readonly MixCue[],
+  params: ParamValues,
+): ResolvedMixDsp {
+  const sheet = asObject(readProjectJSON(root, sheetRel), 'cue sheet');
+
+  // 1. 共享空间混响预设（CLI --room 优先于 cue-sheet.json 顶层 room）
+  let roomRaw: string | undefined;
+  if (isParamProvided(params, 'room')) {
+    roomRaw = str(params.room).trim();
+  } else if (sheet.room !== undefined) {
+    if (typeof sheet.room !== 'string') throw new ParamError('cue-sheet.json 的 room 必须是字符串');
+    roomRaw = sheet.room.trim();
+  }
+  let room: RoomPresetId | undefined;
+  if (roomRaw) {
+    if (!isRoomPreset(roomRaw)) {
+      throw new ParamError(`不支持的空间混响预设：${roomRaw}（可选：${RoomPresetIds.join(' / ')}）`);
+    }
+    if (roomRaw !== 'dry') room = roomRaw;
+  }
+
+  // 2. 可选默认闪避深度（CLI --duck-db 优先于 cue-sheet.json 顶层 duck_db）
+  let defaultDuckDb: number | undefined;
+  if (isParamProvided(params, 'duck_db')) {
+    defaultDuckDb = num(params.duck_db);
+  } else if (sheet.duck_db !== undefined) {
+    if (typeof sheet.duck_db !== 'number') throw new ParamError('cue-sheet.json 的 duck_db 必须是数字');
+    defaultDuckDb = sheet.duck_db;
+  }
+  if (defaultDuckDb !== undefined && (!Number.isFinite(defaultDuckDb) || defaultDuckDb < -36 || defaultDuckDb > 0)) {
+    throw new ParamError('duck_db 必须在 [-36, 0] 范围内');
+  }
+  const duckOptions: DuckEnvelopeOptions | undefined = defaultDuckDb !== undefined ? { defaultDuckDb } : undefined;
+
+  // 3. 事件驱动 BGM 闪避来源（CLI --duck-events 优先于 cue-sheet.json 顶层 duck_events）
+  let duckEvents: DuckEvent[] = [];
+  let duckSource: string | undefined;
+  if (isParamProvided(params, 'duck_events')) {
+    const spec = str(params.duck_events).trim();
+    if (spec.toLowerCase() === 'auto') {
+      duckSource = 'auto';
+      duckEvents = [...readAutoFoleyDuckEvents(root, duckOptions), ...readAutoCueDuckEvents(sheet, cues, duckOptions)];
+    } else if (spec !== '') {
+      const file = inputFile(root, spec);
+      rejectSymlinkPath(root, file);
+      duckSource = path.relative(root, file).split(path.sep).join('/');
+      duckEvents = readDuckEventsFile(file);
+    }
+  } else if (sheet.duck_events !== undefined) {
+    if (typeof sheet.duck_events === 'string') {
+      const spec = sheet.duck_events.trim();
+      if (spec.toLowerCase() === 'auto') {
+        duckSource = 'auto';
+        duckEvents = [
+          ...readAutoFoleyDuckEvents(root, duckOptions),
+          ...readAutoCueDuckEvents(sheet, cues, duckOptions),
+        ];
+      } else if (spec !== '') {
+        const file = inputFile(root, spec);
+        rejectSymlinkPath(root, file);
+        duckSource = path.relative(root, file).split(path.sep).join('/');
+        duckEvents = readDuckEventsFile(file);
+      }
+    } else {
+      duckSource = 'inline';
+      duckEvents = parseDuckEvents(sheet.duck_events, 'cue-sheet.duck_events');
+    }
+  }
+
+  const signaturePart: Record<string, unknown> = {
+    ...(room ? { room } : {}),
+    ...(duckEvents.length > 0 ? { duckSource, duckEvents, ...(duckOptions ? { duckOptions } : {}) } : {}),
+  };
+
+  return { room, duckEvents, duckOptions, signaturePart };
+}

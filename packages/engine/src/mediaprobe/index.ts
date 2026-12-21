@@ -210,6 +210,14 @@ export {
   mixProgram,
   parseEbur128TruePeak,
 } from './mix';
+export type { MixStemDspResult } from './mix_dsp';
+export {
+  applyEventDuckingToStem,
+  applyMixStemDsp,
+  applyRoomReverbToStem,
+  decodeStereoFloat32PCM,
+  encodeStereoFloat32Wav,
+} from './mix_dsp';
 export type { RgbImage } from './png_codec';
 export { decodePngRgb, encodePngRgb, resizeRgb } from './png_codec';
 export type { EncodePreviewMp4Options } from './preview_encode';
