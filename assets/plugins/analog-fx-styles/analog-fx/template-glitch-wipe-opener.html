@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glitch Wipe Opener</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #0c0914; }
+  #root { position: relative; width: __W__px; height: __H__px; overflow: hidden; }
+  #c { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="__DUR__" data-width="__W__" data-height="__H__" data-no-timeline>
+  <canvas id="c" width="__W__" height="__H__"></canvas>
+</div>
+<script src="./onset-scene.js"></script>
+<script src="./scene-kit.js"></script>
+<script type="module">
+import { bindAnalogStage } from './analog-fx/engine.js';
+
+const DUR = Math.max(0.5, Number('__DUR__') || 3);
+
+bindAnalogStage(
+  document.getElementById('c'),
+  {
+    chain: 'tape-glitch-wipe+vhs-tape+crt-tube?tape-glitch-wipe.progress=0.35&vhs-tape.track=0.58&crt-tube.scanline=0.34',
+    seed: 8086,
+    dynamicChain: (t) => {
+      const p = Math.min(1, Math.max(0, t / Math.min(DUR, 1.6)));
+      return `tape-glitch-wipe+vhs-tape+crt-tube?tape-glitch-wipe.progress=${p.toFixed(3)}&vhs-tape.track=0.58&crt-tube.scanline=0.34`;
+    },
+  },
+  (ctx, t, { width, height, safe, portrait }) => {
+    ctx.fillStyle = '#0e0b1a';
+    ctx.fillRect(0, 0, width, height);
+
+    // 彩条 SMPTE 测试卡条纹背景（开场故障切换视觉锚点）
+    const bars = ['#e2e8f0', '#facc15', '#22d3ee', '#4ade80', '#e879f9', '#fb7185', '#3b82f6'];
+    const barW = safe.w / bars.length;
+    const barH = safe.h * (portrait ? 0.34 : 0.42);
+    for (let i = 0; i < bars.length; i++) {
+      ctx.fillStyle = bars[i];
+      ctx.globalAlpha = 0.85;
+      ctx.fillRect(safe.x + i * barW, safe.y + safe.h * 0.14, barW + 1, barH);
+    }
+    ctx.globalAlpha = 1;
+
+    // 居中高对比章标题块
+    const cardW = safe.w * (portrait ? 0.86 : 0.64);
+    const cardH = safe.h * 0.22;
+    const cardX = safe.x + (safe.w - cardW) * 0.5;
+    const cardY = safe.y + safe.h * (portrait ? 0.56 : 0.62);
+    ctx.fillStyle = '#0b0a12';
+    ctx.fillRect(cardX, cardY, cardW, cardH);
+    ctx.strokeStyle = '#f43f5e';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(cardX, cardY, cardW, cardH);
+
+    const fontPx = Math.round(Math.min(width, height) * (portrait ? 0.044 : 0.042));
+    ctx.font = `800 ${fontPx}px monospace`;
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(`TRACK // 0${(Math.floor(t) % 9) + 1}`, cardX + 24, cardY + cardH * 0.62);
+  },
+);
+</script>
+</body>
+</html>

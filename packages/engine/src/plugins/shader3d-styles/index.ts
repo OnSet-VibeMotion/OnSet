@@ -17,6 +17,15 @@ export {
 } from './shader_lib';
 export * from './shader3d';
 export { shader3dSource } from './source';
+export {
+  listVfxPrimitives,
+  VFX_PRIMITIVE_CATALOG,
+  VFX_PRIMITIVE_KINDS,
+  type VfxPresetSpec,
+  type VfxPrimitiveCatalogEntry,
+  type VfxPrimitiveKind,
+  validateVfxSpec,
+} from './vfx_presets';
 
 export const shader3dStyles: BuiltinPlugin = {
   id: 'shader3d-styles',

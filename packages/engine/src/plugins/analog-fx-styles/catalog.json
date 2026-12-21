@@ -1,0 +1,183 @@
+{
+  "source": "analog-fx",
+  "license": "MIT",
+  "version": "analog-fx@1.0.0",
+  "styles": [
+    {
+      "slug": "retro-vhs-tape",
+      "order": "01",
+      "template": "template-retro-vhs-tape.html",
+      "filter_chain": "vhs-tape+chroma-lens+signal-dropout?vhs-tape.track=0.45&vhs-tape.chroma=0.5&chroma-lens.aberration=0.22&signal-dropout.intensity=0.24",
+      "cn": "复古记录带",
+      "en": "Retro VHS Camcorder Tape",
+      "category_cn": "模拟胶片与故障",
+      "category_en": "Analog FX & Glitch",
+      "uses": ["怀旧纪录片", "历史档案复盘", "城市记忆与故事叙述", "复古科技回顾"],
+      "summary": "按 VHS 模拟磁带物理信号链路建模的离线 WebGL 2 多 Pass 后处理风格：YIQ 色度亚采样串色、磁头切换行抖动、跟踪雪花条纹、镜头色散与偶发磁粉丢帧脉冲，支持 16:9 与 9:16 原生双画幅。",
+      "tags": ["webgl2", "vhs", "analog", "post-processing", "mit"],
+      "engine_contract": {
+        "required": ["webgl2"],
+        "severity": "error",
+        "note": "必须通过离线 analog-fx/engine.js 的 WebGL 2 多 Pass 信号链（带确定性 Canvas 2D 回退）渲染物理 VHS 色度串色、扫描抖动与丢帧噪声；严禁用 CSS blur / backdrop-filter 或外网视频素材伪装。"
+      },
+      "motion_effects": ["motion-prompt:010", "motion-prompt:016", "motion-prompt:138"],
+      "palette": {
+        "bg": "#19131F",
+        "surface": "#2D1E3B",
+        "primary": "#FF8A5B",
+        "secondary": "#D6456B",
+        "accent": "#FFE082",
+        "ink": "#F8F5E6"
+      },
+      "typography": "录影机 OSD 等宽字符（PLAY / SP / 时间码）与复古衬线标题搭配，保持字幕安全区与清晰可读对比。",
+      "composition": "16:9 与 9:16 均通过 computeAnalogLayout 避让底部字幕区与竖屏右侧互动区，四角取景框与主画面层次分明。",
+      "texture": "YIQ 色度滞后串色 + 256×256 确定性种子噪声表驱动的磁带颗粒与偶发水平丢帧白条，绝不使用非确定性随机。",
+      "motion_grammar": "固定 30fps 步进的磁带滚动跟踪带与克制水平同步微抖，所有参数均经声明式滤镜链 DSL 精确可控。",
+      "recipes": {
+        "transition": "叠加 tape-glitch-wipe 进度脉冲或 VHS 磁头切换黑闪完成干净切镜。",
+        "impact": "在转折句短促拉高 vhs-tape.track 与 signal-dropout.intensity 制造磁带跳帧张力。",
+        "camera": "平缓模拟手持微推与复古变焦框缩放，避免无节制高频晃动。",
+        "grain": "由 vhs-tape.wear 与确定性噪声 LUT 提供均匀磁粉底噪，乱序 seek 逐像素一致。",
+        "secondary": "OSD 录影红点按整拍闪烁、地平线透视格线匀速流动与轻度边缘色散。"
+      },
+      "taboos": [
+        "严禁使用 CSS blur / backdrop-filter 冒充模拟信号后处理，或引用外网 CDN/远程视频素材",
+        "严禁使用 Math.random()、Date.now()、performance.now() 或 requestAnimationFrame",
+        "严禁让故障噪点遮盖主体信息或字幕安全区，导致正文不可读",
+        "严禁在镜头内输出音轨或调用 WebAudio（镜头必须静音）"
+      ]
+    },
+    {
+      "slug": "cyber-crt-terminal",
+      "order": "02",
+      "template": "template-cyber-crt-terminal.html",
+      "filter_chain": "crt-tube+scan-synth+anamorphic-bloom?crt-tube.scanline=0.55&crt-tube.curvature=0.28&scan-synth.displacement=0.26&anamorphic-bloom.intensity=0.42",
+      "cn": "赛博 CRT 终端",
+      "en": "Cyber CRT Terminal",
+      "category_cn": "模拟胶片与故障",
+      "category_en": "Analog FX & Glitch",
+      "uses": ["硬核科技拆解", "系统架构与数据监控", "赛博科幻叙事", "深夜悬疑调查"],
+      "summary": "球面阴极射线管（CRT）与 Rutt-Etra 扫描线视频合成器融合风格：Aperture Grille 三色荧光粉栅格、亮度驱动扫描线偏转与青金变形宽银幕眩光，兼顾极客终端辨识度与高可读数据呈现。",
+      "tags": ["webgl2", "crt", "scanline", "synth", "mit"],
+      "engine_contract": {
+        "required": ["webgl2"],
+        "severity": "error",
+        "note": "必须通过离线 analog-fx/engine.js 驱动 crt-tube + scan-synth + anamorphic-bloom WebGL 2 多 Pass 后处理（含 Canvas 2D 回退）；严禁用 CSS 滤镜伪造荧光扫描线。"
+      },
+      "motion_effects": ["motion-prompt:002", "motion-prompt:010", "motion-prompt:140"],
+      "palette": {
+        "bg": "#051018",
+        "surface": "#0C2434",
+        "primary": "#38E8FF",
+        "secondary": "#7EF9FF",
+        "accent": "#FBBF24",
+        "ink": "#A5F3FC"
+      },
+      "typography": "等宽终端状态行与高对比青白主标，数据指标集中在安全区中央视窗，避免贴近球面畸变边缘。",
+      "composition": "单主视窗波形/数据框 + 细荧光坐标网格，16:9 宽屏横向铺开、9:16 竖屏居中堆栈并保留上下留白。",
+      "texture": "CRT 槽栅荧光粉点阵 + 水平扫描线暗槽 + 高光处柔和青色拉丝眩光，暗部保持通透深蓝黑。",
+      "motion_grammar": "复合正弦示波波形与扫描线相位载波按时间 t 闭式流动，数据状态随旁白节点平滑递增。",
+      "recipes": {
+        "transition": "通过扫描束亮度收束或水平同步闪切进入下一终端模块。",
+        "impact": "重点结论出现时短促抬高 anamorphic-bloom.intensity 并点亮琥珀高亮读数。",
+        "camera": "稳定正视显像管视口配合轻度曲面景深，避免镜头倾斜破坏等宽信息对齐。",
+        "grain": "依靠 crt-tube.mask 三色荧光栅格提供细密硬件纹理，不叠加过重粗糙噪点。",
+        "secondary": "scan-synth.phase 驱动的柔和荧光扫描波纹与 60Hz 极轻微确定性刷新脉动。"
+      },
+      "taboos": [
+        "严禁把正文或字幕排布在显像管球面畸变裁切边角之外",
+        "严禁使用 CSS blur / backdrop-filter 冒充 WebGL 2 CRT 扫描与眩光",
+        "严禁使用 Math.random()、真实时钟或 requestAnimationFrame",
+        "严禁输出任何音轨或调用 WebAudio（镜头必须静音）"
+      ]
+    },
+    {
+      "slug": "cinema-film-narrative",
+      "order": "03",
+      "template": "template-cinema-film-narrative.html",
+      "filter_chain": "film-grain+chroma-lens+anamorphic-bloom?film-grain.amount=0.36&film-grain.halation=0.3&chroma-lens.aberration=0.18&anamorphic-bloom.intensity=0.38&anamorphic-bloom.tint=-0.3",
+      "cn": "胶片叙事",
+      "en": "Cinema Film Narrative",
+      "category_cn": "模拟胶片与故障",
+      "category_en": "Analog FX & Glitch",
+      "uses": ["深度影评与人物特写", "文学散文与故事片", "人文纪录片", "高质感品牌叙事"],
+      "summary": "35mm 银盐胶片光学链路离线风格：24fps 中灰加权银盐颗粒、红橙片基高光反光（Halation）、复古镜头横向色散与暖金变形宽银幕拉丝眩光，呈现温润电影叙事影调。",
+      "tags": ["webgl2", "film-grain", "halation", "anamorphic", "mit"],
+      "engine_contract": {
+        "required": ["webgl2"],
+        "severity": "error",
+        "note": "必须通过离线 analog-fx/engine.js 驱动 film-grain + chroma-lens + anamorphic-bloom 多 Pass 光学链（含 Canvas 2D 回退）；严禁用外部叠加视频或 CSS filter 伪造胶片光晕。"
+      },
+      "motion_effects": ["motion-prompt:016", "motion-prompt:030", "motion-prompt:137"],
+      "palette": {
+        "bg": "#100C0B",
+        "surface": "#2B1E19",
+        "primary": "#F5D4A8",
+        "secondary": "#C67D52",
+        "accent": "#FFB25C",
+        "ink": "#F6E7D4"
+      },
+      "typography": "典雅衬线标题配舒缓字距与低饱和米白墨色，横屏可搭配 2.35:1 电影画幅呼吸感，竖屏保持洁净留白。",
+      "composition": "大面积暗部留白托出单一实用暖光源与剪影主体，聚焦视觉呼吸与光影层次，每镜只讲一个情绪锚点。",
+      "texture": "24fps 确定性银盐颗粒 + 高光红橙 Halation + 柔和暗部抬升 + 轻度余弦渐晕。",
+      "motion_grammar": "缓慢呼吸感光源漂移与克制镜头推拉，情绪转换靠亮度与眩光强度渐进完成。",
+      "recipes": {
+        "transition": "暖光散焦叠化或黑场呼吸转场衔接叙事段落。",
+        "impact": "金句或情感高潮处微幅提升光源亮度以激发红橙 Halation 与暖金水平拉丝眩光。",
+        "camera": "极缓轨道平推与微距焦点移动，避免电子感急停急启。",
+        "grain": "film-grain.size 控在 1.2–1.5 区间，24fps 步进更新，确保暗部与高光均干净自然。",
+        "secondary": "柔焦实用灯晕缓慢呼吸与极轻边缘光学色散。"
+      },
+      "taboos": [
+        "严禁拉满颗粒或色散导致人物/文案发脏糊成一团",
+        "严禁使用 CSS blur / backdrop-filter 或外链胶片叠加视频",
+        "严禁使用 Math.random()、Date.now()、performance.now() 或 requestAnimationFrame",
+        "严禁输出任何音轨或调用 WebAudio（镜头必须静音）"
+      ]
+    },
+    {
+      "slug": "glitch-wipe-opener",
+      "order": "04",
+      "template": "template-glitch-wipe-opener.html",
+      "filter_chain": "tape-glitch-wipe+vhs-tape+crt-tube?tape-glitch-wipe.progress=0.35&vhs-tape.track=0.58&crt-tube.scanline=0.34",
+      "cn": "故障切换开场",
+      "en": "Glitch Wipe Opener",
+      "category_cn": "模拟胶片与故障",
+      "category_en": "Analog FX & Glitch",
+      "uses": ["强钩子开场", "章节硬切转场", "悬疑反转揭晓", "高能盘点与快节奏混剪"],
+      "summary": "面向高冲击开场与章节切换的磁带跟踪故障转场风格：动态进度驱动的宏块水平撕裂、色副载波失步分离、滚动跟踪亮带与 CRT 扫描线收口，前 0.5 秒即刻抓住注意力。",
+      "tags": ["webgl2", "glitch", "transition", "vhs", "mit"],
+      "engine_contract": {
+        "required": ["webgl2"],
+        "severity": "error",
+        "note": "必须通过离线 analog-fx/engine.js 驱动 tape-glitch-wipe + vhs-tape + crt-tube 声明式滤镜链（支持 dynamicChain 按时间 t 调制 progress）；严禁用 CSS 滤镜伪造故障转场。"
+      },
+      "motion_effects": ["motion-prompt:018", "motion-prompt:019", "motion-prompt:138"],
+      "palette": {
+        "bg": "#0E0B1A",
+        "surface": "#18122B",
+        "primary": "#F43F5E",
+        "secondary": "#22D3EE",
+        "accent": "#FACC15",
+        "ink": "#F8FAFC"
+      },
+      "typography": "粗体高对比无衬线/等宽章标题块置中，配单行冲击副标，确保在故障波峰前后都能 0.3 秒读清。",
+      "composition": "SMPTE 彩条信号块 + 居中暗底章标题卡，16:9 横屏舒展、9:16 竖屏上下黄金分区。",
+      "texture": "宏块水平撕裂 + RGB 失步偏移 + 滚动跟踪白条 + 底层 CRT 扫描线，峰值之后迅速落回清晰可读态。",
+      "motion_grammar": "通过 dynamicChain(t) 将 tape-glitch-wipe.progress 从 0→0.5→1 驱动完成一次完整撕裂落位，绝不无意义持续乱闪。",
+      "recipes": {
+        "transition": "由 tape-glitch-wipe.progress 精确驱动进出场撕裂波峰，与相邻镜头丝滑交接。",
+        "impact": "在章标题落定瞬间触发 0.3s 跟踪亮带扫过与红蓝通道分离回弹。",
+        "camera": "硬朗快切配轻微画面定格（hitstop），突出信号切换的物理机械感。",
+        "grain": "vhs-tape.wear 与 crt-tube.scanline 叠加紧凑信号质感，保持高对比边界锐利。",
+        "secondary": "滚动跟踪亮带与彩条色度偏移随时间闭式周期推进。"
+      },
+      "taboos": [
+        "严禁整镜全程维持 progress=0.5 满屏撕裂导致观众完全无法阅读文案",
+        "严禁使用 CSS blur / backdrop-filter 或外网故障素材冒充 WebGL 2 滤镜链",
+        "严禁使用 Math.random()、真实时钟或 requestAnimationFrame",
+        "严禁输出任何音轨或调用 WebAudio（镜头必须静音）"
+      ]
+    }
+  ]
+}

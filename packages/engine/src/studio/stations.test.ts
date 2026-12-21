@@ -18,6 +18,7 @@ describe('stations API', () => {
     expect(body.problems).toEqual([]);
     expect(body.stations.map((x: { id: string; builtin: boolean }) => [x.id, x.builtin])).toEqual([
       ['algorithmic-art', true],
+      ['analog-fx-styles', true],
       ['anidoodle-styles', true],
       ['beat', true],
       ['cast', true],

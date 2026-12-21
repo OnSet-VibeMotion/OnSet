@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "description": "GLSL public helper deduplication ratchet baseline (inspired by Eteru-ThreeJS-VFX/ratchet.json). Legacy counts may only ratchet down; all new style plugins and onset-fx modules MUST remain at 0.",
+  "maxTotalViolations": 7,
+  "maxCrossFileDuplicates": 0,
+  "allowedByFile": {
+    "assets/plugins/papercraft-styles/papercraft/paperkit-3d.js": 1,
+    "assets/runtime/onset-fx/materials.js": 2,
+    "assets/runtime/onset-fx/post.js": 4
+  }
+}
