@@ -146,6 +146,8 @@ onset layer prepare hero.png --out work/25d --ratio auto --json && onset layer g
 onset init dance --delivery beat --canvas vertical-3x4 --fps 60 --skip-hyperframes --json
 onset beat demo-bgm --out demo.wav --duration 12 --bpm 118 --style funk --json && onset beat cues demo.wav --fps 60 --out cues.json --json
 onset review seams candidate.mp4 --frames 120,240 --out seam-sheet.png --json && onset review seams candidate.mp4 --board --out board.png --json
+# Film QA: --scenes supplies shot durations for --rhythm; --continuity & --legibility inspect --scene (scene-001) only
+onset review film --scene scenes/scene-001 --scenes scenes/ --video production/audio/candidate.mp4 --continuity --rhythm --legibility --json
 # Portable Publish Bundles & Standalone Upload (cross-device / projectless)
 onset publish pack --project . --out demo.onset-publish.zip --json && onset publish inspect demo.onset-publish.zip --json
 onset publish inbox add demo.onset-publish.zip --json && onset publish inbox list --json
