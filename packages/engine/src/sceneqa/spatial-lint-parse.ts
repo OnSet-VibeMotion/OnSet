@@ -54,6 +54,7 @@ export function stripJs(source: string, stripStrings: boolean): string {
   const n = source.length;
   let lastSigChar = '';
   let lastWord = '';
+  let inWord = false;
   const parenKinds: Array<'control' | 'expr'> = [];
   let lastClosedParen: 'control' | 'expr' | null = null;
 
@@ -61,6 +62,7 @@ export function stripJs(source: string, stripStrings: boolean): string {
     const ch = source[i]!;
     const next = i + 1 < n ? source[i + 1] : '';
     if (ch === '/' && next === '/') {
+      inWord = false;
       out.push('  ');
       i += 2;
       while (i < n && source[i] !== '\n') {
@@ -70,6 +72,7 @@ export function stripJs(source: string, stripStrings: boolean): string {
       continue;
     }
     if (ch === '/' && next === '*') {
+      inWord = false;
       out.push('  ');
       i += 2;
       while (i < n) {
@@ -104,6 +107,7 @@ export function stripJs(source: string, stripStrings: boolean): string {
       }
       lastSigChar = quote;
       lastWord = '';
+      inWord = false;
       lastClosedParen = null;
       continue;
     }
@@ -140,6 +144,7 @@ export function stripJs(source: string, stripStrings: boolean): string {
       }
       lastSigChar = '/';
       lastWord = '';
+      inWord = false;
       lastClosedParen = null;
       continue;
     }
@@ -149,18 +154,25 @@ export function stripJs(source: string, stripStrings: boolean): string {
       parenKinds.push(CONTROL_PAREN_KEYWORDS.has(lastWord) ? 'control' : 'expr');
       lastSigChar = ch;
       lastWord = '';
+      inWord = false;
       lastClosedParen = null;
     } else if (ch === ')') {
       lastClosedParen = parenKinds.pop() ?? 'expr';
       lastSigChar = ch;
       lastWord = '';
+      inWord = false;
     } else if (/[A-Za-z0-9_$]/.test(ch)) {
-      lastWord = /[A-Za-z0-9_$]/.test(lastSigChar) ? lastWord + ch : ch;
+      lastWord = inWord ? lastWord + ch : ch;
+      inWord = true;
       lastSigChar = ch;
       lastClosedParen = null;
-    } else if (!/\s/.test(ch)) {
+    } else if (/\s/.test(ch)) {
+      // 空白作为单词边界，保留最近完整关键字（如 else if 中的 if），避免将相邻关键字拼成 elseif。
+      inWord = false;
+    } else {
       lastSigChar = ch;
       lastWord = '';
+      inWord = false;
       lastClosedParen = null;
     }
     i++;
@@ -235,54 +247,110 @@ function isVendoredScript(relPath: string, content: string): boolean {
   return false;
 }
 
-function resolveLocalScriptRef(rootDir: string, fromFile: string, ref: string): string | null {
+function isPathInside(root: string, candidate: string): boolean {
+  const rel = path.relative(root, candidate);
+  return rel === '' || (!rel.startsWith('..' + path.sep) && rel !== '..' && !path.isAbsolute(rel));
+}
+
+function findAllowedSharedPools(realSceneDir: string): string[] {
+  const pools: string[] = [];
+  let dir = realSceneDir;
+  for (let i = 0; i < 8; i++) {
+    if (
+      fs.existsSync(path.join(dir, 'onset.conf')) ||
+      fs.existsSync(path.join(dir, 'onset.flow.json')) ||
+      fs.existsSync(path.join(dir, 'frame.md'))
+    ) {
+      try {
+        const realProject = fs.realpathSync(dir);
+        for (const segments of [
+          ['.onset', 'resources'],
+          ['production', 'shared'],
+        ] as const) {
+          const parentDir = path.join(realProject, segments[0]);
+          const poolDir = path.join(parentDir, segments[1]);
+          if (!fs.existsSync(poolDir)) continue;
+          if (fs.lstatSync(parentDir).isSymbolicLink() || fs.lstatSync(poolDir).isSymbolicLink()) continue;
+          const realPool = fs.realpathSync(poolDir);
+          if (realPool !== realProject && isPathInside(realProject, realPool)) pools.push(realPool);
+        }
+      } catch {
+        // 忽略不可访问的项目根目录探测
+      }
+      break;
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return pools;
+}
+
+function resolveLocalScriptRef(
+  rootDir: string,
+  realRoot: string,
+  allowedPools: readonly string[],
+  fromFile: string,
+  ref: string,
+): { abs: string; realPath: string } | null {
   const clean = ref.trim().split(/[?#]/)[0] ?? '';
   if (!clean || /^(?:https?:|data:|blob:|mailto:|\/\/)/i.test(clean)) return null;
   const abs = path.resolve(path.dirname(fromFile), clean);
-  const rel = path.relative(rootDir, abs);
-  if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  if (!isPathInside(rootDir, abs)) return null;
   const ext = path.extname(abs).toLowerCase();
   if (!['.js', '.mjs', '.cjs', '.ts'].includes(ext)) return null;
-  if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return null;
-  return abs;
+  let realPath: string;
+  try {
+    realPath = fs.realpathSync(abs);
+    if (!fs.statSync(realPath).isFile()) return null;
+  } catch {
+    return null;
+  }
+  // 校验解析后的真实路径仍在场景目录或项目授权共享池内，拒绝逃逸到项目外的符号链接。
+  const allowed = isPathInside(realRoot, realPath) || allowedPools.some((pool) => isPathInside(pool, realPath));
+  return allowed ? { abs, realPath } : null;
 }
 
-/** 从单个 HTML 文件出发展开其同目录本地 `<script src>` 与 ES `import` 场景脚本（跳过第三方库）。 */
+/** 从单个 HTML 文件出发展开其同目录本地 `<script src>` 与 ES `import` 场景脚本（跳过第三方库与越界符号链接）。 */
 export function collectHtmlEntryFiles(htmlAbsPath: string): Array<{ file: string; content: string }> {
   const rootDir = path.dirname(htmlAbsPath);
+  const realRoot = fs.realpathSync(rootDir);
+  const allowedPools = findAllowedSharedPools(realRoot);
   const seen = new Set<string>();
-  const queue: string[] = [htmlAbsPath];
+  const queue: Array<{ abs: string; realPath: string }> = [
+    { abs: htmlAbsPath, realPath: fs.realpathSync(htmlAbsPath) },
+  ];
   const out: Array<{ file: string; content: string }> = [];
 
   while (queue.length > 0) {
-    const abs = queue.shift()!;
-    if (seen.has(abs)) continue;
-    seen.add(abs);
-    const rel = path.relative(rootDir, abs).split(path.sep).join('/');
-    const content = fs.readFileSync(abs, 'utf8');
-    const ext = path.extname(abs).toLowerCase();
+    const item = queue.shift()!;
+    if (seen.has(item.abs)) continue;
+    seen.add(item.abs);
+    const rel = path.relative(rootDir, item.abs).split(path.sep).join('/');
+    const content = fs.readFileSync(item.realPath, 'utf8');
+    const ext = path.extname(item.abs).toLowerCase();
 
     if (ext !== '.html' && ext !== '.htm' && isVendoredScript(rel, content)) continue;
     out.push({ file: rel, content });
 
+    const enqueue = (ref: string) => {
+      const next = resolveLocalScriptRef(rootDir, realRoot, allowedPools, item.abs, ref);
+      if (next && !seen.has(next.abs)) queue.push(next);
+    };
     if (ext === '.html' || ext === '.htm') {
       const cleaned = maskHtmlComments(content);
       for (const m of cleaned.matchAll(/<script\b([^>]*)>/gi)) {
         const src = /\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i.exec(m[1] ?? '');
-        const ref = src ? (src[1] ?? src[2] ?? src[3] ?? '') : '';
-        const next = resolveLocalScriptRef(rootDir, abs, ref);
-        if (next && !seen.has(next)) queue.push(next);
+        enqueue(src ? (src[1] ?? src[2] ?? src[3] ?? '') : '');
       }
       const inline = extractScripts(rel, content).codeWithStrings;
       for (const m of inline.matchAll(/\b(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/g)) {
-        const next = resolveLocalScriptRef(rootDir, abs, m[1] ?? '');
-        if (next && !seen.has(next)) queue.push(next);
+        enqueue(m[1] ?? '');
       }
     } else {
       const stripped = stripJs(content, false);
       for (const m of stripped.matchAll(/\b(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/g)) {
-        const next = resolveLocalScriptRef(rootDir, abs, m[1] ?? '');
-        if (next && !seen.has(next)) queue.push(next);
+        enqueue(m[1] ?? '');
       }
     }
   }

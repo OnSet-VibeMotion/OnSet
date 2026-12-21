@@ -151,19 +151,34 @@ describe('spatial-lint browser-free 3D static pre-check', () => {
   });
 
   it('handles JS regex literals containing quotes, ignores commented HTML scripts, and expands local script src for HTML file targets', () => {
-    // 1. Regex literal /"/ (both after = and after control-statement if (...)) must not swallow subsequent Math.random()
+    // 1. Regex literal /"/ (after =, if (...), else if (...), else /* c */ if (...)) and division (...) / x
     const regexCode = `
       const quote = /"/;
       const scene = new THREE.Scene();
-      const camera = new THREE.PerspectiveCamera(45, 1.77, 0.1, 100);
+      const camera = new THREE.PerspectiveCamera(45, (16) / 9, 0.1, 100);
       camera.position.set(0, 2, 6);
-      if (true) /"/.test('x');
+      const ratio = (1920) / 1080; const label = "safe / quote";
+      if (false) {} else if (true) /"/.test('x');
+      if (false) {} else /* boundary */ if (true) /'/.test('y');
       const r = Math.random();
     `;
     const regexReport = lintSpatialSource([{ file: 'scene.js', content: regexCode }]);
     expect(regexReport.is_three_scene).toBe(true);
     expect(regexReport.ok).toBe(false);
-    expect(regexReport.errors.some((e) => e.rule === 'spatial.nondeterministic_random' && e.line === 7)).toBe(true);
+    expect(regexReport.errors.some((e) => e.rule === 'spatial.nondeterministic_random' && e.line === 9)).toBe(true);
+
+    // Division after (...) must NOT start a regex literal that swallows subsequent code before next '/'
+    const divCode = `
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(45, 1.77, 0.1, 100);
+      camera.position.set(0, 2, 6);
+      const a = (10) / 2;
+      const bad = Math.random();
+      const b = 8 / 2;
+    `;
+    const divReport = lintSpatialSource([{ file: 'div.js', content: divCode }]);
+    expect(divReport.is_three_scene).toBe(true);
+    expect(divReport.errors.some((e) => e.rule === 'spatial.nondeterministic_random' && e.line === 6)).toBe(true);
 
     // 2. HTML commented-out <script> ignored, while "<!--" / "-->" string literals INSIDE active <script> are preserved
     const commentedHtml = `<!doctype html><html><body>
@@ -208,4 +223,51 @@ describe('spatial-lint browser-free 3D static pre-check', () => {
     expect(fileEntryReport.files_checked).toEqual(['index.html', 'scene.js']);
     expect(fileEntryReport.errors.some((e) => e.file === 'scene.js' && e.rule === 'spatial.missing_light')).toBe(true);
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'rejects symlinks escaping the project while allowing project shared resource symlinks',
+    () => {
+      const outsideDir = mkTmp();
+      const outsideScript = path.join(outsideDir, 'outside.js');
+      fs.writeFileSync(outsideScript, 'const scene = new THREE.Scene(); const r = Math.random();');
+
+      const projectDir = mkTmp();
+      fs.writeFileSync(path.join(projectDir, 'onset.conf'), 'schema: 1\n');
+      const sharedPool = path.join(projectDir, '.onset', 'resources');
+      const sceneDir = path.join(projectDir, 'scenes', 'scene-01');
+      fs.mkdirSync(sharedPool, { recursive: true });
+      fs.mkdirSync(sceneDir, { recursive: true });
+
+      const poolScript = path.join(sharedPool, 'rig-shared.js');
+      fs.writeFileSync(
+        poolScript,
+        `const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(45, 1.77, 0.1, 100);
+      camera.position.set(0, 2, 6);
+      const mat = new THREE.MeshStandardMaterial({ color: 0x38bdf8 });`,
+      );
+
+      const outsideLink = path.join(sceneDir, 'escape.js');
+      const sharedLink = path.join(sceneDir, 'shared-rig.js');
+      fs.symlinkSync(outsideScript, outsideLink);
+      fs.symlinkSync(poolScript, sharedLink);
+
+      const htmlFile = path.join(sceneDir, 'index.html');
+      fs.writeFileSync(
+        htmlFile,
+        `<!doctype html><html><body>
+        <script type="module" src="./escape.js"></script>
+        <script type="module" src="./shared-rig.js"></script>
+      </body></html>`,
+      );
+
+      const report = lintSpatialScene(htmlFile);
+      expect(report.is_three_scene).toBe(true);
+      // 项目外 symlink (escape.js) 必须被拒绝；项目内 .onset/resources 共享资源链接 (shared-rig.js) 正常放行
+      expect(report.files_checked).toEqual(['index.html', 'shared-rig.js']);
+      expect(report.files_checked).not.toContain('escape.js');
+      expect(report.errors.some((e) => e.file === 'shared-rig.js' && e.rule === 'spatial.missing_light')).toBe(true);
+      expect(report.errors.some((e) => e.rule === 'spatial.nondeterministic_random')).toBe(false);
+    },
+  );
 });
