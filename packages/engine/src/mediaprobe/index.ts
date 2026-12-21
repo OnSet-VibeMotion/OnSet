@@ -149,6 +149,32 @@ export {
 } from './frame_qc';
 export type { CropRect } from './image';
 export { cropImages, pngSize, shrinkPNG } from './image';
+export type {
+  JoinEvent,
+  JoinKind,
+  JoinProfileConfig,
+  JoinProfileOptions,
+  JoinProfileReport,
+  JoinProfileSummary,
+} from './join-profile';
+export {
+  analyzeJoinProfile,
+  analyzeJoinProfileFrames,
+  compareRgbFrames,
+  DefaultActiveDeltaThreshold,
+  DefaultCellDiffThreshold,
+  DefaultGapToleranceFrames,
+  DefaultHardCutMaxFrames,
+  DefaultHardCutPeakThreshold,
+  DefaultJoinProfileHeight,
+  DefaultJoinProfileWidth,
+  DefaultMaxSoftJoinSeconds,
+  DefaultMinChangedCellRatio,
+  DefaultMinSceneDelta,
+  JoinProfileAccumulator,
+  JoinProfileSchemaVersion,
+  writeJoinProfileReportJSON,
+} from './join-profile';
 export {
   convertImageToPngRgba,
   cropImageToPng,
