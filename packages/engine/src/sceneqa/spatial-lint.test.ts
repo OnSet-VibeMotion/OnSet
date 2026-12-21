@@ -151,20 +151,21 @@ describe('spatial-lint browser-free 3D static pre-check', () => {
   });
 
   it('handles JS regex literals containing quotes, ignores commented HTML scripts, and expands local script src for HTML file targets', () => {
-    // 1. Regex literal /"/ must not swallow subsequent Math.random()
+    // 1. Regex literal /"/ (both after = and after control-statement if (...)) must not swallow subsequent Math.random()
     const regexCode = `
       const quote = /"/;
       const scene = new THREE.Scene();
       const camera = new THREE.PerspectiveCamera(45, 1.77, 0.1, 100);
       camera.position.set(0, 2, 6);
+      if (true) /"/.test('x');
       const r = Math.random();
     `;
     const regexReport = lintSpatialSource([{ file: 'scene.js', content: regexCode }]);
     expect(regexReport.is_three_scene).toBe(true);
     expect(regexReport.ok).toBe(false);
-    expect(regexReport.errors.some((e) => e.rule === 'spatial.nondeterministic_random' && e.line === 6)).toBe(true);
+    expect(regexReport.errors.some((e) => e.rule === 'spatial.nondeterministic_random' && e.line === 7)).toBe(true);
 
-    // 2. HTML commented-out <script> must not trigger Three.js detection
+    // 2. HTML commented-out <script> ignored, while "<!--" / "-->" string literals INSIDE active <script> are preserved
     const commentedHtml = `<!doctype html><html><body>
       <!-- <script>new THREE.PerspectiveCamera(200, 1, 0, -5);</script> -->
       <div>Pure 2D page</div>
@@ -172,6 +173,16 @@ describe('spatial-lint browser-free 3D static pre-check', () => {
     const commentedReport = lintSpatialSource([{ file: 'page.html', content: commentedHtml }]);
     expect(commentedReport.is_three_scene).toBe(false);
     expect(commentedReport.ok).toBe(true);
+
+    const scriptStringCommentHtml = `<!doctype html><html><body><script>
+      const before = "<!--";
+      const camera = new THREE.PerspectiveCamera(200, 1, 0, -5);
+      const after = "-->";
+    </script></body></html>`;
+    const scriptStringReport = lintSpatialSource([{ file: 'inline.html', content: scriptStringCommentHtml }]);
+    expect(scriptStringReport.is_three_scene).toBe(true);
+    expect(scriptStringReport.ok).toBe(false);
+    expect(scriptStringReport.errors.some((e) => e.rule === 'spatial.camera_invalid')).toBe(true);
 
     // 3. Single HTML file entry expands local <script src="./scene.js"> while skipping vendor/three.min.js
     const dir = mkTmp();

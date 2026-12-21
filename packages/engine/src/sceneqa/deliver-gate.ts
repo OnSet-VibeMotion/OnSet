@@ -57,7 +57,8 @@ export function recordDeliverReceipt(opts: RecordDeliverReceiptOptions): {
       const parsedMs = Date.parse(ev.recorded_at);
       if (Number.isFinite(parsedMs) && parsedMs < oldestEvidenceMs) oldestEvidenceMs = parsedMs;
     }
-    if (ev.requires_video_sha256 && !ev.video_sha256) {
+    const needsVideoSha = ev.requires_video_sha256 === true || ev.kind === 'video_report';
+    if (needsVideoSha && !ev.video_sha256) {
       blockingErrors.push(`证据 ${ev.name} 为视频质检报告但缺少 video_sha256，无法证明针对当前成品`);
     } else if (ev.video_sha256 && ev.video_sha256 !== videoSha) {
       blockingErrors.push(`证据 ${ev.name} 绑定的视频哈希与当前成品不一致`);
@@ -281,7 +282,8 @@ export function verifyDeliverGate(opts: VerifyDeliverGateOptions): DeliverGateRe
 
   for (const ev of evidenceList) {
     if (!ev || typeof ev !== 'object') continue;
-    if (ev.requires_video_sha256 && !ev.video_sha256) {
+    const needsVideoSha = ev.requires_video_sha256 === true || ev.kind === 'video_report';
+    if (needsVideoSha && !ev.video_sha256) {
       elevate('stale_hash');
       issues.push({
         code: 'stale_hash',

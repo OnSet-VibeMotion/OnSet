@@ -131,16 +131,31 @@ describe('deliver-gate SHA-256 evidence lock', () => {
     // 1. Empty evidence refused
     expect(() => recordDeliverReceipt({ videoPath: video, projectRoot: dir })).toThrow(/至少需要提供 1 份质检证据/);
 
-    // 2. Unknown empty object {} rejected as evidence
-    const emptyJson = path.join(dir, 'empty.json');
-    fs.writeFileSync(emptyJson, '{}');
-    const { receipt: badUnknown } = recordDeliverReceipt({
+    // 2. Unknown objects ({}, {"schema_version":1,"ok":true}, or renamed unbound {"ok":true,"problems":[]} qa.json) rejected
+    for (const [fname, body] of [
+      ['empty.json', '{}'],
+      ['bare-schema.json', '{"schema_version":1,"ok":true}'],
+      ['qa.json', '{"ok":true,"problems":[]}'],
+    ] as const) {
+      const fpath = path.join(dir, fname);
+      fs.writeFileSync(fpath, body);
+      const { receipt: badUnknown } = recordDeliverReceipt({
+        videoPath: video,
+        projectRoot: dir,
+        evidencePaths: [fpath],
+      });
+      expect(badUnknown.ok, `${fname} must be rejected`).toBe(false);
+      expect(verifyDeliverGate({ videoPath: video, projectRoot: dir }).status).toBe('failed_floor');
+    }
+
+    // 2b. evidenceEntries with kind: 'video_report' still requires video_sha256 even when requires_video_sha256 is omitted
+    const { receipt: badKindEntry } = recordDeliverReceipt({
       videoPath: video,
       projectRoot: dir,
-      evidencePaths: [emptyJson],
+      evidenceEntries: [{ name: 'manual-review', kind: 'video_report', ok: true }],
     });
-    expect(badUnknown.ok).toBe(false);
-    expect(verifyDeliverGate({ videoPath: video, projectRoot: dir }).status).toBe('failed_floor');
+    expect(badKindEntry.ok).toBe(false);
+    expect(verifyDeliverGate({ videoPath: video, projectRoot: dir }).status).toBe('stale_hash');
 
     // 3. Video review.json without video_sha256 rejected during recording too
     const unboundReview = path.join(dir, 'review.json');

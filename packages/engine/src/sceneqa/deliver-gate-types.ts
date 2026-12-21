@@ -107,42 +107,40 @@ function isObjectRecord(val: unknown): val is Record<string, unknown> {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
 }
 
-/** 识别受支持的质检报告结构，避免将空对象 `{}` 或分镜文件误判为通过证据。 */
-function classifyEvidenceReport(
-  obj: Record<string, unknown>,
-  name: string,
-): { kind: DeliverEvidenceKind; requiresVideoSha: boolean; implicitPass: boolean } {
+/** 严格按受支持报告的必要字段识别结构，拒绝 `{}`、`{"schema_version":1,"ok":true}` 或未绑定的模糊对象。 */
+function classifyEvidenceReport(obj: Record<string, unknown>): {
+  kind: DeliverEvidenceKind;
+  requiresVideoSha: boolean;
+  implicitPass: boolean;
+} {
   const summary = isObjectRecord(obj.summary) ? obj.summary : null;
   const isJoinProfile = Array.isArray(obj.joins) && summary !== null && typeof summary.totalFrames === 'number';
   const isReviewReport =
-    isObjectRecord(obj.media) ||
-    (Array.isArray(obj.problems) && (Array.isArray(obj.sheets) || name.toLowerCase().includes('review')));
+    (isObjectRecord(obj.media) && Array.isArray(obj.problems)) ||
+    (Array.isArray(obj.problems) && Array.isArray(obj.sheets)) ||
+    (Array.isArray(obj.problems) && typeof obj.video_sha256 === 'string');
   const isFilmMetrics =
     summary !== null && typeof summary.total_frames === 'number' && Array.isArray(obj.cut_continuity);
   const isBlinkMap = typeof obj.flickerScore === 'number' && typeof obj.passed === 'boolean';
-  const isFrameQc = summary !== null && Array.isArray(obj.issues) && typeof obj.schema_version === 'number';
+  const isFrameQc = summary !== null && Array.isArray(obj.issues) && typeof summary.verdict === 'string';
   const isSmearProbe = summary !== null && typeof summary.verdict === 'string' && typeof obj.passed === 'boolean';
-  const hasVideoBindingField = typeof obj.video_sha256 === 'string' || typeof obj.video_path === 'string';
 
   if (isJoinProfile) return { kind: 'video_report', requiresVideoSha: true, implicitPass: true };
-  if (isReviewReport || isFilmMetrics || isBlinkMap || isFrameQc || isSmearProbe || hasVideoBindingField) {
+  if (isReviewReport || isFilmMetrics || isBlinkMap || isFrameQc || isSmearProbe) {
     return { kind: 'video_report', requiresVideoSha: true, implicitPass: isFilmMetrics };
   }
 
-  const isAntiSlideshow = typeof obj.verdict === 'string' && Array.isArray(obj.violations);
+  const isAntiSlideshow =
+    typeof obj.verdict === 'string' && Array.isArray(obj.violations) && typeof obj.shot_count === 'number';
   const isSpatialLint = typeof obj.is_three_scene === 'boolean' && Array.isArray(obj.diagnostics);
   const isQaProbe = Array.isArray(obj.frames_checked) && Array.isArray(obj.errors);
-  const hasExplicitBool = typeof obj.ok === 'boolean' || typeof obj.passed === 'boolean';
-  const hasQaSignal =
-    typeof obj.schema_version === 'number' ||
-    Array.isArray(obj.problems) ||
-    Array.isArray(obj.errors) ||
-    Array.isArray(obj.violations) ||
-    Array.isArray(obj.diagnostics) ||
-    Array.isArray(obj.issues) ||
-    typeof obj.verdict === 'string';
+  const isSceneLint =
+    Array.isArray(obj.entries) &&
+    Array.isArray(obj.files) &&
+    Array.isArray(obj.findings) &&
+    typeof obj.ok === 'boolean';
 
-  if (isAntiSlideshow || isSpatialLint || isQaProbe || (hasExplicitBool && hasQaSignal)) {
+  if (isAntiSlideshow || isSpatialLint || isQaProbe || isSceneLint) {
     return { kind: 'plan_report', requiresVideoSha: false, implicitPass: false };
   }
   return { kind: 'unknown', requiresVideoSha: false, implicitPass: false };
@@ -184,7 +182,7 @@ export function inspectEvidenceJson(filePath: string): DeliverEvidenceEntry {
   }
 
   const blockingErrors: string[] = [];
-  const { kind, requiresVideoSha, implicitPass } = classifyEvidenceReport(parsed, name);
+  const { kind, requiresVideoSha, implicitPass } = classifyEvidenceReport(parsed);
   if (kind === 'unknown') {
     blockingErrors.push('无法识别的质检证据格式（缺少受支持的质检报告结构或明确结论字段 ok / passed）');
   }
