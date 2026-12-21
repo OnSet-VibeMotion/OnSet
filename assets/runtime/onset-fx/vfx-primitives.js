@@ -66,6 +66,7 @@ function buildEnergyRing(spec) {
     depthWrite: false,
   });
   const arcs = new THREE.InstancedMesh(arcGeo, arcMat, arcCount);
+  arcs.frustumCulled = false;
   const items = Array.from({ length: arcCount }, (_, i) => {
     arcs.setColorAt(i, i % 2 === 0 ? c0 : c1);
     return {
@@ -122,6 +123,7 @@ function buildEmberSpark(spec) {
     depthWrite: false,
   });
   const mesh = new THREE.InstancedMesh(geo, mat, count);
+  mesh.frustumCulled = false;
   const items = Array.from({ length: count }, (_, i) => {
     const theta = rand() * Math.PI * 2;
     const radialSpeed = 0.45 + rand() * 1.45;
@@ -186,6 +188,7 @@ function buildFrostCrystal(spec) {
     depthWrite: true,
   });
   const mesh = new THREE.InstancedMesh(spireGeo, spireMat, count);
+  mesh.frustumCulled = false;
   const items = Array.from({ length: count }, (_, i) => {
     const ring = i < 6 ? 0.32 : 0.72 + rand() * 0.95;
     const angle = (i / Math.max(6, count)) * Math.PI * 2 + (rand() - 0.5) * 0.35;
@@ -263,6 +266,7 @@ function buildShockwaveGround(spec) {
   const shardGeo = new THREE.DodecahedronGeometry(0.09, 0);
   const shardMat = new THREE.MeshBasicMaterial({ color: c0, transparent: true, opacity: 0.9 });
   const shards = new THREE.InstancedMesh(shardGeo, shardMat, count);
+  shards.frustumCulled = false;
   const items = Array.from({ length: count }, (_, i) => ({
     ang: (i / count) * Math.PI * 2 + (rand() - 0.5) * 0.25,
     speed: 1.0 + rand() * 1.15,

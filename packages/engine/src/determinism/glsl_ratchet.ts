@@ -11,8 +11,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { assetsBase } from '../assets';
 import { compareBytes } from '../gojson';
+import { lineAtOffset } from './glsl_check';
 import { defaultShaderLibDir, loadShaderLibrary, parseGlslItems, stripGlslComments } from './glsl_library';
-import { extractShadersFromText } from './glsl_scene';
+import { type ExtractedShader, extractShadersFromText } from './glsl_scene';
 import { goExt } from './gostd';
 import { vendored } from './match';
 import rawBaseline from './shader-ratchet.json';
@@ -66,8 +67,6 @@ export const SHADER_RATCHET_ALIASES: Readonly<Record<string, string>> = {
   valueNoise: 'shader-lib/noise#simplexNoise2',
   fbm: 'shader-lib/noise#fbm2',
   linearToSrgb: 'shader-lib/common#linearToSRGB',
-  srgbToLinear: 'shader-lib/common#linearToSRGB',
-  sRGBToLinear: 'shader-lib/common#linearToSRGB',
   softToneMap: 'shader-lib/common#acesFilm',
   acesToneMap: 'shader-lib/common#acesFilm',
   toneMapACES: 'shader-lib/common#acesFilm',
@@ -111,6 +110,31 @@ function buildCanonicalLookup(libDir: string): Map<string, string> {
   return map;
 }
 
+function extractShadersForRatchet(raw: string, ext: string): ExtractedShader[] {
+  const base = extractShadersFromText(raw, ext);
+  if (ext === '.glsl' || ext === '.vert' || ext === '.frag') return base;
+
+  const seenLines = new Set(base.map((s) => s.line));
+  const tagGlslRe = /\/\*\s*glsl\s*\*\/\s*`((?:\\[\s\S]|[^`])*)`/gi;
+  for (const m of raw.matchAll(tagGlslRe)) {
+    const bodyStart = m.index! + m[0].indexOf('`') + 1;
+    const line = lineAtOffset(raw, bodyStart);
+    if (seenLines.has(line)) continue;
+    const src = m[1]!;
+    if (parseGlslItems(src, 'common').some((it) => it.kind === 'fn')) {
+      seenLines.add(line);
+      base.push({
+        source: src,
+        line,
+        stage: 'unknown',
+        context: 'three',
+        hasInterpolation: src.includes('${'),
+      });
+    }
+  }
+  return base;
+}
+
 /** 扫描指定目录中的自定义 GLSL 着色器，统计重复定义的公共辅助函数与跨文件重复片段。 */
 export function scanShaderRatchet(options: ShaderRatchetOptions = {}): ShaderRatchetScanResult {
   const rootDir = path.resolve(options.rootDir ?? assetsBase());
@@ -135,7 +159,7 @@ export function scanShaderRatchet(options: ShaderRatchetOptions = {}): ShaderRat
     if ((ext === '.js' || ext === '.mjs' || ext === '.cjs') && vendored(rel, raw)) continue;
 
     filesScanned++;
-    const shaders = extractShadersFromText(raw, ext);
+    const shaders = extractShadersForRatchet(raw, ext);
     for (const sh of shaders) {
       shadersScanned++;
       const items = parseGlslItems(sh.source, 'common');

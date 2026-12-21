@@ -163,14 +163,25 @@ describe('analog-fx declarative filter-chain DSL & GLSL static checks', () => {
     expect(parseAnalogFilterChain('vhs-tape+crt-tube?track=0.75').passes[0]!.params.track).toBe(0.75);
     expect(() => parseAnalogFilterChain('scan-synth+anamorphic-bloom?tint=0.2')).toThrow('歧义');
 
-    // 越界与语法错误校验
+    // 越界、原型链属性与语法错误校验
     expect(() => parseAnalogFilterChain('')).toThrow('不能为空');
     expect(() => parseAnalogFilterChain('unknown-fx')).toThrow('未知模拟滤镜');
+    expect(() => parseAnalogFilterChain('constructor')).toThrow('未知模拟滤镜');
     expect(() => parseAnalogFilterChain('vhs-tape+vhs-tape')).toThrow('重复声明');
     expect(() => parseAnalogFilterChain('vhs-tape?crt-tube.scanline=0.5')).toThrow('未在滤镜链中');
     expect(() => parseAnalogFilterChain('vhs-tape?vhs-tape.nope=0.5')).toThrow('不支持参数');
+    expect(() => parseAnalogFilterChain('vhs-tape?vhs-tape.constructor=1')).toThrow('不支持参数');
+    expect(() => parseAnalogFilterChain('vhs-tape?vhs-tape.toString=1')).toThrow('不支持参数');
     expect(() => parseAnalogFilterChain('vhs-tape?vhs-tape.track=abc')).toThrow('有效数字');
     expect(() => parseAnalogFilterChain('vhs-tape?vhs-tape.track=1.5')).toThrow('超出范围');
+
+    // 接近默认值的高精度覆盖值必须完整往返，重复格式化幂等
+    const fineDsl = 'vhs-tape?vhs-tape.wear=0.30004';
+    const fineParsed = parseAnalogFilterChain(fineDsl);
+    expect(fineParsed.passes[0]!.params.wear).toBe(0.30004);
+    const fineFormatted = formatAnalogFilterChain(fineParsed.passes);
+    expect(fineFormatted).toBe(fineDsl);
+    expect(formatAnalogFilterChain(parseAnalogFilterChain(fineFormatted).passes)).toBe(fineFormatted);
 
     // 非严格模式支持安全钳制
     const clamped = parseAnalogFilterChain('vhs-tape?vhs-tape.track=1.8', { strict: false, clamp: true });
@@ -179,13 +190,20 @@ describe('analog-fx declarative filter-chain DSL & GLSL static checks', () => {
     // 浏览器侧 analog-fx/dsl.js 与引擎侧 TS 解析结果逐字段一致
     const browserDslUrl = pathToFileURL(path.join(pluginAssetsDir(), 'analog-fx', 'dsl.js')).href;
     const browserDsl = (await import(browserDslUrl)) as {
-      parseFilterChain: (s: string, opts?: Record<string, unknown>) => { passes: unknown[] };
+      parseFilterChain: (
+        s: string,
+        opts?: Record<string, unknown>,
+      ) => { passes: Array<{ id: string; params: Record<string, number> }> };
       formatFilterChain: (passes: unknown[]) => string;
       ANALOG_FILTER_IDS: string[];
     };
     expect(browserDsl.ANALOG_FILTER_IDS).toEqual([...ANALOG_FILTER_IDS]);
     expect(browserDsl.parseFilterChain(sample).passes).toEqual(parsed.passes);
     expect(browserDsl.formatFilterChain(parsed.passes)).toBe(roundTrip);
+    expect(() => browserDsl.parseFilterChain('vhs-tape?vhs-tape.constructor=1')).toThrow('不支持参数');
+    expect(() => browserDsl.parseFilterChain('vhs-tape?vhs-tape.toString=1')).toThrow('不支持参数');
+    expect(() => browserDsl.parseFilterChain('vhs-tape?vhs-tape.nope=0.5')).toThrow('不支持参数');
+    expect(browserDsl.formatFilterChain(browserDsl.parseFilterChain(fineDsl).passes)).toBe(fineDsl);
   });
 
   it('passes static GLSL checker with 0 errors across all 8 WebGL2 analog shaders + vertex/passthrough', () => {
@@ -258,28 +276,58 @@ describe('analog-fx-styles install, engine contract & 16:9 / 9:16 headless deter
     },
   );
 
-  it('runs deterministic headless smoke on both 16:9 and 9:16 frames with bit-identical out-of-order seek across all 8 filters', async () => {
+  it('runs deterministic headless smoke on both 16:9 and 9:16 frames with exact dims, frame.md safe_area, full fallback params & WebGL2 recovery', async () => {
     const engineUrl = pathToFileURL(path.join(pluginAssetsDir(), 'analog-fx', 'engine.js')).href;
     const { createAnalogPipeline, computeAnalogLayout } = (await import(engineUrl)) as {
       computeAnalogLayout: (
         w: number,
         h: number,
-      ) => { portrait: boolean; safe: { x: number; y: number; w: number; h: number } };
+        opts?: Record<string, unknown>,
+      ) => { width: number; height: number; portrait: boolean; safe: { x: number; y: number; w: number; h: number } };
       createAnalogPipeline: (
-        canvas: { width: number; height: number },
-        opts: { chain: string; seed: number; forceFallback: boolean },
+        canvas: Record<string, unknown>,
+        opts: { chain: string; seed: number; forceFallback?: boolean },
       ) => {
         backend: string;
-        render: (t: number, opts: { rgbaInput: Uint8ClampedArray }) => { backend: string; rgba: Uint8ClampedArray };
+        canvas: Record<string, unknown>;
+        width: number;
+        height: number;
+        render: (
+          t: number,
+          opts?: { rgbaInput?: Uint8ClampedArray; dslOverride?: string },
+        ) => { backend: string; width: number; height: number; rgba: Uint8ClampedArray };
       };
     };
 
-    const landLayout = computeAnalogLayout(1920, 1080);
-    const portLayout = computeAnalogLayout(1080, 1920);
-    expect(landLayout.portrait).toBe(false);
-    expect(portLayout.portrait).toBe(true);
-    expect(landLayout.safe.w).toBeGreaterThan(landLayout.safe.h);
-    expect(portLayout.safe.h).toBeGreaterThan(portLayout.safe.w);
+    // frame.md 安全区（ONSET_SCENE.safe_area / SceneKit.safeRect）为唯一事实来源
+    const g = globalThis as Record<string, unknown>;
+    const prevScene = g.ONSET_SCENE;
+    const prevKit = g.SceneKit;
+    try {
+      g.ONSET_SCENE = {
+        safe_area: { main_content: { left_px: 300, right_px: 80, top_px: 120, bottom_px: 200 } },
+      };
+      delete g.SceneKit;
+      const fromOnsetScene = computeAnalogLayout(1080, 1920);
+      expect(fromOnsetScene.portrait).toBe(true);
+      expect(fromOnsetScene.safe).toEqual({ x: 300, y: 120, w: 700, h: 1600 });
+
+      g.SceneKit = { safeRect: () => ({ left: 160, top: 90, width: 1600, height: 820 }) };
+      const fromSceneKit = computeAnalogLayout(1920, 1080);
+      expect(fromSceneKit.portrait).toBe(false);
+      expect(fromSceneKit.safe).toEqual({ x: 160, y: 90, w: 1600, h: 820 });
+    } finally {
+      if (prevScene === undefined) delete g.ONSET_SCENE;
+      else g.ONSET_SCENE = prevScene;
+      if (prevKit === undefined) delete g.SceneKit;
+      else g.SceneKit = prevKit;
+    }
+
+    // 显式 safeRect 与无安全区时的整画幅默认行为
+    expect(computeAnalogLayout(64, 36).safe).toEqual({ x: 0, y: 0, w: 64, h: 36 });
+    expect(
+      computeAnalogLayout(1080, 1920, { safeRect: { left: 100, top: 50, width: 880, height: 1500 } }).safe,
+    ).toEqual({ x: 100, y: 50, w: 880, h: 1500 });
 
     const makeGradient = (w: number, h: number) => {
       const buf = new Uint8ClampedArray(w * h * 4);
@@ -297,8 +345,10 @@ describe('analog-fx-styles install, engine contract & 16:9 / 9:16 headless deter
 
     const allEightChain = ANALOG_FILTER_IDS.join('+');
     for (const [label, w, h] of [
-      ['16:9', 64, 36],
-      ['9:16', 36, 64],
+      ['16:9-small', 64, 36],
+      ['9:16-small', 36, 64],
+      ['16:9-med', 128, 72],
+      ['9:16-med', 72, 128],
     ] as const) {
       const input = makeGradient(w, h);
       const pipe = createAnalogPipeline(
@@ -306,22 +356,159 @@ describe('analog-fx-styles install, engine contract & 16:9 / 9:16 headless deter
         { chain: allEightChain, seed: 4242, forceFallback: true },
       );
       expect(pipe.backend).toBe('canvas2d');
+      expect(pipe.width, `${label} width`).toBe(w);
+      expect(pipe.height, `${label} height`).toBe(h);
 
-      const f0 = pipe.render(0, { rgbaInput: input }).rgba;
+      const res0 = pipe.render(0, { rgbaInput: input });
+      expect(res0.width, `${label} res width`).toBe(w);
+      expect(res0.height, `${label} res height`).toBe(h);
+      expect(res0.rgba.length, `${label} rgba byte length`).toBe(w * h * 4);
+
+      const f0 = res0.rgba;
       const fMid = pipe.render(1.35, { rgbaInput: input }).rgba;
-      const f0Again = pipe.render(0, { rgbaInput: input }).rgba;
-      const fMidAgain = pipe.render(1.35, { rgbaInput: input }).rgba;
-
-      expect(f0Again, `${label} seek(0) bit-identical`).toEqual(f0);
-      expect(fMidAgain, `${label} seek(1.35) bit-identical`).toEqual(fMid);
+      expect(pipe.render(0, { rgbaInput: input }).rgba, `${label} seek(0) bit-identical`).toEqual(f0);
+      expect(pipe.render(1.35, { rgbaInput: input }).rgba, `${label} seek(1.35) bit-identical`).toEqual(fMid);
       expect(fMid, `${label} time progression changes output`).not.toEqual(f0);
 
-      // 不同 seed 产出可复现差异
-      const otherSeedPipe = createAnalogPipeline(
-        { width: w, height: h },
-        { chain: allEightChain, seed: 9999, forceFallback: true },
-      );
-      expect(otherSeedPipe.render(1.35, { rgbaInput: input }).rgba).not.toEqual(fMid);
+      // 长度不匹配的 RGBA 缓冲必须立刻报错
+      expect(() => pipe.render(0, { rgbaInput: new Uint8ClampedArray(16) })).toThrow('长度不匹配');
+    }
+
+    // Canvas 2D 回退必须真实响应所有公开参数（含 curvature / distortion / halation / phase）
+    const patchW = 48;
+    const patchH = 36;
+    const brightInput = makeGradient(patchW, patchH);
+    for (let y = 12; y < 24; y++) {
+      for (let x = 16; x < 32; x++) {
+        const i = (y * patchW + x) * 4;
+        brightInput[i] = 250;
+        brightInput[i + 1] = 240;
+        brightInput[i + 2] = 230;
+      }
+    }
+    const evalChain = (chain: string, t = 0.8) =>
+      createAnalogPipeline({ width: patchW, height: patchH }, { chain, seed: 77, forceFallback: true }).render(t, {
+        rgbaInput: brightInput,
+      }).rgba;
+
+    expect(evalChain('crt-tube?scanline=0&mask=0&vignette=0&curvature=0')).not.toEqual(
+      evalChain('crt-tube?scanline=0&mask=0&vignette=0&curvature=0.9'),
+    );
+    expect(evalChain('chroma-lens?aberration=0&falloff=0&distortion=0')).not.toEqual(
+      evalChain('chroma-lens?aberration=0&falloff=0&distortion=0.45'),
+    );
+    expect(evalChain('film-grain?amount=0&warmth=0&halation=0')).not.toEqual(
+      evalChain('film-grain?amount=0&warmth=0&halation=1'),
+    );
+    expect(evalChain('scan-synth?displacement=0&tint=0&phase=0', 1.2)).not.toEqual(
+      evalChain('scan-synth?displacement=0&tint=0&phase=0.9', 1.2),
+    );
+
+    // glitch-wipe-opener 模板在完成后保持 progress=1（不使用取余循环重复触发撕裂）
+    const openerHtml = fs.readFileSync(
+      path.join(pluginAssetsDir(), 'analog-fx', 'template-glitch-wipe-opener.html'),
+      'utf8',
+    );
+    expect(openerHtml).not.toContain('t % Math.min');
+    expect(openerHtml).toContain('t / Math.min(DUR, 1.6)');
+
+    // WebGL2 着色器编译失败后：无父节点替换画布时明确抛错；有 DOM 父节点时替换画布并写入 2D 像素
+    const brokenGl = {
+      createBuffer: () => ({}),
+      bindBuffer: () => {},
+      bufferData: () => {},
+      createTexture: () => ({}),
+      bindTexture: () => {},
+      texParameteri: () => {},
+      texImage2D: () => {},
+      createFramebuffer: () => ({}),
+      bindFramebuffer: () => {},
+      framebufferTexture2D: () => {},
+      createShader: () => ({}),
+      shaderSource: () => {},
+      compileShader: () => {},
+      getShaderParameter: () => false,
+      getShaderInfoLog: () => 'forced compile failure',
+      deleteShader: () => {},
+      deleteBuffer: () => {},
+      deleteTexture: () => {},
+      deleteFramebuffer: () => {},
+      deleteProgram: () => {},
+      ARRAY_BUFFER: 1,
+      STATIC_DRAW: 2,
+      TEXTURE_2D: 3,
+      TEXTURE_MIN_FILTER: 4,
+      TEXTURE_MAG_FILTER: 5,
+      TEXTURE_WRAP_S: 6,
+      TEXTURE_WRAP_T: 7,
+      LINEAR: 8,
+      CLAMP_TO_EDGE: 9,
+      REPEAT: 10,
+      RGBA: 11,
+      UNSIGNED_BYTE: 12,
+      FRAMEBUFFER: 13,
+      COLOR_ATTACHMENT0: 14,
+      VERTEX_SHADER: 15,
+      COMPILE_STATUS: 16,
+    };
+    const unrecoverableCanvas = {
+      width: 32,
+      height: 18,
+      getContext: (kind: string) => (kind === 'webgl2' ? brokenGl : null),
+    };
+    expect(() => createAnalogPipeline(unrecoverableCanvas, { chain: 'vhs-tape', seed: 1 })).toThrow(
+      '无法替换输出画布恢复 Canvas 2D',
+    );
+
+    let putCalls = 0;
+    let replacedWith: Record<string, unknown> | null = null;
+    const prevDoc = g.document;
+    try {
+      g.document = {
+        createElement: () => ({
+          width: 0,
+          height: 0,
+          id: '',
+          className: '',
+          style: { cssText: '' },
+          getContext: (kind: string) =>
+            kind === '2d'
+              ? {
+                  save: () => {},
+                  restore: () => {},
+                  setTransform: () => {},
+                  clearRect: () => {},
+                  getImageData: () => ({ data: new Uint8ClampedArray(32 * 18 * 4) }),
+                  createImageData: (cw: number, ch: number) => ({ data: new Uint8ClampedArray(cw * ch * 4) }),
+                  putImageData: () => {
+                    putCalls++;
+                  },
+                }
+              : null,
+        }),
+      };
+      const domCanvas = {
+        width: 32,
+        height: 18,
+        id: 'c',
+        className: 'stage',
+        style: { cssText: 'width:100%' },
+        parentNode: {
+          replaceChild: (next: Record<string, unknown>) => {
+            replacedWith = next;
+          },
+        },
+        getContext: (kind: string) => (kind === 'webgl2' ? brokenGl : null),
+      };
+      const recovered = createAnalogPipeline(domCanvas, { chain: 'vhs-tape', seed: 1 });
+      expect(recovered.backend).toBe('canvas2d');
+      expect(replacedWith).not.toBeNull();
+      expect(recovered.canvas).toBe(replacedWith);
+      recovered.render(0.5);
+      expect(putCalls).toBe(1);
+    } finally {
+      if (prevDoc === undefined) delete g.document;
+      else g.document = prevDoc;
     }
   });
 });

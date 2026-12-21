@@ -151,11 +151,52 @@ describe('declarative 3D VFX primitives schema & runtime determinism', () => {
       oneShot.seek(4.0);
       expect(snapshotGroup(oneShot.group), `${kind} non-loop clamps at duration`).toEqual(atEnd);
 
+      // 所有动态 InstancedMesh 必须禁用基于第 0 帧包围球的误剔除
+      for (const child of a.group.children) {
+        if (child.isInstancedMesh) {
+          expect(child.frustumCulled, `${kind} InstancedMesh frustumCulled`).toBe(false);
+        }
+      }
+
+      // 直接创建与经 validateVfxSpec 校验后创建应具有一致的默认时长与中间帧状态
+      const direct = mod.createVfxPrimitive({ kind });
+      const validated = mod.createVfxPrimitive(validateVfxSpec({ kind }) as unknown as Record<string, unknown>);
+      direct.seek(0.75);
+      validated.seek(0.75);
+      expect(snapshotGroup(direct.group), `${kind} direct vs validated parity`).toEqual(snapshotGroup(validated.group));
+      direct.dispose();
+      validated.dispose();
+
+      // 合法的小正值 duration 与 scale 不应被运行时强行钳大
+      const tinySpec = validateVfxSpec({ kind, duration: 0.05, scale: 0.01, loop: false });
+      const tiny = mod.createVfxPrimitive(tinySpec as unknown as Record<string, unknown>);
+      const tinyGroup = tiny.group as unknown as { scale: { x: number } };
+      expect(tinyGroup.scale.x).toBeCloseTo(0.01, 6);
+      tiny.seek(0.05);
+      const tinyAtEnd = snapshotGroup(tiny.group);
+      tiny.seek(0.5);
+      expect(snapshotGroup(tiny.group), `${kind} tiny duration reaches end at 0.05s`).toEqual(tinyAtEnd);
+      tiny.dispose();
+
       a.dispose();
       b.dispose();
       c.dispose();
       oneShot.dispose();
     }
+
+    // volumetric-mist 的时间项必须以 2π 为完整周期，保证循环首尾连续无密度跳变
+    const mistShaderSrc = fs.readFileSync(
+      path.join(assetsBase(), 'assets', 'runtime', 'onset-fx', 'vfx-shaders.js'),
+      'utf8',
+    );
+    expect(mistShaderSrc).not.toContain('uPhase * 3.14159');
+    const evalMistDensity = (px: number, py: number, phase: number, layerSeed: number) => {
+      const twoPi = 6.2831853;
+      const w1 = Math.sin(px * 3.2 + phase * twoPi + layerSeed) * Math.cos(py * 2.6 - phase * twoPi);
+      const w2 = Math.sin((px + py) * 4.5 - phase * twoPi + layerSeed * 1.7);
+      return Math.max(0, Math.min(1, 0.45 + 0.35 * w1 + 0.2 * w2));
+    };
+    expect(evalMistDensity(0, 0, 1, 1.23)).toBeCloseTo(evalMistDensity(0, 0, 0, 1.23), 6);
 
     const rig = mod.createVfxRig([
       { kind: 'energy-ring', seed: 11, position: [0, 0.2, 0] },
@@ -243,6 +284,25 @@ describe('flicker-free environmentSpread monotonicity & image buffer transition'
     expect(spreadA.applyToImageData(fromBuf, toBuf, null, 16, 16, 0.5)).toEqual(
       spreadB.applyToImageData(fromBuf, toBuf, null, 16, 16, 0.5),
     );
-    expect(spreadA.toShaderUniforms(0.4)).toMatchObject({ uSpreadProgress: 0.4, uSpreadSeed: 77 });
+    const uniforms = spreadA.toShaderUniforms(0.4) as Record<string, { value: unknown }>;
+    expect(uniforms).toEqual({
+      uSpreadProgress: { value: 0.4 },
+      uSpreadWidth: { value: 0 },
+      uSpreadSeed: { value: 77 },
+      uEnvFrom: { value: [1, 1, 1] },
+      uEnvTo: { value: [0, 0, 0] },
+    });
+
+    // 验证可直接构造 THREE.ShaderMaterial 且每项具备 .value 包装
+    const threeURL = pathToFileURL(path.join(assetsBase(), 'assets', 'runtime', 'three', 'three.module.js')).href;
+    const THREE = (await import(threeURL)) as {
+      ShaderMaterial: new (
+        opts: Record<string, unknown>,
+      ) => { uniforms: Record<string, { value: unknown }>; dispose: () => void };
+    };
+    const mat = new THREE.ShaderMaterial({ uniforms });
+    expect(mat.uniforms.uSpreadProgress!.value).toBe(0.4);
+    expect(mat.uniforms.uEnvFrom!.value).toEqual([1, 1, 1]);
+    mat.dispose();
   });
 });

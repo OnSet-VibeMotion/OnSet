@@ -44,7 +44,7 @@ export function parseAnalogFilterChain(dsl: string, options: ParseAnalogChainOpt
   const trimmed = dsl.trim();
   if (!trimmed) throw new Error('滤镜链 DSL 不能为空');
 
-  const resolved = catalog.presets[trimmed] ?? trimmed;
+  const resolved = Object.hasOwn(catalog.presets, trimmed) ? catalog.presets[trimmed]! : trimmed;
   const qIndex = resolved.indexOf('?');
   const chainPart = (qIndex >= 0 ? resolved.slice(0, qIndex) : resolved).trim();
   const queryPart = qIndex >= 0 ? resolved.slice(qIndex + 1).trim() : '';
@@ -101,10 +101,11 @@ export function parseAnalogFilterChain(dsl: string, options: ParseAnalogChainOpt
         targetId = owners[0]!.id;
       }
 
-      const paramSpec = specById.get(targetId)!.params[paramName];
-      if (!paramSpec) {
+      const targetParams = specById.get(targetId)!.params;
+      if (!Object.hasOwn(targetParams, paramName)) {
         throw new Error(`滤镜 "${targetId}" 不支持参数 "${paramName}"`);
       }
+      const paramSpec = targetParams[paramName]!;
       if (num < paramSpec.min || num > paramSpec.max) {
         if (clamp && !strict) {
           passById.get(targetId)!.params[paramName] = Math.min(paramSpec.max, Math.max(paramSpec.min, num));
@@ -136,8 +137,8 @@ export function formatAnalogFilterChain(
     ids.push(pass.id);
     for (const [k, def] of Object.entries(spec.params)) {
       const val = pass.params[k] !== undefined ? Number(pass.params[k]) : def.default;
-      if (Math.abs(val - def.default) > 1e-6) {
-        pairs.push(`${pass.id}.${k}=${Number(val.toFixed(4))}`);
+      if (val !== def.default) {
+        pairs.push(`${pass.id}.${k}=${String(val)}`);
       }
     }
   }

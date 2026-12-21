@@ -28,7 +28,7 @@ bindAnalogStage(
     chain: 'tape-glitch-wipe+vhs-tape+crt-tube?tape-glitch-wipe.progress=0.35&vhs-tape.track=0.58&crt-tube.scanline=0.34',
     seed: 8086,
     dynamicChain: (t) => {
-      const p = Math.min(1, Math.max(0, (t % Math.min(DUR, 1.6)) / Math.min(DUR, 1.6)));
+      const p = Math.min(1, Math.max(0, t / Math.min(DUR, 1.6)));
       return `tape-glitch-wipe+vhs-tape+crt-tube?tape-glitch-wipe.progress=${p.toFixed(3)}&vhs-tape.track=0.58&crt-tube.scanline=0.34`;
     },
   },

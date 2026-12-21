@@ -185,13 +185,13 @@ export function createEnvironmentSpread({
     return out;
   };
 
-  /** 导出可直接喂给 Three.js / WebGL 2 ShaderMaterial 的标准 uniform 对象。 */
+  /** 导出可直接喂给 THREE.ShaderMaterial({ uniforms }) 的标准 uniform 包装对象。 */
   const toShaderUniforms = (progress) => ({
-    uSpreadProgress: clamp01(Number(progress) || 0),
-    uSpreadWidth: band,
-    uSpreadSeed: safeSeed,
-    uEnvFrom: [...fromRgb],
-    uEnvTo: [...toRgb],
+    uSpreadProgress: { value: clamp01(Number(progress) || 0) },
+    uSpreadWidth: { value: band },
+    uSpreadSeed: { value: safeSeed },
+    uEnvFrom: { value: [...fromRgb] },
+    uEnvTo: { value: [...toRgb] },
   });
 
   return {

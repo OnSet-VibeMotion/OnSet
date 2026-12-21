@@ -31,6 +31,8 @@ describe('GLSL shader-ratchet deduplication guard', () => {
     expect(report.shadersScanned).toBeGreaterThanOrEqual(20);
     expect(report.totalViolations).toBeLessThanOrEqual(baseline.maxTotalViolations);
     expect(report.crossFileDuplicates).toBe(0);
+    // 确认 helper-only 片段提取器实际命中 paperkit-3d.js 的 COMMON 中 hash12
+    expect(report.countsByFile['assets/plugins/papercraft-styles/papercraft/paperkit-3d.js']).toBe(1);
 
     // 所有新增的 analog-fx-styles 与 onset-fx VFX 原语着色器必须严格 0 违规
     expect(report.countsByFile['assets/plugins/analog-fx-styles/analog-fx/shaders.js'] ?? 0).toBe(0);
@@ -109,5 +111,20 @@ describe('GLSL shader-ratchet deduplication guard', () => {
     const dupCheck = checkShaderRatchet(zeroBaseline, { rootDir: dupRoot, scanDirs: ['assets/plugins'] });
     expect(dupCheck.ok).toBe(false);
     expect(dupCheck.regressions.join('\n')).toContain('跨文件重复 GLSL 辅助片段');
+
+    // 验证不含 main()/gl_Position/gl_FragColor 的辅助 GLSL 片段也能被棘轮捕获，且不误报逆转换 srgbToLinear
+    const helperOnlyRoot = tempDir();
+    fs.mkdirSync(path.join(helperOnlyRoot, 'assets', 'plugins', 'chunk-style'), { recursive: true });
+    fs.writeFileSync(
+      path.join(helperOnlyRoot, 'assets', 'plugins', 'chunk-style', 'common.js'),
+      `export const COMMON = /* glsl */ \`
+        float hash12(vec2 p) { return fract(dot(p, vec2(0.1031, 0.1030))); }
+        vec3 srgbToLinear(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }
+      \`;`,
+    );
+    const chunkReport = checkShaderRatchet(zeroBaseline, { rootDir: helperOnlyRoot, scanDirs: ['assets/plugins'] });
+    expect(chunkReport.ok).toBe(false);
+    expect(chunkReport.violations.map((v) => v.symbol)).toEqual(['hash12']);
+    expect(chunkReport.violations.some((v) => v.symbol === 'srgbToLinear')).toBe(false);
   });
 });

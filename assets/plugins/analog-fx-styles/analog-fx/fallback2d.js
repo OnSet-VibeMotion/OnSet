@@ -105,28 +105,71 @@ export function applyFallbackPasses(srcRgba, width, height, passes, { time = 0, 
         } else if (id === 'crt-tube') {
           const cx = nx * 2 - 1;
           const cy = ny * 2 - 1;
-          const scanWave = 0.5 + 0.5 * Math.sin(ny * Math.max(180, height * 0.5) * Math.PI + time * 2);
-          const scanMul = 1 - p.scanline * 0.42 * (1 - scanWave);
-          const vig = Math.max(0.25, Math.min(1.08, 1 - (cx * cx + cy * cy) * 0.34 * p.vignette));
-          const triad = x % 3;
-          const mR = 1 + (triad === 0 ? 0.12 : -0.14) * p.mask * 0.72;
-          const mG = 1 + (triad === 1 ? 0.12 : -0.14) * p.mask * 0.72;
-          const mB = 1 + (triad === 2 ? 0.12 : -0.14) * p.mask * 0.72;
-          r *= scanMul * vig * mR;
-          g *= scanMul * vig * mG;
-          b *= scanMul * vig * mB;
+          const denom = 5.8 - p.curvature * 2.8;
+          const offX = cy / denom;
+          const offY = cx / denom;
+          const u = (cx + cx * offX * offX * (p.curvature * 1.85)) * 0.5 + 0.5;
+          const v = (cy + cy * offY * offY * (p.curvature * 1.85)) * 0.5 + 0.5;
+          if (u < 0 || u > 1 || v < 0 || v > 1) {
+            r = 0.015;
+            g = 0.018;
+            b = 0.025;
+          } else {
+            const sx = Math.round(u * (width - 1));
+            const sy = Math.round(v * (height - 1));
+            const beamPx = Math.max(1, Math.round(0.0014 * (0.4 + p.mask) * width));
+            const scanWave = 0.5 + 0.5 * Math.sin(v * Math.max(180, height * 0.5) * Math.PI + time * 2);
+            const scanMul = 1 - p.scanline * 0.42 * (1 - scanWave);
+            const vig = Math.max(0.25, Math.min(1.08, 1 - (cx * cx + cy * cy) * 0.34 * p.vignette));
+            const triad = x % 3;
+            const mR = 1 + (triad === 0 ? 0.12 : -0.14) * p.mask * 0.72;
+            const mG = 1 + (triad === 1 ? 0.12 : -0.14) * p.mask * 0.72;
+            const mB = 1 + (triad === 2 ? 0.12 : -0.14) * p.mask * 0.72;
+            r = sampleRGB(cur, width, height, sx + beamPx, sy)[0] * scanMul * vig * mR;
+            g = sampleRGB(cur, width, height, sx, sy)[1] * scanMul * vig * mG;
+            b = sampleRGB(cur, width, height, sx - beamPx, sy)[2] * scanMul * vig * mB;
+          }
         } else if (id === 'chroma-lens') {
           const dx = nx - 0.5;
           const dy = ny - 0.5;
           const r2 = dx * dx + dy * dy;
-          const caX = Math.round(dx * p.aberration * 0.022 * (0.45 + r2 * 2.2) * width);
-          const caY = Math.round(dy * p.aberration * 0.022 * (0.45 + r2 * 2.2) * height);
+          const warpMul = 1 + p.distortion * r2 * 1.45;
+          const wx = (0.5 + dx * warpMul) * (width - 1);
+          const wy = (0.5 + dy * warpMul) * (height - 1);
+          const caX = dx * p.aberration * 0.022 * (0.45 + r2 * 2.2) * width;
+          const caY = dy * p.aberration * 0.022 * (0.45 + r2 * 2.2) * height;
           const fall = Math.pow(Math.max(0.25, 1 - r2 * 0.9), 1 + p.falloff * 2.4);
           const mul = 1 - p.falloff + p.falloff * fall;
-          r = sampleRGB(cur, width, height, x + caX, y + caY)[0] * mul;
-          g = g * mul;
-          b = sampleRGB(cur, width, height, x - caX, y - caY)[2] * mul;
+          r = sampleRGB(cur, width, height, Math.round(wx + caX), Math.round(wy + caY))[0] * mul;
+          g = sampleRGB(cur, width, height, Math.round(wx), Math.round(wy))[1] * mul;
+          b = sampleRGB(cur, width, height, Math.round(wx - caX), Math.round(wy - caY))[2] * mul;
         } else if (id === 'film-grain') {
+          if (p.halation > 0.005) {
+            const rad = Math.max(1, Math.round(4 + p.halation * 6));
+            const s1 = sampleRGB(cur, width, height, x + rad, y);
+            const s2 = sampleRGB(cur, width, height, x - rad, y);
+            const s3 = sampleRGB(cur, width, height, x, y + rad);
+            const s4 = sampleRGB(cur, width, height, x, y - rad);
+            const hr =
+              Math.max(0, s1[0] - 0.65) +
+              Math.max(0, s2[0] - 0.65) +
+              Math.max(0, s3[0] - 0.65) +
+              Math.max(0, s4[0] - 0.65);
+            const hg =
+              Math.max(0, s1[1] - 0.65) +
+              Math.max(0, s2[1] - 0.65) +
+              Math.max(0, s3[1] - 0.65) +
+              Math.max(0, s4[1] - 0.65);
+            const hb =
+              Math.max(0, s1[2] - 0.65) +
+              Math.max(0, s2[2] - 0.65) +
+              Math.max(0, s3[2] - 0.65) +
+              Math.max(0, s4[2] - 0.65);
+            const hGain = p.halation * 0.35;
+            r += hr * 0.95 * hGain;
+            g += hg * 0.32 * hGain;
+            b += hb * 0.12 * hGain;
+          }
           const f24 = Math.floor(Math.max(0, time) * 24);
           const n = sampleNoise(table, x / (256 * p.size) + (f24 * 0.271) % 1, y / (256 * p.size) + (f24 * 0.619) % 1);
           const luma = r * 0.2126 + g * 0.7152 + b * 0.0722;
@@ -136,13 +179,17 @@ export function applyFallbackPasses(srcRgba, width, height, passes, { time = 0, 
           g = (g + (n[1] - 0.5) * gr) * (1 + p.warmth * 0.03);
           b = (b + (n[2] - 0.5) * gr) * (1 - p.warmth * 0.14);
         } else if (id === 'scan-synth') {
-          const luma = r * 0.299 + g * 0.587 + b * 0.114;
+          const baseLuma = r * 0.299 + g * 0.587 + b * 0.114;
+          const carrier = Math.sin(nx * 18 + time * (1.5 + p.phase * 6) + seed) * 0.008 * p.phase;
+          const dispNy = Math.max(0, Math.min(1, ny + (baseLuma - 0.5) * 0.055 * p.displacement + carrier));
+          const disp = sampleRGB(cur, width, height, x, Math.round(dispNy * (height - 1)));
+          const luma = disp[0] * 0.299 + disp[1] * 0.587 + disp[2] * 0.114;
           const lines = 36 + p.density * 140;
-          const wave = 0.5 + 0.5 * Math.cos((ny + (luma - 0.5) * 0.035 * p.displacement) * lines * Math.PI * 2);
+          const wave = 0.5 + 0.5 * Math.cos((ny + (luma - 0.5) * 0.035 * p.displacement + carrier) * lines * Math.PI * 2);
           const beam = 0.35 + wave * 0.65;
-          r = (r * (1 - p.tint * 0.65) + (0.16 + luma * 0.82) * p.tint * 0.65) * beam;
-          g = (g * (1 - p.tint * 0.65) + (0.88 - luma * 0.16) * p.tint * 0.65) * beam;
-          b = (b * (1 - p.tint * 0.65) + (0.94 - luma * 0.7) * p.tint * 0.65) * beam;
+          r = (disp[0] * (1 - p.tint * 0.65) + (0.16 + luma * 0.82) * p.tint * 0.65) * beam;
+          g = (disp[1] * (1 - p.tint * 0.65) + (0.88 - luma * 0.16) * p.tint * 0.65) * beam;
+          b = (disp[2] * (1 - p.tint * 0.65) + (0.94 - luma * 0.7) * p.tint * 0.65) * beam;
         } else if (id === 'tape-glitch-wipe') {
           const env = Math.sin(Math.max(0, Math.min(1, p.progress)) * Math.PI);
           const rowId = Math.floor(ny * (10 + p.blocks * 26)) / 36;

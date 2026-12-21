@@ -93,8 +93,8 @@ export const VOLUMETRIC_MIST_FRAG = /* glsl */ `
   void main() {
     vec2 p = vUv * 2.0 - 1.0;
     float radial = 1.0 - smoothstep(0.18, 0.96, length(p));
-    float w1 = sin(p.x * 3.2 + uPhase * 6.28318 + uLayerSeed) * cos(p.y * 2.6 - uPhase * 3.14159);
-    float w2 = sin((p.x + p.y) * 4.5 - uPhase * 6.28318 + uLayerSeed * 1.7);
+    float w1 = sin(p.x * 3.2 + uPhase * 6.2831853 + uLayerSeed) * cos(p.y * 2.6 - uPhase * 6.2831853);
+    float w2 = sin((p.x + p.y) * 4.5 - uPhase * 6.2831853 + uLayerSeed * 1.7);
     float density = clamp(0.45 + 0.35 * w1 + 0.2 * w2, 0.0, 1.0) * radial;
     vec3 col = mix(uColorLow, uColorHigh, clamp(0.5 + 0.5 * w1, 0.0, 1.0));
     gl_FragColor = vec4(col, density * uOpacity);
@@ -116,6 +116,14 @@ export const DEFAULT_VFX_PALETTES = Object.freeze({
   'frost-crystal': ['#7dd3fc', '#bae6fd', '#f8fafc'],
   'shockwave-ground': ['#f59e0b', '#fb7185', '#fef3c7'],
   'volumetric-mist': ['#94a3b8', '#cbd5e1', '#e2e8f0'],
+});
+
+export const DEFAULT_VFX_DURATIONS = Object.freeze({
+  'energy-ring': 2.2,
+  'ember-spark': 2.4,
+  'frost-crystal': 2.6,
+  'shockwave-ground': 1.8,
+  'volumetric-mist': 4.0,
 });
 
 export function mulberry32(seed) {
@@ -144,9 +152,11 @@ export function normalizeVfxSpec(raw = {}) {
       ? raw.palette.slice(0, 4).map((c) => String(c))
       : [...DEFAULT_VFX_PALETTES[kind]];
   const intensity = Math.max(0, Math.min(3, Number.isFinite(Number(raw.intensity)) ? Number(raw.intensity) : 1.0));
-  const duration = Math.max(0.1, Number.isFinite(Number(raw.duration)) ? Number(raw.duration) : 2.4);
+  const rawDuration = Number(raw.duration);
+  const duration = Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : DEFAULT_VFX_DURATIONS[kind];
   const loop = raw.loop !== false;
-  const scale = Math.max(0.05, Number.isFinite(Number(raw.scale)) ? Number(raw.scale) : 1.0);
+  const rawScale = Number(raw.scale);
+  const scale = Number.isFinite(rawScale) && rawScale > 0 ? rawScale : 1.0;
   const position =
     Array.isArray(raw.position) && raw.position.length >= 3
       ? [Number(raw.position[0]) || 0, Number(raw.position[1]) || 0, Number(raw.position[2]) || 0]

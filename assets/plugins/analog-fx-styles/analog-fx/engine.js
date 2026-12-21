@@ -13,21 +13,46 @@ import { ANALOG_FRAGMENT_SHADERS, FULLSCREEN_VERTEX_SHADER, PASSTHROUGH_FRAGMENT
 
 export { ANALOG_FILTER_IDS, ANALOG_PRESET_CHAINS, buildNoiseTable, formatFilterChain, mulberry32, parseFilterChain };
 
-/** 计算 16:9 / 9:16 安全区与画面网格参数（避让底部字幕区与竖屏右侧互动区）。 */
-export function computeAnalogLayout(width, height) {
-  const w = Math.max(64, Math.round(Number(width) || 1920));
-  const h = Math.max(64, Math.round(Number(height) || 1080));
+function normalizeSafeRect(raw, w, h) {
+  if (!raw || typeof raw !== 'object') return null;
+  if ('left_px' in raw || 'top_px' in raw || 'right_px' in raw || 'bottom_px' in raw) {
+    const x = Math.max(0, Math.round(Number(raw.left_px ?? raw.left ?? 0)));
+    const y = Math.max(0, Math.round(Number(raw.top_px ?? raw.top ?? 0)));
+    const r = Math.max(0, Math.round(Number(raw.right_px ?? raw.right ?? 0)));
+    const b = Math.max(0, Math.round(Number(raw.bottom_px ?? raw.bottom ?? 0)));
+    return { x, y, w: Math.max(1, w - x - r), h: Math.max(1, h - y - b) };
+  }
+  const x = Math.max(0, Math.round(Number(raw.left ?? raw.x ?? 0)));
+  const y = Math.max(0, Math.round(Number(raw.top ?? raw.y ?? 0)));
+  const rw = raw.width ?? raw.w ?? (raw.right !== undefined ? Number(raw.right) - x : w - x);
+  const rh = raw.height ?? raw.h ?? (raw.bottom !== undefined ? Number(raw.bottom) - y : h - y);
+  return { x, y, w: Math.max(1, Math.round(Number(rw))), h: Math.max(1, Math.round(Number(rh))) };
+}
+
+/**
+ * 读取项目 frame.md 的安全区布局（唯一事实来源：SceneKit.safeRect / ONSET_SCENE.safe_area 或显式传入）。
+ * 未注入项目安全区时退回完整画布，不自行按比例重复定义留白。
+ */
+export function computeAnalogLayout(width, height, options = {}) {
+  const w = Math.max(1, Math.round(Number(width) || 1920));
+  const h = Math.max(1, Math.round(Number(height) || 1080));
   const portrait = h > w;
-  const padX = Math.round(w * (portrait ? 0.07 : 0.06));
-  const padTop = Math.round(h * (portrait ? 0.08 : 0.07));
-  const padRight = Math.round(w * (portrait ? 0.12 : 0.06));
-  const padBottom = Math.round(h * (portrait ? 0.2 : 0.16));
-  const safe = {
-    x: padX,
-    y: padTop,
-    w: Math.max(32, w - padX - padRight),
-    h: Math.max(32, h - padTop - padBottom),
-  };
+  const areaName = typeof options?.safeArea === 'string' && options.safeArea ? options.safeArea : 'main_content';
+
+  let safe = null;
+  if (options?.safeRect) {
+    safe = normalizeSafeRect(options.safeRect, w, h);
+  } else if (options?.safeArea && typeof options.safeArea === 'object') {
+    safe = normalizeSafeRect(options.safeArea, w, h);
+  } else if (typeof globalThis !== 'undefined') {
+    const sc = globalThis.ONSET_SCENE;
+    if (globalThis.SceneKit?.safeRect && sc?.safe_area?.[areaName]) {
+      safe = normalizeSafeRect(globalThis.SceneKit.safeRect(areaName), w, h);
+    } else if (sc?.safe_area?.[areaName]) {
+      safe = normalizeSafeRect(sc.safe_area[areaName], w, h);
+    }
+  }
+  if (!safe) safe = { x: 0, y: 0, w, h };
   return { width: w, height: h, portrait, aspect: w / h, safe };
 }
 
@@ -105,11 +130,15 @@ function createFBO(gl, width, height) {
 /**
  * 创建统一离线多 Pass 模拟后处理管线（优先 WebGL 2，不可用时自动切换 Canvas 2D 确定性回退）。
  */
-export function createAnalogPipeline(canvas, { chain = 'retro-vhs-tape', seed = 1337, forceFallback = false } = {}) {
-  const width = Math.max(64, Math.round(canvas?.width || 1920));
-  const height = Math.max(64, Math.round(canvas?.height || 1080));
+export function createAnalogPipeline(
+  canvas,
+  { chain = 'retro-vhs-tape', seed = 1337, forceFallback = false, safeArea = 'main_content', safeRect = null } = {},
+) {
+  const width = Math.max(1, Math.round(Number(canvas?.width) || 1920));
+  const height = Math.max(1, Math.round(Number(canvas?.height) || 1080));
   const noiseTable = buildNoiseTable(seed);
   let parsed = parseFilterChain(chain);
+  let activeCanvas = canvas;
 
   const sourceCanvas =
     typeof document !== 'undefined' && typeof document.createElement === 'function'
@@ -121,9 +150,10 @@ export function createAnalogPipeline(canvas, { chain = 'retro-vhs-tape', seed = 
   }
   const sourceCtx = sourceCanvas ? sourceCanvas.getContext('2d', { willReadFrequently: true }) : null;
 
+  const hasDomContextAPI = Boolean(activeCanvas && typeof activeCanvas.getContext === 'function');
   const gl =
-    !forceFallback && canvas && typeof canvas.getContext === 'function'
-      ? canvas.getContext('webgl2', {
+    !forceFallback && hasDomContextAPI
+      ? activeCanvas.getContext('webgl2', {
           alpha: false,
           antialias: false,
           depth: false,
@@ -136,30 +166,68 @@ export function createAnalogPipeline(canvas, { chain = 'retro-vhs-tape', seed = 
   let glState = null;
 
   if (gl) {
+    let quadBuf = null;
+    let srcTex = null;
+    let noiseTex = null;
+    let ping = null;
+    let pong = null;
+    const programs = new Map();
     try {
-      const quadBuf = gl.createBuffer();
+      quadBuf = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
 
-      const srcTex = createTexture(gl, width, height, null, gl.CLAMP_TO_EDGE);
-      const noiseTex = createTexture(gl, noiseTable.size, noiseTable.size, noiseTable.data, gl.REPEAT);
-      const ping = createFBO(gl, width, height);
-      const pong = createFBO(gl, width, height);
-      const programs = new Map();
+      srcTex = createTexture(gl, width, height, null, gl.CLAMP_TO_EDGE);
+      noiseTex = createTexture(gl, noiseTable.size, noiseTable.size, noiseTable.data, gl.REPEAT);
+      ping = createFBO(gl, width, height);
+      pong = createFBO(gl, width, height);
       programs.set('__passthrough', createProgram(gl, FULLSCREEN_VERTEX_SHADER, PASSTHROUGH_FRAGMENT_SHADER));
       for (const [id, frag] of Object.entries(ANALOG_FRAGMENT_SHADERS)) {
         programs.set(id, createProgram(gl, FULLSCREEN_VERTEX_SHADER, frag));
       }
       glState = { quadBuf, srcTex, noiseTex, ping, pong, programs };
-    } catch {
+    } catch (initErr) {
+      try {
+        if (quadBuf) gl.deleteBuffer(quadBuf);
+        if (srcTex) gl.deleteTexture(srcTex);
+        if (noiseTex) gl.deleteTexture(noiseTex);
+        if (ping) {
+          gl.deleteTexture(ping.tex);
+          gl.deleteFramebuffer(ping.fbo);
+        }
+        if (pong) {
+          gl.deleteTexture(pong.tex);
+          gl.deleteFramebuffer(pong.fbo);
+        }
+        for (const p of programs.values()) gl.deleteProgram(p.program);
+      } catch {
+        // ignore cleanup error on broken GL context
+      }
       backend = 'canvas2d';
       glState = null;
+      // 已绑定 webgl2 的同一 canvas 依 WHATWG 规范无法再取 2d 上下文，需重建替换输出画布。
+      if (activeCanvas?.parentNode && typeof document !== 'undefined' && typeof document.createElement === 'function') {
+        const replacement = document.createElement('canvas');
+        replacement.width = width;
+        replacement.height = height;
+        if (activeCanvas.id) replacement.id = activeCanvas.id;
+        if (activeCanvas.className) replacement.className = activeCanvas.className;
+        if (activeCanvas.style?.cssText && replacement.style) replacement.style.cssText = activeCanvas.style.cssText;
+        activeCanvas.parentNode.replaceChild(replacement, activeCanvas);
+        activeCanvas = replacement;
+      } else {
+        throw new Error(`analog-fx WebGL2 初始化失败且无法替换输出画布恢复 Canvas 2D：${initErr?.message || initErr}`);
+      }
     }
   }
 
-  const outCtx = backend === 'canvas2d' && canvas && typeof canvas.getContext === 'function'
-    ? canvas.getContext('2d', { willReadFrequently: true })
-    : null;
+  const outCtx =
+    backend === 'canvas2d' && activeCanvas && typeof activeCanvas.getContext === 'function'
+      ? activeCanvas.getContext('2d', { willReadFrequently: true })
+      : null;
+  if (backend === 'canvas2d' && hasDomContextAPI && !outCtx) {
+    throw new Error('analog-fx 无法获取可用的 Canvas 2D 回退上下文');
+  }
 
   function setChain(nextDsl) {
     parsed = parseFilterChain(nextDsl);
@@ -216,7 +284,7 @@ export function createAnalogPipeline(canvas, { chain = 'retro-vhs-tape', seed = 
   function render(timeSeconds = 0, { drawSource = null, dslOverride = null, rgbaInput = null } = {}) {
     const t = Math.max(0, Number(timeSeconds) || 0);
     const activePasses = dslOverride ? parseFilterChain(dslOverride).passes : parsed.passes;
-    const layout = computeAnalogLayout(width, height);
+    const layout = computeAnalogLayout(width, height, { safeArea, safeRect });
 
     if (drawSource && sourceCtx) {
       sourceCtx.save();
@@ -232,20 +300,32 @@ export function createAnalogPipeline(canvas, { chain = 'retro-vhs-tape', seed = 
     }
 
     // 确定性 Canvas 2D 软件回退（也支持无 DOM 的纯 Node RGBA 缓冲区冒烟测试）
+    const expectedBytes = width * height * 4;
     let inputRgba = rgbaInput;
-    if (!inputRgba && sourceCtx) {
+    if (inputRgba !== null && inputRgba !== undefined) {
+      if (inputRgba.length !== expectedBytes) {
+        throw new Error(
+          `analog-fx RGBA 缓冲长度不匹配：收到 ${inputRgba.length}，期望 ${expectedBytes}（${width}x${height}x4）`,
+        );
+      }
+    } else if (sourceCtx) {
       inputRgba = sourceCtx.getImageData(0, 0, width, height).data;
-    }
-    if (!inputRgba) {
-      inputRgba = new Uint8ClampedArray(width * height * 4);
+    } else {
+      inputRgba = new Uint8ClampedArray(expectedBytes);
     }
     const outputRgba = applyFallbackPasses(inputRgba, width, height, activePasses, {
       time: t,
       seed,
       noiseTable,
     });
-    if (outCtx && typeof ImageData !== 'undefined') {
-      outCtx.putImageData(new ImageData(outputRgba, width, height), 0, 0);
+    if (outCtx) {
+      if (typeof ImageData !== 'undefined') {
+        outCtx.putImageData(new ImageData(outputRgba, width, height), 0, 0);
+      } else if (typeof outCtx.createImageData === 'function') {
+        const img = outCtx.createImageData(width, height);
+        img.data.set(outputRgba);
+        outCtx.putImageData(img, 0, 0);
+      }
     }
     return { backend, width, height, passes: activePasses, rgba: outputRgba };
   }
@@ -266,6 +346,9 @@ export function createAnalogPipeline(canvas, { chain = 'retro-vhs-tape', seed = 
   return {
     get backend() {
       return backend;
+    },
+    get canvas() {
+      return activeCanvas;
     },
     get passes() {
       return parsed.passes;
