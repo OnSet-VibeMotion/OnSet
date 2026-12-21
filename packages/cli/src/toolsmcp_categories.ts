@@ -14,7 +14,11 @@ export const ToolCategories: readonly ToolCategorySpec[] = [
   { id: 'voice', label: '配音与音色', keywords: ['配音', '音色', '声音', '朗读', '语音', 'tts', 'voice'] },
   { id: 'align', label: '对齐与时间轴', keywords: ['对齐', '字幕', '时间轴', '短语', '时长', 'srt', 'align'] },
   { id: 'audio', label: '音频与混音', keywords: ['音频', '混音', 'bgm', '响度', 'audio'] },
-  { id: 'beat', label: '卡点与节拍', keywords: ['卡点', '节拍', '小节', 'bpm', 'beat'] },
+  {
+    id: 'beat',
+    label: '卡点与节拍',
+    keywords: ['卡点', '节拍', '小节', 'bpm', 'beat', '编曲', '配乐', 'score', 'musicscore'],
+  },
   { id: 'song', label: '歌曲讲解', keywords: ['歌曲', '唱词', '歌词', '翻唱', 'song'] },
   {
     id: 'story',
