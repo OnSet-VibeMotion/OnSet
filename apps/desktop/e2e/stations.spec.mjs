@@ -317,7 +317,7 @@ test('a plugin is added in settings without a project, every project gets it, an
   await expect(song.getByRole('button', { name: '去掉' })).toHaveCount(0);
   await builtin.scrollIntoViewIfNeeded();
   await page.screenshot({ path: test.info().outputPath('builtin-features.png') });
-  await expect(builtin.locator('li[data-builtin]')).toHaveCount(19);
+  await expect(builtin.locator('li[data-builtin]')).toHaveCount(20);
   await expect(builtin.locator('li[data-builtin="launch"]')).toContainText('产品发布');
   await expect(builtin.locator('li[data-builtin="lemo-styles"]')).toContainText('LemoLab 风格库');
   await expect(builtin.locator('li[data-builtin="anidoodle-styles"]')).toContainText('anidoodle 代码绘画');
@@ -328,6 +328,7 @@ test('a plugin is added in settings without a project, every project gets it, an
   await expect(builtin.locator('li[data-builtin="shader3d-styles"]')).toContainText('Shader 3D 离线风格库（MIT）');
   await expect(builtin.locator('li[data-builtin="story-theater-styles"]')).toContainText('故事剧场风格库（MIT）');
   await expect(builtin.locator('li[data-builtin="stickman-styles"]')).toContainText('火柴人动画风格库（MIT）');
+  await expect(builtin.locator('li[data-builtin="analog-fx-styles"]')).toContainText('模拟胶片与故障后处理（MIT）');
   await expect(builtin.locator('li[data-builtin="stage"]')).toContainText('共享舞台与多机位');
   await expect(builtin.locator('li[data-builtin="story"]')).toContainText('讲故事');
   await expect(builtin.locator('li[data-builtin="cast"]')).toContainText('多角色对话');

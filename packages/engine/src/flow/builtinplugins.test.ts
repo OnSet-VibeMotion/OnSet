@@ -42,6 +42,7 @@ describe('builtin plugins', () => {
     const root = project();
     const all = [
       'algorithmic-art',
+      'analog-fx-styles',
       'anidoodle-styles',
       'beat',
       'cast',

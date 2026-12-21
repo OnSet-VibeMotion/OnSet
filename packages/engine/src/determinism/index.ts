@@ -22,6 +22,19 @@ export {
   SHADER_LIB_MODULES,
   searchShaderLibrary,
 } from './glsl_library';
+export type {
+  ShaderRatchetBaseline,
+  ShaderRatchetOptions,
+  ShaderRatchetReport,
+  ShaderRatchetScanResult,
+  ShaderRatchetViolation,
+} from './glsl_ratchet';
+export {
+  checkShaderRatchet,
+  loadShaderRatchetBaseline,
+  SHADER_RATCHET_ALIASES,
+  scanShaderRatchet,
+} from './glsl_ratchet';
 export type { GlslSceneOptions, GlslSceneReport } from './glsl_scene';
 export { checkSceneGlsl } from './glsl_scene';
 export type { Rule } from './rules';
