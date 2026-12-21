@@ -132,6 +132,7 @@ onset story episode list --project-root ep01 --before-episode 2 --json && onset 
 # Launch track (15–30s Product Hypercut, 16:9 or 9:16, EN/ZH, music+SFX or short VO)
 onset init promo --delivery launch --canvas landscape-16x9 --skip-hyperframes --json
 onset launch brief set --project-root promo --brief-json @launch-brief.json --check-files --json && onset launch storyboard set --project-root promo --storyboard-json @storyboard.json --json && onset launch cues scenes/ --project-root promo --json
+onset launch init --project-root promo --production-mode one_take --json && onset launch onetake set --project-root promo --beats-json @onetake-beats.json --sync-storyboard --json && onset launch onetake validate --project-root promo --json
 
 # Diagnostics export (redacted ZIP with system summary, desktop/setup logs, and optional project diagnostics)
 onset logs export --output ./onset-diagnostics.zip --project . --json && onset logs export --no-project --json
@@ -146,6 +147,8 @@ onset layer prepare hero.png --out work/25d --ratio auto --json && onset layer g
 onset init dance --delivery beat --canvas vertical-3x4 --fps 60 --skip-hyperframes --json
 onset beat demo-bgm --out demo.wav --duration 12 --bpm 118 --style funk --json && onset beat cues demo.wav --fps 60 --out cues.json --json
 onset review seams candidate.mp4 --frames 120,240 --out seam-sheet.png --json && onset review seams candidate.mp4 --board --out board.png --json
+# Film QA: --scenes supplies shot durations for --rhythm; --continuity & --legibility inspect --scene (scene-001) only
+onset review film --scene scenes/scene-001 --scenes scenes/ --video production/audio/candidate.mp4 --continuity --rhythm --legibility --json
 # Portable Publish Bundles & Standalone Upload (cross-device / projectless)
 onset publish pack --project . --out demo.onset-publish.zip --json && onset publish inspect demo.onset-publish.zip --json
 onset publish inbox add demo.onset-publish.zip --json && onset publish inbox list --json

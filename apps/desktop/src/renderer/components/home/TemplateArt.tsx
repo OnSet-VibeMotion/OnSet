@@ -133,8 +133,10 @@ export function TemplateArt({ id, canvas }: { id: string; canvas: string }) {
       );
       break;
     case 'launch':
+    case 'launch-onetake':
     case 'launch-vertical': {
       const vertical = id === 'launch-vertical';
+      const oneTake = id === 'launch-onetake';
       scene = (
         <>
           <rect
@@ -152,6 +154,15 @@ export function TemplateArt({ id, canvas }: { id: string; canvas: string }) {
           <rect x={x(0.14)} y={y(0.36)} width={fw * 0.72} height={fh * 0.06} rx="1.5" className="tpl-ink" />
           <rect x={x(0.14)} y={y(0.46)} width={fw * 0.34} height={fh * 0.14} rx="2" className="tpl-accent-soft" />
           <rect x={x(0.52)} y={y(0.46)} width={fw * 0.34} height={fh * 0.14} rx="2" className="tpl-dim" />
+          {oneTake && (
+            <path
+              d={`M${x(0.22)} ${y(0.28)}Q${x(0.48)} ${y(0.32)} ${x(0.68)} ${y(0.53)}`}
+              fill="none"
+              strokeWidth="1.5"
+              strokeDasharray="2.5 2"
+              className="tpl-accent-stroke"
+            />
+          )}
           <path
             d={`M${x(0.62)} ${y(0.54)}L${x(0.67)} ${y(0.66)}L${x(0.69)} ${y(0.61)}L${x(0.75)} ${y(0.62)}Z`}
             className="tpl-ink"

@@ -14,6 +14,7 @@ import { planRules, tailStations } from '../../flow/builtin';
 import * as launch from '../../launch';
 import type { BuiltinPlugin, JudgeContext } from '../../plugin/types';
 import { registerLaunchInitAndBriefOps } from './ops_init';
+import { registerLaunchOneTakeOps } from './ops_onetake';
 import { registerLaunchPlanOps } from './ops_plan';
 
 /** 产品发布流程 ID（与 launch.LaunchFlow 相同）。 */
@@ -250,6 +251,7 @@ export const launchPlugin: BuiltinPlugin = {
 
     registerLaunchInitAndBriefOps(ctx);
     registerLaunchPlanOps(ctx);
+    registerLaunchOneTakeOps(ctx);
 
     ctx.preset({
       id: 'launch',
@@ -259,6 +261,16 @@ export const launchPlugin: BuiltinPlugin = {
       narration: 'solo',
       canvas: 'landscape-16x9',
       example: '基于官网链接与真实产品截图，制作一条 24 秒 16:9 的产品发布快切宣传片（纯音乐+动效音效）',
+    });
+    ctx.preset({
+      id: 'launch-onetake',
+      label: '一镜到底发布 / Launch One-Take',
+      hint: '15–30 秒单舞台连续镜头 + 高清 HTML UI 复刻（16:9 横屏）',
+      delivery: LaunchFlow,
+      narration: 'solo',
+      canvas: 'landscape-16x9',
+      example:
+        '用 one_take 单舞台一镜到底模式，以高清 HTML UI 复刻真实产品界面并串联 5 个 carryAnchor 节拍完成 22 秒发布片',
     });
     ctx.preset({
       id: 'launch-vertical',

@@ -1,0 +1,467 @@
+/* onset-fx/ui-kit.css — Clean-room Crisp HTML UI Rebuild Kit (100% offline, zero infinite CSS animations). */
+
+.oui-root,
+.oui-window,
+.oui-cmd,
+.oui-card,
+.oui-code,
+.oui-cursor-layer {
+  --oui-bg: #0b0e14;
+  --oui-surface: rgba(20, 25, 36, 0.88);
+  --oui-surface-solid: #141924;
+  --oui-surface-elev: rgba(30, 38, 54, 0.94);
+  --oui-text: #f3f6fc;
+  --oui-muted: #8b96ad;
+  --oui-accent: #4f8cff;
+  --oui-accent-2: #22d3ee;
+  --oui-border: rgba(255, 255, 255, 0.12);
+  --oui-shadow: 0 28px 80px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.08) inset;
+  --oui-font-sans: "PingFang SC", "Inter", "SF Pro Display", system-ui, -apple-system, sans-serif;
+  --oui-font-mono: "JetBrains Mono", "SF Mono", "Menlo", "Consolas", monospace;
+  box-sizing: border-box;
+  font-family: var(--oui-font-sans);
+  color: var(--oui-text);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+}
+
+.oui-window *,
+.oui-cmd *,
+.oui-card *,
+.oui-code *,
+.oui-cursor-layer * {
+  box-sizing: border-box;
+}
+
+/* ── AppWindow (macOS / Web / Mobile glass chrome) ─────────────────────── */
+.oui-window {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 18px;
+  border: 1px solid var(--oui-border);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0) 32%), var(--oui-surface);
+  box-shadow: var(--oui-shadow);
+}
+
+.oui-window--mobile {
+  border-radius: 36px;
+  border: 2px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 32px 90px rgba(0, 0, 0, 0.65), 0 0 0 6px rgba(15, 20, 30, 0.92);
+}
+
+.oui-window__header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--oui-border);
+  background: rgba(255, 255, 255, 0.03);
+  user-select: none;
+}
+
+.oui-window__lights {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.oui-window__dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.oui-window__dot--red { background: #ff5f57; }
+.oui-window__dot--yellow { background: #febc2e; }
+.oui-window__dot--green { background: #28c840; }
+
+.oui-window__title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--oui-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.oui-window__urlbar {
+  flex: 1;
+  max-width: 460px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--oui-border);
+  background: rgba(0, 0, 0, 0.28);
+  font-size: 12px;
+  color: var(--oui-muted);
+}
+
+.oui-window__notch {
+  width: 96px;
+  height: 22px;
+  margin: 8px auto 4px;
+  border-radius: 999px;
+  background: #05070b;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.oui-window__toolbar {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.oui-window__body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.oui-window__sidebar {
+  width: 210px;
+  flex-shrink: 0;
+  padding: 14px 12px;
+  border-right: 1px solid var(--oui-border);
+  background: rgba(0, 0, 0, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.oui-window__nav-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--oui-muted);
+}
+
+.oui-window__nav-item--active {
+  background: rgba(79, 140, 255, 0.16);
+  color: var(--oui-text);
+}
+
+.oui-window__content {
+  flex: 1;
+  min-width: 0;
+  padding: 18px;
+  position: relative;
+}
+
+.oui-window__homebar {
+  width: 112px;
+  height: 4px;
+  margin: 10px auto 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.35);
+}
+
+/* ── CommandBar (deterministic typing + caret + submit pulse) ──────────── */
+.oui-cmd {
+  position: relative;
+  border-radius: 16px;
+  border: 1px solid var(--oui-border);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0) 40%), var(--oui-surface-elev);
+  box-shadow: var(--oui-shadow);
+  overflow: visible;
+}
+
+.oui-cmd__bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+}
+
+.oui-cmd__icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  color: var(--oui-accent);
+}
+
+.oui-cmd__field {
+  flex: 1;
+  min-width: 0;
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--oui-text);
+  white-space: nowrap;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+}
+
+.oui-cmd__placeholder {
+  color: var(--oui-muted);
+  opacity: 0.72;
+}
+
+.oui-cmd__caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.15em;
+  margin-left: 2px;
+  border-radius: 2px;
+  background: var(--oui-accent);
+  vertical-align: middle;
+}
+
+.oui-cmd__kbd {
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--oui-border);
+  background: rgba(255, 255, 255, 0.06);
+  font-family: var(--oui-font-mono);
+  font-size: 12px;
+  color: var(--oui-muted);
+}
+
+.oui-cmd__submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 10px;
+  border: 0;
+  background: var(--oui-accent);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  transform-origin: center center;
+}
+
+.oui-cmd__pulse {
+  position: absolute;
+  inset: -4px;
+  border-radius: 20px;
+  border: 2px solid var(--oui-accent);
+  pointer-events: none;
+  opacity: 0;
+}
+
+.oui-cmd__list {
+  border-top: 1px solid var(--oui-border);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.oui-cmd__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px;
+  border-radius: 9px;
+  font-size: 14px;
+  color: var(--oui-muted);
+}
+
+.oui-cmd__item--active {
+  background: rgba(79, 140, 255, 0.16);
+  color: var(--oui-text);
+}
+
+/* ── CardMorph (metric/feature card expanding into full panel) ─────────── */
+.oui-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid var(--oui-border);
+  background: var(--oui-surface);
+  box-shadow: var(--oui-shadow);
+}
+
+.oui-card__compact,
+.oui-card__panel {
+  position: absolute;
+  inset: 0;
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+}
+
+.oui-card__eyebrow {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--oui-accent);
+}
+
+.oui-card__metric {
+  margin-top: 8px;
+  font-size: 38px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--oui-text);
+}
+
+.oui-card__label {
+  margin-top: 6px;
+  font-size: 14px;
+  color: var(--oui-muted);
+}
+
+.oui-card__panel-title {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--oui-text);
+  margin: 0 0 8px;
+}
+
+.oui-card__panel-body {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--oui-muted);
+  flex: 1;
+}
+
+/* ── CodePane (syntax-highlighted terminal/code with line focus) ───────── */
+.oui-code {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 14px;
+  border: 1px solid var(--oui-border);
+  background: #0c1018;
+  box-shadow: var(--oui-shadow);
+  font-family: var(--oui-font-mono);
+}
+
+.oui-code__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--oui-border);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 12px;
+  color: var(--oui-muted);
+}
+
+.oui-code__viewport {
+  position: relative;
+  overflow: hidden;
+  flex: 1;
+  padding: 12px 0;
+}
+
+.oui-code__lines {
+  position: relative;
+}
+
+.oui-code__line {
+  display: flex;
+  align-items: baseline;
+  padding: 0 16px;
+  min-height: 26px;
+  line-height: 26px;
+  font-size: 13.5px;
+  white-space: pre;
+  border-left: 3px solid transparent;
+}
+
+.oui-code__line--focus {
+  background: rgba(79, 140, 255, 0.14);
+  border-left-color: var(--oui-accent);
+  opacity: 1;
+}
+
+.oui-code__line--dim {
+  opacity: 0.34;
+}
+
+.oui-code__ln {
+  width: 34px;
+  flex-shrink: 0;
+  text-align: right;
+  padding-right: 14px;
+  color: rgba(139, 150, 173, 0.52);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.oui-code__text {
+  color: #e6edf7;
+}
+
+.oui-tok-kw { color: #c792ea; font-weight: 600; }
+.oui-tok-str { color: #8be9a8; }
+.oui-tok-num { color: #f7b955; }
+.oui-tok-com { color: #6c7a96; font-style: italic; }
+.oui-tok-fn { color: #7cc4ff; }
+.oui-tok-prompt { color: var(--oui-accent-2); font-weight: 700; }
+
+/* ── CarryCursor (vector pointer + luminous trail + click ripple) ──────── */
+.oui-cursor-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 40;
+}
+
+.oui-cursor__trail {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--oui-accent) 0%, rgba(79, 140, 255, 0) 70%);
+  transform-origin: center center;
+  pointer-events: none;
+}
+
+.oui-cursor__halo {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 54px;
+  height: 54px;
+  margin-left: -27px;
+  margin-top: -27px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(79, 140, 255, 0.42) 0%, rgba(34, 211, 238, 0.14) 48%, rgba(79, 140, 255, 0) 75%);
+  pointer-events: none;
+}
+
+.oui-cursor__ripple {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 68px;
+  height: 68px;
+  margin-left: -34px;
+  margin-top: -34px;
+  border-radius: 50%;
+  border: 2.5px solid var(--oui-accent-2);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.oui-cursor__pointer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 28px;
+  height: 32px;
+  transform-origin: 3px 3px;
+  filter: drop-shadow(0 5px 10px rgba(0, 0, 0, 0.5));
+  pointer-events: none;
+}
