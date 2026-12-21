@@ -21,6 +21,7 @@ import { rejectSymlinkPath } from '@onset/engine/project';
 import { audioTargetsOf, canvasOf, contained } from '@onset/engine/scene';
 import { sha256File } from '@onset/engine/toolinstall';
 import { asObject, expectFrame, inputFile, readMixCues, readProjectJSON } from './audio_mix_cues';
+import { MixDspCliParams, resolveMixDspOptions } from './audio_mix_dsp';
 import { publishAudioMixOutputs } from './audio_mix_publish';
 import { bool, projectRoot, str } from './ops/common';
 import { defineOp } from './ops/op';
@@ -47,6 +48,7 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
     primary_music: { type: 'string', description: '纯音乐项目用已确认的整首音乐，不剪接或变速' },
     expect_frames: { type: 'integer', description: '使用主音乐时传确认的总帧数' },
     allow_cue_clip: { type: 'boolean', description: '全局关闭入轨 cue 真峰值防削波夹取（仅用于兼容旧行为）' },
+    ...MixDspCliParams,
     replace: { type: 'boolean', description: '显式替换并保留先前的候选与音轨' },
   },
   run: async (p, { out, signal }) => {
@@ -81,6 +83,7 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
       const sheet = str(p.cue_sheet);
       const anchorsFile = str(p.anchors) || undefined;
       const cues = readMixCues(root, sheet, fps, frames, { anchorsFile });
+      const dsp = resolveMixDspOptions(root, sheet, cues, p);
       const inputs = [...new Set([voice ?? primaryMusic!, video, ...cues.map((cue) => cue.file)])];
       if (outputNames.some((name) => inputs.includes(path.join(audio, name))))
         throw new Error('混音输出不能作为 cue 源素材');
@@ -108,6 +111,7 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
         truePeakMax,
         allowCueClip,
         cues,
+        ...dsp.signaturePart,
         sourceHashes,
         ...(bumpers.brandIntro ? { brandIntro: true } : {}),
         ...(bumpers.brandOutro ? { brandOutro: true } : {}),
@@ -170,6 +174,9 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
           loudnessTolerance,
           truePeakMax,
           allowCueClip,
+          room: dsp.room,
+          duckEvents: dsp.duckEvents,
+          duckOptions: dsp.duckOptions,
           signal,
         });
         if (!report.ok) {
@@ -266,9 +273,11 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
             outputs: await hashes(MixOutputs.map((name) => path.join(work, name))),
           }) + '\n',
         );
+        const latestCues = readMixCues(root, sheet, fps, frames, { anchorsFile });
         if (
           marshal(await hashes(inputs)) !== marshal(sourceHashes) ||
-          marshal(readMixCues(root, sheet, fps, frames, { anchorsFile })) !== marshal(cues)
+          marshal(latestCues) !== marshal(cues) ||
+          marshal(resolveMixDspOptions(root, sheet, latestCues, p).signaturePart) !== marshal(dsp.signaturePart)
         ) {
           throw new Error('混音输入在执行期间发生变化');
         }
@@ -301,6 +310,8 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
           data: {
             ...data,
             ...(stitched ? { total_frames: stitched.totalFrames } : {}),
+            ...(report.room_preset ? { room_preset: report.room_preset } : {}),
+            ...(report.duck_event_count !== undefined ? { duck_event_count: report.duck_event_count } : {}),
             reused: false,
             ...(report.clamped_cues.length > 0 ? { clamped_cues: report.clamped_cues } : {}),
           },

@@ -12,9 +12,47 @@ import {
   type SfxAudioMetrics,
 } from '../baseassets/sfx';
 import { goRound } from '../gofmt';
+import { renderAmbienceBed } from './ambience';
 import type { StereoBuffer } from './presets_ui';
+import type { SfxAmbienceConfig } from './schema';
+import type { SfxTelemetryTrack } from './telemetry';
 
 export type SampleSpan = [start: number, end: number];
+
+/** 渲染并叠加一段氛围音床到目标立体声总线指定采样窗口。 */
+export function addAmbienceWindow(
+  bus: StereoBuffer,
+  spans: SampleSpan[],
+  cfg: SfxAmbienceConfig,
+  start: number,
+  length: number,
+  sampleRate: number,
+  seed: number,
+  telemetry?: SfxTelemetryTrack,
+  fps?: number,
+): void {
+  if (length <= 0) return;
+  const amb = renderAmbienceBed({
+    preset: cfg.preset,
+    totalSamples: length,
+    sampleRate,
+    seed,
+    gainDb: cfg.gain_db,
+    fadeInSeconds: cfg.fade_in_s,
+    fadeOutSeconds: cfg.fade_out_s,
+    telemetry,
+    fps,
+  });
+  let hasSignal = false;
+  for (let i = 0; i < length; i++) {
+    if (amb[0][i] !== 0 || amb[1][i] !== 0) {
+      hasSignal = true;
+      bus[0][start + i] += amb[0][i];
+      bus[1][start + i] += amb[1][i];
+    }
+  }
+  if (hasSignal) spans.push([start, start + length]);
+}
 
 function hannGain(index: number, length: number, fadeIn: number, fadeOut: number): number {
   if (length <= 1 || index <= 0 || index >= length - 1) return 0;

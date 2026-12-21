@@ -3,6 +3,7 @@ import path from 'node:path';
 import { atomicWrite } from '../fsutil';
 import { goPathError } from '../gofmt';
 import { compareBytes, marshalIndent, sortedKeys } from '../gojson';
+import { resolveMotionBlurConfig } from '../motionblur';
 import * as renderassets from '../renderassets';
 import { shotDesignDigest } from '../shotdesign';
 import { getToolVersion } from '../version';
@@ -81,6 +82,7 @@ export function fingerprint(
   schema = RenderRecordSchema,
   env?: Record<string, string | undefined>,
 ): Inputs {
+  const mb = s.motionBlur ? resolveMotionBlurConfig(s.motionBlur) : null;
   // 重试说明与 worker 数是调度层每次临时填的，不是镜头的输入。
   s = {
     ...s,
@@ -91,6 +93,7 @@ export function fingerprint(
     continuation: null,
     fresh: false,
     designOnly: false,
+    motionBlur: undefined,
   };
   const resolved = resolvedSkills ?? {};
   let prompt = buildPrompt(s, resolved, false, env);
@@ -99,6 +102,12 @@ export function fingerprint(
     ...(schema >= RecordSchemaRenderContract
       ? { render_contract: digestString(renderContract) }
       : { onset: digestString(getToolVersion()) }),
+    // 非 off 的运动模糊配置进入指纹，避免复用/恢复静默复用 off 产物；off 保持缺省，与老记录逐字节兼容。
+    ...(mb && mb.mode !== 'off'
+      ? {
+          motion_blur: digestString(`${mb.mode}:${mb.shutterAngle}:${mb.alignment}:${mb.samples}:${mb.madThreshold}`),
+        }
+      : {}),
   };
   // 技能目录的绝对路径换成技能名：项目整体挪个位置不该让所有镜头变成 Stale，
   // 技能内容的变化由下面的 skill:<名字> 单独记录。

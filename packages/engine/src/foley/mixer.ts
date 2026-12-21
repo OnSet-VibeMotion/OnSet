@@ -13,8 +13,7 @@ import { frameOf } from '../frames';
 import { formatFixed, goRound } from '../gofmt';
 import { compareBytes } from '../gojson';
 import type { Toolchain } from '../mediaprobe';
-import { renderAmbienceBed } from './ambience';
-import { finalizeBusToWav, mixIntoBus, type SampleSpan } from './bus';
+import { addAmbienceWindow, finalizeBusToWav, mixIntoBus, type SampleSpan } from './bus';
 import {
   DefaultFoleyLoudnessToleranceLU,
   DefaultFoleyTargetLUFS,
@@ -23,6 +22,7 @@ import {
 } from './loudness';
 import { renderPaperPreset } from './presets_paper';
 import { renderUiPreset, type StereoBuffer } from './presets_ui';
+import { applyRoomReverbInPlace, extendSpansForRoom, type RoomPresetId } from './room_reverb';
 import {
   type FoleyPresetId,
   isPaperPreset,
@@ -53,6 +53,8 @@ export interface RenderFoleyBedOptions {
   sample_rate?: number;
   true_peak_ceiling_db?: number;
   seed?: number;
+  /** 可选：共享空间算法混响总线预设（dry / intimate / studio / hall，默认 dry 旁通）。 */
+  room?: RoomPresetId;
   /** 可选：提供 mediaprobe Toolchain 以经 FFmpeg `ebur128` 实测响度。 */
   toolchain?: Toolchain;
   /** 可选：自定义 EBU R128 测量函数（测试或外部注入用，优先于 toolchain）。 */
@@ -117,6 +119,8 @@ export interface FoleyRenderReport {
   ambience_bytes?: number;
   ambience_metrics?: SfxAudioMetrics;
   ambience_scope?: 'project' | 'scene';
+  /** 共享空间混响预设（仅非 dry 时写出）。 */
+  room_preset?: RoomPresetId;
   event_count: number;
   rendered_event_count: number;
   skipped_event_count: number;
@@ -144,40 +148,6 @@ export function synthesizeFoleyEvent(event: SfxEvent, sampleRate: number, seed: 
   if (isUiPreset(event.preset)) return renderUiPreset(event.preset, opts);
   if (isPaperPreset(event.preset)) return renderPaperPreset(event.preset, opts);
   throw new Error(`不支持的拟音预设：${String(event.preset)}`);
-}
-
-function addAmbienceWindow(
-  bus: StereoBuffer,
-  spans: SampleSpan[],
-  cfg: SfxAmbienceConfig,
-  start: number,
-  length: number,
-  sampleRate: number,
-  seed: number,
-  telemetry?: SfxTelemetryTrack,
-  fps?: number,
-): void {
-  if (length <= 0) return;
-  const amb = renderAmbienceBed({
-    preset: cfg.preset,
-    totalSamples: length,
-    sampleRate,
-    seed,
-    gainDb: cfg.gain_db,
-    fadeInSeconds: cfg.fade_in_s,
-    fadeOutSeconds: cfg.fade_out_s,
-    telemetry,
-    fps,
-  });
-  let hasSignal = false;
-  for (let i = 0; i < length; i++) {
-    if (amb[0][i] !== 0 || amb[1][i] !== 0) {
-      hasSignal = true;
-      bus[0][start + i] += amb[0][i];
-      bus[1][start + i] += amb[1][i];
-    }
-  }
-  if (hasSignal) spans.push([start, start + length]);
 }
 
 /** 将全片多镜 sfx-events 与可选氛围音床离线合成为确定性 48kHz 16-bit 立体声 WAV 与报告。 */
@@ -273,6 +243,14 @@ export function renderFoleyBed(opts: RenderFoleyBedOptions): RenderFoleyBedResul
         status: inRange ? 'rendered' : 'out_of_range',
       });
     }
+  }
+
+  const roomPreset = opts.room && opts.room !== 'dry' ? opts.room : undefined;
+  if (roomPreset && foleySpans.length > 0) {
+    applyRoomReverbInPlace(foleyBus, { preset: roomPreset, sampleRate, seed: opts.seed });
+    const extended = extendSpansForRoom(foleySpans, totalSamples, sampleRate, roomPreset);
+    foleySpans.length = 0;
+    foleySpans.push(...extended);
   }
 
   let hasAmbience = false;
@@ -381,6 +359,7 @@ export function renderFoleyBed(opts: RenderFoleyBedOptions): RenderFoleyBedResul
         }
       : {}),
     ...(ambienceScope ? { ambience_scope: ambienceScope } : {}),
+    ...(roomPreset ? { room_preset: roomPreset } : {}),
     event_count: traces.length,
     rendered_event_count: renderedCount,
     skipped_event_count: skippedCount,

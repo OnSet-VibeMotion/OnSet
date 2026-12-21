@@ -130,6 +130,7 @@ export async function launchCDPBrowser(
   heightPx: number,
   browserOverride?: string,
   signal?: AbortSignal,
+  wrapLaunch?: (argv: string[]) => string[],
 ): Promise<CDPTransport> {
   signal?.throwIfAborted();
   const browser = browserOverride || (browserStatus(env).ok ? browserStatus(env).where : '');
@@ -139,12 +140,12 @@ export async function launchCDPBrowser(
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-qa-browser-'));
   const useHookPipe = env[BrowserHookEnv] === '1' && browser === env[BrowserEnv];
   if (useHookPipe) {
-    return launchHookPipeBrowser(browser, env, userDataDir, widthPx, heightPx, signal);
+    return launchHookPipeBrowser(browser, env, userDataDir, widthPx, heightPx, signal, wrapLaunch);
   }
   if (process.platform === 'win32') {
-    return launchWebSocketBrowser(browser, env, userDataDir, widthPx, heightPx, signal);
+    return launchWebSocketBrowser(browser, env, userDataDir, widthPx, heightPx, signal, wrapLaunch);
   }
-  return launchFdPipeBrowser(browser, env, userDataDir, widthPx, heightPx, signal);
+  return launchFdPipeBrowser(browser, env, userDataDir, widthPx, heightPx, signal, wrapLaunch);
 }
 
 async function launchFdPipeBrowser(
@@ -154,9 +155,11 @@ async function launchFdPipeBrowser(
   widthPx: number,
   heightPx: number,
   signal?: AbortSignal,
+  wrapLaunch?: (argv: string[]) => string[],
 ): Promise<CDPTransport> {
-  const args = browserLaunchArgs(browser, userDataDir, widthPx, heightPx, true);
-  const child = spawn(browser, args, {
+  const rawArgv = [browser, ...browserLaunchArgs(browser, userDataDir, widthPx, heightPx, true)];
+  const argv = wrapLaunch ? wrapLaunch(rawArgv) : rawArgv;
+  const child = spawn(argv[0]!, argv.slice(1), {
     stdio: ['ignore', 'pipe', 'pipe', 'pipe', 'pipe'],
     env: env as NodeJS.ProcessEnv,
   });
@@ -209,6 +212,7 @@ async function launchHookPipeBrowser(
   widthPx: number,
   heightPx: number,
   signal?: AbortSignal,
+  wrapLaunch?: (argv: string[]) => string[],
 ): Promise<CDPTransport> {
   const token = crypto.randomBytes(16).toString('hex');
   const address =
@@ -290,7 +294,9 @@ async function launchHookPipeBrowser(
     const args = browserLaunchArgs(browser, userDataDir, widthPx, heightPx, true).filter(
       (a) => !/^--(remote-debugging-pipe|remote-debugging-port=.*|headless(=.*)?|single-process)$/.test(a),
     );
-    const child = spawn(browser, appArg ? [appArg, ...args] : args, {
+    const rawArgv = [browser, ...(appArg ? [appArg, ...args] : args)];
+    const argv = wrapLaunch ? wrapLaunch(rawArgv) : rawArgv;
+    const child = spawn(argv[0]!, argv.slice(1), {
       stdio: ['ignore', 'ignore', 'pipe'],
       env: childEnv as NodeJS.ProcessEnv,
     });
@@ -340,9 +346,11 @@ async function launchWebSocketBrowser(
   widthPx: number,
   heightPx: number,
   signal?: AbortSignal,
+  wrapLaunch?: (argv: string[]) => string[],
 ): Promise<CDPTransport> {
-  const args = browserLaunchArgs(browser, userDataDir, widthPx, heightPx, false);
-  const child = spawn(browser, args, {
+  const rawArgv = [browser, ...browserLaunchArgs(browser, userDataDir, widthPx, heightPx, false)];
+  const argv = wrapLaunch ? wrapLaunch(rawArgv) : rawArgv;
+  const child = spawn(argv[0]!, argv.slice(1), {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: env as NodeJS.ProcessEnv,
   });

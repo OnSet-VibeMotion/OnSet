@@ -55,6 +55,7 @@ import './series_cmd';
 import './series_manage_cmd';
 import './sfx_cmd';
 import './shot_cmd';
+import './smear_probe_cmd';
 import './split_cmd';
 import './station_cmd';
 import './status_gate_cmd';

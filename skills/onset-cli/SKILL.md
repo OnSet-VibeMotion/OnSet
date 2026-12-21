@@ -74,6 +74,7 @@ onset scene run-all scenes --skip-pilot-gate --json
 
 # 5. Automated QA & targeted repair loop (probe suspect scenes / QC assembled frames, then re-render flagged scenes)
 onset scene qa-probe scenes/<scene-id> --json
+onset scene encode scenes/<scene-id> --motion-blur auto --shutter-angle 180 --json && onset media smear-probe scenes/<scene-id>/out.mp4 --json
 onset concat scenes/ --out production/silent-master.mp4 --json
 onset media frame-qc production/silent-master.mp4 --scenes scenes/ --out production/review/frame-qc.json --json
 onset scene run scenes/<scene-id> --json   # repair any flagged scene, then re-concat
@@ -82,7 +83,7 @@ onset scene run scenes/<scene-id> --json   # repair any flagged scene, then re-c
 # Offline-first default: procedural Foley via `sfx render-events` (when sfx-events.json or ambience is configured);
 # optional online CC0 real-world SFX: `onset sfx search "<cue>" --license cc0 --json` -> `onset sfx get <id> --out assets/sfx --normalize --json` (inspect via `onset sfx inspect <file> --json`)
 onset sfx render-events --json
-onset audio mix --json
+onset audio mix --json   # optional: --room <dry|intimate|studio|hall> --duck-events <file.json|auto> --duck-db -10
 
 # 7. Review candidate.mp4, atomically promote to root final.mp4, validate & deliver summary in one reply
 onset review production/audio/candidate.mp4 --scenes scenes/ --out production/review --json

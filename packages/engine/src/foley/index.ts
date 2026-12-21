@@ -6,6 +6,23 @@
  */
 export { type AmbienceRenderOptions, renderAmbienceBed } from './ambience';
 export {
+  applyDuckEnvelopeInPlace,
+  applyDucking,
+  buildDuckEnvelope,
+  DefaultDuckProfiles,
+  type DuckApplyResult,
+  type DuckEnvelopeOptions,
+  type DuckEvent,
+  type DuckEventKind,
+  DuckEventKinds,
+  type DuckKindDefaults,
+  extractDuckEventsFromFoleyTraces,
+  extractDuckEventsFromMixCues,
+  isDuckEventKind,
+  parseDuckEvents,
+  readDuckEventsFile,
+} from './ducking';
+export {
   DefaultFoleyLoudnessToleranceLU,
   DefaultFoleyTargetLUFS,
   type FoleyLoudnessEvaluation,
@@ -24,6 +41,19 @@ export {
 } from './mixer';
 export { renderPaperPreset } from './presets_paper';
 export { type PresetRenderOptions, renderUiPreset, type StereoBuffer } from './presets_ui';
+export {
+  applyRoomReverb,
+  applyRoomReverbInPlace,
+  extendSpansForRoom,
+  getRoomPreset,
+  isRoomPreset,
+  type RoomPresetId,
+  RoomPresetIds,
+  type RoomPresetSpec,
+  RoomPresets,
+  type RoomReverbOptions,
+  roomTailSeconds,
+} from './room_reverb';
 export {
   type AmbiencePresetId,
   AmbiencePresetIds,
