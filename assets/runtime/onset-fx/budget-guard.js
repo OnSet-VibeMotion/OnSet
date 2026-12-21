@@ -77,11 +77,14 @@ function resolveLimits(preset, overrides) {
 function estimateGeometryBytes(geometry) {
   if (!geometry || typeof geometry !== 'object') return 0;
   let bytes = 0;
-  const seenBuffers = new Set();
+  const seenUnits = new Set();
   const addAttr = (attr) => {
-    const arr = attr?.array ?? attr?.data?.array;
-    if (!arr || !ArrayBuffer.isView(arr) || seenBuffers.has(arr.buffer)) return;
-    seenBuffers.add(arr.buffer);
+    if (!attr || typeof attr !== 'object') return;
+    const isInterleaved = Boolean(attr.isInterleavedBufferAttribute && attr.data);
+    const unit = isInterleaved ? attr.data : attr;
+    const arr = isInterleaved ? attr.data.array : attr.array;
+    if (!arr || !ArrayBuffer.isView(arr) || seenUnits.has(unit)) return;
+    seenUnits.add(unit);
     bytes += arr.byteLength;
   };
   if (geometry.attributes && typeof geometry.attributes === 'object') {
@@ -126,9 +129,24 @@ function countDrawableGeometry(obj) {
     const totalEl = indexCount > 0 ? indexCount : posCount;
     const activeElements = Math.max(0, Math.min(totalEl - drawStart, hasFiniteRange ? rawRangeCount : totalEl - drawStart));
     const activeVerts = indexCount > 0 ? posCount : activeElements;
-    const groupCalls = Array.isArray(obj.material)
-      ? Math.max(1, Array.isArray(geo.groups) && geo.groups.length > 0 ? geo.groups.length : obj.material.length)
-      : 1;
+    let groupCalls = 0;
+    if (activeElements > 0) {
+      if (Array.isArray(obj.material)) {
+        if (Array.isArray(geo.groups) && geo.groups.length > 0) {
+          const rangeEnd = drawStart + activeElements;
+          for (const g of geo.groups) {
+            const gStart = Math.max(drawStart, Number(g.start) || 0);
+            const gEnd = Math.min(rangeEnd, (Number(g.start) || 0) + (Number(g.count) || 0));
+            const mat = obj.material[g.materialIndex];
+            if (gEnd > gStart && mat && mat.visible !== false) groupCalls += 1;
+          }
+        } else {
+          for (const mat of obj.material) if (mat && mat.visible !== false) groupCalls += 1;
+        }
+      } else if (!obj.material || obj.material.visible !== false) {
+        groupCalls = 1;
+      }
+    }
     return {
       vertices: activeVerts * instanceCount,
       triangles: Math.floor(activeElements / 3) * instanceCount,

@@ -146,6 +146,48 @@ describe('Stage Budget Guard (onset-fx/budget-guard.js)', () => {
       expect((err as { report: { mode: string } }).report.mode).toBe('enforce');
     }
   });
+
+  it('deduplicates geometry bytes per GPU upload unit and intersects multi-material groups with drawRange', async () => {
+    const { THREE, auditStageScene, createStageBudgetGuard, StageBudgetError } = await loadOnsetFxGuards();
+
+    // 1. Two non-overlapping plain BufferAttributes sharing one 72-byte ArrayBuffer upload 36 + 36 = 72 bytes to GPU
+    const sharedBuf = new ArrayBuffer(72);
+    const posAttr = new THREE.BufferAttribute(new Float32Array(sharedBuf, 0, 9), 3);
+    const normAttr = new THREE.BufferAttribute(new Float32Array(sharedBuf, 36, 9), 3);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', posAttr);
+    geo.setAttribute('normal', normAttr);
+
+    const bufScene = new THREE.Scene();
+    bufScene.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial()));
+    const bufReport = auditStageScene(bufScene);
+    expect(bufReport.metrics.geometryBytes).toBe(72);
+
+    const tightGeoGuard = createStageBudgetGuard({ mode: 'enforce', limits: { maxGeometryBytes: 50 } });
+    expect(() => tightGeoGuard.audit(bufScene)).toThrow(StageBudgetError);
+
+    // 2. InterleavedBufferAttribute shares its InterleavedBuffer data object once
+    const ib = new THREE.InterleavedBuffer(new Float32Array(18), 6); // 72 bytes total
+    const ibGeo = new THREE.BufferGeometry();
+    ibGeo.setAttribute('position', new THREE.InterleavedBufferAttribute(ib, 3, 0));
+    ibGeo.setAttribute('normal', new THREE.InterleavedBufferAttribute(ib, 3, 3));
+    const ibScene = new THREE.Scene();
+    ibScene.add(new THREE.Mesh(ibGeo, new THREE.MeshBasicMaterial()));
+    expect(auditStageScene(ibScene).metrics.geometryBytes).toBe(72);
+
+    // 3. Six-material BoxGeometry with setDrawRange(0, 3) only draws 1 group -> 1 drawCall, passes enforce maxDrawCalls: 1
+    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    boxGeo.setDrawRange(0, 3);
+    const mats = Array.from({ length: 6 }, () => new THREE.MeshBasicMaterial());
+    const boxScene = new THREE.Scene();
+    boxScene.add(new THREE.Mesh(boxGeo, mats));
+
+    const drawGuard = createStageBudgetGuard({ mode: 'enforce', limits: { maxDrawCalls: 1 } });
+    const drawReport = drawGuard.audit(boxScene);
+    expect(drawReport.ok).toBe(true);
+    expect(drawReport.metrics.drawCalls).toBe(1);
+    expect(drawReport.metrics.triangles).toBe(1);
+  });
 });
 
 describe('ProceduralTextureCache (onset-fx/texture-cache.js)', () => {
@@ -200,7 +242,7 @@ describe('ProceduralTextureCache (onset-fx/texture-cache.js)', () => {
     const t3 = cache.getOrCreate('brick-albedo', '1', () => makeTrackedTex('t3'));
     expect(t3).toBeDefined();
     expect(disposed).toEqual(['t2']);
-    expect(evictedKeys).toEqual(['{"kind":"noise","seed":1}@v2']);
+    expect(evictedKeys).toEqual([JSON.stringify(['{"kind":"noise","seed":1}', '2'])]);
     expect(cache.has({ kind: 'noise', seed: 1 }, '1')).toBe(true);
     expect(cache.has({ kind: 'noise', seed: 1 }, '2')).toBe(false);
     expect(cache.has('brick-albedo', '1')).toBe(true);
@@ -250,6 +292,32 @@ describe('ProceduralTextureCache (onset-fx/texture-cache.js)', () => {
     expect(cache.delete('ui-label', '1')).toBe(true);
     expect(disposeCalls).toBe(1);
     expect(cache.bytes).toBe(0);
+  });
+
+  it('prevents recipeKey/version delimiter collisions (a@vb + c vs a + b@vc)', async () => {
+    const { THREE, createProceduralTextureCache } = await loadOnsetFxGuards();
+    const cache = createProceduralTextureCache({ maxBytes: 1024 * 1024 });
+
+    let callsA = 0;
+    let callsB = 0;
+    const texA = cache.getOrCreate('a@vb', 'c', () => {
+      callsA += 1;
+      const t = new THREE.DataTexture(new Uint8Array(16), 2, 2, THREE.RGBAFormat);
+      t.generateMipmaps = false;
+      return t;
+    });
+    const texB = cache.getOrCreate('a', 'b@vc', () => {
+      callsB += 1;
+      const t = new THREE.DataTexture(new Uint8Array(16), 2, 2, THREE.RGBAFormat);
+      t.generateMipmaps = false;
+      return t;
+    });
+
+    expect(callsA).toBe(1);
+    expect(callsB).toBe(1);
+    expect(texA).not.toBe(texB);
+    expect(cache.size).toBe(2);
+    cache.clear();
   });
 });
 

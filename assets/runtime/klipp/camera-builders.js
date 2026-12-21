@@ -116,12 +116,17 @@ function buildAim(spec, dynamicTargetUpdaters) {
   if (!spec) return null;
   if (typeof spec.update === 'function') return spec;
   const { type = 'hardLookAt', target: rawTarget, targetOffset, ...opts } = spec;
+  if (type === 'rotationComposer') {
+    const target =
+      typeof rawTarget === 'function' ? resolveAimTarget(rawTarget, null, dynamicTargetUpdaters) : rawTarget;
+    const composerOpts = targetOffset !== undefined ? { ...opts, targetOffset } : opts;
+    return new RotationComposerAimThree(target, composerOpts);
+  }
   const target =
     targetOffset || typeof rawTarget === 'function'
       ? resolveAimTarget(rawTarget, targetOffset, dynamicTargetUpdaters)
       : rawTarget;
   if (type === 'hardLookAt') return new HardLookAtAimThree(target);
-  if (type === 'rotationComposer') return new RotationComposerAimThree(target, opts);
   if (type === 'panTilt') return new PanTiltAimThree(opts);
   if (type === 'rotateWithFollowTarget') return new RotateWithFollowTargetAimThree(target, opts);
   throw new Error(`CutsceneDirector: unsupported aim type "${type}"`);
@@ -174,9 +179,10 @@ function buildExtensions(spec, losContext) {
   }
 
   if (losContext.enabled) {
+    const scopedObstacles = losContext.obstacles ?? null;
     const deoccSpec = spec.deoccluder ?? spec.deocclude ?? (losContext.applyDefaultDeocclude ? losContext.deocclude : null);
     if (deoccSpec && deoccSpec !== false) {
-      const ext = buildDeoccluderExtension(deoccSpec, losContext.deocclude);
+      const ext = buildDeoccluderExtension(deoccSpec, losContext.deocclude, scopedObstacles);
       if (ext) {
         meta.deoccluder = ext;
         list.push(ext);
@@ -184,14 +190,14 @@ function buildExtensions(spec, losContext) {
     }
     const decolSpec = spec.decollider ?? spec.decollide ?? (losContext.applyDefaultDecollide ? losContext.decollide : null);
     if (decolSpec && decolSpec !== false) {
-      const ext = buildDecolliderExtension(decolSpec, losContext.decollide, losContext.terrainObstacles);
+      const ext = buildDecolliderExtension(decolSpec, losContext.decollide, losContext.terrainObstacles, scopedObstacles);
       if (ext) {
         meta.decollider = ext;
         list.push(ext);
       }
     }
     if (losContext.forceShotQuality || (spec.shotQuality && spec.shotQuality !== false)) {
-      const ext = buildShotQualityExtension(spec.shotQuality, losContext.shotQuality);
+      const ext = buildShotQualityExtension(spec.shotQuality, losContext.shotQuality, scopedObstacles);
       if (ext) {
         meta.evaluator = ext;
         list.push(ext);

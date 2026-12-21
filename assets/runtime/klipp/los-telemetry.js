@@ -23,6 +23,7 @@ export function createLineOfSightTelemetryTracker({ fps = 30, simFps = 60, enabl
 
   let prevClearShotWinners = new Map();
   let prevDeoccluderState = new Map();
+  let prevDeoccluderQuality = new Map();
   let prevDecolliderState = new Map();
   let currentOccluderCount = occluderCount;
 
@@ -38,6 +39,7 @@ export function createLineOfSightTelemetryTracker({ fps = 30, simFps = 60, enabl
     maxPullInDistance = 0;
     prevClearShotWinners = new Map();
     prevDeoccluderState = new Map();
+    prevDeoccluderQuality = new Map();
     prevDecolliderState = new Map();
     currentOccluderCount = nextOccluderCount;
   }
@@ -133,6 +135,7 @@ export function createLineOfSightTelemetryTracker({ fps = 30, simFps = 60, enabl
       if (pullInDistance > maxPullInDistance) maxPullInDistance = pullInDistance;
 
       const wasOccluded = prevDeoccluderState.get(entry.id) === true;
+      const prevQuality = prevDeoccluderQuality.has(entry.id) ? prevDeoccluderQuality.get(entry.id) : null;
       if (occluded !== wasOccluded) {
         if (occluded) deoccludeActivations += 1;
         pushEvent({
@@ -144,13 +147,14 @@ export function createLineOfSightTelemetryTracker({ fps = 30, simFps = 60, enabl
           groupId: entry.groupId ?? null,
           fromCamera: entry.id,
           toCamera: entry.id,
-          qualityBefore: occluded ? shotQuality : 0.8,
-          qualityAfter: occluded ? 1 : shotQuality,
+          qualityBefore: prevQuality,
+          qualityAfter: shotQuality,
           pullInDistance,
           occludedCameras: occluded ? [entry.id] : [],
         });
       }
       prevDeoccluderState.set(entry.id, occluded);
+      prevDeoccluderQuality.set(entry.id, shotQuality);
       deoccludersSnap[entry.id] = { occluded, pullInDistance, distance, shotQuality };
     }
 

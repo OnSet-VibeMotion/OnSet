@@ -23,12 +23,12 @@ function canonicalStringify(value) {
 }
 
 /**
- * 将配方键（字符串或任意普通参数对象）与版本号规范化为确定性缓存键。
+ * 将配方键（字符串或任意普通参数对象）与版本号规范化为无歧义的确定性二元组缓存键。
  */
 export function canonicalizeRecipeKey(recipeKey, version = '1') {
   const base = typeof recipeKey === 'string' ? recipeKey : canonicalStringify(recipeKey);
   if (!base) throw new Error('ProceduralTextureCache: recipeKey must be non-empty');
-  return `${base}@v${String(version ?? '1')}`;
+  return JSON.stringify([base, String(version ?? '1')]);
 }
 
 function channelsForFormat(format) {

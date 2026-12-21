@@ -4,6 +4,7 @@
  */
 import * as THREE from 'three';
 import {
+  ClearShot,
   DecolliderExtension,
   DeoccluderExtension,
   MeshObstaclesThree,
@@ -50,6 +51,7 @@ export class VisibleMeshObstaclesThree extends MeshObstaclesThree {
     for (let i = 0; i < this.objects.length; i++) {
       const obj = this.objects[i];
       if (!obj) continue;
+      if (!this.includeHidden && !isObjectVisibleInHierarchy(obj)) continue;
       if (typeof obj.updateWorldMatrix === 'function') obj.updateWorldMatrix(true, true);
       else if (typeof obj.updateMatrixWorld === 'function') obj.updateMatrixWorld(true);
       this.readObject(table, obj);
@@ -173,23 +175,52 @@ export function normalizeLineOfSightConfig(options = {}) {
   };
 }
 
+/**
+ * 支持传统 holdSeconds 语义的 ClearShot 子类：
+ * 在当前赢家清晰时保持 holdSeconds 防抖，一旦当前赢家被遮挡则绕过驻留时间立即切至清晰机位；
+ * 显式设置 minDuration 时沿用原生 ClearShot 最短驻留语义。
+ */
+export class HoldAwareClearShot extends ClearShot {
+  constructor(name, options = {}) {
+    const { holdSeconds = 0, isOccluded = null, ...rest } = options;
+    super(name, rest);
+    this.holdSeconds = Math.max(0, Number(holdSeconds) || 0);
+    this._isOccluded = typeof isOccluded === 'function' ? isOccluded : null;
+  }
+
+  chooseCamera(dt) {
+    const current = this.children.activeCameraName;
+    const prevMin = this.minDuration;
+    if (this.holdSeconds > 0 && current && this._isOccluded?.(current)) {
+      this.minDuration = 0;
+    }
+    try {
+      return super.chooseCamera(dt);
+    } finally {
+      this.minDuration = prevMin;
+    }
+  }
+}
+
 /** 根据配置构建 DeoccluderExtension。 */
-export function buildDeoccluderExtension(spec, fallbackOptions = null) {
+export function buildDeoccluderExtension(spec, fallbackOptions = null, defaultObstacles = null) {
   const cfg = spec === true ? { ...(fallbackOptions || {}) } : spec && typeof spec === 'object' ? spec : null;
   if (!cfg) return null;
   const opts = { ...cfg };
   delete opts.enabled;
+  if (opts.obstacles === undefined && defaultObstacles) opts.obstacles = defaultObstacles;
   const ext = new DeoccluderExtension(opts);
   if (cfg.enabled === false) ext.enabled = false;
   return ext;
 }
 
 /** 根据配置构建 DecolliderExtension。 */
-export function buildDecolliderExtension(spec, fallbackOptions = null, defaultTerrain = null) {
+export function buildDecolliderExtension(spec, fallbackOptions = null, defaultTerrain = null, defaultObstacles = null) {
   const cfg = spec === true ? { ...(fallbackOptions || {}) } : spec && typeof spec === 'object' ? spec : null;
   if (!cfg) return null;
   const opts = { ...cfg };
   delete opts.enabled;
+  if (opts.obstacles === undefined && defaultObstacles) opts.obstacles = defaultObstacles;
   if (!opts.terrain && defaultTerrain) opts.terrain = defaultTerrain;
   const ext = new DecolliderExtension(opts);
   if (cfg.enabled === false) ext.enabled = false;
@@ -197,7 +228,7 @@ export function buildDecolliderExtension(spec, fallbackOptions = null, defaultTe
 }
 
 /** 根据配置构建 ShotQualityEvaluatorExtension。 */
-export function buildShotQualityExtension(spec, fallbackOptions = null) {
+export function buildShotQualityExtension(spec, fallbackOptions = null, defaultObstacles = null) {
   const cfg =
     spec === true
       ? { ...(fallbackOptions || {}) }
@@ -208,6 +239,7 @@ export function buildShotQualityExtension(spec, fallbackOptions = null) {
           : {};
   const opts = { ...cfg };
   delete opts.enabled;
+  if (opts.obstacles === undefined && defaultObstacles) opts.obstacles = defaultObstacles;
   const ext = new ShotQualityEvaluatorExtension(opts);
   if (cfg.enabled === false) ext.enabled = false;
   return ext;

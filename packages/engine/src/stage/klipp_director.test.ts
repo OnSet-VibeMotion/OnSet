@@ -536,23 +536,23 @@ describe('klipp v0.20.1 Line-of-Sight: Deoccluder, Decollider, ClearShot telemet
       positions.push(director.seek(step / 60).pose.position);
     }
 
-    const speeds: number[] = [];
+    const velocities: [number, number, number][] = [];
     for (let i = 1; i < positions.length; i++) {
       const a = positions[i - 1]!;
       const b = positions[i]!;
-      const dist = Math.hypot(b[0]! - a[0]!, b[1]! - a[1]!, b[2]! - a[2]!);
-      speeds.push(dist * 60);
+      velocities.push([(b[0]! - a[0]!) * 60, (b[1]! - a[1]!) * 60, (b[2]! - a[2]!) * 60]);
     }
 
     // No teleport jump across the interruption boundary (step 51 = 0.85s -> index 9)
-    const maxStepJump = Math.max(...speeds.map((s) => s / 60));
+    const maxStepJump = Math.max(...velocities.map((v) => Math.hypot(v[0], v[1], v[2]) / 60));
     expect(maxStepJump).toBeLessThan(0.35);
 
-    // Velocity change at interruption boundary stays bounded (no instant direction snap)
+    // 3D velocity vector change at interruption boundary stays bounded (catches sudden direction reversals too)
     const idxAtCut = 51 - 42;
-    const speedBefore = speeds[idxAtCut - 1]!;
-    const speedAt = speeds[idxAtCut]!;
-    expect(Math.abs(speedAt - speedBefore)).toBeLessThan(2.5);
+    const vBefore = velocities[idxAtCut - 1]!;
+    const vAt = velocities[idxAtCut]!;
+    const dvNorm = Math.hypot(vAt[0] - vBefore[0], vAt[1] - vBefore[1], vAt[2] - vBefore[2]);
+    expect(dvNorm).toBeLessThan(2.5);
   });
 
   it('drives ImpulseField from explicit deterministic simTime clock with zero wall-clock drift', async () => {
@@ -631,5 +631,152 @@ describe('klipp v0.20.1 Line-of-Sight: Deoccluder, Decollider, ClearShot telemet
     expect(state.pose.position[1]).toBeGreaterThanOrEqual(0.85);
     expect(state.lineOfSight.decolliders['low-cam'].lift).toBeGreaterThan(1.0);
     expect(director.getLineOfSightTelemetry().summary.decollideActivations).toBeGreaterThanOrEqual(1);
+  });
+
+  it('scopes auto-ignore per subject, respects ancestor visibility, preserves holdSeconds occlusion bypass, rotationComposer local offset & actual deoccluder quality telemetry', async () => {
+    const { THREE, createCutsceneDirector } = await loadKlippRuntime();
+
+    // 1. Two ClearShot groups watching A and B where B physically blocks A's primary camera:
+    // B must NOT be globally ignored for group A!
+    const cam1 = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 200);
+    const actorA = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial());
+    actorA.position.set(0, 1, 0);
+    const actorB = new THREE.Mesh(new THREE.BoxGeometry(3, 3, 1), new THREE.MeshBasicMaterial());
+    actorB.position.set(0, 1, 4); // right between A's front cam (0,1,8) and actorA (0,1,0)
+
+    const dirMulti = createCutsceneDirector({
+      camera: cam1,
+      obstacles: [actorA, actorB],
+      clearShots: [
+        {
+          id: 'grp-a',
+          priority: 20,
+          target: actorA,
+          cameras: [
+            { id: 'a-front', priority: 10, position: [0, 1, 8], target: actorA },
+            { id: 'a-side', priority: 5, position: [8, 1, 0], target: actorA },
+          ],
+        },
+        {
+          id: 'grp-b',
+          priority: 5,
+          active: false,
+          target: actorB,
+          cameras: [{ id: 'b-front', priority: 10, position: [0, 1, 12], target: actorB }],
+        },
+      ],
+    });
+    const resMulti = dirMulti.seek(0);
+    expect(resMulti.clearShots['grp-a'].obstructed['a-front']).toBe(true);
+    expect(resMulti.clearShots['grp-a'].winner).toBe('a-side');
+
+    // 2. Ancestor visibility: parentGroup.visible = false hides wall even when wall.visible === true
+    const cam2 = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 200);
+    const parentGroup = new THREE.Group();
+    parentGroup.visible = false;
+    const hiddenChildWall = new THREE.Mesh(new THREE.BoxGeometry(4, 4, 1), new THREE.MeshBasicMaterial());
+    hiddenChildWall.visible = true;
+    hiddenChildWall.position.set(0, 1, 4);
+    parentGroup.add(hiddenChildWall);
+
+    const dirAncestor = createCutsceneDirector({
+      camera: cam2,
+      obstacles: [hiddenChildWall],
+      clearShots: [
+        {
+          id: 'grp-anc',
+          priority: 20,
+          target: actorA,
+          cameras: [
+            { id: 'anc-front', priority: 10, position: [0, 1, 8], target: actorA },
+            { id: 'anc-side', priority: 5, position: [8, 1, 0], target: actorA },
+          ],
+        },
+      ],
+    });
+    expect(dirAncestor.seek(0).clearShots['grp-anc'].obstructed['anc-front']).toBe(false);
+    expect(dirAncestor.seek(0).clearShots['grp-anc'].winner).toBe('anc-front');
+
+    // 3. Legacy holdSeconds: allows immediate switch when current winner becomes occluded at t=0.5s (< holdSeconds=3)
+    const cam3 = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 200);
+    const movingWall = new THREE.Mesh(new THREE.BoxGeometry(4, 4, 1), new THREE.MeshBasicMaterial());
+    const dirHold = createCutsceneDirector({
+      camera: cam3,
+      obstacles: [movingWall],
+      clearShots: [
+        {
+          id: 'grp-hold',
+          priority: 20,
+          holdSeconds: 3,
+          target: actorA,
+          cameras: [
+            { id: 'h-front', priority: 10, position: [0, 1, 8], target: actorA },
+            { id: 'h-side', priority: 5, position: [8, 1, 0], target: actorA },
+          ],
+        },
+      ],
+      onStep: (t: number) => {
+        movingWall.position.set(t >= 0.5 ? 0 : 20, 1, 4);
+      },
+    });
+    expect(dirHold.seek(0.2).activeCamera).toBe('h-front');
+    expect(dirHold.seek(0.6).activeCamera).toBe('h-side');
+
+    // 4. rotationComposer preserves target-local targetOffset rotation
+    const cam4 = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 200);
+    const rotatedTarget = new THREE.Object3D();
+    rotatedTarget.position.set(0, 0, 0);
+    rotatedTarget.rotation.set(0, Math.PI / 2, 0); // local +X maps to world -Z
+    rotatedTarget.updateMatrixWorld(true);
+    const dirRot = createCutsceneDirector({
+      camera: cam4,
+      cameras: [
+        {
+          id: 'rc',
+          priority: 10,
+          position: [0, 0, 10],
+          aim: { type: 'rotationComposer', target: rotatedTarget, targetOffset: [2, 0, 0], damping: 0 },
+        },
+      ],
+    });
+    const dirRotZero = createCutsceneDirector({
+      camera: new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 200),
+      cameras: [
+        {
+          id: 'rc0',
+          priority: 10,
+          position: [0, 0, 10],
+          aim: { type: 'rotationComposer', target: rotatedTarget, targetOffset: [0, 0, 0], damping: 0 },
+        },
+      ],
+    });
+    // Local +X rotated 90 deg around Y points along world -Z, collinear with camera at (0,0,10) -> same look dir!
+    // (World-axis addition would aim at (+2, 0, 0), producing a non-zero Y yaw.)
+    const qRot = dirRot.seek(0.1).pose.quaternion;
+    const qZero = dirRotZero.seek(0.1).pose.quaternion;
+    expect(qRot[1]).toBeCloseTo(qZero[1]!, 3);
+
+    // 5. Deoccluder telemetry uses actual observed qualityBefore/qualityAfter (no hardcoded 1 when minimumOcclusionTime delays pull-in)
+    const cam5 = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 200);
+    const delayWall = new THREE.Mesh(new THREE.BoxGeometry(4, 4, 1), new THREE.MeshBasicMaterial());
+    const dirDelay = createCutsceneDirector({
+      camera: cam5,
+      lineOfSight: {
+        enabled: true,
+        occluders: [delayWall],
+        deocclude: { minimumOcclusionTime: 1.0, dampingWhenOccluded: 0.05 },
+      },
+      cameras: [{ id: 'd-cam', priority: 10, position: [0, 1, 10], aim: { type: 'hardLookAt', target: actorA } }],
+      onStep: (t: number) => {
+        delayWall.position.set(t >= 0.2 ? 0 : 20, 1, 4);
+      },
+    });
+    dirDelay.seek(0.3);
+    const enterEvt = dirDelay
+      .getLineOfSightTelemetry()
+      .events.find((e: { kind: string }) => e.kind === 'deocclude_enter');
+    expect(enterEvt).toBeDefined();
+    expect(enterEvt.qualityBefore).toBeCloseTo(1, 4);
+    expect(enterEvt.qualityAfter).toBeCloseTo(0.8, 4);
   });
 });

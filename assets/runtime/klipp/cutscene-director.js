@@ -17,8 +17,13 @@ import {
   snapshotCamera,
   toVec3Array,
 } from './camera-builders.js';
-import { ClearShot, ImpulseField, KlippThree } from './klipp-three.module.js';
-import { KLIPP_VERSION, VisibleMeshObstaclesThree, normalizeLineOfSightConfig } from './line-of-sight.js';
+import { ImpulseField, KlippThree } from './klipp-three.module.js';
+import {
+  HoldAwareClearShot,
+  KLIPP_VERSION,
+  VisibleMeshObstaclesThree,
+  normalizeLineOfSightConfig,
+} from './line-of-sight.js';
 import { createLineOfSightTelemetryTracker } from './los-telemetry.js';
 
 export * from './klipp-three.module.js';
@@ -152,24 +157,18 @@ export function createCutsceneDirector(options = {}) {
     impulseField = new ImpulseField();
     impulseField.clock = () => currentSimTime;
 
-    const ignoreSet = new Set(explicitIgnoreList);
-    for (const spec of blueprint.cameras) collectTargetObjects(spec, ignoreSet);
-    for (const grpSpec of blueprint.clearShots) {
-      if (grpSpec.target && grpSpec.target.isObject3D) ignoreSet.add(grpSpec.target);
-      for (const camSpec of grpSpec.cameras || []) collectTargetObjects(camSpec, ignoreSet);
-    }
-
+    const globalIgnore = [...explicitIgnoreList];
     const obstaclesWorld =
       losConfig.enabled && obstacleList.length > 0
         ? new VisibleMeshObstaclesThree(obstacleList, {
-            ignore: [...ignoreSet],
+            ignore: globalIgnore,
             includeHidden: losConfig.includeHidden,
           })
         : null;
     const terrainObstacles =
       losConfig.enabled && terrainList.length > 0
         ? new VisibleMeshObstaclesThree(terrainList, {
-            ignore: [...ignoreSet],
+            ignore: globalIgnore,
             includeHidden: losConfig.includeHidden,
           })
         : null;
@@ -184,6 +183,17 @@ export function createCutsceneDirector(options = {}) {
     klipp.setSize(width, height);
     if (terrainObstacles) klipp.registerUpdate(() => terrainObstacles.update());
 
+    // 为具有自身观察目标的机位/分组创建独立 ignore 视图，防止 A 组目标 B 被 B 组配置误加进全局忽略集
+    const scopedObstacleFor = (ownTargetSet) => {
+      if (!obstaclesWorld || ownTargetSet.size === 0) return obstaclesWorld;
+      const scoped = new VisibleMeshObstaclesThree(obstacleList, {
+        ignore: [...new Set([...globalIgnore, ...ownTargetSet])],
+        includeHidden: losConfig.includeHidden,
+      });
+      klipp.registerUpdate(() => scoped.update());
+      return scoped;
+    };
+
     vcamMap = new Map();
     clearShotRuntimes = [];
     clearShotById = new Map();
@@ -192,6 +202,8 @@ export function createCutsceneDirector(options = {}) {
     dynamicTargetUpdaters = [];
 
     for (const spec of blueprint.cameras) {
+      const ownTargets = new Set();
+      collectTargetObjects(spec, ownTargets);
       const { vcam, meta } = buildVirtualCamera(
         spec,
         defaultUp,
@@ -200,6 +212,7 @@ export function createCutsceneDirector(options = {}) {
           deocclude: losConfig.deocclude,
           decollide: losConfig.decollide,
           shotQuality: losConfig.shotQuality,
+          obstacles: scopedObstacleFor(ownTargets),
           terrainObstacles,
           applyDefaultDeocclude: Boolean(losConfig.deocclude),
           applyDefaultDecollide: Boolean(losConfig.decollide),
@@ -217,11 +230,22 @@ export function createCutsceneDirector(options = {}) {
     const baseCs = losConfig.clearShot || {};
     for (const grpSpec of blueprint.clearShots) {
       const id = String(grpSpec.id ?? grpSpec.name ?? `clearshot-${clearShotRuntimes.length + 1}`);
-      const group = new ClearShot(id, {
+      const hasExplicitMinDuration = grpSpec.minDuration != null || baseCs.minDuration != null;
+      const legacyHoldSeconds = !hasExplicitMinDuration && grpSpec.holdSeconds != null ? Number(grpSpec.holdSeconds) : 0;
+      const effectiveMinDuration = hasExplicitMinDuration
+        ? Number(grpSpec.minDuration ?? baseCs.minDuration ?? 0)
+        : legacyHoldSeconds;
+      const entries = [];
+      const group = new HoldAwareClearShot(id, {
         priority: Number(grpSpec.priority ?? 10),
         active: grpSpec.active !== false,
         activateAfter: Number(grpSpec.activateAfter ?? baseCs.activateAfter ?? 0),
-        minDuration: Number(grpSpec.minDuration ?? grpSpec.holdSeconds ?? baseCs.minDuration ?? 0),
+        minDuration: effectiveMinDuration,
+        holdSeconds: legacyHoldSeconds,
+        isOccluded: (camName) => {
+          const entry = entries.find((e) => e.id === camName);
+          return Boolean(entry && (entry.evaluator?.state?.occluded || entry.deoccluder?.state?.occluded));
+        },
         defaultBlend: normalizeBlend(grpSpec.defaultBlend ?? baseCs.defaultBlend ?? defaultBlend),
         customBlends: normalizeCustomBlends(grpSpec.customBlends ?? baseCs.customBlends ?? customBlends),
         standbyUpdate: grpSpec.standbyUpdate ?? 'always',
@@ -232,7 +256,10 @@ export function createCutsceneDirector(options = {}) {
         ...(grpSpec.targetMargin != null ? { minimumDistanceFromTarget: Number(grpSpec.targetMargin) } : {}),
         ...(grpSpec.shotQuality && typeof grpSpec.shotQuality === 'object' ? grpSpec.shotQuality : {}),
       };
-      const entries = [];
+      const grpTargetSet = new Set();
+      if (grpSpec.target && grpSpec.target.isObject3D) grpTargetSet.add(grpSpec.target);
+      const grpScopedObstacles = scopedObstacleFor(grpTargetSet);
+
       for (const camSpec of grpSpec.cameras || []) {
         const merged = {
           ...camSpec,
@@ -247,6 +274,10 @@ export function createCutsceneDirector(options = {}) {
             ? { decollider: grpSpec.decollider }
             : {}),
         };
+        const camTargets = new Set();
+        collectTargetObjects(merged, camTargets);
+        const sameAsGrp =
+          camTargets.size === grpTargetSet.size && [...camTargets].every((t) => grpTargetSet.has(t));
         const { vcam, meta } = buildVirtualCamera(
           merged,
           defaultUp,
@@ -255,6 +286,7 @@ export function createCutsceneDirector(options = {}) {
             deocclude: losConfig.deocclude,
             decollide: losConfig.decollide,
             shotQuality: grpShotQuality,
+            obstacles: sameAsGrp ? grpScopedObstacles : scopedObstacleFor(camTargets),
             terrainObstacles,
             applyDefaultDeocclude: false,
             applyDefaultDecollide: Boolean(losConfig.decollide),
