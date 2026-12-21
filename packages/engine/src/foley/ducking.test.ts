@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BaseSfxSampleRate } from '../baseassets/sfx';
+import { marshal } from '../gojson';
 import { rmsToDB } from '../mediaprobe';
 import {
   applyDucking,
@@ -120,7 +121,7 @@ describe('event-driven sidechain BGM ducking', () => {
       const file = path.join(dir, 'duck.json');
       fs.writeFileSync(
         file,
-        JSON.stringify({
+        marshal({
           schema: 1,
           defaults: { duckDb: -10, holdMs: 90 },
           events: [{ tSec: 1.0, durationSec: 0.1, kind: 'hit' }],
@@ -172,5 +173,30 @@ describe('event-driven sidechain BGM ducking', () => {
     expect(fromCues).toHaveLength(2);
     expect(fromCues[0]).toMatchObject({ tSec: 1, kind: 'hit', duckDb: -10 });
     expect(fromCues[1]).toMatchObject({ tSec: 2, kind: 'whoosh', duckDb: -10 });
+  });
+
+  it('preserves full duration for long auto-extracted risers/SFX beyond 2 seconds', () => {
+    const longFoley = extractDuckEventsFromFoleyTraces(
+      [{ preset: 'riser', start_sample: SR, duration_samples: 5 * SR, status: 'rendered', gain_db: -3 }],
+      SR,
+    );
+    expect(longFoley).toHaveLength(1);
+    expect(longFoley[0]).toMatchObject({ tSec: 1, durationSec: 5, kind: 'riser' });
+
+    const longCues = extractDuckEventsFromMixCues(
+      [{ kind: 'sfx', start: SR, length: 5 * SR, file: 'assets/sfx/riser.wav' }],
+      SR,
+      { defaultDuckDb: -10 },
+    );
+    expect(longCues).toHaveLength(1);
+    expect(longCues[0]).toMatchObject({ tSec: 1, durationSec: 5, kind: 'riser', duckDb: -10 });
+
+    const bgm = makeToneBus(8.0);
+    const res = applyDucking(bgm, SR, longCues);
+    const undisturbedDb = windowRmsDb(res.bus, 0.2, 0.6);
+    const lateRiserDb = windowRmsDb(res.bus, 4.5, 5.5);
+    const recoveredDb = windowRmsDb(res.bus, 7.0, 7.6);
+    expect(undisturbedDb - lateRiserDb).toBeGreaterThan(8.5);
+    expect(Math.abs(recoveredDb - undisturbedDb)).toBeLessThan(0.1);
   });
 });

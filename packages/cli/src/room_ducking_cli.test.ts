@@ -1,8 +1,13 @@
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { BaseSfxSampleRate, encodeWavPcm16 } from '@onset/engine/baseassets';
-import { decodeStereoFloat32PCM, MixSampleRate, newToolchain, rmsToDB } from '@onset/engine/mediaprobe';
+import {
+  decodeStereoFloat32PCM,
+  MixSampleRate,
+  measureAudioLevels,
+  newToolchain,
+  rmsToDB,
+} from '@onset/engine/mediaprobe';
 import { describe, expect, it } from 'vitest';
 import { currentEnvironment } from './cli';
 import { hasFfmpeg, makeClip, Buffer as OutBuffer, run, tempDir } from './testutil';
@@ -51,16 +56,6 @@ function windowRmsDb(bus: [Float64Array, Float64Array], startSec: number, endSec
     count += 2;
   }
   return count > 0 ? rmsToDB(Math.sqrt(sumSq / count)) : -120;
-}
-
-function measureMaxVolumeDb(filePath: string): number {
-  const tc = newToolchain(currentEnvironment());
-  const ran = spawnSync(tc.ffmpegPath(), ['-hide_banner', '-i', filePath, '-af', 'volumedetect', '-f', 'null', '-'], {
-    encoding: 'utf8',
-  });
-  const m = /max_volume:\s*([+-]?\d+(?:\.\d+)?)\s*dB/.exec(ran.stderr || '');
-  if (!m) throw new Error(`volumedetect 未输出 max_volume：${ran.stderr}`);
-  return Number(m[1]);
 }
 
 async function runJson(args: string[]): Promise<{ code: number; envelope: any; stderr: string }> {
@@ -216,9 +211,9 @@ describe('Wave 10-D: shared-room reverb bus & event-driven BGM ducking CLI/MCP',
       expect(undisturbedDb - hit2Db).toBeGreaterThan(8.0);
       expect(undisturbedDb - hit2Db).toBeLessThan(11.0);
 
-      // Verify (3) zero clipping in final premaster.wav and candidate.mp4 (max_volume <= -0.5 dB)
-      expect(measureMaxVolumeDb(path.join(audioDir, 'premaster.wav'))).toBeLessThanOrEqual(-0.5);
-      expect(measureMaxVolumeDb(path.join(audioDir, 'candidate.mp4'))).toBeLessThanOrEqual(-0.5);
+      // Verify (3) zero clipping in final premaster.wav and candidate.mp4 via mediaprobe
+      expect(measureAudioLevels(tc, path.join(audioDir, 'premaster.wav')).sample_peak_db).toBeLessThanOrEqual(-0.5);
+      expect(measureAudioLevels(tc, path.join(audioDir, 'candidate.mp4')).sample_peak_db).toBeLessThanOrEqual(-0.5);
 
       // Verify (4) --duck-events auto extracts from non-bed SFX cues cleanly
       const autoRes = await runJson([
@@ -265,6 +260,24 @@ describe('Wave 10-D: shared-room reverb bus & event-driven BGM ducking CLI/MCP',
       expect(sheetRes.code, JSON.stringify(sheetRes.envelope)).toBe(0);
       expect(sheetRes.envelope.data.room_preset).toBe('intimate');
       expect(sheetRes.envelope.data.duck_event_count).toBe(1);
+
+      // Verify (6) when no SFX cues exist, room_preset is omitted from returned data (matches actual DSP)
+      fs.writeFileSync(cueSheetPath, JSON.stringify({ schema: 1, cues: [] }));
+      const noSfxRes = await runJson([
+        'audio',
+        'mix',
+        '--project-root',
+        root,
+        '--primary-music',
+        'assets/bgm.wav',
+        '--expect-frames',
+        '120',
+        '--room',
+        'studio',
+        '--replace',
+      ]);
+      expect(noSfxRes.code, JSON.stringify(noSfxRes.envelope)).toBe(0);
+      expect(noSfxRes.envelope.data.room_preset).toBeUndefined();
     },
     60_000,
   );

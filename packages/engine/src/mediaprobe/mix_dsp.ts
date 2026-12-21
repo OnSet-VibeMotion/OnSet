@@ -15,7 +15,7 @@ import {
 import type { StereoBuffer } from '../foley/presets_ui';
 import { applyRoomReverbInPlace, type RoomPresetId } from '../foley/room_reverb';
 import { atomicWrite } from '../fsutil';
-import { goRound } from './gofmt';
+import { formatFixed, goRound } from './gofmt';
 import { commandError } from './run';
 import type { Toolchain } from './toolchain';
 
@@ -139,8 +139,8 @@ export async function applyEventDuckingToStem(
   }
   const minGainDb = minGain >= 1 ? 0 : 20 * Math.log10(Math.max(1e-6, minGain));
   return {
-    minGainDb: Number(minGainDb.toFixed(2)),
-    duckedFraction: Number((ducked / samples).toFixed(4)),
+    minGainDb: Number(formatFixed(minGainDb, 2)),
+    duckedFraction: Number(formatFixed(ducked / samples, 4)),
   };
 }
 

@@ -221,7 +221,7 @@ function makeChannelTank(
   const rateScale = params.sampleRate / DefaultSampleRate;
   const damp = Math.min(0.95, Math.max(0, params.damping));
   const combs: DampedComb[] = combBases.map((base) => {
-    const jitter = Math.round((params.jitterFn() - 0.5) * 6);
+    const jitter = goRound((params.jitterFn() - 0.5) * 6);
     const len = Math.max(16, goRound(base * rateScale * params.roomScale) + jitter);
     const feedback = Math.min(0.992, Math.max(0.05, 10 ** ((-3 * len) / (params.rt60Sec * params.sampleRate))));
     return { buf: new Float64Array(len), idx: 0, feedback, damp, lpState: 0 };

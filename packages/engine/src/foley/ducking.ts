@@ -7,7 +7,7 @@
  * - 多事件重叠区间按 min(gain) 自动合并，并施加 1ms 零相位对称微平滑消除交点斜率拐角与咔哒声。
  */
 import fs from 'node:fs';
-import { goPathError, goRound } from '../gofmt';
+import { formatFixed, goPathError, goRound } from '../gofmt';
 import type { StereoBuffer } from './presets_ui';
 
 export const DuckEventKinds = ['hit', 'vo', 'whoosh', 'riser'] as const;
@@ -215,7 +215,7 @@ export function extractDuckEventsFromFoleyTraces(
     if (!kind) continue;
     out.push({
       tSec: Math.max(0, tr.start_sample / sampleRate),
-      durationSec: Math.min(2.0, Math.max(0.04, tr.duration_samples / sampleRate)),
+      durationSec: Math.max(0.04, tr.duration_samples / sampleRate),
       kind,
       ...(overrides.defaultDuckDb !== undefined ? { duckDb: overrides.defaultDuckDb } : {}),
     });
@@ -236,7 +236,7 @@ export function extractDuckEventsFromMixCues(
     const kind = classifyCueFileKind(cue.file ?? '');
     out.push({
       tSec: Math.max(0, cue.start / sampleRate),
-      durationSec: Math.min(2.0, Math.max(0.05, cue.length / sampleRate)),
+      durationSec: Math.max(0.05, cue.length / sampleRate),
       kind,
       ...(overrides.defaultDuckDb !== undefined ? { duckDb: overrides.defaultDuckDb } : {}),
     });
@@ -388,7 +388,7 @@ export function applyDucking(
   return {
     bus: out,
     envelope,
-    minGainDb: Number(minGainDb.toFixed(2)),
-    duckedFraction: len > 0 ? Number((duckedCount / len).toFixed(4)) : 0,
+    minGainDb: Number(formatFixed(minGainDb, 2)),
+    duckedFraction: len > 0 ? Number(formatFixed(duckedCount / len, 4)) : 0,
   };
 }

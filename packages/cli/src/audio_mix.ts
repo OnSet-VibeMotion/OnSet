@@ -273,9 +273,11 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
             outputs: await hashes(MixOutputs.map((name) => path.join(work, name))),
           }) + '\n',
         );
+        const latestCues = readMixCues(root, sheet, fps, frames, { anchorsFile });
         if (
           marshal(await hashes(inputs)) !== marshal(sourceHashes) ||
-          marshal(readMixCues(root, sheet, fps, frames, { anchorsFile })) !== marshal(cues)
+          marshal(latestCues) !== marshal(cues) ||
+          marshal(resolveMixDspOptions(root, sheet, latestCues, p).signaturePart) !== marshal(dsp.signaturePart)
         ) {
           throw new Error('混音输入在执行期间发生变化');
         }
@@ -308,8 +310,8 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
           data: {
             ...data,
             ...(stitched ? { total_frames: stitched.totalFrames } : {}),
-            ...(dsp.room ? { room_preset: dsp.room } : {}),
-            ...(dsp.duckEvents.length > 0 ? { duck_event_count: dsp.duckEvents.length } : {}),
+            ...(report.room_preset ? { room_preset: report.room_preset } : {}),
+            ...(report.duck_event_count !== undefined ? { duck_event_count: report.duck_event_count } : {}),
             reused: false,
             ...(report.clamped_cues.length > 0 ? { clamped_cues: report.clamped_cues } : {}),
           },
