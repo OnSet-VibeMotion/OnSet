@@ -157,6 +157,46 @@ describe('analyzeContinuity', () => {
     expect(report.ok).toBe(true);
   });
 
+  it('does not misclassify sequential full-screen images as background and detects bare hard cuts', () => {
+    const samples: ContinuitySample[] = [];
+    for (let i = 0; i <= 15; i++) {
+      const t = Number((i * 0.2).toFixed(2));
+      const idx = t < 1.0 ? 1 : t < 2.0 ? 2 : 3;
+      samples.push({
+        t,
+        frame: Math.round(t * 30),
+        elements: [box(`#fullscreen-photo-${idx}`, 0, 0, 1920, 1080, { kind: 'img' })],
+      });
+    }
+    const report = analyzeContinuity(samples, { widthPx: 1920, heightPx: 1080 });
+    expect(report.considered_boundaries).toBe(2);
+    expect(report.bare_count).toBe(2);
+    expect(report.carry_score).toBe(0);
+    expect(report.ok).toBe(false);
+  });
+
+  it('still filters explicitly tagged partial-duration background elements', () => {
+    const samples: ContinuitySample[] = [];
+    for (let i = 0; i <= 10; i++) {
+      const t = Number((i * 0.2).toFixed(2));
+      const beat = t < 1.0 ? 1 : 2;
+      samples.push({
+        t,
+        frame: Math.round(t * 30),
+        elements: [
+          box(`#bg-${beat}`, 0, 0, 1920, 1080, { is_background: true }),
+          box('#hero', beat === 1 ? 200 : 900, 300, 300, 200, { kind: 'svg' }),
+          box(`#copy-${beat}`, 200, 100, 900, 140, { kind: 'text' }),
+        ],
+      });
+    }
+    const report = analyzeContinuity(samples, { widthPx: 1920, heightPx: 1080 });
+    expect(report.carried_count).toBe(1);
+    expect(report.carry_score).toBe(1);
+    expect(report.boundaries[0]!.exiting_ids).not.toContain('#bg-1');
+    expect(report.boundaries[0]!.entering_ids).not.toContain('#bg-2');
+  });
+
   it('extractMotionTracks filters stationary backgrounds and normalizes coordinates to 1080p', () => {
     const samples: ContinuitySample[] = [
       { t: 0, frame: 0, elements: [box('#bg', 0, 0, 960, 540), box('#pill', 100, 200, 100, 50)] },

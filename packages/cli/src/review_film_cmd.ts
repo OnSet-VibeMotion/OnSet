@@ -41,6 +41,12 @@ function parseShotDurations(raw: string): number[] {
   });
 }
 
+function finiteThreshold(value: unknown, fallback: number): number {
+  if (value === undefined || value === null || value === '') return fallback;
+  const n = num(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 function durationsFromScenesDir(scenesDir: string, rootDir: string, fps: number): number[] {
   const planned = schedule.plan(scenesDir, inProject(rootDir) ? rootDir : undefined);
   const segments = review.reviewSegments(planned, fps);
@@ -161,17 +167,16 @@ defineOp({
     let shotDurations = parseShotDurations(str(p.shot_durations));
     const scenesDir = str(p.scenes).trim();
 
+    const hasAnyInput = Boolean(sceneDir || videoPath || scenesDir || shotDurations.length > 0);
     const runContinuity = explicitFlags ? bool(p.continuity) : Boolean(sceneDir);
     const runLegibility = explicitFlags ? bool(p.legibility) : Boolean(sceneDir);
-    const runRhythm = explicitFlags
-      ? bool(p.rhythm)
-      : Boolean(videoPath || sceneDir || scenesDir || shotDurations.length > 0);
+    const runRhythm = explicitFlags ? bool(p.rhythm) : hasAnyInput;
 
-    if (!runContinuity && !runRhythm && !runLegibility) {
-      throw new ParamError('请至少提供 target / scene / video / scenes / shot_durations 中的一项输入');
-    }
     if ((runContinuity || runLegibility) && !sceneDir) {
       throw new ParamError('启用 continuity 或 legibility 探针必须提供 HTML 镜头目录（target 或 scene）');
+    }
+    if (!hasAnyInput || (!runContinuity && !runRhythm && !runLegibility)) {
+      throw new ParamError('请至少提供 target / scene / video / scenes / shot_durations 中的一项输入');
     }
 
     const timeoutNs = positiveDuration(p.timeout, 'timeout');
@@ -197,8 +202,9 @@ defineOp({
         };
 
     let continuityReport: sceneqa.ContinuityReport | undefined;
+    let sampledBeatDurations: number[] = [];
     let extractedTracks: sceneqa.ElementMotionTrack[] = [];
-    if (runContinuity && sceneDir) {
+    if (sceneDir && (runContinuity || runRhythm)) {
       const res = await sceneqa.probeContinuity({
         sceneDir,
         entry: str(p.entry) || undefined,
@@ -207,13 +213,14 @@ defineOp({
         widthPx: geom.widthPx,
         heightPx: geom.heightPx,
         sampleHz,
-        minCarryScore: num(p.min_carry_score) || 0.5,
+        minCarryScore: finiteThreshold(p.min_carry_score, 0.5),
         env,
         signal: effectiveSignal,
         timeoutMs,
       });
-      continuityReport = res.report;
       extractedTracks = res.tracks;
+      sampledBeatDurations = res.report.beat_durations_seconds;
+      if (runContinuity) continuityReport = res.report;
     }
 
     let legibilityReport: sceneqa.LegibilityReport | undefined;
@@ -226,8 +233,8 @@ defineOp({
         widthPx: geom.widthPx,
         heightPx: geom.heightPx,
         sampleHz,
-        minEmHeightPx: num(p.min_em_px) || sceneqa.DefaultMinEmHeightPx,
-        minAspectSquash: num(p.min_aspect_squash) || sceneqa.DefaultMinAspectSquash,
+        minEmHeightPx: finiteThreshold(p.min_em_px, sceneqa.DefaultMinEmHeightPx),
+        minAspectSquash: finiteThreshold(p.min_aspect_squash, sceneqa.DefaultMinAspectSquash),
         safeZones,
         env,
         signal: effectiveSignal,
@@ -247,10 +254,10 @@ defineOp({
         if (!(rate > 0)) rate = 30;
         shotDurations = durationsFromScenesDir(scenesDir, rootDir, rate);
       }
-      if (shotDurations.length === 0 && continuityReport && continuityReport.beat_durations_seconds.length > 0) {
-        shotDurations = continuityReport.beat_durations_seconds;
+      if (shotDurations.length === 0 && sampledBeatDurations.length > 0) {
+        shotDurations = sampledBeatDurations;
       }
-      const minCadenceCv = num(p.min_cadence_cv) || sceneqa.DefaultMinCadenceCv;
+      const minCadenceCv = finiteThreshold(p.min_cadence_cv, sceneqa.DefaultMinCadenceCv);
       if (videoPath) {
         const toolchain = mediaprobe.newToolchain(env);
         rhythmReport = await sceneqa.probeVideoRhythm(toolchain, videoPath, {

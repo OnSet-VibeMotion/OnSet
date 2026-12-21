@@ -26,7 +26,7 @@ window.__onsetTrack = (tSeconds: number, frame: number) => Array<{
   - `carried`：至少一个非背景元素跨越边界并在前后半窗内产生明显位移（1080p 归一化 ≥18px）、缩放（≥8%）或 `morph_signature` 形变；
   - `anchored`：静态框体元素跨边界保持不动而内部内容替换（计 0.5 分）；
   - `bare`：零承接整屏硬切（幻灯片感，计 0 分）。
-- **豁免与得分**：连续 ≥3 处间隔 ≤0.65s 的快切脉冲记为 `staccato_burst` 豁免；显式 `end-card`/`outro` 或长片尾部 15% 内的落版卡记为 `end_card` 豁免。得分 `carry_score = (carried + 0.5 * anchored) / considered_boundaries`（默认通过阈值 `>= 0.50`）。
+- **豁免与得分**：连续 ≥3 处间隔 ≤0.65s 的快切脉冲记为 `staccato_burst` 豁免；显式 `end-card`/`outro`/`logo-card` 标签，或同时满足「最后一个边界、总时长 ≥4s、位于最后 15% 且距结尾 ≤ min(1.5s, 20% × duration)」的落版卡记为 `end_card` 豁免。得分 `carry_score = (carried + 0.5 * anchored) / considered_boundaries`（默认通过阈值 `>= 0.50`）。
 
 ## 2. 节奏变异、呼吸停顿与动效曲线爆发度（`sceneqa/rhythm.ts`）
 

@@ -1,13 +1,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import * as sceneqa from '@onset/engine/sceneqa';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { execute } from './cli';
 import { Buffer as BufferOut } from './testutil';
 import { CompactCoreOps, describeToolCatalog, describeTools, searchTools, toolCategory } from './toolsmcp';
 
 const tempDirs: string[] = [];
 afterEach(() => {
+  vi.restoreAllMocks();
   while (tempDirs.length > 0) fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
 });
 
@@ -82,11 +84,141 @@ describe('review_film CLI & MCP integration', () => {
     expect(await execute(['review', 'film', '--continuity'], out1, err1)).toBe(1);
     expect(err1.text).toContain('HTML 镜头目录');
 
+    const outRhythmEmpty = new BufferOut();
+    const errRhythmEmpty = new BufferOut();
+    expect(await execute(['review', 'film', '--rhythm', '--strict'], outRhythmEmpty, errRhythmEmpty)).toBe(1);
+    expect(errRhythmEmpty.text).toContain('请至少提供');
+
     const out2 = new BufferOut();
     const err2 = new BufferOut();
     expect(
       await execute(['review', 'film', '--rhythm', '--shot-durations', '1,2,3', '--safe-zones', 'bad'], out2, err2),
     ).toBe(1);
     expect(err2.text).toContain('safe_zones');
+  });
+
+  it('preserves explicit zero thresholds instead of substituting defaults', async () => {
+    const out = new BufferOut();
+    const err = new BufferOut();
+    const code = await execute(
+      ['review', 'film', '--rhythm', '--shot-durations', '2,2,2', '--min-cadence-cv', '0', '--strict', '--json'],
+      out,
+      err,
+    );
+    expect(code).toBe(0);
+    const parsed = JSON.parse(out.text);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.data.ok).toBe(true);
+    expect(parsed.data.rhythm.cadence.min_cv_threshold).toBe(0);
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-review-zero-'));
+    tempDirs.push(tmp);
+    const contSpy = vi.spyOn(sceneqa, 'probeContinuity').mockResolvedValue({
+      report: sceneqa.analyzeContinuity([], { minCarryScore: 0 }),
+      samples: [],
+      tracks: [],
+    });
+    const legSpy = vi.spyOn(sceneqa, 'probeLegibility').mockResolvedValue({
+      report: sceneqa.analyzeLegibility([], { minEmHeightPx: 0, minAspectSquash: 0 }),
+      samples: [],
+    });
+    const out2 = new BufferOut();
+    const err2 = new BufferOut();
+    const code2 = await execute(
+      [
+        'review',
+        'film',
+        '--scene',
+        tmp,
+        '--continuity',
+        '--legibility',
+        '--min-carry-score',
+        '0',
+        '--min-em-px',
+        '0',
+        '--min-aspect-squash',
+        '0',
+        '--json',
+      ],
+      out2,
+      err2,
+    );
+    expect(code2).toBe(0);
+    expect(contSpy.mock.calls[0]?.[0].minCarryScore).toBe(0);
+    expect(legSpy.mock.calls[0]?.[0].minEmHeightPx).toBe(0);
+    expect(legSpy.mock.calls[0]?.[0].minAspectSquash).toBe(0);
+  });
+
+  it('samples HTML scene tracks & beat durations for standalone --rhythm without emitting continuity', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-review-rhythm-html-'));
+    tempDirs.push(tmp);
+    // Linear (mushy, t80 = 0.80) motion + uniform beat durations, with continuity ok=false
+    const linearTrack: sceneqa.ElementMotionTrack = {
+      id: '#card',
+      kind: 'box',
+      samples: [0, 0.2, 0.4, 0.6, 0.8, 1.0].map((t) => ({
+        t,
+        x: 200 + t * 500,
+        y: 300,
+        width: 200,
+        height: 120,
+        opacity: 1,
+      })),
+    };
+    const fakeContReport = {
+      ...sceneqa.analyzeContinuity([]),
+      ok: false,
+      carry_score: 0,
+      beat_durations_seconds: [1.0, 1.0, 1.0],
+    };
+    const spy = vi.spyOn(sceneqa, 'probeContinuity').mockResolvedValue({
+      report: fakeContReport,
+      samples: [],
+      tracks: [linearTrack],
+    });
+
+    const out = new BufferOut();
+    const err = new BufferOut();
+    const code = await execute(['review', 'film', '--scene', tmp, '--rhythm', '--strict', '--json'], out, err);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(code).toBe(1);
+    const parsed = JSON.parse(out.text);
+    expect(parsed.ok).toBe(false);
+
+    // Non-strict run exposes structured rhythm evaluation without continuity payload
+    const out2 = new BufferOut();
+    const err2 = new BufferOut();
+    const code2 = await execute(['review', 'film', '--scene', tmp, '--rhythm', '--json'], out2, err2);
+    expect(code2).toBe(0);
+    const parsed2 = JSON.parse(out2.text);
+    expect(parsed2.data.continuity).toBeUndefined();
+    expect(parsed2.data.rhythm.motion_snap.evaluated).toBe(true);
+    expect(parsed2.data.rhythm.motion_snap.ok).toBe(false);
+    expect(parsed2.data.rhythm.cadence.evaluated).toBe(true);
+    expect(parsed2.data.rhythm.cadence.uniform_slideshow).toBe(true);
+
+    // When rhythm passes, continuity.ok=false must NOT fail standalone --rhythm --strict
+    const snappyTrack: sceneqa.ElementMotionTrack = {
+      id: '#card',
+      kind: 'box',
+      samples: [0, 0.1, 0.2, 0.4, 0.6, 0.8, 1.0].map((t) => ({
+        t,
+        x: 200 + (1 - (1 - t) ** 4) * 500,
+        y: 300,
+        width: 200,
+        height: 120,
+        opacity: 1,
+      })),
+    };
+    spy.mockResolvedValue({
+      report: { ...fakeContReport, beat_durations_seconds: [0.8, 2.6, 1.1] },
+      samples: [],
+      tracks: [snappyTrack],
+    });
+    const out3 = new BufferOut();
+    const err3 = new BufferOut();
+    const code3 = await execute(['review', 'film', '--scene', tmp, '--rhythm', '--strict', '--json'], out3, err3);
+    expect(code3).toBe(0);
+    expect(JSON.parse(out3.text).data.continuity).toBeUndefined();
   });
 });

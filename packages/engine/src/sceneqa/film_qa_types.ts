@@ -302,6 +302,8 @@ export interface LegibilityReport {
   height_px: number;
   duration_seconds: number;
   sample_hz: number;
+  requested_sample_hz?: number;
+  sampling_capped?: boolean;
   samples_count: number;
   thresholds: {
     min_em_height_px: number;

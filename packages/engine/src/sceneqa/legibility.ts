@@ -142,7 +142,7 @@ export function parseOverlaySafeZones(raw: string): OverlaySafeZone[] {
 /** 纯 TS 3D/透视文字可读性评估器：按阅读窗口检查 1080p 归一化字高、透视压扁比、视口包容与安全区碰撞。 */
 export function analyzeLegibility(
   samplesInput: readonly LegibilitySample[],
-  opts: LegibilityOptions & { sampleHz?: number } = {},
+  opts: LegibilityOptions & { sampleHz?: number; requestedSampleHz?: number; samplingCapped?: boolean } = {},
 ): LegibilityReport {
   const widthPx = opts.widthPx && opts.widthPx > 0 ? opts.widthPx : 1920;
   const heightPx = opts.heightPx && opts.heightPx > 0 ? opts.heightPx : 1080;
@@ -166,26 +166,47 @@ export function analyzeLegibility(
         ? round2((samples.length - 1) / durationSeconds)
         : DefaultLegibilitySampleHz;
 
-  interface Obs {
-    t: number;
-    item: RawLegibleItem;
+  type Obs = { t: number; item: RawLegibleItem };
+  type ObsSeg = { id: string; normText: string; winKey: string; lastIdx: number; lastT: number; obs: Obs[] };
+  const steps: number[] = [];
+  for (let i = 1; i < samples.length; i++) {
+    const dt = samples[i]!.t - samples[i - 1]!.t;
+    if (dt > 1e-6) steps.push(dt);
   }
-  const byId = new Map<string, Obs[]>();
-  for (const s of samples) {
+  const maxGap = steps.length > 0 ? Math.max(median(steps) * 3, 0.5) : Infinity;
+
+  const segments: ObsSeg[] = [];
+  const activeById = new Map<string, ObsSeg>();
+  for (let idx = 0; idx < samples.length; idx++) {
+    const s = samples[idx]!;
     for (const item of s.items) {
-      const op = item.opacity ?? 1;
-      if (op < minOpacity) continue;
-      if (!item.text || !item.text.trim()) continue;
-      const list = byId.get(item.id) ?? [];
-      list.push({ t: s.t, item });
-      byId.set(item.id, list);
+      if ((item.opacity ?? 1) < minOpacity) continue;
+      const normText = item.text ? item.text.replace(/\s+/g, ' ').trim() : '';
+      if (!normText) continue;
+      const winKey = item.read_window ? `${item.read_window[0]}:${item.read_window[1]}` : '';
+      const prev = activeById.get(item.id);
+      if (
+        prev &&
+        idx <= prev.lastIdx + 1 &&
+        s.t - prev.lastT <= maxGap &&
+        prev.normText === normText &&
+        prev.winKey === winKey
+      ) {
+        prev.obs.push({ t: s.t, item });
+        prev.lastIdx = idx;
+        prev.lastT = s.t;
+      } else {
+        const seg: ObsSeg = { id: item.id, normText, winKey, lastIdx: idx, lastT: s.t, obs: [{ t: s.t, item }] };
+        segments.push(seg);
+        activeById.set(item.id, seg);
+      }
     }
   }
 
   const itemReports: LegibilityItemReport[] = [];
   const issues: LegibilityIssue[] = [];
 
-  for (const [id, obsList] of byId) {
+  for (const { id, obs: obsList } of segments) {
     const firstT = obsList[0]!.t;
     const lastT = obsList[obsList.length - 1]!.t;
     const span = lastT - firstT;
@@ -315,10 +336,13 @@ export function analyzeLegibility(
   const passedCount = itemReports.filter((i) => i.ok).length;
   const failedCount = itemReports.length - passedCount;
   const ok = failedCount === 0;
+  const capNote = opts.samplingCapped
+    ? `（采样受限：实际 ${formatFixed(sampleHz, 2)}Hz < 请求 ${formatFixed(opts.requestedSampleHz ?? sampleHz, 2)}Hz）`
+    : '';
   const summary =
     itemReports.length === 0
-      ? '未采集到可见文字项（PASS）。'
-      : `3D/透视文字可读性（${ok ? 'PASS' : 'FAIL'}）：评估 ${itemReports.length} 项（通过 ${passedCount} / 失败 ${failedCount}，问题 ${issues.length} 条）。`;
+      ? `未采集到可见文字项（PASS）${capNote}。`
+      : `3D/透视文字可读性（${ok ? 'PASS' : 'FAIL'}）：评估 ${itemReports.length} 项（通过 ${passedCount} / 失败 ${failedCount}，问题 ${issues.length} 条）${capNote}。`;
 
   return {
     schema_version: LegibilitySchemaVersion,
@@ -327,6 +351,7 @@ export function analyzeLegibility(
     height_px: heightPx,
     duration_seconds: round3(durationSeconds),
     sample_hz: sampleHz,
+    ...(opts.samplingCapped ? { requested_sample_hz: opts.requestedSampleHz ?? sampleHz, sampling_capped: true } : {}),
     samples_count: samples.length,
     thresholds: {
       min_em_height_px: minEmHeightPx,
@@ -346,9 +371,16 @@ export function analyzeLegibility(
 /** 启动无头 Chromium 按指定频率采样 CSS-3D DOM 文字与 window.__onsetLegible(t)，评估 3D 可读性与安全区碰撞。 */
 export async function probeLegibility(options: ProbeLegibilityOptions): Promise<ProbeLegibilityResult> {
   const sampleHz = options.sampleHz && options.sampleHz > 0 ? options.sampleHz : DefaultLegibilitySampleHz;
-  const maxSamples = options.maxSamples && options.maxSamples > 0 ? options.maxSamples : 120;
+  const explicitMax = options.maxSamples && options.maxSamples > 0 ? Math.floor(options.maxSamples) : undefined;
   return withSceneSession(options, async (session) => {
+    const needed = session.durationSeconds > 0 ? Math.max(1, Math.ceil(session.durationSeconds * sampleHz)) + 1 : 1;
+    const maxSamples = explicitMax ?? needed;
     const timestamps = buildSampleTimestamps(session.durationSeconds, sampleHz, maxSamples);
+    const samplingCapped = explicitMax !== undefined && timestamps.length < needed;
+    const effectiveHz =
+      samplingCapped && session.durationSeconds > 0 && timestamps.length > 1
+        ? round2((timestamps.length - 1) / session.durationSeconds)
+        : sampleHz;
     const samples: LegibilitySample[] = [];
     for (const t of timestamps) {
       const frame = goRound(t * session.fps);
@@ -359,7 +391,8 @@ export async function probeLegibility(options: ProbeLegibilityOptions): Promise<
       ...options,
       widthPx: session.widthPx,
       heightPx: session.heightPx,
-      sampleHz,
+      sampleHz: effectiveHz,
+      ...(samplingCapped ? { samplingCapped: true, requestedSampleHz: sampleHz } : {}),
     });
     return { report, samples };
   });

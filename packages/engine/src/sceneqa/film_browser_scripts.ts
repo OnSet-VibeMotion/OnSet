@@ -175,7 +175,46 @@ export function buildLegibilitySampleScript(frame: number, atSeconds: number): s
       return [Number.isFinite(px) ? px : w / 2, Number.isFinite(py) ? py : h / 2, Number.isFinite(pz) ? pz : 0];
     };
 
-    /** 组合元素及祖先链的 CSS transform 与 perspective，对元素中心局部基向量做 4x4 齐次投影，求精确 scaleX/scaleY/aspectSquash。 */
+    const parseLen = (tok, basis) => { const v = parseFloat(tok); return !tok || !Number.isFinite(v) ? 0 : tok.endsWith('%') ? (v / 100) * basis : v; };
+    const parseScaleVal = (tok, fb) => { const v = parseFloat(tok); return tok === undefined || !Number.isFinite(v) ? fb : tok.endsWith('%') ? v / 100 : v; };
+    const parseAngleDeg = (tok) => {
+      const v = parseFloat(tok);
+      if (!tok || !Number.isFinite(v)) return 0;
+      return tok.endsWith('rad') ? (v * 180) / Math.PI : tok.endsWith('grad') ? v * 0.9 : tok.endsWith('turn') ? v * 360 : v;
+    };
+
+    /** 按 CSS Transforms L2 规定顺序组合独立属性与 transform：translate → rotate → scale → transform。 */
+    const buildElementMatrix = (cs, elW, elH) => {
+      const hasTr = Boolean(cs.translate && cs.translate !== 'none');
+      const hasRo = Boolean(cs.rotate && cs.rotate !== 'none');
+      const hasSc = Boolean(cs.scale && cs.scale !== 'none');
+      const hasTf = Boolean(cs.transform && cs.transform !== 'none');
+      if (!hasTr && !hasRo && !hasSc && !hasTf) return null;
+      const mat = new DOMMatrix();
+      if (hasTr) {
+        const p = cs.translate.trim().split(/\\s+/);
+        mat.translateSelf(parseLen(p[0], elW), p[1] ? parseLen(p[1], elH) : 0, p[2] ? parseLen(p[2], 0) : 0);
+      }
+      if (hasRo) {
+        const p = cs.rotate.trim().split(/\\s+/);
+        if (p.length === 1) mat.rotateAxisAngleSelf(0, 0, 1, parseAngleDeg(p[0]));
+        else if (p.length === 2) {
+          const ax = p[0].toLowerCase();
+          mat.rotateAxisAngleSelf(ax === 'x' ? 1 : 0, ax === 'y' ? 1 : 0, ax === 'z' ? 1 : 0, parseAngleDeg(p[1]));
+        } else if (p.length >= 4) {
+          mat.rotateAxisAngleSelf(parseFloat(p[0]) || 0, parseFloat(p[1]) || 0, parseFloat(p[2]) || 0, parseAngleDeg(p[3]));
+        }
+      }
+      if (hasSc) {
+        const p = cs.scale.trim().split(/\\s+/);
+        const sx = parseScaleVal(p[0], 1);
+        mat.scaleSelf(sx, p[1] !== undefined ? parseScaleVal(p[1], sx) : sx, p[2] !== undefined ? parseScaleVal(p[2], 1) : 1);
+      }
+      if (hasTf) mat.multiplySelf(new DOMMatrix(cs.transform));
+      return mat;
+    };
+
+    /** 组合元素及祖先链的独立变换属性、CSS transform 与 perspective，对元素中心局部基向量做 4x4 齐次投影。 */
     const computeProjectionMetrics = (el, fallbackRect) => {
       const w = el.offsetWidth || fallbackRect.width || 100;
       const h = el.offsetHeight || fallbackRect.height || 32;
@@ -188,17 +227,19 @@ export function buildLegibilitySampleScript(frame: number, atSeconds: number): s
       let cur = el;
       while (cur && cur.nodeType === 1 && cur !== document.documentElement) {
         const cs = getComputedStyle(cur);
-        if (cs.transform && cs.transform !== 'none') {
-          try {
-            const [ox, oy, oz] = parseOrigin(cs.transformOrigin, cur.offsetWidth || w, cur.offsetHeight || h);
-            const mat = new DOMMatrix(cs.transform);
+        const curW = cur.offsetWidth || w;
+        const curH = cur.offsetHeight || h;
+        try {
+          const mat = buildElementMatrix(cs, curW, curH);
+          if (mat) {
+            const [ox, oy, oz] = parseOrigin(cs.transformOrigin, curW, curH);
             pts = pts.map((p) => {
               const shifted = new DOMPoint(p.x - ox * p.w, p.y - oy * p.w, p.z - oz * p.w, p.w);
               const t = mat.transformPoint(shifted);
               return new DOMPoint(t.x + ox * t.w, t.y + oy * t.w, t.z + oz * t.w, t.w);
             });
-          } catch (_) {}
-        }
+          }
+        } catch (_) {}
         const parent = cur.parentElement;
         if (parent && parent !== document.documentElement) {
           const pcs = getComputedStyle(parent);

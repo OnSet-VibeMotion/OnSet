@@ -124,10 +124,43 @@ function raceWithSignal<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
   });
 }
 
+interface RawPageError {
+  kind?: string;
+  message?: string;
+  source?: string;
+}
+
 function formatCdpException(details: unknown): string {
   const d = details as { text?: string; exception?: { description?: string } } | undefined;
   const raw = d?.exception?.description || d?.text || 'Runtime.evaluate failed';
   return raw.split('\n')[0] ?? raw;
+}
+
+function formatPageErrors(errors: readonly RawPageError[]): string {
+  const msgs: string[] = [];
+  for (const e of errors) {
+    const msg = (e.message || 'unknown error').trim();
+    const src = e.source ? ` (${e.source})` : '';
+    const line = `${e.kind || 'error'}: ${msg}${src}`;
+    if (!msgs.includes(line)) msgs.push(line);
+  }
+  return `合成初始化或运行期发生页面错误：${msgs.slice(0, 3).join('；')}`;
+}
+
+/** 接管异步创建的可关闭资源：即使调用方已先取消并执行完 finally，也在创建成功后立即关闭以防泄漏。 */
+function trackClosable<R extends { close(): Promise<void> }>(
+  promise: Promise<R>,
+  assign: (res: R) => void,
+  isCleanedUp: () => boolean,
+): Promise<R> {
+  promise.then(
+    (res) => {
+      if (isCleanedUp()) res.close().catch(() => {});
+      else assign(res);
+    },
+    () => {},
+  );
+  return promise;
 }
 
 /**
@@ -155,19 +188,31 @@ export async function withSceneSession<T>(
   }
   const timer = setTimeout(() => ac.abort(new Error(`QA 浏览器会话超时（>${timeoutMs}ms）`)), timeoutMs);
 
+  let cleanedUp = false;
   let server: StaticSceneServer | null = null;
   let transport: CDPTransport | null = null;
 
   try {
     ac.signal.throwIfAborted();
-    server = await raceWithSignal(ac.signal, startSceneStaticServer(sceneDir));
+    const serverPromise = trackClosable(
+      startSceneStaticServer(sceneDir),
+      (s) => {
+        server = s;
+      },
+      () => cleanedUp,
+    );
+    server = await raceWithSignal(ac.signal, serverPromise);
     const url = `${server.baseUrl}/${encodedPath}`;
-    transport = await raceWithSignal(
-      ac.signal,
+    const transportPromise = trackClosable(
       options.connect
         ? options.connect(url, widthPx, heightPx, ac.signal)
         : launchCDPBrowser(options.env ?? process.env, widthPx, heightPx, options.browserPath, ac.signal),
+      (t) => {
+        transport = t;
+      },
+      () => cleanedUp,
     );
+    transport = await raceWithSignal(ac.signal, transportPromise);
 
     const send = (method: string, params: Record<string, unknown> = {}, sid?: string) =>
       raceWithSignal(ac.signal, transport!.send(method, params, sid));
@@ -175,13 +220,26 @@ export async function withSceneSession<T>(
     const { targetId } = (await send('Target.createTarget', { url: 'about:blank' })) as { targetId: string };
     const { sessionId } = (await send('Target.attachToTarget', { targetId, flatten: true })) as { sessionId: string };
 
+    const cdpErrors: RawPageError[] = [];
     let loadResolve: (() => void) | null = null;
     const loadPromise = new Promise<void>((resolve) => {
       loadResolve = resolve;
     });
-    const off = transport.onEvent((method, _params, sid) => {
+    const off = transport.onEvent((method, params, sid) => {
       if (sid && sid !== sessionId) return;
-      if (method === 'Page.loadEventFired') loadResolve?.();
+      if (method === 'Page.loadEventFired') {
+        loadResolve?.();
+        return;
+      }
+      if (method === 'Runtime.exceptionThrown') {
+        const details = params.exceptionDetails as
+          | { text?: string; url?: string; lineNumber?: number; exception?: { description?: string } }
+          | undefined;
+        const src = details?.url
+          ? `${details.url}${details.lineNumber !== undefined ? `:${details.lineNumber + 1}` : ''}`
+          : '';
+        cdpErrors.push({ kind: 'exception', message: formatCdpException(details), source: src });
+      }
     });
 
     try {
@@ -200,17 +258,30 @@ export async function withSceneSession<T>(
       await raceWithSignal(ac.signal, loadPromise);
 
       const readyBudget = Math.max(1000, timeoutMs - (Date.now() - startedAt) - 1000);
+      const readyExpr = `(async () => {
+        const __ready = await (${buildWaitReadyScript(readyBudget)});
+        const __errors = Array.isArray(window.__onsetQAErrors) ? window.__onsetQAErrors.splice(0) : [];
+        return { ...__ready, errors: __errors };
+      })()`;
       const readyRes = await send(
         'Runtime.evaluate',
-        { expression: buildWaitReadyScript(readyBudget), awaitPromise: true, returnByValue: true },
+        { expression: readyExpr, awaitPromise: true, returnByValue: true },
         sessionId,
       );
       if (readyRes.exceptionDetails) {
         throw new Error(`等待合成就绪失败：${formatCdpException(readyRes.exceptionDetails)}`);
       }
-      const readyVal = (readyRes.result as { value?: { timedOut?: boolean; reason?: string } } | undefined)?.value;
+      const readyVal = (
+        readyRes.result as
+          | { value?: { ok?: boolean; timedOut?: boolean; reason?: string; errors?: RawPageError[] } }
+          | undefined
+      )?.value;
       if (readyVal?.timedOut) {
         throw new Error(readyVal.reason || '合成初始化等待超时');
+      }
+      const initErrors = [...cdpErrors.splice(0), ...(Array.isArray(readyVal?.errors) ? readyVal.errors : [])];
+      if (initErrors.length > 0) {
+        throw new Error(formatPageErrors(initErrors));
       }
 
       const session: SceneSession = {
@@ -223,25 +294,42 @@ export async function withSceneSession<T>(
         signal: ac.signal,
         async evaluate<R>(expression: string): Promise<R> {
           ac.signal.throwIfAborted();
+          if (cdpErrors.length > 0) throw new Error(formatPageErrors(cdpErrors.splice(0)));
+          const wrapped = `(async () => {
+            const __val = await (${expression});
+            const __errors = Array.isArray(window.__onsetQAErrors) ? window.__onsetQAErrors.splice(0) : [];
+            return { __onsetQaWrap: true, value: __val, errors: __errors };
+          })()`;
           const res = await send(
             'Runtime.evaluate',
-            { expression, awaitPromise: true, returnByValue: true },
+            { expression: wrapped, awaitPromise: true, returnByValue: true },
             sessionId,
           );
           if (res.exceptionDetails) {
             throw new Error(`探针脚本执行异常：${formatCdpException(res.exceptionDetails)}`);
           }
-          return (res.result as { value?: R } | undefined)?.value as R;
+          const raw = (res.result as { value?: unknown } | undefined)?.value;
+          const pageErrors = cdpErrors.splice(0);
+          if (raw && typeof raw === 'object' && (raw as { __onsetQaWrap?: boolean }).__onsetQaWrap === true) {
+            const env = raw as { value: R; errors?: RawPageError[] };
+            if (Array.isArray(env.errors) && env.errors.length > 0) pageErrors.push(...env.errors);
+            if (pageErrors.length > 0) throw new Error(formatPageErrors(pageErrors));
+            return env.value;
+          }
+          if (pageErrors.length > 0) throw new Error(formatPageErrors(pageErrors));
+          return raw as R;
         },
       };
 
       const result = await fn(session);
+      if (cdpErrors.length > 0) throw new Error(formatPageErrors(cdpErrors.splice(0)));
       await send('Target.closeTarget', { targetId }).catch(() => {});
       return result;
     } finally {
       off();
     }
   } finally {
+    cleanedUp = true;
     clearTimeout(timer);
     options.signal?.removeEventListener('abort', onParentAbort);
     if (transport) await transport.close().catch(() => {});

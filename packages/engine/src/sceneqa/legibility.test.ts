@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { afterEach, describe, expect, it } from 'vitest';
+import { buildLegibilitySampleScript } from './film_browser_scripts';
 import {
   analyzeLegibility,
   type LegibilitySample,
@@ -185,5 +187,334 @@ describe('legibility evaluator', () => {
     });
     expect(res.report.ok).toBe(true);
     expect(res.report.items[0]!.source).toBe('hook');
+  });
+
+  it('splits read windows per continuous appearance and on text change for reused DOM elements', () => {
+    const mk = (t: number, text: string, em: number, sq = 0.95): LegibilitySample => ({
+      t,
+      frame: Math.round(t * 30),
+      items: [makeItem('#title', text, 400, 300, 420, 60, { em_height_px: em, aspect_squash: sq })],
+    });
+    const samples: LegibilitySample[] = [
+      mk(0.0, 'First', 10, 0.3),
+      mk(0.2, 'First', 48),
+      mk(0.5, 'First', 48),
+      mk(0.8, 'First', 48),
+      mk(1.0, 'First', 10, 0.3),
+      { t: 2.0, frame: 60, items: [] },
+      { t: 3.0, frame: 90, items: [] },
+      mk(4.0, 'First', 10, 0.3),
+      mk(4.2, 'First', 48),
+      mk(4.5, 'First', 48),
+      mk(4.8, 'First', 48),
+      mk(5.0, 'First', 10, 0.3),
+      // Immediate text swap on the same #title element without an empty gap
+      mk(5.2, 'Second', 10, 0.3),
+      mk(5.4, 'Second', 46),
+      mk(5.7, 'Second', 46),
+      mk(6.0, 'Second', 46),
+      mk(6.2, 'Second', 10, 0.3),
+    ];
+    const report = analyzeLegibility(samples, { widthPx: 1920, heightPx: 1080 });
+    expect(report.ok).toBe(true);
+    expect(report.items_evaluated).toBe(3);
+    expect(report.issues).toEqual([]);
+  });
+
+  it('samples long compositions at full requested sampleHz by default and reports explicit caps honestly', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-leg-long-'));
+    tempDirs.push(dir);
+    fs.writeFileSync(path.join(dir, 'index.html'), '<html><body></body></html>', 'utf8');
+
+    const makeTransport = () => {
+      const listeners = new Set<(m: string, p: Record<string, unknown>, s?: string) => void>();
+      const sampledTimes: number[] = [];
+      const transport: CDPTransport = {
+        async send(method, params, sessionId) {
+          if (method === 'Target.createTarget') return { targetId: 't1' };
+          if (method === 'Target.attachToTarget') return { sessionId: 's1' };
+          if (method === 'Page.navigate') {
+            setTimeout(() => {
+              for (const fn of listeners) fn('Page.loadEventFired', {}, sessionId);
+            }, 2);
+            return { frameId: 'f1' };
+          }
+          if (method === 'Runtime.evaluate') {
+            const expr = String(params?.expression ?? '');
+            if (expr.includes('buildReady')) return { result: { value: { ok: true, timedOut: false, errors: [] } } };
+            const m = /const atSeconds = ([0-9.]+);/.exec(expr);
+            const t = m ? Number(m[1]) : 0;
+            sampledTimes.push(t);
+            const items =
+              t >= 0.05 && t <= 0.45
+                ? [makeItem('#brief-tiny', 'Tiny Flash', 400, 300, 180, 20, { em_height_px: 16, aspect_squash: 1 })]
+                : [];
+            return { result: { value: { t, frame: Math.round(t * 30), items } } };
+          }
+          return {};
+        },
+        onEvent(listener) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        async close() {},
+      };
+      return { transport, sampledTimes };
+    };
+
+    // Uncapped default: 60s @ 6Hz => 361 samples, catches brief 0.05-0.45s 16px text
+    const full = makeTransport();
+    const fullRes = await probeLegibility({
+      sceneDir: dir,
+      durationSeconds: 60,
+      sampleHz: 6,
+      connect: async () => full.transport,
+    });
+    expect(full.sampledTimes).toHaveLength(361);
+    expect(fullRes.report.ok).toBe(false);
+    expect(fullRes.report.sample_hz).toBe(6);
+    expect(fullRes.report.sampling_capped).toBeUndefined();
+    expect(fullRes.report.issues[0]!.code).toBe('legibility.too_small');
+
+    // Explicit cap: maxSamples=120 => reports sampling_capped=true and actual effective Hz
+    const capped = makeTransport();
+    const cappedRes = await probeLegibility({
+      sceneDir: dir,
+      durationSeconds: 60,
+      sampleHz: 6,
+      maxSamples: 120,
+      connect: async () => capped.transport,
+    });
+    expect(capped.sampledTimes).toHaveLength(120);
+    expect(cappedRes.report.sampling_capped).toBe(true);
+    expect(cappedRes.report.requested_sample_hz).toBe(6);
+    expect(cappedRes.report.sample_hz).toBeLessThan(2.5);
+    expect(cappedRes.report.summary).toContain('采样受限');
+  });
+
+  it('computes identical projection metrics for individual CSS scale and transform: scale() on self and ancestor', async () => {
+    class FakePoint {
+      constructor(
+        public x = 0,
+        public y = 0,
+        public z = 0,
+        public w = 1,
+      ) {}
+    }
+    class FakeMatrix {
+      m: number[];
+      constructor(init?: string) {
+        this.m = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+        if (init && init.startsWith('matrix(')) {
+          const v = init.slice(7, -1).split(',').map(Number);
+          this.m = [v[0]!, v[1]!, 0, 0, v[2]!, v[3]!, 0, 0, 0, 0, 1, 0, v[4]!, v[5]!, 0, 1];
+        }
+      }
+      multiplySelf(o: FakeMatrix) {
+        const a = this.m;
+        const b = o.m;
+        const out = new Array<number>(16).fill(0);
+        for (let col = 0; col < 4; col++) {
+          for (let row = 0; row < 4; row++) {
+            out[col * 4 + row] =
+              a[row]! * b[col * 4]! +
+              a[4 + row]! * b[col * 4 + 1]! +
+              a[8 + row]! * b[col * 4 + 2]! +
+              a[12 + row]! * b[col * 4 + 3]!;
+          }
+        }
+        this.m = out;
+        return this;
+      }
+      translateSelf(tx: number, ty: number, tz = 0) {
+        const t = new FakeMatrix();
+        t.m[12] = tx;
+        t.m[13] = ty;
+        t.m[14] = tz;
+        return this.multiplySelf(t);
+      }
+      scaleSelf(sx: number, sy: number, sz = 1) {
+        const s = new FakeMatrix();
+        s.m[0] = sx;
+        s.m[5] = sy;
+        s.m[10] = sz;
+        return this.multiplySelf(s);
+      }
+      rotateAxisAngleSelf(ax: number, ay: number, az: number, deg: number) {
+        const len = Math.hypot(ax, ay, az) || 1;
+        const [x, y, z] = [ax / len, ay / len, az / len];
+        const rad = (deg * Math.PI) / 180;
+        const c = Math.cos(rad);
+        const s = Math.sin(rad);
+        const t = 1 - c;
+        const r = new FakeMatrix();
+        r.m = [
+          t * x * x + c,
+          t * x * y + s * z,
+          t * x * z - s * y,
+          0,
+          t * x * y - s * z,
+          t * y * y + c,
+          t * y * z + s * x,
+          0,
+          t * x * z + s * y,
+          t * y * z - s * x,
+          t * z * z + c,
+          0,
+          0,
+          0,
+          0,
+          1,
+        ];
+        return this.multiplySelf(r);
+      }
+      transformPoint(p: FakePoint) {
+        const m = this.m;
+        return new FakePoint(
+          m[0]! * p.x + m[4]! * p.y + m[8]! * p.z + m[12]! * p.w,
+          m[1]! * p.x + m[5]! * p.y + m[9]! * p.z + m[13]! * p.w,
+          m[2]! * p.x + m[6]! * p.y + m[10]! * p.z + m[14]! * p.w,
+          m[3]! * p.x + m[7]! * p.y + m[11]! * p.z + m[15]! * p.w,
+        );
+      }
+    }
+
+    const evalDom = async (parentStyle: Record<string, string>, elStyle: Record<string, string>) => {
+      const textNode = { nodeType: 3, nodeValue: 'Scaled Text', nextSibling: null };
+      const body: Record<string, unknown> = {
+        nodeType: 1,
+        tagName: 'BODY',
+        id: '',
+        offsetWidth: 1920,
+        offsetHeight: 1080,
+        offsetLeft: 0,
+        offsetTop: 0,
+        offsetParent: null,
+        parentElement: null,
+        firstChild: null,
+        firstElementChild: null,
+        nextSibling: null,
+        nextElementSibling: null,
+        previousElementSibling: null,
+        getAttribute: () => null,
+        closest: () => null,
+      };
+      const parentEl: Record<string, unknown> = {
+        ...body,
+        tagName: 'DIV',
+        id: 'wrap',
+        offsetWidth: 400,
+        offsetHeight: 100,
+        parentElement: body,
+        offsetParent: body,
+      };
+      const textEl: Record<string, unknown> = {
+        ...body,
+        tagName: 'DIV',
+        id: 'label',
+        offsetWidth: 400,
+        offsetHeight: 60,
+        parentElement: parentEl,
+        offsetParent: parentEl,
+        firstChild: textNode,
+        getBoundingClientRect: () => ({ left: 200, top: 200, right: 300, bottom: 215, width: 100, height: 15 }),
+      };
+      parentEl.firstElementChild = textEl;
+      body.firstElementChild = parentEl;
+      const styles = new Map<unknown, Record<string, string>>([
+        [
+          body,
+          {
+            display: 'block',
+            visibility: 'visible',
+            opacity: '1',
+            transform: 'none',
+            translate: 'none',
+            rotate: 'none',
+            scale: 'none',
+            perspective: 'none',
+            transformStyle: 'flat',
+            transformOrigin: '960px 540px 0px',
+            perspectiveOrigin: '960px 540px',
+          },
+        ],
+        [
+          parentEl,
+          {
+            display: 'block',
+            visibility: 'visible',
+            opacity: '1',
+            transform: 'none',
+            translate: 'none',
+            rotate: 'none',
+            scale: 'none',
+            perspective: 'none',
+            transformStyle: 'flat',
+            transformOrigin: '200px 50px 0px',
+            perspectiveOrigin: '200px 50px',
+            ...parentStyle,
+          },
+        ],
+        [
+          textEl,
+          {
+            display: 'block',
+            visibility: 'visible',
+            opacity: '1',
+            fontSize: '48px',
+            transform: 'none',
+            translate: 'none',
+            rotate: 'none',
+            scale: 'none',
+            perspective: 'none',
+            transformStyle: 'flat',
+            transformOrigin: '200px 30px 0px',
+            perspectiveOrigin: '200px 30px',
+            ...elStyle,
+          },
+        ],
+      ]);
+      const ctx = {
+        window: { innerWidth: 1920, innerHeight: 1080, dispatchEvent: () => {} },
+        document: {
+          body,
+          documentElement: {},
+          createRange: () => ({
+            selectNodeContents: () => {},
+            getClientRects: () => [{ left: 200, top: 200, right: 300, bottom: 215, width: 100, height: 15 }],
+          }),
+        },
+        CustomEvent: class {
+          constructor(
+            public type: string,
+            public init?: unknown,
+          ) {}
+        },
+        DOMMatrix: FakeMatrix,
+        DOMPoint: FakePoint,
+        getComputedStyle: (el: unknown) => styles.get(el) ?? styles.get(body)!,
+        requestAnimationFrame: (cb: () => void) => cb(),
+      };
+      const sample = (await vm.runInNewContext(buildLegibilitySampleScript(0, 0), ctx)) as LegibilitySample;
+      return sample.items[0]!;
+    };
+
+    const selfIndiv = await evalDom({}, { scale: '0.25' });
+    const selfTf = await evalDom({}, { transform: 'matrix(0.25, 0, 0, 0.25, 0, 0)' });
+    expect(selfIndiv.em_height_px).toBeCloseTo(12, 3);
+    expect(selfIndiv.em_height_px).toBeCloseTo(selfTf.em_height_px!, 5);
+    expect(selfIndiv.scale_x).toBeCloseTo(selfTf.scale_x!, 5);
+    expect(selfIndiv.scale_y).toBeCloseTo(selfTf.scale_y!, 5);
+
+    const ancIndiv = await evalDom({ scale: '0.25' }, {});
+    const ancTf = await evalDom({ transform: 'matrix(0.25, 0, 0, 0.25, 0, 0)' }, {});
+    expect(ancIndiv.em_height_px).toBeCloseTo(12, 3);
+    expect(ancIndiv.em_height_px).toBeCloseTo(ancTf.em_height_px!, 5);
+    expect(ancIndiv.scale_y).toBeCloseTo(ancTf.scale_y!, 5);
+
+    // Verify 48px * 0.25 = 12px triggers legibility.too_small
+    const report = analyzeLegibility([{ t: 0, frame: 0, items: [selfIndiv] }], { widthPx: 1920, heightPx: 1080 });
+    expect(report.ok).toBe(false);
+    expect(report.issues[0]!.code).toBe('legibility.too_small');
   });
 });

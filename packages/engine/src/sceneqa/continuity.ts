@@ -36,22 +36,23 @@ interface ResolvedEl {
   el: TrackedElement;
   area: number;
 }
-
-interface BgSpan {
+type BgSpan = {
   bg: boolean;
+  seen: number;
   minRatio: number;
   xs: [number, number];
   ys: [number, number];
   ws: [number, number];
   hs: [number, number];
-}
+};
 
-/** 识别静默全画幅背景元素：覆盖视口 >=85% 且全周期几乎静止，或显式标记为 background。 */
+/** 识别静默全画幅背景元素：贯穿采样周期（>=85% 样本）、覆盖视口 >=85% 且几乎静止，或显式标记为 background。 */
 function detectBackgroundIds(samples: readonly ContinuitySample[], widthPx: number, heightPx: number): Set<string> {
   const vpArea = Math.max(1, widthPx * heightPx);
   const scale1080 = 1080 / Math.max(1, heightPx);
   const stats = new Map<string, BgSpan>();
   for (const s of samples) {
+    const seenInSample = new Set<string>();
     for (const el of s.elements) {
       if (el.opacity <= 0.05) continue;
       const area = el.area !== undefined ? Math.max(0, el.area) : clippedArea(el.rect, widthPx, heightPx);
@@ -60,8 +61,10 @@ function detectBackgroundIds(samples: readonly ContinuitySample[], widthPx: numb
       const explicit = el.is_background === true || el.role === 'background';
       const cur = stats.get(el.id);
       if (!cur) {
+        seenInSample.add(el.id);
         stats.set(el.id, {
           bg: explicit,
+          seen: 1,
           minRatio: area / vpArea,
           xs: [cx, cx],
           ys: [cy, cy],
@@ -70,6 +73,10 @@ function detectBackgroundIds(samples: readonly ContinuitySample[], widthPx: numb
         });
       } else {
         cur.bg ||= explicit;
+        if (!seenInSample.has(el.id)) {
+          seenInSample.add(el.id);
+          cur.seen++;
+        }
         cur.minRatio = Math.min(cur.minRatio, area / vpArea);
         cur.xs = [Math.min(cur.xs[0], cx), Math.max(cur.xs[1], cx)];
         cur.ys = [Math.min(cur.ys[0], cy), Math.max(cur.ys[1], cy)];
@@ -79,11 +86,13 @@ function detectBackgroundIds(samples: readonly ContinuitySample[], widthPx: numb
     }
   }
   const bgIds = new Set<string>();
+  const totalSamples = samples.length;
   for (const [id, st] of stats) {
     const move = Math.hypot(st.xs[1] - st.xs[0], st.ys[1] - st.ys[0]) * scale1080;
     const wDelta = st.ws[1] > 0 ? (st.ws[1] - st.ws[0]) / st.ws[1] : 0;
     const hDelta = st.hs[1] > 0 ? (st.hs[1] - st.hs[0]) / st.hs[1] : 0;
-    if (st.bg || (st.minRatio >= 0.85 && move < 8 && wDelta < 0.03 && hDelta < 0.03)) bgIds.add(id);
+    const persistent = totalSamples > 0 && st.seen / totalSamples >= 0.85;
+    if (st.bg || (persistent && st.minRatio >= 0.85 && move < 8 && wDelta < 0.03 && hDelta < 0.03)) bgIds.add(id);
   }
   return bgIds;
 }
