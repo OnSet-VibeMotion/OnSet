@@ -228,7 +228,7 @@ onset setup --json
 | `onset init` / `onset status` / `onset config get\|set` | 初始化项目、查看画幅/制作进度/关卡状态、读写解析后的配置 |
 | `onset film-style` / `onset voice` / `onset align` / `onset audio` | 选用整片风格、合成配音、强制对齐字幕、生成时长报告与声音混音 |
 | `onset prompt show` / `onset prompt guide <stage>` | 输出完整制作提示词或按阶段读取规则（`--mode cli\|studio`，纯 CLI 默认 `--mode cli` 自主执行模式） |
-| `onset scene prepare\|cues\|run\|run-all\|qa-probe` | 生成镜头骨架、换算帧区间、并发渲染（`--skip-pilot-gate` 跳过纯 CLI 打样硬闸门）与质检 |
+| `onset scene prepare\|cues\|run\|run-all\|seams\|qa-probe` | 生成镜头骨架、换算帧区间、并发渲染（`--skip-pilot-gate` 跳过纯 CLI 打样硬闸门）、修复镜头交界接缝与质检 |
 | `onset gate list\|confirm\|reset` | 纯 CLI 模式下查看、确认或重置审核关卡（桌面端托管会话内自动禁用以防绕过人工确认） |
 | `onset concat` / `onset media frame-qc` / `onset review` / `onset validate video` | 拼接静音母版、帧级质检、整片复查与交付规格校验 |
 | `onset split` / `onset series` | 长片零重渲多集拆分与跨期专栏资产管理 |
@@ -262,6 +262,7 @@ onset prompt guide render --project-root my-video --mode cli --json
 # 完成写稿、配音对齐、分镜并通过 `onset scene prepare` 与 `onset scene cues` 生成 `my-video/scenes/<镜头 id>/scene.json` 后，
 # 在项目目录内执行纯 CLI 批量渲染（确保读取 `my-video/onset.conf`；`--skip-pilot-gate` 跳过打样硬闸门，如需单镜打样可用 `onset gate confirm` 放行）
 (cd my-video && onset scene run-all scenes --skip-pilot-gate --json)
+(cd my-video && onset scene seams scenes/ --json && onset concat scenes/ --out production/silent-master.mp4 --json)
 onset gate list --project-root my-video --json
 onset gate confirm gate-pilot --said "代表镜确认通过" --project-root my-video --json
 

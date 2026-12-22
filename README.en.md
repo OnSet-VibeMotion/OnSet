@@ -363,7 +363,7 @@ Outside the desktop app, external AI agents (Claude Code, Codex, Antigravity, Op
 | `onset init` / `onset status` / `onset config get\|set` | Initialize a project, inspect canvas/progress/gates, and read or update resolved settings |
 | `onset film-style` / `onset voice` / `onset align` / `onset audio` | Pick a film style, synthesize voice-over, run forced alignment, compute timing reports, and mix audio |
 | `onset prompt show` / `onset prompt guide <stage>` | Print the assembled production prompt or read stage rules (`--mode cli\|studio`; pure CLI defaults to `--mode cli`) |
-| `onset scene prepare\|cues\|run\|run-all\|qa-probe` | Create scene folders, compute frame ranges, batch-render (`--skip-pilot-gate` for autonomous CLI), and run QA probes |
+| `onset scene prepare\|cues\|run\|run-all\|seams\|qa-probe` | Create scene folders, compute frame ranges, batch-render (`--skip-pilot-gate` for autonomous CLI), repair handoff seams, and run QA probes |
 | `onset gate list\|confirm\|reset` | Inspect, confirm, or reset review gates in pure CLI mode (blocked inside Desktop-managed sessions) |
 | `onset concat` / `onset media frame-qc` / `onset review` / `onset validate video` | Concatenate scenes, run frame-level QC, review the candidate film, and validate final delivery |
 | `onset split` / `onset series` | Zero-rerender episode splitting and cross-episode series management |
@@ -397,6 +397,7 @@ onset prompt guide render --project-root my-video --mode cli --json
 # After scripting, alignment, storyboarding, and generating `my-video/scenes/<scene-id>/scene.json` via `onset scene prepare` and `onset scene cues`,
 # run batch rendering from inside the project directory so `my-video/onset.conf` is loaded (`--skip-pilot-gate` bypasses the pilot gate; or confirm manually via `onset gate confirm`)
 (cd my-video && onset scene run-all scenes --skip-pilot-gate --json)
+(cd my-video && onset scene seams scenes/ --json && onset concat scenes/ --out production/silent-master.mp4 --json)
 onset gate list --project-root my-video --json
 onset gate confirm gate-pilot --said "Pilot scene approved" --project-root my-video --json
 

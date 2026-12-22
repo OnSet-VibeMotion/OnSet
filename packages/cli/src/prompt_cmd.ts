@@ -40,6 +40,7 @@ function buildCliAutonomousHeader(inStudio: boolean): string {
     '2. **覆盖正文中的 MCP 执行约定**：忽略下文「只能经 MCP 工具调用、不要在 Bash 里找或运行 `onset`」的限制；直接执行对应 `onset <命令> --json`，用 `onset ops list --json` / `onset ops schema <命令> --json` 查参数，长任务直接同步等待命令退出（无需 `job_wait`）。',
     '3. **自主连续推进，不中途停轮**：忽略下文面向桌面客户端的 `studio_show`、`studio_confirm`、提问卡片及「每阶段停下来等用户确认」的交互要求；仅在开片前对齐一次素材/画幅/风格/音色（用户已指定或授权自选则直接开工），或仅在用户显式要求停下审看时暂停。',
     gateLine,
+    '5. **拼接前先修接缝**：多镜头渲染完成后、调用 `onset concat` 之前，务必先运行 `onset scene seams scenes/ --json` 修复未接顺的约定交接（否则 `concat` 只能降级为静态叠化兜底并在 `concat.json` 与 `review` 中记录降级告警；需严格拦截时传 `--strict-seams`）。',
     '',
     '---',
     '',

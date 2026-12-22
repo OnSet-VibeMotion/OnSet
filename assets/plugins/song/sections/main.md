@@ -51,7 +51,8 @@
    再运行 `scene_run_all({"scenes": "scenes/", "song_timeline": "production/song/timeline.json"})`。
    修改选歌或时间轴后必须重跑 `song_cues()`，并以 `"force": true` 重渲染过期镜头。
 7. 使用 `scene_frames()` 和项目既有视觉检查流程验收两端帧、中文字体与可读顺序。
-   用 `concat({"scenes": "scenes/", "out": "production/silent-master.mp4"})` 拼静音母版，随后
+   拼接前先对声明了交接的镜头运行 `scene_seams({"scenes": "scenes/"})` 修复未接顺的交界，再用
+   `concat({"scenes": "scenes/", "out": "production/silent-master.mp4"})` 拼静音母版，随后
    `song_mux({"master": "production/silent-master.mp4", "out": "final.mp4"})`。
    仅末尾不足一帧补静音；不拉伸歌曲、不缩放或变速镜头，不另叠 BGM，
    不套用口播侧链压低。最终继续执行项目媒体规格及发布材料校验。

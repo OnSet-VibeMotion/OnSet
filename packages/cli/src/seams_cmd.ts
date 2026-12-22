@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import * as concat from '@onset/engine/concat';
 import * as config from '@onset/engine/config';
 import * as envutil from '@onset/engine/envutil';
 import { formatFixed } from '@onset/engine/gofmt';
@@ -17,6 +18,7 @@ import { defineOp } from './ops/op';
 interface SeamResult {
   from: string;
   to: string;
+  device: string;
   /** fixed 修好了；failed 两次都没修成，已恢复原产物；joined 本来就接上了，没动。 */
   status: 'fixed' | 'failed' | 'joined';
   before: number;
@@ -62,10 +64,11 @@ defineOp({
     const toolchain = mediaprobe.newToolchain(env);
     const scenes = schedule.plan(str(p.scenes));
     const results: SeamResult[] = [];
-    const todo: { previous: scene.Scene; next: scene.Scene; before: number }[] = [];
+    const todo: { previous: scene.Scene; next: scene.Scene; device: string; before: number }[] = [];
     for (let i = 1; i < scenes.length; i++) {
       const next = scenes[i];
-      if ((next.timing?.enter?.device ?? '') === '') continue;
+      const device = next.timing?.enter?.device ?? '';
+      if (device === '') continue;
       const previous = scenes[i - 1];
       const prevOut = scene.outputPath(previous);
       const nextOut = scene.outputPath(next);
@@ -80,13 +83,14 @@ defineOp({
         results.push({
           from: previous.id,
           to: next.id,
+          device,
           status: 'joined',
           before,
           ...(continuity ? { motion_continuity: continuity } : {}),
         });
         continue;
       }
-      todo.push({ previous, next, before });
+      todo.push({ previous, next, device, before });
     }
     for (const r of results) out.write(`${r.from} → ${r.to}：已经接上（差异 ${formatFixed(r.before, 1)}），不动\n`);
 
@@ -102,7 +106,7 @@ defineOp({
     if (todo.length) out.write(`接缝渲染预算：最多 ${jobs} 个镜头，每镜头 ${workers} 个浏览器 worker\n`);
 
     const fix = async (job: (typeof todo)[number]): Promise<SeamResult> => {
-      const { previous, next, before } = job;
+      const { previous, next, device, before } = job;
       const fps = scene.sceneCanvas(next).fps;
       const total = toolchain.countFrames(scene.outputPath(next));
       const wanted = num(p.frames) > 0 ? num(p.frames) : Math.round(scene.SeamSeconds * fps);
@@ -138,6 +142,7 @@ defineOp({
           return {
             from: previous.id,
             to: next.id,
+            device,
             status: 'fixed',
             before,
             after,
@@ -152,7 +157,7 @@ defineOp({
         }
       }
       restore(next, record, recordBackup);
-      return { from: previous.id, to: next.id, status: 'failed', before, problems };
+      return { from: previous.id, to: next.id, device, status: 'failed', before, problems };
     };
 
     const queue = [...todo];
@@ -173,11 +178,40 @@ defineOp({
         );
     }
     const all = [...results, ...fixed];
+    const scenesDir = str(p.scenes);
+    const reportPath = path.join(path.dirname(path.resolve(scenesDir)), concat.DefaultSeamsReportRel);
+    const fixedCount = all.filter((r) => r.status === 'fixed').length;
+    const joinedCount = all.filter((r) => r.status === 'joined').length;
+    const failedCount = all.filter((r) => r.status === 'failed').length;
+    const seamsReport: concat.SeamsReport = {
+      schema_version: concat.SeamsReportSchemaVersion,
+      recorded_at: new Date().toISOString(),
+      scenes_dir: scenesDir,
+      ok: failedCount === 0,
+      total_handoffs: all.length,
+      fixed_count: fixedCount,
+      joined_count: joinedCount,
+      failed_count: failedCount,
+      seams: all.map((r) => ({
+        from: r.from,
+        to: r.to,
+        device: r.device,
+        status: r.status,
+        before: r.before,
+        ...(r.after !== undefined ? { after: r.after } : {}),
+        ...(r.problems && r.problems.length > 0 ? { problems: r.problems } : {}),
+      })),
+    };
+    concat.writeSeamsReportJSON(seamsReport, reportPath);
+    out.write(`接缝报告：${reportPath}\n`);
     return {
       data: {
+        ok: seamsReport.ok,
+        report_path: reportPath,
         seams: all.map((r) => ({
           from: r.from,
           to: r.to,
+          device: r.device,
           status: r.status,
           before: r.before,
           after: r.after,

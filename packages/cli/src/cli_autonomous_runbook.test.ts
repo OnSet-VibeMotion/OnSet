@@ -72,16 +72,21 @@ describe('Change 1: skills/onset-cli/SKILL.md autonomous runbook', () => {
       'onset align build',
       'transcription-production.srt',
       'onset audio timing-report',
+      'onset prompt guide assemble --json',
       'onset scene prepare --json',
       'onset scene cues',
       'onset scene run-all scenes --skip-pilot-gate --json',
+      'onset scene seams scenes/ --json',
       'onset scene qa-probe',
       'onset media frame-qc',
       'onset scene run',
       'onset concat',
+      '--strict-seams',
       'onset sfx render-events',
       'onset audio mix',
       'onset review',
+      'onset review join-profile',
+      'onset review deliver-gate',
       'production/audio/candidate.mp4',
       'onset validate video final.mp4',
       'studio_show',
@@ -89,8 +94,14 @@ describe('Change 1: skills/onset-cli/SKILL.md autonomous runbook', () => {
     ]) {
       expect(content).toContain(token);
     }
-    // scene prepare 必须排在 scene cues 之前
+    // scene prepare 必须排在 scene cues 之前；scene seams 必须排在 scene run-all 之后、concat 之前
     expect(content.indexOf('onset scene prepare --json')).toBeLessThan(content.indexOf('onset scene cues scenes/'));
+    expect(content.indexOf('onset scene run-all scenes --skip-pilot-gate --json')).toBeLessThan(
+      content.indexOf('onset scene seams scenes/ --json'),
+    );
+    expect(content.indexOf('onset scene seams scenes/ --json')).toBeLessThan(
+      content.indexOf('onset concat scenes/ --out production/silent-master.mp4 --json'),
+    );
   });
 });
 
@@ -110,6 +121,7 @@ describe('Change 2: prompt guide / prompt show --mode cli | studio', () => {
     expect(guidePlain.stdout).toContain('studio_confirm');
     expect(guidePlain.stdout).toContain('--skip-pilot-gate');
     expect(guidePlain.stdout).toContain('onset gate confirm');
+    expect(guidePlain.stdout).toContain('onset scene seams');
     expect(guidePlain.stdout.endsWith(rawGuide)).toBe(true);
 
     const guideJsonRes = await runSplit(['prompt', 'guide', 'render', '--project-root', root, '--json']);
