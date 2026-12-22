@@ -6,6 +6,7 @@ export type {
   ConcatReceipt,
   ConcatSmoothedSeam,
   ConcatUnverifiedHandoff,
+  MuxLineageReceipt,
   ReadConcatReceiptOptions,
   ReadConcatReceiptResult,
   SeamReportEntry,
@@ -14,11 +15,13 @@ export type {
 export {
   ConcatReceiptSchemaVersion,
   DefaultConcatReceiptName,
+  DefaultMuxLineageName,
   DefaultSeamsReportRel,
   hashVideoSha256Sync,
   readConcatReceiptForVideo,
   readSeamsReport,
   SeamsReportSchemaVersion,
   writeConcatReceiptJSON,
+  writeMuxLineageJSON,
   writeSeamsReportJSON,
 } from './receipt';

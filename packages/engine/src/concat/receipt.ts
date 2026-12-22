@@ -8,7 +8,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from '../fsutil';
-import { goRound } from '../gofmt';
 import { marshalIndent } from '../gojson';
 
 export const SeamsReportSchemaVersion = 1;
@@ -16,11 +15,25 @@ export const DefaultSeamsReportRel = 'production/seams-report.json';
 
 export const ConcatReceiptSchemaVersion = 1;
 export const DefaultConcatReceiptName = 'concat.json';
+export const DefaultMuxLineageName = 'mux-lineage.json';
+
+export interface MuxLineageReceipt {
+  schema_version: number;
+  recorded_at: string;
+  source?: string;
+  output?: string;
+  source_video_sha256: string;
+  output_video_sha256: string;
+}
 
 export interface SeamReportEntry {
   from: string;
   to: string;
   device: string;
+  style_shift?: string;
+  bridge?: string;
+  from_sha256?: string;
+  to_sha256?: string;
   status: 'fixed' | 'failed' | 'joined';
   before: number;
   after?: number;
@@ -81,12 +94,8 @@ export interface ConcatReceipt {
 }
 
 export interface ReadConcatReceiptOptions {
-  /** 可选：项目静音母版路径（用于混音后的 candidate.mp4 / final.mp4 按静音母版血缘核对 concat.json）。 */
-  silentMasterPath?: string;
-  /** 可选：待复查影片去除品牌片头/片尾后的正片预期帧数，用于校验血缘时长一致。 */
-  expectedFrames?: number;
-  /** 可选：项目帧率，用于将 receipt.duration_seconds 换算为帧数比对。 */
-  fps?: number;
+  /** 可选：混音/封装产出的血缘凭证路径列表（如 machine-qc.json、mux-lineage.json），同时核对 source_video_sha256 与 output_video_sha256。 */
+  lineagePaths?: readonly string[];
 }
 
 export interface ReadConcatReceiptResult {
@@ -139,6 +148,25 @@ export function writeConcatReceiptJSON(receipt: ConcatReceipt, target: string): 
   atomicWrite(target, Buffer.from(marshalIndent(receipt) + '\n', 'utf8'), 0o644);
 }
 
+/** 原子写出混音/封装视频血缘凭证（mux-lineage.json）。 */
+export function writeMuxLineageJSON(lineage: MuxLineageReceipt, target: string): void {
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  atomicWrite(target, Buffer.from(marshalIndent(lineage) + '\n', 'utf8'), 0o644);
+}
+
+function lineageMatchesVideo(lineagePath: string, targetVideoSha: string, receiptMasterSha: string): boolean {
+  if (!fs.existsSync(lineagePath)) return false;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(lineagePath, 'utf8')) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+    const srcSha = typeof parsed.source_video_sha256 === 'string' ? parsed.source_video_sha256.trim() : '';
+    const outSha = typeof parsed.output_video_sha256 === 'string' ? parsed.output_video_sha256.trim() : '';
+    return srcSha !== '' && outSha !== '' && outSha === targetVideoSha && srcSha === receiptMasterSha;
+  } catch {
+    return false;
+  }
+}
+
 function isConcatReceiptShape(val: unknown): val is ConcatReceipt {
   if (!val || typeof val !== 'object' || Array.isArray(val)) return false;
   const obj = val as Record<string, unknown>;
@@ -151,11 +179,11 @@ function isConcatReceiptShape(val: unknown): val is ConcatReceipt {
 }
 
 /**
- * 读取 concat.json 并按目标视频 SHA-256（或静音母版血缘）校验时效性：
+ * 读取 concat.json 并按目标视频 SHA-256（或经密码学验证的混音/封装血缘）校验时效性：
  * 1) 目标视频即静音母版时，video_sha256 直接逐字节匹配；
- * 2) 目标视频为混音后的 candidate.mp4 / final.mp4 时，若 concat.json 的 video_sha256 与当前
- *    silent-master.mp4 逐字节匹配且正片帧数一致，则按血缘承接该拼接回执；
- * 3) 均不匹配时标记 stale: true，忽略过时回执。
+ * 2) 目标视频为混音/封装后的 candidate.mp4 / final.mp4 时，必须存在血缘凭证同时证明
+ *    output_video_sha256 === sha256(videoPath) 且 source_video_sha256 === receipt.video_sha256；
+ * 3) 均不匹配时标记 stale: true，绝不仅凭当前母版或帧数误认旧 candidate 的回执。
  */
 export function readConcatReceiptForVideo(
   file: string,
@@ -175,32 +203,28 @@ export function readConcatReceiptForVideo(
   if (!wantSha) return { receipt: null, stale: true, matchedBy: 'none' };
 
   const actualSha = hashVideoSha256Sync(videoPath);
-  if (actualSha && actualSha === wantSha) {
+  if (!actualSha) return { receipt: null, stale: true, matchedBy: 'none' };
+  if (actualSha === wantSha) {
     return { receipt, stale: false, matchedBy: 'exact' };
   }
 
-  const candidateMasters = [
-    opts.silentMasterPath,
-    receipt.out ? path.resolve(path.dirname(file), path.basename(receipt.out)) : undefined,
-    receipt.out && path.isAbsolute(receipt.out) ? receipt.out : undefined,
-  ].filter((p): p is string => Boolean(p));
-
-  for (const master of candidateMasters) {
-    if (!fs.existsSync(master)) continue;
-    const masterSha = hashVideoSha256Sync(master);
-    if (!masterSha || masterSha !== wantSha) continue;
-    if (
-      opts.expectedFrames &&
-      opts.expectedFrames > 0 &&
-      opts.fps &&
-      opts.fps > 0 &&
-      typeof receipt.duration_seconds === 'number' &&
-      receipt.duration_seconds > 0
-    ) {
-      const receiptFrames = goRound(receipt.duration_seconds * opts.fps);
-      if (Math.abs(receiptFrames - opts.expectedFrames) > 2) continue;
+  const videoDir = path.dirname(path.resolve(videoPath));
+  const receiptDir = path.dirname(path.resolve(file));
+  const candidates = [
+    ...(opts.lineagePaths ?? []),
+    path.join(videoDir, 'machine-qc.json'),
+    path.join(videoDir, DefaultMuxLineageName),
+    path.join(receiptDir, 'audio', 'machine-qc.json'),
+    path.join(receiptDir, DefaultMuxLineageName),
+  ];
+  const seen = new Set<string>();
+  for (const lineagePath of candidates) {
+    const resolved = path.resolve(lineagePath);
+    if (seen.has(resolved)) continue;
+    seen.add(resolved);
+    if (lineageMatchesVideo(resolved, actualSha, wantSha)) {
+      return { receipt, stale: false, matchedBy: 'silent_master' };
     }
-    return { receipt, stale: false, matchedBy: 'silent_master' };
   }
 
   return { receipt: null, stale: true, matchedBy: 'none' };

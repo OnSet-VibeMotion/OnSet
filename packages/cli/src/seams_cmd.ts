@@ -19,6 +19,10 @@ interface SeamResult {
   from: string;
   to: string;
   device: string;
+  style_shift?: string;
+  bridge?: string;
+  from_sha256?: string;
+  to_sha256?: string;
   /** fixed 修好了；failed 两次都没修成，已恢复原产物；joined 本来就接上了，没动。 */
   status: 'fixed' | 'failed' | 'joined';
   before: number;
@@ -67,8 +71,11 @@ defineOp({
     const todo: { previous: scene.Scene; next: scene.Scene; device: string; before: number }[] = [];
     for (let i = 1; i < scenes.length; i++) {
       const next = scenes[i];
-      const device = next.timing?.enter?.device ?? '';
+      const enter = next.timing?.enter;
+      const device = enter?.device ?? '';
       if (device === '') continue;
+      const styleShift = enter?.style_shift || undefined;
+      const bridge = enter?.bridge || undefined;
       const previous = scenes[i - 1];
       const prevOut = scene.outputPath(previous);
       const nextOut = scene.outputPath(next);
@@ -84,6 +91,10 @@ defineOp({
           from: previous.id,
           to: next.id,
           device,
+          ...(styleShift ? { style_shift: styleShift } : {}),
+          ...(bridge ? { bridge } : {}),
+          from_sha256: concat.hashVideoSha256Sync(prevOut) ?? undefined,
+          to_sha256: concat.hashVideoSha256Sync(nextOut) ?? undefined,
           status: 'joined',
           before,
           ...(continuity ? { motion_continuity: continuity } : {}),
@@ -107,6 +118,8 @@ defineOp({
 
     const fix = async (job: (typeof todo)[number]): Promise<SeamResult> => {
       const { previous, next, device, before } = job;
+      const styleShift = next.timing?.enter?.style_shift || undefined;
+      const bridge = next.timing?.enter?.bridge || undefined;
       const fps = scene.sceneCanvas(next).fps;
       const total = toolchain.countFrames(scene.outputPath(next));
       const wanted = num(p.frames) > 0 ? num(p.frames) : Math.round(scene.SeamSeconds * fps);
@@ -143,6 +156,10 @@ defineOp({
             from: previous.id,
             to: next.id,
             device,
+            ...(styleShift ? { style_shift: styleShift } : {}),
+            ...(bridge ? { bridge } : {}),
+            from_sha256: concat.hashVideoSha256Sync(scene.outputPath(previous)) ?? undefined,
+            to_sha256: concat.hashVideoSha256Sync(scene.outputPath(next)) ?? undefined,
             status: 'fixed',
             before,
             after,
@@ -157,7 +174,18 @@ defineOp({
         }
       }
       restore(next, record, recordBackup);
-      return { from: previous.id, to: next.id, device, status: 'failed', before, problems };
+      return {
+        from: previous.id,
+        to: next.id,
+        device,
+        ...(styleShift ? { style_shift: styleShift } : {}),
+        ...(bridge ? { bridge } : {}),
+        from_sha256: concat.hashVideoSha256Sync(scene.outputPath(previous)) ?? undefined,
+        to_sha256: concat.hashVideoSha256Sync(scene.outputPath(next)) ?? undefined,
+        status: 'failed',
+        before,
+        problems,
+      };
     };
 
     const queue = [...todo];
@@ -196,6 +224,10 @@ defineOp({
         from: r.from,
         to: r.to,
         device: r.device,
+        ...(r.style_shift ? { style_shift: r.style_shift } : {}),
+        ...(r.bridge ? { bridge: r.bridge } : {}),
+        ...(r.from_sha256 ? { from_sha256: r.from_sha256 } : {}),
+        ...(r.to_sha256 ? { to_sha256: r.to_sha256 } : {}),
         status: r.status,
         before: r.before,
         ...(r.after !== undefined ? { after: r.after } : {}),

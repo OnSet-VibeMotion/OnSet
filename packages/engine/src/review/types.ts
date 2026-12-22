@@ -94,12 +94,12 @@ export interface Options {
   filmMetricsPath?: string;
   /** 可选：显式指定已生成的 blink-map.json 路径；省略时若 outDir 下存在 blink-map.json 会自动透出频闪探针摘要。 */
   blinkMapPath?: string;
-  /** 可选：显式指定 concat.json 拼接回执路径；省略时自动从视频同目录、outDir 或项目静音母版目录查找。 */
+  /** 可选：显式指定 concat.json 拼接回执路径（覆盖语义：只检查该路径）。 */
   concatReceiptPath?: string;
-  /** 可选：项目静音母版路径，供混音后的 candidate.mp4 / final.mp4 按静音母版血缘匹配 concat.json。 */
-  silentMasterPath?: string;
-  /** 可选：不含品牌片头/片尾的正片预期帧数，供静音母版血缘匹配校验。 */
-  baseFrames?: number;
+  /** 可选：自动发现的 concat.json 候选路径列表（按顺序逐个校验，跳过失效候选）。 */
+  concatReceiptCandidates?: readonly string[];
+  /** 可选：混音/封装血缘凭证路径列表（如 machine-qc.json / mux-lineage.json），用于核验候选视频与静音母版的产出关系。 */
+  lineagePaths?: readonly string[];
 }
 
 /** Tile 是联系表里的一格。position 是 start / middle / end / sample（交界条带里是 before / after）。scene_id 为空时不写出。 */

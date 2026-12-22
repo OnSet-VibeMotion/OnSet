@@ -1,13 +1,12 @@
 /**
  * 拼接前接缝降级检测与 concat.json 回执构造辅助模块（供 media.ts 的 concat 操作复用，保持单文件精简）。
  */
-import fs from 'node:fs';
 import path from 'node:path';
 import * as concat from '@onset/engine/concat';
 import { formatFixed, goRound } from '@onset/engine/gofmt';
 import type * as mediaprobe from '@onset/engine/mediaprobe';
 import * as review from '@onset/engine/review';
-import * as scene from '@onset/engine/scene';
+import type * as scene from '@onset/engine/scene';
 
 export interface ConcatSeamAnalysis {
   declaredHandoffs: number;
@@ -57,7 +56,27 @@ export function resolveConcatReportPath(outPath: string, explicitReport: string)
   return path.join(path.dirname(path.resolve(outPath)), concat.DefaultConcatReceiptName);
 }
 
-/** 扫描全部声明交接，判定 scene_seams 是否已执行、哪些交界将被 smoothSeams 降级，并汇总结构化告警。 */
+/** 核对 seams-report.json 条目是否严格绑定当前两侧视频产物 SHA-256 与交接配置。 */
+function isSeamEntryFresh(
+  entry: concat.SeamReportEntry | undefined,
+  prevPath: string,
+  nextPath: string,
+  enter: scene.Handoff | undefined,
+  shaCache: Map<string, string | null>,
+): boolean {
+  if (!entry) return false;
+  if (entry.device !== (enter?.device ?? '')) return false;
+  if ((entry.style_shift ?? '') !== (enter?.style_shift ?? '')) return false;
+  if ((entry.bridge ?? '') !== (enter?.bridge ?? '')) return false;
+  if (!entry.from_sha256 || !entry.to_sha256) return false;
+  const shaOf = (file: string): string | null => {
+    if (!shaCache.has(file)) shaCache.set(file, concat.hashVideoSha256Sync(file));
+    return shaCache.get(file) ?? null;
+  };
+  return entry.from_sha256 === shaOf(prevPath) && entry.to_sha256 === shaOf(nextPath);
+}
+
+/** 扫描全部声明交接，判定 scene_seams 是否已针对当前产物完成核对、哪些交界将被 smoothSeams 降级，并汇总结构化告警。 */
 export function inspectConcatSeams(opts: {
   scenes: readonly scene.Scene[];
   inputs: readonly concat.Input[];
@@ -79,6 +98,7 @@ export function inspectConcatSeams(opts: {
   }
 
   const frameCounts = new Map<string, number>();
+  const shaCache = new Map<string, string | null>();
   const framesOf = (input: concat.Input): number => {
     if (!frameCounts.has(input.id)) frameCounts.set(input.id, toolchain.countFrames(input.path));
     return frameCounts.get(input.id)!;
@@ -97,11 +117,13 @@ export function inspectConcatSeams(opts: {
     const nextScene = scenes[i]!;
     const a = inputs[i - 1]!;
     const b = inputs[i]!;
-    const rawDiff = round2(toolchain.frameDifferenceBetween(a.path, (framesOf(a) - 1) / fps, b.path, 0));
+    // 先用未舍入实测差异做阈值判定，再对落盘字段舍入，避免 19.9997 被舍入到 20.0 触发误降级。
+    const rawDiffMeasured = toolchain.frameDifferenceBetween(a.path, (framesOf(a) - 1) / fps, b.path, 0);
+    const rawDiff = round2(rawDiffMeasured);
 
     const entry = reportByPair.get(`${a.id}->${b.id}`);
-    const hasPlate = fs.existsSync(path.join(nextScene.directory, scene.SeamDir, scene.SeamPlate));
-    if (entry?.status === 'failed') {
+    const freshEntry = isSeamEntryFresh(entry, a.path, b.path, enter, shaCache) ? entry : undefined;
+    if (freshEntry?.status === 'failed') {
       unverifiedHandoffs.push({
         from: prevScene.id,
         to: nextScene.id,
@@ -109,7 +131,7 @@ export function inspectConcatSeams(opts: {
         reason: 'seams_failed',
         raw_difference: rawDiff,
       });
-    } else if (!entry && !hasPlate) {
+    } else if (!freshEntry) {
       unverifiedHandoffs.push({
         from: prevScene.id,
         to: nextScene.id,
@@ -119,7 +141,7 @@ export function inspectConcatSeams(opts: {
       });
     }
 
-    if (smoothSeams && rawDiff >= review.HandoffLooseDifference) {
+    if (smoothSeams && rawDiffMeasured >= review.HandoffLooseDifference) {
       const styleShift = enter?.style_shift || undefined;
       const motionEffects = nextScene.motion_effects.length > 0 ? [...nextScene.motion_effects] : undefined;
       smoothed.push({

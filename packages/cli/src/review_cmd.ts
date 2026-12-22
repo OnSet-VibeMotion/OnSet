@@ -189,17 +189,22 @@ production/silent-master.mp4）：客户端的成片页与制作路线只认这�
         out.write(`规格与完整解码校验：${validationPath}\n`);
         verifiedMedia = validation.media;
       }
-      const silentMasterPath = project ? path.join(rootDir, SilentMaster) : undefined;
-      const adjacentConcat = path.join(path.dirname(path.resolve(video)), concat.DefaultConcatReceiptName);
-      const projectConcat = silentMasterPath
-        ? path.join(path.dirname(path.resolve(silentMasterPath)), concat.DefaultConcatReceiptName)
-        : '';
-      const concatReceiptPath = fs.existsSync(adjacentConcat)
-        ? adjacentConcat
-        : projectConcat && fs.existsSync(projectConcat)
-          ? projectConcat
-          : undefined;
-      const baseFrames = baseSegments.reduce((sum, segment) => sum + segment.frames, 0) || undefined;
+      const videoDir = path.dirname(path.resolve(video));
+      const silentMasterDir = project ? path.dirname(path.resolve(rootDir, SilentMaster)) : '';
+      const concatReceiptCandidates = [
+        path.join(videoDir, concat.DefaultConcatReceiptName),
+        ...(silentMasterDir ? [path.join(silentMasterDir, concat.DefaultConcatReceiptName)] : []),
+      ];
+      const lineagePaths = [
+        path.join(videoDir, 'machine-qc.json'),
+        path.join(videoDir, concat.DefaultMuxLineageName),
+        ...(project
+          ? [
+              path.join(rootDir, 'production', 'audio', 'machine-qc.json'),
+              path.join(rootDir, 'production', concat.DefaultMuxLineageName),
+            ]
+          : []),
+      ];
       report = review.run(toolchain, {
         video: source,
         fps: rate,
@@ -208,9 +213,8 @@ production/silent-master.mp4）：客户端的成片页与制作路线只认这�
         silent,
         loudness,
         verifiedMedia,
-        concatReceiptPath,
-        silentMasterPath,
-        baseFrames,
+        concatReceiptCandidates,
+        lineagePaths,
         syncTolerance: num(p.sync_tolerance),
         every: num(p.every),
         tilesPerSheet: num(p.per_sheet),

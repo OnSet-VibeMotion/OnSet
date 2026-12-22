@@ -206,7 +206,7 @@ describe('review concat.json unmasking', () => {
     expect(report.hints.some((h) => h.includes('static_crossfade'))).toBe(true);
   });
 
-  it('matches concat.json via silent-master lineage for muxed candidate.mp4 and ignores stale receipts', () => {
+  it('matches concat.json via verified mux lineage and rejects unlinked/re-concatenated masters', () => {
     const dir = mkTmp();
     const prodDir = path.join(dir, 'production');
     const audioDir = path.join(prodDir, 'audio');
@@ -217,9 +217,31 @@ describe('review concat.json unmasking', () => {
     fs.writeFileSync(candidate, 'muxed-candidate-with-audio-v1');
 
     const masterSha = hashVideoSha256Sync(silentMaster)!;
+    const candSha = hashVideoSha256Sync(candidate)!;
     const concatJson = path.join(prodDir, 'concat.json');
+    const machineQc = path.join(audioDir, 'machine-qc.json');
     writeConcatReceiptJSON(makeReceipt({ out: silentMaster, video_sha256: masterSha }), concatJson);
 
+    // 缺少混音血缘凭证时，不能仅凭同名母版或帧数承接回执
+    const unlinked = run(new FakeProber(makeMedia(2, true), 60, new Map([[1, 0.2]])), {
+      video: candidate,
+      fps: 30,
+      segments: [
+        { id: 's1', frames: 30 },
+        { id: 's2', frames: 30, handoff: 'pan' },
+      ],
+      concatReceiptPath: concatJson,
+      lineagePaths: [machineQc],
+    });
+    expect(unlinked.ok).toBe(true);
+    expect(unlinked.seam_degraded_count).toBeUndefined();
+    expect(unlinked.hints.some((h) => h.includes('SHA-256 不一致'))).toBe(true);
+
+    // 写入密码学血缘（source_video_sha256 + output_video_sha256）后准确匹配并揭露断层
+    fs.writeFileSync(
+      machineQc,
+      JSON.stringify({ ok: true, source_video_sha256: masterSha, output_video_sha256: candSha }),
+    );
     const report = run(new FakeProber(makeMedia(2, true), 60, new Map([[1, 0.2]])), {
       video: candidate,
       fps: 30,
@@ -228,15 +250,19 @@ describe('review concat.json unmasking', () => {
         { id: 's2', frames: 30, handoff: 'pan' },
       ],
       concatReceiptPath: concatJson,
-      silentMasterPath: silentMaster,
-      baseFrames: 60,
+      lineagePaths: [machineQc],
     });
     expect(report.ok).toBe(false);
     expect(report.seam_degraded_count).toBe(1);
     expect(report.cuts[0]?.raw_difference).toBe(68);
 
-    // 静音母版变化后，旧 concat.json 应被判 stale 忽略，不误报
+    // 重拼新母版但未重新混音旧 candidate：新 concat.json 的 video_sha256 与血缘 source_video_sha256 不符，判 stale
     fs.writeFileSync(silentMaster, 'silent-master-v2-reconcatenated');
+    const masterShaV2 = hashVideoSha256Sync(silentMaster)!;
+    writeConcatReceiptJSON(
+      makeReceipt({ out: silentMaster, video_sha256: masterShaV2, smoothed: [], degraded: false }),
+      concatJson,
+    );
     const staleReport = run(new FakeProber(makeMedia(2, true), 60, new Map([[1, 0.2]])), {
       video: candidate,
       fps: 30,
@@ -245,11 +271,47 @@ describe('review concat.json unmasking', () => {
         { id: 's2', frames: 30, handoff: 'pan' },
       ],
       concatReceiptPath: concatJson,
-      silentMasterPath: silentMaster,
-      baseFrames: 60,
+      lineagePaths: [machineQc],
     });
-    expect(staleReport.ok).toBe(true);
     expect(staleReport.seam_degraded_count).toBeUndefined();
     expect(staleReport.hints.some((h) => h.includes('SHA-256 不一致'))).toBe(true);
+  });
+
+  it('skips stale auto-candidate concat.json and falls through to valid later candidate', () => {
+    const dir = mkTmp();
+    const prodDir = path.join(dir, 'production');
+    const audioDir = path.join(prodDir, 'audio');
+    fs.mkdirSync(audioDir, { recursive: true });
+    const silentMaster = path.join(prodDir, 'silent-master.mp4');
+    const candidate = path.join(audioDir, 'candidate.mp4');
+    fs.writeFileSync(silentMaster, 'master-current');
+    fs.writeFileSync(candidate, 'candidate-current');
+    const masterSha = hashVideoSha256Sync(silentMaster)!;
+    const candSha = hashVideoSha256Sync(candidate)!;
+
+    // 邻接目录遗留旧 concat.json，项目 production/ 下有有效 concat.json
+    const staleAdjacent = path.join(audioDir, 'concat.json');
+    writeConcatReceiptJSON(makeReceipt({ out: silentMaster, video_sha256: 'deadbeef'.repeat(8) }), staleAdjacent);
+    const validProject = path.join(prodDir, 'concat.json');
+    writeConcatReceiptJSON(makeReceipt({ out: silentMaster, video_sha256: masterSha }), validProject);
+    const machineQc = path.join(audioDir, 'machine-qc.json');
+    fs.writeFileSync(
+      machineQc,
+      JSON.stringify({ ok: true, source_video_sha256: masterSha, output_video_sha256: candSha }),
+    );
+
+    const report = run(new FakeProber(makeMedia(2, true), 60, new Map([[1, 0.1]])), {
+      video: candidate,
+      fps: 30,
+      segments: [
+        { id: 's1', frames: 30 },
+        { id: 's2', frames: 30, handoff: 'pan' },
+      ],
+      concatReceiptCandidates: [staleAdjacent, validProject],
+      lineagePaths: [machineQc],
+    });
+    expect(report.ok).toBe(false);
+    expect(report.seam_degraded_count).toBe(1);
+    expect(report.cuts[0]?.raw_difference).toBe(68);
   });
 });

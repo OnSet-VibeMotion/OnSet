@@ -3,54 +3,65 @@
  *
  * 背景：Runner.smoothSeams 在交界两侧各叠加 50% 对方静帧，导致拼接后的视频在切点处的
  * frameDifference(cursor-1, cursor) ≈ 0，原先的 checkHandoff 会把真实断层误判为「接上了」。
- * 本模块通过匹配视频 SHA-256 或静音母版血缘读取 concat.json，把抹平前真实差异回填到 cuts[]，
- * 并在 raw_difference 达到断层阈值或 carry/match 连续性交接被降级时直接计入 problems 阻断放行。
+ * 本模块通过匹配视频 SHA-256 或经密码学验证的混音/封装血缘读取 concat.json，把抹平前真实差异
+ * 回填到 cuts[]，并在 raw_difference 达到断层阈值或 carry/match 连续性交接被降级时直接计入 problems 阻断放行。
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { type ConcatSmoothedSeam, DefaultConcatReceiptName, readConcatReceiptForVideo } from '../concat';
+import {
+  type ConcatReceipt,
+  type ConcatSmoothedSeam,
+  DefaultConcatReceiptName,
+  readConcatReceiptForVideo,
+} from '../concat';
 import { formatFixed } from '../gofmt';
 import { handoffBreakDifference, type Options, type Report, type Resolved } from './types';
 
-function locateConcatReceiptPath(options: Options, opts: Resolved): string {
-  const candidates = [
-    options.concatReceiptPath,
+function resolveValidConcatReceipt(
+  options: Options,
+  opts: Resolved,
+): { receipt: ConcatReceipt | null; stalePath: string } {
+  const readOpts = { lineagePaths: options.lineagePaths };
+  // 显式指定路径保留独立覆盖语义：只校验该路径。
+  if (options.concatReceiptPath) {
+    const resolved = path.resolve(options.concatReceiptPath);
+    if (!fs.existsSync(resolved)) return { receipt: null, stalePath: '' };
+    const res = readConcatReceiptForVideo(resolved, opts.video, readOpts);
+    return { receipt: res.receipt, stalePath: res.stale ? resolved : '' };
+  }
+
+  // 自动候选逐个校验：跳过过期或无效文件，继续尝试后续候选，避免旧邻接文件遮蔽有效回执。
+  const rawCandidates = [
+    ...(options.concatReceiptCandidates ?? []),
     path.join(path.dirname(path.resolve(opts.video)), DefaultConcatReceiptName),
     opts.outDir ? path.join(opts.outDir, DefaultConcatReceiptName) : undefined,
-    options.silentMasterPath
-      ? path.join(path.dirname(path.resolve(options.silentMasterPath)), DefaultConcatReceiptName)
-      : undefined,
   ].filter((p): p is string => Boolean(p));
 
   const seen = new Set<string>();
-  for (const candidate of candidates) {
+  let firstStale = '';
+  for (const candidate of rawCandidates) {
     const resolved = path.resolve(candidate);
     if (seen.has(resolved)) continue;
     seen.add(resolved);
-    if (fs.existsSync(resolved)) return resolved;
+    if (!fs.existsSync(resolved)) continue;
+    const res = readConcatReceiptForVideo(resolved, opts.video, readOpts);
+    if (res.receipt) return { receipt: res.receipt, stalePath: '' };
+    if (res.stale && !firstStale) firstStale = resolved;
   }
-  return '';
+  return { receipt: null, stalePath: firstStale };
 }
 
 /** 读取并应用 concat.json 到复查报告：回填降级交界元数据、追加告警并揭露被叠化掩盖的断层。 */
 export function applyConcatReceipt(report: Report, options: Options, opts: Resolved): void {
-  const concatPath = locateConcatReceiptPath(options, opts);
-  if (!concatPath) return;
-
-  const expectedFrames = options.baseFrames ?? (report.expected_frames > 0 ? report.expected_frames : undefined);
-  const res = readConcatReceiptForVideo(concatPath, opts.video, {
-    silentMasterPath: options.silentMasterPath,
-    expectedFrames,
-    fps: opts.fps,
-  });
-  if (res.stale) {
-    report.hints.push(
-      `拼接回执 ${path.basename(concatPath)} 与当前视频/静音母版 SHA-256 不一致，已忽略旧摘要，请重新拼接`,
-    );
+  const { receipt, stalePath } = resolveValidConcatReceipt(options, opts);
+  if (!receipt) {
+    if (stalePath) {
+      report.hints.push(
+        `拼接回执 ${path.basename(stalePath)} 与当前视频/混音血缘 SHA-256 不一致，已忽略旧摘要，请重新拼接或混音`,
+      );
+    }
     return;
   }
-  const receipt = res.receipt;
-  if (!receipt) return;
 
   const skippedCount = (receipt.unverified_handoffs ?? []).filter((u) => u.reason === 'seams_skipped').length;
   if (receipt.smoothed.length > 0) report.seam_degraded_count = receipt.smoothed.length;

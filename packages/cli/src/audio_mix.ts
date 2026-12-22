@@ -265,12 +265,17 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
             throw new Error(finalProblems.join('；'));
           }
         }
+        const outputHashes = await hashes(MixOutputs.map((name) => path.join(work, name)));
+        const sourceVideoSha = sourceHashes[inputs.indexOf(video)];
+        const candIdx = MixOutputs.indexOf('candidate.mp4');
         atomicWrite(
           path.join(work, 'machine-qc.json'),
           marshalIndent({
             ...finalQcRecord,
             signature,
-            outputs: await hashes(MixOutputs.map((name) => path.join(work, name))),
+            outputs: outputHashes,
+            ...(sourceVideoSha ? { source_video_sha256: sourceVideoSha } : {}),
+            ...(candIdx >= 0 && outputHashes[candIdx] ? { output_video_sha256: outputHashes[candIdx] } : {}),
           }) + '\n',
         );
         const latestCues = readMixCues(root, sheet, fps, frames, { anchorsFile });
