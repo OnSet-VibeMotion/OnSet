@@ -185,7 +185,9 @@ describe('join-profile real FFmpeg integration', () => {
     // Hard cut at 1.5s -> Scene 2 (1.5..3.0s): bright gold
     // Crossfade (0.5s at 2.5..3.0s of combined stream -> actually xfade between s2 and s3): emerald green
     const filter = [
-      'color=c=#102050:s=320x180:r=30:d=1.5,drawbox=x=20+t*90:y=65:w=36:h=36:color=white:t=fill[s1]',
+      'color=c=#102050:s=320x180:r=30:d=1.5[bg1]',
+      'color=c=white:s=36x36:r=30:d=1.5[box1]',
+      "[bg1][box1]overlay=x='20+t*90':y=65:shortest=1[s1]",
       'color=c=#f0b020:s=320x180:r=30:d=1.5[s2]',
       'color=c=#188858:s=320x180:r=30:d=1.5[s3]',
       '[s2][s3]xfade=transition=fade:duration=0.5:offset=1.0[s23]',
