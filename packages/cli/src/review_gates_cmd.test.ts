@@ -300,11 +300,25 @@ describe('review director QA gates CLI & compact MCP +0 B budget', () => {
       expect(strictFail.code).toBe(1);
       expect(JSON.parse(strictFail.stdout).ok).toBe(false);
 
-      // Remove the pan handoff on scene-002 so boundary 36 allows hard_cut -> strict mode passes!
+      // Remove the pan handoff on scene-002 so boundary 36 allows hard_cut, and add a cheesy preset on scene-003:
+      // strict mode must still pass (advisories are non-blocking) while surfacing the restraint advisory.
       writeTestScene('scene-002', 1.0);
+      writeTestScene('scene-003', 1.0, {
+        motion_effects: ['motion-prompt:139'],
+        timing: {
+          fps: 30,
+          start_frame: 66,
+          end_frame_exclusive: 96,
+          plan: 'a'.repeat(64),
+          enter: { peer: 'scene-002', device: 'flood', bridge: '色块铺满' },
+        },
+      });
       const strictPass = await runCli(['review', 'join-profile', mp4, '--scenes', scenesRoot, '--strict', '--json']);
       expect(strictPass.code).toBe(0);
-      expect(JSON.parse(strictPass.stdout).data.segment_comparison.ok).toBe(true);
+      const strictData = JSON.parse(strictPass.stdout).data;
+      expect(strictData.segment_comparison.ok).toBe(true);
+      expect(strictData.segment_comparison.advisories).toHaveLength(1);
+      expect(strictData.segment_comparison.advisories[0].code).toBe('cheesy_preset_transition');
     },
   );
 });

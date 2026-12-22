@@ -160,6 +160,8 @@ export type {
   JoinProfileReport,
   JoinProfileSummary,
   JoinSegmentComparison,
+  RestraintAdvisory,
+  RestraintAdvisoryCode,
   SegmentTransitionSpec,
 } from './join-profile';
 export {
@@ -177,9 +179,11 @@ export {
   DefaultMaxSoftJoinSeconds,
   DefaultMinChangedCellRatio,
   DefaultMinSceneDelta,
+  isCheesyPresetTransitionEffect,
   isTransitionMotionEffect,
   JoinProfileAccumulator,
   JoinProfileSchemaVersion,
+  MaxRecommendedWhipPanCount,
   writeJoinProfileReportJSON,
 } from './join-profile';
 export {

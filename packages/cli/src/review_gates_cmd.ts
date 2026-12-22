@@ -145,6 +145,9 @@ defineOp({
       for (const m of comparison.mismatches) {
         out.write(`  - [mismatch] ${m.reason}\n`);
       }
+      for (const a of comparison.advisories) {
+        out.write(`  - [advisory] (${a.code}) ${a.message}\n`);
+      }
       if (outPath) out.write(`报告：${outPath}\n`);
       if (bool(p.strict) && !comparison.ok) {
         throw new Error(

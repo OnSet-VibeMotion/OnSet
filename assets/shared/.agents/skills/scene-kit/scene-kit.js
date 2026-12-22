@@ -898,10 +898,12 @@
     return draw;
   }
 
-  // ======================= 确定性转场原语 =======================
+  // ======================= 电影级无痕剪辑转场原语 =======================
   //
-  // 全部为「帧号 -> CSS 几何/变换值」的纯函数，不读时钟、不留中间状态，
+  // 全部为「进度 -> CSS 几何/光学参数」的纯函数，不读时钟、不留中间状态，
   // 任意乱序 seek（HyperFrames 并行帧捕获）永远产出完全相同的数值与样式串。
+  // 遵循电影/纪录片无痕剪辑原则：仅提供克制、有动机的匹配剪辑、前景遮挡划过、
+  // 景深推镜穿越与 180° 快门甩镜，不提供虹膜/翻卡/百叶窗/立方体等整屏套路特效。
 
   function roundMetric(value) {
     var n = Math.round(value * 1000) / 1000;
@@ -911,6 +913,24 @@
   function resolveEaseFn(easeOpt, fallbackName) {
     if (typeof easeOpt === 'function') return easeOpt;
     return ease(easeOpt || fallbackName);
+  }
+
+  function normalizeProgress(value, caller) {
+    if (!Number.isFinite(value)) throw new Error(caller + '：progress 须为有限数字');
+    return clamp(value, 0, 1);
+  }
+
+  function normalizeRect(rect, label) {
+    if (!rect || typeof rect !== 'object') throw new Error('SceneKit.matchAnchor：' + label + ' 必须是矩形对象');
+    var x = rect.x !== undefined ? rect.x : rect.left;
+    var y = rect.y !== undefined ? rect.y : rect.top;
+    var w = rect.width;
+    var h = rect.height;
+    var rot = rect.rotation === undefined || rect.rotation === null ? 0 : rect.rotation;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0 || !Number.isFinite(rot)) {
+      throw new Error('SceneKit.matchAnchor：' + label + ' 须含有限坐标与正宽高');
+    }
+    return { x: x, y: y, width: w, height: h, cx: x + w * 0.5, cy: y + h * 0.5, rot: rot };
   }
 
   // handoff(side?)：读取 onset-scene.js 中的结构化交接契约（'enter' / 'exit' 或整个对象）。
@@ -929,82 +949,195 @@
     return Array.isArray(list) ? list.slice() : [];
   }
 
-  // clipWipe(frame, startFrame, endFrame, options?)：按方向裁切的纯函数划像（clip-path: inset）。
-  // direction: 'left' | 'right' | 'top' | 'bottom'（默认 'left'）；mode: 'in' | 'out'（默认 'in'）。
-  function clipWipe(frame, startFrame, endFrame, options) {
+  // matchAnchor(fromRect, toRect, progress, easing?)：图形匹配 / 匹配剪辑锚点插值。
+  // 把上一镜出口锚点（轮廓/位置/尺寸/角度）无痕对齐到下一镜入口锚点，返回插值矩形与 CSS transform。
+  function matchAnchor(fromRect, toRect, prog, easing) {
+    var from = normalizeRect(fromRect, 'fromRect');
+    var to = normalizeRect(toRect, 'toRect');
+    var raw = normalizeProgress(prog, 'SceneKit.matchAnchor');
+    var eased = resolveEaseFn(easing, 'smoothInOut')(raw);
+    var x = roundMetric(lerp(from.x, to.x, eased));
+    var y = roundMetric(lerp(from.y, to.y, eased));
+    var width = roundMetric(lerp(from.width, to.width, eased));
+    var height = roundMetric(lerp(from.height, to.height, eased));
+    var cx = roundMetric(lerp(from.cx, to.cx, eased));
+    var cy = roundMetric(lerp(from.cy, to.cy, eased));
+    var dx = roundMetric(cx - from.cx);
+    var dy = roundMetric(cy - from.cy);
+    var scaleX = roundMetric(width / from.width);
+    var scaleY = roundMetric(height / from.height);
+    var rotationDeg = roundMetric(lerp(from.rot, to.rot, eased));
+    var rotPart = rotationDeg !== 0 ? ' rotate(' + rotationDeg + 'deg)' : '';
+    var transform = 'translate3d(' + dx + 'px, ' + dy + 'px, 0) scale(' + scaleX + ', ' + scaleY + ')' + rotPart;
+    return {
+      progress: roundMetric(eased),
+      rawProgress: roundMetric(raw),
+      x: x,
+      y: y,
+      width: width,
+      height: height,
+      cx: cx,
+      cy: cy,
+      dx: dx,
+      dy: dy,
+      scaleX: scaleX,
+      scaleY: scaleY,
+      rotationDeg: rotationDeg,
+      transform: transform,
+    };
+  }
+
+  // occlusionPass(progress, opts?)：前景遮挡划过 / 柔和羽化遮罩或体积光带扫过（《1917》式无痕过镜）。
+  // 返回柔边 maskImage、兜底 clipPath、遮挡体中心进度与钟形柔光/微模糊参数（起止帧精确归零）。
+  function occlusionPass(prog, options) {
     var opts = options || {};
     var direction = opts.direction || 'left';
     var mode = opts.mode || 'in';
+    var kind = opts.kind || 'occlusion';
     if (direction !== 'left' && direction !== 'right' && direction !== 'top' && direction !== 'bottom') {
-      throw new Error('SceneKit.clipWipe：未知 direction "' + direction + '"，可选：left, right, top, bottom');
+      throw new Error('SceneKit.occlusionPass：未知 direction "' + direction + '"，可选：left, right, top, bottom');
     }
     if (mode !== 'in' && mode !== 'out') {
-      throw new Error('SceneKit.clipWipe：未知 mode "' + mode + '"，可选：in, out');
+      throw new Error('SceneKit.occlusionPass：未知 mode "' + mode + '"，可选：in, out');
     }
-    var raw = progress(frame, startFrame, endFrame);
-    var eased = resolveEaseFn(opts.ease, mode === 'out' ? 'smoothInOut' : 'snappyOut')(raw);
+    if (kind !== 'occlusion' && kind !== 'light_sweep') {
+      throw new Error('SceneKit.occlusionPass：未知 kind "' + kind + '"，可选：occlusion, light_sweep');
+    }
+    var featherPct = opts.featherPct === undefined || opts.featherPct === null ? 12 : opts.featherPct;
+    var defaultGlow = kind === 'light_sweep' ? 0.45 : 0.25;
+    var maxGlowOpacity = opts.maxGlowOpacity === undefined || opts.maxGlowOpacity === null ? defaultGlow : opts.maxGlowOpacity;
+    var maxBlurPx = opts.maxBlurPx === undefined || opts.maxBlurPx === null ? 6 : opts.maxBlurPx;
+    if (
+      !Number.isFinite(featherPct) || featherPct < 0 || featherPct > 50 ||
+      !Number.isFinite(maxGlowOpacity) || maxGlowOpacity < 0 || maxGlowOpacity > 1 ||
+      !Number.isFinite(maxBlurPx) || maxBlurPx < 0
+    ) {
+      throw new Error('SceneKit.occlusionPass：featherPct([0,50])、maxGlowOpacity([0,1])、maxBlurPx(>=0) 须为合法有限数字');
+    }
+    var raw = normalizeProgress(prog, 'SceneKit.occlusionPass');
+    var eased = resolveEaseFn(opts.ease, 'smoothInOut')(raw);
     var reveal = clamp(mode === 'out' ? 1 - eased : eased, 0, 1);
-    var hidden = roundMetric((1 - reveal) * 100);
-    var radiusSuffix = '';
-    if (opts.radius !== undefined && opts.radius !== null && opts.radius !== '') {
-      radiusSuffix = ' round ' + (typeof opts.radius === 'number' ? opts.radius + 'px' : String(opts.radius));
-    }
+    var edgePct = roundMetric(reveal * 100);
+    var hiddenPct = roundMetric((1 - reveal) * 100);
+    var bell = raw <= 0 || raw >= 1 ? 0 : Math.sin(Math.PI * raw);
+    var glowOpacity = roundMetric(maxGlowOpacity * bell);
+    var blurPx = roundMetric(maxBlurPx * bell);
+    var occluderCenterPct = roundMetric(lerp(-featherPct, 100 + featherPct, eased));
     var inset;
-    if (direction === 'left') inset = '0% ' + hidden + '% 0% 0%';
-    else if (direction === 'right') inset = '0% 0% 0% ' + hidden + '%';
-    else if (direction === 'top') inset = '0% 0% ' + hidden + '% 0%';
-    else inset = hidden + '% 0% 0% 0%';
-    var clipPath = 'inset(' + inset + radiusSuffix + ')';
-    if (opts.element && opts.element.style) opts.element.style.clipPath = clipPath;
+    var gradDir;
+    if (direction === 'left') {
+      inset = '0% ' + hiddenPct + '% 0% 0%';
+      gradDir = 'to right';
+    } else if (direction === 'right') {
+      inset = '0% 0% 0% ' + hiddenPct + '%';
+      gradDir = 'to left';
+    } else if (direction === 'top') {
+      inset = '0% 0% ' + hiddenPct + '% 0%';
+      gradDir = 'to bottom';
+    } else {
+      inset = hiddenPct + '% 0% 0% 0%';
+      gradDir = 'to top';
+    }
+    var clipPath = 'inset(' + inset + ')';
+    var maskImage;
+    if (reveal <= 0) {
+      maskImage = 'linear-gradient(' + gradDir + ', transparent 0%, transparent 100%)';
+    } else if (reveal >= 1) {
+      maskImage = 'none';
+    } else {
+      var lead = roundMetric(clamp(edgePct - featherPct, 0, 100));
+      var trail = roundMetric(clamp(edgePct + featherPct, 0, 100));
+      maskImage = 'linear-gradient(' + gradDir + ', #000 ' + lead + '%, transparent ' + trail + '%)';
+    }
+    if (opts.element && opts.element.style) {
+      opts.element.style.clipPath = clipPath;
+      opts.element.style.maskImage = maskImage;
+    }
     return {
       progress: roundMetric(eased),
       rawProgress: roundMetric(raw),
       reveal: roundMetric(reveal),
+      edgePct: edgePct,
+      occluderCenterPct: occluderCenterPct,
+      featherPct: roundMetric(featherPct),
+      glowOpacity: glowOpacity,
+      blurPx: blurPx,
       clipPath: clipPath,
+      maskImage: maskImage,
       visible: reveal > 0,
     };
   }
 
-  // irisMask(frame, startFrame, endFrame, options?)：纯函数圆形光圈揭开/收缩（clip-path: circle）。
-  function irisMask(frame, startFrame, endFrame, options) {
+  // dofPushThrough(progress, opts?)：3D 推进穿越 / 景深抽焦曲线。
+  // phase: 'full'（全段推进并在切点平滑散焦后重新合焦）| 'exit'（出镜加速推入散焦）| 'enter'（入镜从散焦柔缓拉回清晰）。
+  function dofPushThrough(prog, options) {
     var opts = options || {};
-    var mode = opts.mode || 'in';
-    if (mode !== 'in' && mode !== 'out') {
-      throw new Error('SceneKit.irisMask：未知 mode "' + mode + '"，可选：in, out');
+    var phase = opts.phase || 'full';
+    if (phase !== 'full' && phase !== 'exit' && phase !== 'enter') {
+      throw new Error('SceneKit.dofPushThrough：未知 phase "' + phase + '"，可选：full, exit, enter');
     }
-    var cx = opts.cx === undefined || opts.cx === null ? 50 : opts.cx;
-    var cy = opts.cy === undefined || opts.cy === null ? 50 : opts.cy;
-    var minRadius = opts.minRadius === undefined || opts.minRadius === null ? 0 : opts.minRadius;
-    var maxRadius = opts.maxRadius === undefined || opts.maxRadius === null ? 150 : opts.maxRadius;
-    if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(minRadius) || !Number.isFinite(maxRadius)) {
-      throw new Error('SceneKit.irisMask：cx、cy、minRadius、maxRadius 须为有限数字');
+    var fromScale = opts.fromScale === undefined || opts.fromScale === null ? 1 : opts.fromScale;
+    var toScale = opts.toScale === undefined || opts.toScale === null ? 1.35 : opts.toScale;
+    var maxZPx = opts.maxZPx === undefined || opts.maxZPx === null ? 240 : opts.maxZPx;
+    var perspective = opts.perspective === undefined || opts.perspective === null ? 1200 : opts.perspective;
+    var maxBlurPx = opts.maxBlurPx === undefined || opts.maxBlurPx === null ? 14 : opts.maxBlurPx;
+    if (
+      !Number.isFinite(fromScale) || fromScale <= 0 ||
+      !Number.isFinite(toScale) || toScale <= 0 ||
+      !Number.isFinite(maxZPx) ||
+      !Number.isFinite(perspective) || perspective <= 0 ||
+      !Number.isFinite(maxBlurPx) || maxBlurPx < 0
+    ) {
+      throw new Error('SceneKit.dofPushThrough：scale(>0)、perspective(>0)、maxBlurPx(>=0)、maxZPx 须为合法有限数字');
     }
-    var raw = progress(frame, startFrame, endFrame);
-    var eased = resolveEaseFn(opts.ease, 'smoothInOut')(raw);
-    var t = mode === 'out' ? 1 - eased : eased;
-    var radiusPct = roundMetric(Math.max(0, lerp(minRadius, maxRadius, t)));
-    var clipPath = 'circle(' + radiusPct + '% at ' + roundMetric(cx) + '% ' + roundMetric(cy) + '%)';
-    if (opts.element && opts.element.style) opts.element.style.clipPath = clipPath;
+    var raw = normalizeProgress(prog, 'SceneKit.dofPushThrough');
+    var defaultEase = phase === 'exit' ? 'quadIn' : phase === 'enter' ? 'snappyOut' : 'smoothInOut';
+    var eased = resolveEaseFn(opts.ease, defaultEase)(raw);
+    var pushT;
+    var defocus;
+    if (phase === 'exit') {
+      pushT = eased;
+      defocus = raw <= 0 ? 0 : eased;
+    } else if (phase === 'enter') {
+      pushT = 1 - eased;
+      defocus = raw >= 1 ? 0 : 1 - eased;
+    } else {
+      pushT = eased;
+      defocus = raw <= 0 || raw >= 1 ? 0 : Math.pow(Math.sin(Math.PI * raw), 1.5);
+    }
+    var scale = roundMetric(lerp(fromScale, toScale, pushT));
+    var zPx = roundMetric(lerp(0, maxZPx, pushT));
+    var blurPx = roundMetric(maxBlurPx * defocus);
+    var focusFactor = roundMetric(maxBlurPx > 0 ? clamp(1 - blurPx / maxBlurPx, 0, 1) : 1);
+    var transform = 'perspective(' + roundMetric(perspective) + 'px) translate3d(0, 0, ' + zPx + 'px) scale(' + scale + ')';
+    var filter = blurPx > 0 ? 'blur(' + blurPx + 'px)' : 'none';
+    if (opts.element && opts.element.style) {
+      opts.element.style.transform = transform;
+      opts.element.style.filter = filter;
+    }
     return {
       progress: roundMetric(eased),
       rawProgress: roundMetric(raw),
-      radiusPct: radiusPct,
-      clipPath: clipPath,
-      visible: radiusPct > 0,
+      scale: scale,
+      zPx: zPx,
+      blurPx: blurPx,
+      focusFactor: focusFactor,
+      transform: transform,
+      filter: filter,
     };
   }
 
-  // whipTransform(frame, startFrame, endFrame, options?)：纯函数甩镜位移 + 速度钟形斜切与动态模糊。
-  // 起止帧（raw=0 与 raw=1）斜切与模糊精确归零，避免端点残留模糊。
-  function whipTransform(frame, startFrame, endFrame, options) {
+  // whipPan(progress, opts?)：克制、有动机的方向性甩镜，带 180° 物理快门方向模糊参数。
+  // 起止点（progress=0 与 1）位移模糊与拉伸精确归零，不留端点残影。
+  function whipPan(prog, options) {
     var opts = options || {};
     var direction = opts.direction || 'left';
     var mode = opts.mode || 'in';
     if (direction !== 'left' && direction !== 'right' && direction !== 'up' && direction !== 'down') {
-      throw new Error('SceneKit.whipTransform：未知 direction "' + direction + '"，可选：left, right, up, down');
+      throw new Error('SceneKit.whipPan：未知 direction "' + direction + '"，可选：left, right, up, down');
     }
     if (mode !== 'in' && mode !== 'out') {
-      throw new Error('SceneKit.whipTransform：未知 mode "' + mode + '"，可选：in, out');
+      throw new Error('SceneKit.whipPan：未知 mode "' + mode + '"，可选：in, out');
     }
     var horizontal = direction === 'left' || direction === 'right';
     var defaultDistance = horizontal
@@ -1015,23 +1148,27 @@
           ? global.ONSET_SCENE.height_px
           : 1920);
     var distance = opts.distance === undefined || opts.distance === null ? defaultDistance : opts.distance;
-    var maxBlurPx = opts.maxBlurPx === undefined || opts.maxBlurPx === null ? 12 : opts.maxBlurPx;
-    var maxSkewDeg = opts.maxSkewDeg === undefined || opts.maxSkewDeg === null ? 8 : opts.maxSkewDeg;
-    if (!Number.isFinite(distance) || !Number.isFinite(maxBlurPx) || !Number.isFinite(maxSkewDeg)) {
-      throw new Error('SceneKit.whipTransform：distance、maxBlurPx、maxSkewDeg 须为有限数字');
+    var shutterAngle = opts.shutterAngle === undefined || opts.shutterAngle === null ? 180 : opts.shutterAngle;
+    var maxBlurPx = opts.maxBlurPx === undefined || opts.maxBlurPx === null ? 14 : opts.maxBlurPx;
+    if (
+      !Number.isFinite(distance) ||
+      !Number.isFinite(shutterAngle) || shutterAngle <= 0 || shutterAngle > 360 ||
+      !Number.isFinite(maxBlurPx) || maxBlurPx < 0
+    ) {
+      throw new Error('SceneKit.whipPan：distance、shutterAngle((0,360])、maxBlurPx(>=0) 须为合法有限数字');
     }
-    var raw = progress(frame, startFrame, endFrame);
+    var raw = normalizeProgress(prog, 'SceneKit.whipPan');
     var eased = resolveEaseFn(opts.ease, mode === 'out' ? 'expoIn' : 'expoOut')(raw);
     var sign = direction === 'left' || direction === 'up' ? -1 : 1;
-    // in：从画面外进入 0；out：从 0 甩出画面外。
     var travel = mode === 'out' ? eased * distance * sign : (1 - eased) * distance * -sign;
     var x = horizontal ? roundMetric(travel) : 0;
     var y = horizontal ? 0 : roundMetric(travel);
     var velocity = raw <= 0 || raw >= 1 ? 0 : Math.sin(Math.PI * raw);
-    var blurPx = roundMetric(Math.max(0, maxBlurPx) * velocity);
-    var skewDeg = roundMetric(maxSkewDeg * velocity * sign);
-    var skewPart = skewDeg !== 0 ? (horizontal ? ' skewX(' + skewDeg + 'deg)' : ' skewY(' + skewDeg + 'deg)') : '';
-    var transform = 'translate3d(' + x + 'px, ' + y + 'px, 0)' + skewPart;
+    var shutterScale = shutterAngle / 180;
+    var blurPx = roundMetric(maxBlurPx * shutterScale * velocity);
+    var blurX = horizontal ? blurPx : 0;
+    var blurY = horizontal ? 0 : blurPx;
+    var transform = 'translate3d(' + x + 'px, ' + y + 'px, 0)';
     var filter = blurPx > 0 ? 'blur(' + blurPx + 'px)' : 'none';
     if (opts.element && opts.element.style) {
       opts.element.style.transform = transform;
@@ -1042,58 +1179,12 @@
       rawProgress: roundMetric(raw),
       x: x,
       y: y,
-      skewDeg: skewDeg,
       blurPx: blurPx,
+      blurX: blurX,
+      blurY: blurY,
+      shutterAngle: roundMetric(shutterAngle),
       transform: transform,
       filter: filter,
-    };
-  }
-
-  // cardFlip(frame, startFrame, endFrame, options?)：纯函数 3D 卡片翻转，精确给出正反面显隐与透视矩阵。
-  function cardFlip(frame, startFrame, endFrame, options) {
-    var opts = options || {};
-    var axis = opts.axis || 'y';
-    if (axis !== 'y' && axis !== 'x') {
-      throw new Error('SceneKit.cardFlip：axis 只能是 "y" 或 "x"，收到 "' + axis + '"');
-    }
-    var fromDeg = opts.fromDeg === undefined || opts.fromDeg === null ? 0 : opts.fromDeg;
-    var toDeg = opts.toDeg === undefined || opts.toDeg === null ? 180 : opts.toDeg;
-    var perspective = opts.perspective === undefined || opts.perspective === null ? 1200 : opts.perspective;
-    var scaleDip = opts.scaleDip === undefined || opts.scaleDip === null ? 0.94 : opts.scaleDip;
-    if (
-      !Number.isFinite(fromDeg) ||
-      !Number.isFinite(toDeg) ||
-      !Number.isFinite(perspective) ||
-      perspective <= 0 ||
-      !Number.isFinite(scaleDip) ||
-      scaleDip <= 0
-    ) {
-      throw new Error('SceneKit.cardFlip：fromDeg、toDeg、perspective(>0)、scaleDip(>0) 须为合法有限数字');
-    }
-    var raw = progress(frame, startFrame, endFrame);
-    var eased = resolveEaseFn(opts.ease, 'smoothInOut')(raw);
-    var angleDeg = roundMetric(lerp(fromDeg, toDeg, eased));
-    var dip = raw <= 0 || raw >= 1 ? 0 : Math.sin(Math.PI * raw);
-    var scale = roundMetric(lerp(1, scaleDip, dip));
-    var norm = ((angleDeg % 360) + 360) % 360;
-    var isFront = norm < 90 || norm >= 270;
-    var rotFn = axis === 'x' ? 'rotateX' : 'rotateY';
-    var transform = 'perspective(' + roundMetric(perspective) + 'px) ' + rotFn + '(' + angleDeg + 'deg) scale(' + scale + ')';
-    var backAngle = roundMetric(angleDeg - 180);
-    var frontTransform = transform;
-    var backTransform = 'perspective(' + roundMetric(perspective) + 'px) ' + rotFn + '(' + backAngle + 'deg) scale(' + scale + ')';
-    if (opts.element && opts.element.style) opts.element.style.transform = transform;
-    return {
-      progress: roundMetric(eased),
-      rawProgress: roundMetric(raw),
-      angleDeg: angleDeg,
-      scale: scale,
-      side: isFront ? 'front' : 'back',
-      frontOpacity: isFront ? 1 : 0,
-      backOpacity: isFront ? 0 : 1,
-      transform: transform,
-      frontTransform: frontTransform,
-      backTransform: backTransform,
     };
   }
 
@@ -1121,10 +1212,10 @@
     safeRect: safeRect,
     breakLines: breakLines,
     captions: captions,
-    clipWipe: clipWipe,
-    irisMask: irisMask,
-    whipTransform: whipTransform,
-    cardFlip: cardFlip,
+    matchAnchor: matchAnchor,
+    occlusionPass: occlusionPass,
+    dofPushThrough: dofPushThrough,
+    whipPan: whipPan,
     attach: attach,
   };
 })(typeof window !== 'undefined' ? window : this);

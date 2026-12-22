@@ -9,6 +9,7 @@ import {
   compareJoinsAgainstSegments,
   DefaultJoinProfileHeight,
   DefaultJoinProfileWidth,
+  isCheesyPresetTransitionEffect,
   isTransitionMotionEffect,
   type JoinEvent,
   writeJoinProfileReportJSON,
@@ -323,5 +324,53 @@ describe('compareJoinsAgainstSegments transition contract verification', () => {
     expect(cmp.boundaries[0]!.declaredTransitionEffects).toEqual(['motion-prompt:043']);
     expect(cmp.boundaries[0]!.verdict).toBe('matched');
     expect(cmp.boundaries[1]!.verdict).toBe('matched');
+    expect(cmp.advisories).toEqual([]);
+  });
+
+  it('emits non-blocking restraint advisories for >3 whip-pan transitions or cheesy full-frame presets without a stylized theme note', () => {
+    for (const cheesy of [
+      'motion-prompt:138',
+      'motion-prompt:139',
+      'motion-prompt:140',
+      'motion-prompt:141',
+      'station:water-ripple',
+      'station:card-flip',
+    ]) {
+      expect(isCheesyPresetTransitionEffect(cheesy), cheesy).toBe(true);
+    }
+    for (const cinema of ['motion-prompt:017', 'motion-prompt:020', 'motion-prompt:043', 'station:occlusion-pass']) {
+      expect(isCheesyPresetTransitionEffect(cinema), cinema).toBe(false);
+    }
+
+    const segments = [
+      { id: 's1', frames: 30 },
+      { id: 's2', frames: 30, enterDevice: 'pan' },
+      { id: 's3', frames: 30, motionEffects: ['motion-prompt:043'] },
+      { id: 's4', frames: 30, enterDevice: 'pan' },
+      { id: 's5', frames: 30, enterDevice: 'pan', motionEffects: ['motion-prompt:139', 'station:water-ripple'] },
+    ];
+    // 全部软过渡（不产生 mismatch），仅触发非阻断克制性建议。
+    const joins: JoinEvent[] = [
+      mkJoin(1, 26, 34, 'soft_join'),
+      mkJoin(2, 56, 64, 'soft_join'),
+      mkJoin(3, 86, 94, 'soft_join'),
+      mkJoin(4, 116, 124, 'soft_join'),
+    ];
+    const cmp = compareJoinsAgainstSegments(joins, segments, { fps: 30 });
+    expect(cmp.ok).toBe(true);
+    expect(cmp.mismatchCount).toBe(0);
+    expect(cmp.advisories.map((a) => a.code)).toEqual(['excessive_whip_pan', 'cheesy_preset_transition']);
+    expect(cmp.advisories[0]!.scenes).toEqual(['s2', 's3', 's4', 's5']);
+    expect(cmp.advisories[1]!.effects).toEqual(['motion-prompt:139', 'station:water-ripple']);
+
+    // 显式标注 stylizedThemeNote 或全片 stylizedTheme=true 时豁免整屏预设建议。
+    const themed = compareJoinsAgainstSegments(
+      joins,
+      segments.map((s) => (s.id === 's5' ? { ...s, stylizedThemeNote: '复古电视综艺风格专题' } : s)),
+      { fps: 30 },
+    );
+    expect(themed.advisories.map((a) => a.code)).toEqual(['excessive_whip_pan']);
+    const globalThemed = compareJoinsAgainstSegments(joins, segments, { fps: 30, stylizedTheme: true });
+    expect(globalThemed.advisories.map((a) => a.code)).toEqual(['excessive_whip_pan']);
   });
 });

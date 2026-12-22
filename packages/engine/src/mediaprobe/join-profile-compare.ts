@@ -33,6 +33,16 @@ const BUILTIN_TRANSITION_EFFECT_IDS: ReadonlySet<string> = new Set([
   '188',
 ]);
 
+/** 单片推荐的甩镜/快速摇移转场上限（超过时输出非阻断克制性建议）。 */
+export const MaxRecommendedWhipPanCount = 3;
+
+/** 内置 motion-prompt 目录中属于整屏套路预设（百叶窗/立方体/翻页/像素化/虹膜圈出）的编号。 */
+const CHEESY_PRESET_EFFECT_IDS: ReadonlySet<string> = new Set(['138', '139', '140', '141', '188']);
+
+const CHEESY_PRESET_SLUG_RE =
+  /(?:^|[-_:])(cube|blinds|card[-_]?flip|page[-_]?flip|page[-_]?turn|flip|ripple|water[-_]?ripple|pixeli[sz]e|pixelate|iris[-_]?(?:wipe|mask|out)|star[-_]?wipe|clock[-_]?wipe)(?:$|[-_:])/i;
+const WHIP_PAN_EFFECT_RE = /(?:^|[-_:])(043|whip[-_]?pan|fast[-_]?pan|whip)(?:$|[-_:])/i;
+
 const CUSTOM_TRANSITION_SLUG_RE =
   /(?:^|[-_:])(transition|wipe|iris|whip|flip|dissolve|morph|sweep|push[-_]?in|mask[-_]?reveal|blinds|cube|page[-_]?turn|pixelate)(?:$|[-_:])/i;
 const EXPLICIT_CUT_SLUG_RE = /(?:^|[-_:])(hard[-_]?cut|jump[-_]?cut|match[-_]?cut|smash[-_]?cut)(?:$|[-_:])/i;
@@ -48,6 +58,8 @@ export interface SegmentTransitionSpec {
   motionEffects?: readonly string[];
   /** 是否章节交界。 */
   crossChapter?: boolean;
+  /** 显式风格化主题说明（存在时豁免整屏套路预设的克制性建议）。 */
+  stylizedThemeNote?: string;
 }
 
 export interface CompareJoinsOptions {
@@ -55,6 +67,18 @@ export interface CompareJoinsOptions {
   fps?: number;
   /** 实测切点与分镜边界帧号的允许偏差（帧）；省略或 <=0 时默认约 0.25 秒（至少 4 帧）。 */
   toleranceFrames?: number;
+  /** 全片存在显式风格化主题说明时可设为 true，豁免整屏预设克制性建议。 */
+  stylizedTheme?: boolean;
+}
+
+export type RestraintAdvisoryCode = 'excessive_whip_pan' | 'cheesy_preset_transition';
+
+export interface RestraintAdvisory {
+  code: RestraintAdvisoryCode;
+  severity: 'advisory';
+  message: string;
+  scenes: string[];
+  effects?: string[];
 }
 
 export type BoundaryVerdict = 'matched' | 'mismatch';
@@ -86,10 +110,72 @@ export interface JoinSegmentComparison {
   boundaries: BoundaryComparison[];
   mismatches: BoundaryComparison[];
   unmatchedJoins: JoinEvent[];
+  /** 非阻断电影级无痕剪辑克制性建议（不影响 ok 或 --strict 退出码）。 */
+  advisories: RestraintAdvisory[];
 }
 
 function round3(n: number): number {
   return goRound(n * 1000) / 1000;
+}
+
+/** 判断一条 motion_effects 引用是否为应慎用的整屏 NLE/PPT 预设转场（立方体/百叶窗/翻页/波纹/像素化/虹膜等）。 */
+export function isCheesyPresetTransitionEffect(ref: string): boolean {
+  const norm = ref.trim().toLowerCase().replace(/^#/, '');
+  if (!norm) return false;
+  const parts = norm.split(':');
+  if (parts.length === 1) {
+    return CHEESY_PRESET_EFFECT_IDS.has(parts[0]!) || CHEESY_PRESET_SLUG_RE.test(parts[0]!);
+  }
+  const [source, id] = parts;
+  if (source === 'motion-prompt' && CHEESY_PRESET_EFFECT_IDS.has(id!)) return true;
+  return CHEESY_PRESET_SLUG_RE.test(id!) || CHEESY_PRESET_SLUG_RE.test(norm);
+}
+
+function isWhipOrFastPanBoundary(seg: SegmentTransitionSpec): boolean {
+  if ((seg.enterDevice ?? '').trim() === 'pan') return true;
+  return (seg.motionEffects ?? []).some((raw) => WHIP_PAN_EFFECT_RE.test(raw.trim().toLowerCase()));
+}
+
+function collectRestraintAdvisories(
+  segments: readonly SegmentTransitionSpec[],
+  stylizedTheme: boolean,
+): RestraintAdvisory[] {
+  const advisories: RestraintAdvisory[] = [];
+  const whipPanScenes: string[] = [];
+  const cheesyScenes: string[] = [];
+  const cheesyEffects = new Set<string>();
+
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i]!;
+    if (i > 0 && isWhipOrFastPanBoundary(seg)) whipPanScenes.push(seg.id);
+    if (!stylizedTheme && !(seg.stylizedThemeNote ?? '').trim()) {
+      const hits = (seg.motionEffects ?? []).filter((raw) => isCheesyPresetTransitionEffect(raw));
+      if (hits.length > 0) {
+        cheesyScenes.push(seg.id);
+        for (const h of hits) cheesyEffects.add(h.trim());
+      }
+    }
+  }
+
+  if (whipPanScenes.length > MaxRecommendedWhipPanCount) {
+    advisories.push({
+      code: 'excessive_whip_pan',
+      severity: 'advisory',
+      message: `全片声明了 ${whipPanScenes.length} 处甩镜/快速摇移转场（建议 <= ${MaxRecommendedWhipPanCount} 处，涉及 ${whipPanScenes.join('、')}）：优先使用无痕硬切、匹配剪辑或前景遮挡划过以保持电影克制感`,
+      scenes: whipPanScenes,
+    });
+  }
+  if (cheesyScenes.length > 0) {
+    const effects = [...cheesyEffects];
+    advisories.push({
+      code: 'cheesy_preset_transition',
+      severity: 'advisory',
+      message: `未附显式风格化主题说明却声明了整屏套路预设转场（${effects.join('、')}，涉及 ${cheesyScenes.join('、')}）：建议改用无痕剪辑原语（matchAnchor / occlusionPass / dofPushThrough / whipPan）`,
+      scenes: cheesyScenes,
+      effects,
+    });
+  }
+  return advisories;
 }
 
 /** 判断一条 motion_effects 引用是否为非硬切型显式转场动效。 */
@@ -277,6 +363,7 @@ export function compareJoinsAgainstSegments(
   }
 
   const unmatchedJoins = joins.filter((_, idx) => !usedJoinIndices.has(idx));
+  const advisories = collectRestraintAdvisories(segments, Boolean(opts.stylizedTheme));
   return {
     ok: mismatches.length === 0,
     toleranceFrames,
@@ -287,5 +374,6 @@ export function compareJoinsAgainstSegments(
     boundaries,
     mismatches,
     unmatchedJoins,
+    advisories,
   };
 }
