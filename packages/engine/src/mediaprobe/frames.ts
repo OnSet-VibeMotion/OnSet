@@ -14,7 +14,7 @@ import {
   ReportSchemaVersion,
   regionFilter,
 } from './mediaprobe';
-import { combined, commandError, firstLine, run } from './run';
+import { combined, commandError, firstLine, run, runAsync } from './run';
 
 export interface FrameRunner {
   readonly env: Record<string, string>;
@@ -189,6 +189,43 @@ export function frameDifference(runner: FrameRunner, file: string, a: number, b:
   return meanAbsoluteDifference(first, second);
 }
 
+/** 异步抽取 atSeconds 处的一帧，响应 AbortSignal 取消。 */
+async function rawFrameAsync(
+  env: Record<string, string>,
+  ffmpeg: string,
+  file: string,
+  atSeconds: number,
+  size: number,
+  pixelFormat: string,
+  signal?: AbortSignal,
+): Promise<Buffer> {
+  signal?.throwIfAborted();
+  const ran = await runAsync(
+    ffmpeg,
+    [
+      '-v',
+      'error',
+      '-ss',
+      formatSeconds(atSeconds),
+      '-i',
+      file,
+      '-frames:v',
+      '1',
+      '-vf',
+      `scale=${size}:${size},format=${pixelFormat}`,
+      '-f',
+      'rawvideo',
+      '-',
+    ],
+    env,
+    { signal, captureStdout: true, captureStderr: true },
+  );
+  signal?.throwIfAborted();
+  if (ran.error) throw new Error(`读取帧像素失败：${file} @ ${formatFixed(atSeconds, 3)} 秒（${commandError(ran)}）`);
+  if (ran.stdout.length === 0) throw new Error(`该时间点没有帧：${file} @ ${formatFixed(atSeconds, 3)} 秒`);
+  return ran.stdout;
+}
+
 /**
  * 两个文件各取一帧比较，口径与 frameDifference 相同（32×32 RGB 逐通道绝对差的均值）。
  * 镜头交界：前一镜的末帧对后一镜的首帧，拼接前就能量出哪道交界没接上。
@@ -199,6 +236,21 @@ export function frameDifferenceBetween(runner: FrameRunner, a: string, atA: numb
     rawFrame(runner.env, ffmpeg, a, atA, differenceSampleSize, 'rgb24'),
     rawFrame(runner.env, ffmpeg, b, atB, differenceSampleSize, 'rgb24'),
   );
+}
+
+/** frameDifferenceBetween 的异步可取消版本（响应 AbortSignal）。 */
+export async function frameDifferenceBetweenAsync(
+  runner: FrameRunner,
+  a: string,
+  atA: number,
+  b: string,
+  atB: number,
+  signal?: AbortSignal,
+): Promise<number> {
+  const ffmpeg = runner.ffmpegPath();
+  const first = await rawFrameAsync(runner.env, ffmpeg, a, atA, differenceSampleSize, 'rgb24', signal);
+  const second = await rawFrameAsync(runner.env, ffmpeg, b, atB, differenceSampleSize, 'rgb24', signal);
+  return meanAbsoluteDifference(first, second);
 }
 
 /**

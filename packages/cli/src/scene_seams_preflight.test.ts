@@ -218,4 +218,54 @@ describe.skipIf(skip)('scene run-all seam preflight and --auto-seams', () => {
       runSpy.mockRestore();
     }
   });
+
+  it('respects only_scenes scope under --auto-seams and still writes run-report.json when preflight fails', async () => {
+    const { root, reportPath } = makeHandoffProject(['red', 'blue']);
+    process.chdir(root);
+    const origScene2 = fs.readFileSync(path.join(root, 'scenes', 'scene-002', 'out.mp4'));
+    const runSpy = vi.spyOn(scene, 'run').mockImplementation(async () => undefined);
+    try {
+      // 只派发 scene-001 且开启 --auto-seams：严禁触发 scene-002 的修接缝渲染或改写 scene-002 产物。
+      const out = new Buffer();
+      const err = new Buffer();
+      const code = await execute(
+        [
+          'scene',
+          'run-all',
+          'scenes/',
+          '--only-scenes',
+          'scene-001',
+          '--force',
+          '--retries',
+          '0',
+          '--auto-seams',
+          '--report-json',
+          reportPath,
+          '--json',
+        ],
+        out,
+        err,
+      );
+      expect(code, err.text).toBe(0);
+      expect(fs.readFileSync(path.join(root, 'scenes', 'scene-002', 'out.mp4')).equals(origScene2)).toBe(true);
+      expect(fs.existsSync(path.join(root, 'scenes', 'scene-002', 'seam'))).toBe(false);
+      expect(JSON.parse(out.text).data.auto_seams).toBeUndefined();
+
+      // 预检碰到损坏产物抛错时，仍必须在退出前落盘已完成批次的 run-report.json。
+      const failReport = path.join(root, 'production', 'fail-report.json');
+      fs.writeFileSync(path.join(root, 'scenes', 'scene-001', 'out.mp4'), 'corrupted-not-mp4');
+      const out2 = new Buffer();
+      const err2 = new Buffer();
+      const code2 = await execute(
+        ['scene', 'run-all', 'scenes/', '--force', '--retries', '0', '--report-json', failReport, '--json'],
+        out2,
+        err2,
+      );
+      expect(code2).not.toBe(0);
+      expect(fs.existsSync(failReport)).toBe(true);
+      expect(JSON.parse(fs.readFileSync(failReport, 'utf8')).counts.succeeded).toBe(2);
+    } finally {
+      runSpy.mockRestore();
+    }
+  });
 });

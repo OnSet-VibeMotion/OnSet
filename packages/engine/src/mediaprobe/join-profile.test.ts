@@ -259,7 +259,15 @@ describe('compareJoinsAgainstSegments transition contract verification', () => {
   });
 
   it('classifies built-in and custom transition motion_effects accurately while excluding explicit cuts', () => {
-    for (const yes of ['017', 'motion-prompt:017', 'motion-prompt:043', 'motion-prompt:137', 'station:iris-wipe']) {
+    for (const yes of [
+      '017',
+      'motion-prompt:017',
+      'motion-prompt:043',
+      'motion-prompt:137',
+      'station:iris-wipe',
+      'station:water-ripple',
+      'station:pixelize',
+    ]) {
       expect(isTransitionMotionEffect(yes), yes).toBe(true);
     }
     for (const no of [
@@ -372,5 +380,18 @@ describe('compareJoinsAgainstSegments transition contract verification', () => {
     expect(themed.advisories.map((a) => a.code)).toEqual(['excessive_whip_pan']);
     const globalThemed = compareJoinsAgainstSegments(joins, segments, { fps: 30, stylizedTheme: true });
     expect(globalThemed.advisories.map((a) => a.code)).toEqual(['excessive_whip_pan']);
+
+    // 仅声明 station:water-ripple（无 timing.enter）且实测 hard_cut 时，应同时标记 mismatch 与 preset advisory。
+    const rippleHard = compareJoinsAgainstSegments(
+      [mkJoin(1, 30, 30, 'hard_cut')],
+      [
+        { id: 'r1', frames: 30 },
+        { id: 'r2', frames: 30, motionEffects: ['station:water-ripple'] },
+      ],
+      { fps: 30 },
+    );
+    expect(rippleHard.ok).toBe(false);
+    expect(rippleHard.mismatchCount).toBe(1);
+    expect(rippleHard.advisories.map((a) => a.code)).toEqual(['cheesy_preset_transition']);
   });
 });

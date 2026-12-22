@@ -968,7 +968,8 @@
     var scaleY = roundMetric(height / from.height);
     var rotationDeg = roundMetric(lerp(from.rot, to.rot, eased));
     var rotPart = rotationDeg !== 0 ? ' rotate(' + rotationDeg + 'deg)' : '';
-    var transform = 'translate3d(' + dx + 'px, ' + dy + 'px, 0) scale(' + scaleX + ', ' + scaleY + ')' + rotPart;
+    // CSS 从右向左应用变换：先在局部坐标系缩放到目标宽高，再旋转，最后平移中心点。
+    var transform = 'translate3d(' + dx + 'px, ' + dy + 'px, 0)' + rotPart + ' scale(' + scaleX + ', ' + scaleY + ')';
     return {
       progress: roundMetric(eased),
       rawProgress: roundMetric(raw),
@@ -1050,8 +1051,17 @@
       maskImage = 'linear-gradient(' + gradDir + ', #000 ' + lead + '%, transparent ' + trail + '%)';
     }
     if (opts.element && opts.element.style) {
-      opts.element.style.clipPath = clipPath;
-      opts.element.style.maskImage = maskImage;
+      // 有羽化宽度时仅应用柔边 maskImage 并清掉硬裁剪 clipPath，避免 clipPath 在中线处把羽化后半段一刀切平；
+      // 仅当 featherPct === 0 或调用方显式指定 useClipPathFallback 时才写入硬裁剪 clipPath。
+      if (featherPct > 0 && !opts.useClipPathFallback) {
+        opts.element.style.clipPath = 'none';
+        opts.element.style.maskImage = maskImage;
+        opts.element.style.webkitMaskImage = maskImage;
+      } else {
+        opts.element.style.clipPath = clipPath;
+        opts.element.style.maskImage = 'none';
+        opts.element.style.webkitMaskImage = 'none';
+      }
     }
     return {
       progress: roundMetric(eased),
@@ -1127,8 +1137,10 @@
     };
   }
 
-  // whipPan(progress, opts?)：克制、有动机的方向性甩镜，带 180° 物理快门方向模糊参数。
-  // 起止点（progress=0 与 1）位移模糊与拉伸精确归零，不留端点残影。
+  // whipPan(progress, opts?)：克制、有动机的方向性甩镜，带 180° 物理快门模糊参数。
+  // 起止点（progress=0 与 1）位移与模糊精确归零，不留端点残影。
+  // 注意：CSS filter: blur() 为各向同性近似；需要严格单轴方向模糊时，用 blurX / blurY 或
+  // svgStdDeviation（"X Y"）驱动 SVG <feGaussianBlur stdDeviation="..."> 滤镜。
   function whipPan(prog, options) {
     var opts = options || {};
     var direction = opts.direction || 'left';
@@ -1168,7 +1180,9 @@
     var blurPx = roundMetric(maxBlurPx * shutterScale * velocity);
     var blurX = horizontal ? blurPx : 0;
     var blurY = horizontal ? 0 : blurPx;
+    var svgStdDeviation = blurX + ' ' + blurY;
     var transform = 'translate3d(' + x + 'px, ' + y + 'px, 0)';
+    // CSS blur() 是各向同性近似；单轴方向模糊请绑定 svgStdDeviation 到 SVG <feGaussianBlur>。
     var filter = blurPx > 0 ? 'blur(' + blurPx + 'px)' : 'none';
     if (opts.element && opts.element.style) {
       opts.element.style.transform = transform;
@@ -1182,6 +1196,7 @@
       blurPx: blurPx,
       blurX: blurX,
       blurY: blurY,
+      svgStdDeviation: svgStdDeviation,
       shutterAngle: roundMetric(shutterAngle),
       transform: transform,
       filter: filter,

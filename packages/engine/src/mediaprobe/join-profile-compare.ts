@@ -44,7 +44,7 @@ const CHEESY_PRESET_SLUG_RE =
 const WHIP_PAN_EFFECT_RE = /(?:^|[-_:])(043|whip[-_]?pan|fast[-_]?pan|whip)(?:$|[-_:])/i;
 
 const CUSTOM_TRANSITION_SLUG_RE =
-  /(?:^|[-_:])(transition|wipe|iris|whip|flip|dissolve|morph|sweep|push[-_]?in|mask[-_]?reveal|blinds|cube|page[-_]?turn|pixelate)(?:$|[-_:])/i;
+  /(?:^|[-_:])(transition|wipe|iris|whip|flip|dissolve|morph|sweep|push[-_]?in|mask[-_]?reveal|blinds|cube|page[-_]?turn|pixel(?:ate|ize)|ripple)(?:$|[-_:])/i;
 const EXPLICIT_CUT_SLUG_RE = /(?:^|[-_:])(hard[-_]?cut|jump[-_]?cut|match[-_]?cut|smash[-_]?cut)(?:$|[-_:])/i;
 
 export interface SegmentTransitionSpec {

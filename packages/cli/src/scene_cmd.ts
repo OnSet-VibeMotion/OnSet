@@ -339,18 +339,30 @@ strict_coverage 让它在渲染前直接失败——漏掉一镜要等全部渲�
     attachWaitingToReport(report, waiting, out);
     out.write(schedule.renderReport(report) + '\n');
     const code = schedule.reportExitCode(report);
-    if (code === 0) {
-      await runSeamPreflightAndAutoRepair({
-        planned,
-        scenesArg: str(p.scenes),
-        report,
-        unstarted,
-        autoSeams: bool(p.auto_seams),
-        jobs,
-        ctx: { out, err, signal, unsafe },
-      });
+    try {
+      if (code === 0) {
+        await runSeamPreflightAndAutoRepair({
+          planned,
+          scenesArg: str(p.scenes),
+          report,
+          selectedIds: new Set(scenes.map((s) => s.id)),
+          scopedToSelected: only.length > 0,
+          unstarted,
+          autoSeams: bool(p.auto_seams),
+          jobs,
+          durationTolerance: tolerance,
+          ctx: { out, err, signal, unsafe },
+        });
+      }
+    } catch (error) {
+      if (signal.aborted) {
+        report.interrupted = true;
+        report.exit_code = 130;
+      }
+      throw error;
+    } finally {
+      if (reportPath !== '') schedule.writeReportJSON(report, reportPath);
     }
-    if (reportPath !== '') schedule.writeReportJSON(report, reportPath);
     if (code !== 0) throw new ExitError(code, '镜头执行未全部成功');
     return {
       data: {

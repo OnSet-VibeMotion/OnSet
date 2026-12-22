@@ -413,15 +413,15 @@ describe('scene-kit', () => {
     const shuffledFrames = [24, 0, 15, 18, 7, 30, 3, 12, 15, 0, 7];
     const pOf = (f: number) => K.progress(f, 0, 30);
 
-    // 1) matchAnchor: 图形匹配锚点插值（兼容 x/y 与 safeRect 的 left/top）。
-    const fromRect = { x: 100, y: 200, width: 200, height: 100, rotation: 0 };
-    const toRect = { left: 400, top: 500, width: 400, height: 200, rotation: 15 };
+    // 1) matchAnchor: 图形匹配锚点插值（兼容 x/y 与 safeRect 的 left/top），验证非等比缩放 + 旋转的 CSS 变换顺序（rotate 在 scale 左侧）。
+    const fromRect = { x: 100, y: 200, width: 100, height: 50, rotation: 0 };
+    const toRect = { left: 400, top: 500, width: 200, height: 50, rotation: 90 };
     const anchorRef = new Map(forwardFrames.map((f) => [f, K.matchAnchor(fromRect, toRect, pOf(f))]));
     expect(anchorRef.get(0)).toMatchObject({
       x: 100,
       y: 200,
-      width: 200,
-      height: 100,
+      width: 100,
+      height: 50,
       dx: 0,
       dy: 0,
       scaleX: 1,
@@ -431,13 +431,13 @@ describe('scene-kit', () => {
     expect(anchorRef.get(30)).toMatchObject({
       x: 400,
       y: 500,
-      width: 400,
-      height: 200,
+      width: 200,
+      height: 50,
       scaleX: 2,
-      scaleY: 2,
-      rotationDeg: 15,
+      scaleY: 1,
+      rotationDeg: 90,
     });
-    expect(anchorRef.get(30).transform).toContain('rotate(15deg)');
+    expect(anchorRef.get(30).transform).toContain('rotate(90deg) scale(2, 1)');
     for (const f of shuffledFrames) expect(K.matchAnchor(fromRect, toRect, pOf(f))).toEqual(anchorRef.get(f));
 
     // 2) occlusionPass: 前景遮挡划过 / 柔和羽化与体积光带。
@@ -474,25 +474,47 @@ describe('scene-kit', () => {
       scale: 1,
     });
 
-    // 4) whipPan: 180° 快门克制甩镜（端点模糊归零、中段沿运动轴模糊）。
+    // 4) whipPan: 180° 快门克制甩镜（端点模糊归零；CSS filter 为各向同性近似，blurX/blurY 与 svgStdDeviation 提供单轴参数）。
     const whipRef = new Map(
       forwardFrames.map((f) => [f, K.whipPan(pOf(f), { direction: 'left', mode: 'in', shutterAngle: 180 })]),
     );
-    expect(whipRef.get(0)).toMatchObject({ x: 1080, y: 0, blurPx: 0, blurX: 0, blurY: 0, filter: 'none' });
-    expect(whipRef.get(30)).toMatchObject({ x: 0, y: 0, blurPx: 0, blurX: 0, blurY: 0, filter: 'none' });
-    expect(whipRef.get(15).blurX).toBeGreaterThan(0);
+    expect(whipRef.get(0)).toMatchObject({
+      x: 1080,
+      y: 0,
+      blurPx: 0,
+      blurX: 0,
+      blurY: 0,
+      svgStdDeviation: '0 0',
+      filter: 'none',
+    });
+    expect(whipRef.get(30)).toMatchObject({
+      x: 0,
+      y: 0,
+      blurPx: 0,
+      blurX: 0,
+      blurY: 0,
+      svgStdDeviation: '0 0',
+      filter: 'none',
+    });
+    expect(whipRef.get(15).blurX).toBe(14);
     expect(whipRef.get(15).blurY).toBe(0);
+    expect(whipRef.get(15).svgStdDeviation).toBe('14 0');
+    expect(whipRef.get(15).filter).toBe('blur(14px)');
     for (const f of shuffledFrames) {
       expect(K.whipPan(pOf(f), { direction: 'left', mode: 'in', shutterAngle: 180 })).toEqual(whipRef.get(f));
     }
 
-    // 可选 element 参数应幂等写入内联样式。
+    // 可选 element 参数应幂等写入内联样式，且有羽化宽度时不叠加硬裁剪 clipPath。
     const el = { style: {} as Record<string, string> };
     K.whipPan(0.5, { direction: 'right', mode: 'out', element: el });
     expect(el.style.transform).toContain('translate3d(');
-    expect(el.style.filter).toContain('blur(');
-    K.occlusionPass(0.5, { direction: 'top', element: el });
+    expect(el.style.filter).toBe('blur(14px)');
+    K.occlusionPass(0.5, { direction: 'top', featherPct: 12, element: el });
     expect(el.style.maskImage).toContain('linear-gradient(to bottom');
+    expect(el.style.clipPath).toBe('none');
+    K.occlusionPass(0.5, { direction: 'top', featherPct: 0, element: el });
+    expect(el.style.clipPath).toContain('inset(');
+    expect(el.style.maskImage).toBe('none');
     K.dofPushThrough(0.5, { element: el });
     expect(el.style.transform).toContain('perspective(');
 

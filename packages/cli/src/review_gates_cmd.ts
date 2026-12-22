@@ -123,19 +123,28 @@ defineOp({
     }
     if (scenesDir) {
       const planned = schedule.plan(scenesDir);
-      const segments: mediaprobe.SegmentTransitionSpec[] = planned.map((item) => ({
-        id: item.id,
-        frames: item.timing ? scene.timingFrames(item.timing) : goRound(item.duration_seconds * s.fps),
-        enterDevice: item.timing?.enter.device || undefined,
-        enterStyleShift: item.timing?.enter.style_shift || undefined,
-        motionEffects: item.motion_effects.length > 0 ? item.motion_effects : undefined,
-        crossChapter: item.timing?.enter.cross_chapter || undefined,
-      }));
+      const segments: mediaprobe.SegmentTransitionSpec[] = planned.map((item) => {
+        const frames =
+          item.timing && item.timing.fps > 0
+            ? Math.abs(item.timing.fps - s.fps) < 0.01
+              ? scene.timingFrames(item.timing)
+              : goRound((scene.timingFrames(item.timing) / item.timing.fps) * s.fps)
+            : goRound(item.duration_seconds * s.fps);
+        return {
+          id: item.id,
+          frames,
+          enterDevice: item.timing?.enter.device || undefined,
+          enterStyleShift: item.timing?.enter.style_shift || undefined,
+          motionEffects: item.motion_effects.length > 0 ? item.motion_effects : undefined,
+          crossChapter: item.timing?.enter.cross_chapter || undefined,
+        };
+      });
       const tol = num(p.tolerance_frames);
       const comparison = mediaprobe.compareJoinsAgainstSegments(report.joins, segments, {
         fps: s.fps,
         ...(tol > 0 ? { toleranceFrames: tol } : {}),
       });
+      report.ok = comparison.ok;
       report.segment_comparison = comparison;
       if (outPath) mediaprobe.writeJoinProfileReportJSON(report, outPath);
       out.write(

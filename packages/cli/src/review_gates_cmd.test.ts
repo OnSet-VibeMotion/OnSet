@@ -291,14 +291,48 @@ describe('review director QA gates CLI & compact MCP +0 B budget', () => {
       ]);
       expect(nonStrict.code).toBe(0);
       const nonStrictData = JSON.parse(nonStrict.stdout).data;
+      expect(nonStrictData.ok).toBe(false);
       expect(nonStrictData.segment_comparison.ok).toBe(false);
       expect(nonStrictData.segment_comparison.mismatchCount).toBe(1);
       expect(nonStrictData.segment_comparison.mismatches[0].to).toBe('scene-002');
-      expect(JSON.parse(fs.readFileSync(reportPath, 'utf8')).segment_comparison.mismatchCount).toBe(1);
+      const writtenReport = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+      expect(writtenReport.ok).toBe(false);
+      expect(writtenReport.segment_comparison.mismatchCount).toBe(1);
+
+      // 交付证据锁（deliver-gate）读取带 ok=false 的 join-profile.json 时必须拒绝签发通过收据。
+      const deliverFail = await runCli([
+        'review',
+        'deliver-gate',
+        mp4,
+        '--project-root',
+        dir,
+        '--record',
+        '--evidence',
+        reportPath,
+        '--json',
+      ]);
+      expect(deliverFail.code).toBe(1);
 
       const strictFail = await runCli(['review', 'join-profile', mp4, '--scenes', scenesRoot, '--strict', '--json']);
       expect(strictFail.code).toBe(1);
       expect(JSON.parse(strictFail.stdout).ok).toBe(false);
+
+      // timing.fps (15) 与视频实测 fps (30) 不同时，应按比例换算边界帧号而非直接复用 timing 帧数。
+      writeTestScene('scene-001', 1.2, {
+        timing: { fps: 15, start_frame: 0, end_frame_exclusive: 18, plan: 'a'.repeat(64) },
+      });
+      writeTestScene('scene-002', 1.0, {
+        timing: {
+          fps: 15,
+          start_frame: 18,
+          end_frame_exclusive: 33,
+          plan: 'a'.repeat(64),
+          enter: { peer: 'scene-001', device: 'pan', bridge: '横移衔接' },
+        },
+      });
+      const rescaledFail = await runCli(['review', 'join-profile', mp4, '--scenes', scenesRoot, '--strict', '--json']);
+      expect(rescaledFail.code).toBe(1);
+      writeTestScene('scene-001', 1.2);
 
       // Remove the pan handoff on scene-002 so boundary 36 allows hard_cut, and add a cheesy preset on scene-003:
       // strict mode must still pass (advisories are non-blocking) while surfacing the restraint advisory.
