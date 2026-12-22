@@ -121,7 +121,10 @@ describe.skipIf(!hasFfmpeg)('concat receipt, strict-seams gate & review unmaskin
       from: 'scene-001',
       to: 'scene-002',
       device: 'match',
-      fallback_mode: 'static_crossfade',
+      fallback_mode: 'moving_dissolve_fallback',
+      transition_engine: 'ffmpeg_moving_bridge',
+      transition_primitive: 'match_cut_fallback',
+      cinema_compliant: false,
       degraded: true,
     });
     expect(payload.data.smoothed[0].raw_difference).toBeGreaterThan(40);
@@ -146,7 +149,7 @@ describe.skipIf(!hasFfmpeg)('concat receipt, strict-seams gate & review unmaskin
       revErr,
     );
     expect(revCode, `stdout: ${revOut.text}\nstderr: ${revErr.text}`).toBe(1);
-    expect(revErr.text).toContain('静态叠化（static_crossfade）掩盖真实断层');
+    expect(revErr.text).toContain('moving_dissolve_fallback）掩盖真实断层');
     const reviewJson = JSON.parse(fs.readFileSync(path.join(reviewDir, 'review.json'), 'utf8'));
     expect(reviewJson.ok).toBe(false);
     expect(reviewJson.seam_degraded_count).toBe(1);
@@ -154,7 +157,10 @@ describe.skipIf(!hasFfmpeg)('concat receipt, strict-seams gate & review unmaskin
     expect(reviewJson.cuts[0]).toMatchObject({
       from: 'scene-001',
       to: 'scene-002',
-      fallback_mode: 'static_crossfade',
+      fallback_mode: 'moving_dissolve_fallback',
+      transition_engine: 'ffmpeg_moving_bridge',
+      transition_primitive: 'match_cut_fallback',
+      cinema_compliant: false,
       degraded: true,
     });
     expect(reviewJson.cuts[0].raw_difference).toBeGreaterThan(40);

@@ -239,9 +239,10 @@ export function inspectEvidenceJson(filePath: string): DeliverEvidenceEntry {
       ? Math.trunc(parsed.seams_skipped_count)
       : 0;
   if (parsed.degraded === true && Array.isArray(parsed.smoothed) && seamDegradedCount === 0) {
-    seamDegradedCount = parsed.smoothed.length;
+    const degradedItems = parsed.smoothed.filter((s) => isObjectRecord(s) && s.degraded !== false);
+    seamDegradedCount = degradedItems.length > 0 ? degradedItems.length : parsed.smoothed.length;
     if (warnings.length === 0) {
-      warnings.push(`拼接回执记录 ${seamDegradedCount} 处接缝被降级为静态叠化兜底`);
+      warnings.push(`拼接回执记录 ${seamDegradedCount} 处接缝被降级兜底`);
     }
   }
   if (parsed.seams_checked === false && Array.isArray(parsed.unverified_handoffs) && seamsSkippedCount === 0) {

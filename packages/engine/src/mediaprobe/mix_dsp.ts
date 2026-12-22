@@ -6,6 +6,13 @@
  * - applyEventDuckingToStem：按结构化事件包络对 music.wav 施加零拉链噪声精准闪避，
  *   与后续两遍 -14 LUFS loudnorm + -1.0 dBTP 砖墙限幅无缝衔接。
  */
+import path from 'node:path';
+import {
+  applySeamAudioBridgesToCues,
+  type BridgableAudioCue,
+  type SeamAudioBridgeMode,
+  type SeamAudioBridgeRecord,
+} from '../foley/audio_bridge';
 import {
   applyDuckEnvelopeInPlace,
   buildDuckEnvelope,
@@ -16,10 +23,91 @@ import type { StereoBuffer } from '../foley/presets_ui';
 import { applyRoomReverbInPlace, type RoomPresetId } from '../foley/room_reverb';
 import { atomicWrite } from '../fsutil';
 import { formatFixed, goRound } from './gofmt';
+import { SilenceFloorDB } from './loudness';
+import type { CueClampRecord, MixCue } from './mix';
 import { commandError } from './run';
 import type { Toolchain } from './toolchain';
 
 const StemSampleRate = 48_000;
+const cueGuardFormat = 'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo';
+const reGuardEbuTruePeak = /True peak:[\t\n\f\r ]+Peak:[\t ]+([+-]?(?:\d+(?:\.\d+)?|\.\d+)|-inf)[\t ]+dBFS/i;
+
+function parseGuardEbuTruePeak(stderr: string): number | null {
+  const idx = stderr.lastIndexOf('Summary:');
+  const tail = idx >= 0 ? stderr.slice(idx) : stderr;
+  const match = reGuardEbuTruePeak.exec(tail);
+  if (!match) return null;
+  if (/^-inf$/i.test(match[1])) return SilenceFloorDB;
+  const value = Number(match[1]);
+  return Number.isFinite(value) ? Math.max(SilenceFloorDB, value) : null;
+}
+
+async function probeCueTruePeak(t: Toolchain, cue: MixCue, signal?: AbortSignal): Promise<number | null> {
+  const trim = `atrim=start_sample=${cue.sourceStart}:end_sample=${cue.sourceStart + cue.length}`;
+  const ran = await t.runAsync(
+    t.ffmpegPath(),
+    [
+      '-hide_banner',
+      '-nostats',
+      '-nostdin',
+      '-i',
+      cue.file,
+      '-vn',
+      '-af',
+      `${cueGuardFormat},${trim},asetpts=PTS-STARTPTS,ebur128=peak=true`,
+      '-f',
+      'null',
+      '-',
+    ],
+    { signal, captureStderr: true },
+  );
+  if (ran.error) return null;
+  return parseGuardEbuTruePeak(ran.stderr.toString('utf8'));
+}
+
+/** 入轨前真峰值防削波：检查各条 cue 的「源真峰值 + gain_db」是否超过安全上限并自动夹取。 */
+export async function applyCuePeakGuard(
+  t: Toolchain,
+  cues: readonly MixCue[],
+  ceilingDB: number,
+  allowAllClip: boolean,
+  signal?: AbortSignal,
+): Promise<{ cues: MixCue[]; clamped: CueClampRecord[]; hints: string[] }> {
+  const guarded: MixCue[] = [];
+  const clamped: CueClampRecord[] = [];
+  const hints: string[] = [];
+  for (let i = 0; i < cues.length; i++) {
+    const cue = cues[i]!;
+    if (allowAllClip || cue.allowClip) {
+      guarded.push(cue);
+      continue;
+    }
+    const sourcePeak = await probeCueTruePeak(t, cue, signal);
+    if (sourcePeak === null || sourcePeak <= SilenceFloorDB + 1) {
+      guarded.push(cue);
+      continue;
+    }
+    if (sourcePeak + cue.gainDB > ceilingDB) {
+      const applied = Math.floor((ceilingDB - sourcePeak) * 100) / 100;
+      const reason = `源真峰值 ${formatFixed(sourcePeak, 1)} dBFS + 目标增益 ${formatFixed(cue.gainDB, 2)} dB 超出 ${formatFixed(ceilingDB, 1)} dBFS 上限，已夹取至 ${formatFixed(applied, 2)} dB`;
+      guarded.push({ ...cue, gainDB: applied });
+      clamped.push({
+        index: i,
+        kind: cue.kind,
+        file: cue.file,
+        source_true_peak_dbtp: goRound(sourcePeak * 100) / 100,
+        clamped_from_db: cue.gainDB,
+        applied_gain_db: applied,
+        ceiling_db: ceilingDB,
+        reason,
+      });
+      hints.push(`入轨真峰值防削波：cue #${i + 1}（${path.basename(cue.file)}）${reason}`);
+    } else {
+      guarded.push(cue);
+    }
+  }
+  return { cues: guarded, clamped, hints };
+}
 
 /** 经 FFmpeg 将音轨解码为精确长度的 48kHz 立体声 Float64 缓冲。 */
 export async function decodeStereoFloat32PCM(
@@ -148,6 +236,23 @@ export interface MixStemDspResult {
   room_preset?: RoomPresetId;
   duck_event_count?: number;
   duck_min_gain_db?: number;
+}
+
+/** 将已探测源时长的 MixCue 列表送入电影级 J-Cut / L-Cut 音床桥接，严格保持人声零重叠。 */
+export function applySeamAudioBridgesForMix<T extends BridgableAudioCue>(
+  cues: readonly T[],
+  sourceDurations: ReadonlyMap<string, number>,
+  opts: { totalSamples: number; fps: number; sampleRate: number; mode?: SeamAudioBridgeMode },
+): { cues: T[]; bridges: SeamAudioBridgeRecord[] } {
+  if (opts.mode === 'off') return { cues: [...cues], bridges: [] };
+  const annotated = cues.map((cue) => ({ ...cue, sourceDurationSamples: sourceDurations.get(cue.file) }));
+  const res = applySeamAudioBridgesToCues(annotated, {
+    totalSamples: opts.totalSamples,
+    fps: opts.fps,
+    sampleRate: opts.sampleRate,
+    mode: opts.mode ?? 'auto',
+  });
+  return { cues: res.cues as T[], bridges: res.bridges };
 }
 
 /** 混音主干后处理桥接：按需分别对 SFX 轨施加共享空间混响、对 BGM 轨施加事件驱动精准闪避。 */

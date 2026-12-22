@@ -127,9 +127,12 @@ export interface Cut {
   /** handoff 与 difference 只在该交界声明了交接时出现（handoff 为空串、difference 为 null 时不写出）。 */
   handoff: string;
   difference: number | null;
-  /** 若拼接阶段对该交界做了 smoothSeams 降级兜底，记录抹平前实测差异、兜底模式与降级标记。 */
+  /** 若拼接阶段对该交界做了桥接或降级兜底，记录抹平前实测差异、转场原语与降级标记。 */
   raw_difference?: number;
   fallback_mode?: string;
+  transition_engine?: string;
+  transition_primitive?: string;
+  cinema_compliant?: boolean;
   degraded?: boolean;
 }
 
@@ -220,6 +223,9 @@ export function reportToJSON(r: Report): unknown {
             difference: c.difference ?? undefined,
             raw_difference: c.raw_difference,
             fallback_mode: c.fallback_mode,
+            transition_engine: c.transition_engine,
+            transition_primitive: c.transition_primitive,
+            cinema_compliant: c.cinema_compliant,
             degraded: c.degraded,
           }))
         : undefined,
@@ -278,12 +284,16 @@ export function frameTime(frame: number, fps: number): number {
   return frame / fps;
 }
 
-/** HandoffBroken 报告这个交界是否约定了交接却没接上（含被 smoothSeams 静态叠化掩盖的断层）。 */
-export function handoffBroken(cut: Pick<Cut, 'handoff' | 'difference' | 'raw_difference' | 'degraded'>): boolean {
+/** HandoffBroken 报告这个交界是否约定了交接却没接上（含被降级兜底掩盖的断层；诚实的电影级桥接不误判）。 */
+export function handoffBroken(
+  cut: Pick<Cut, 'handoff' | 'difference' | 'raw_difference' | 'degraded' | 'cinema_compliant'>,
+): boolean {
   const handoff = cut.handoff ?? '';
   if (handoff === '') return false;
+  if (cut.degraded === false && cut.cinema_compliant === true) return false;
   if (cut.difference !== null && cut.difference !== undefined && cut.difference >= handoffBreakDifference) return true;
-  if (cut.raw_difference !== undefined && cut.raw_difference >= handoffBreakDifference) return true;
-  if (cut.degraded === true && (handoff === 'carry' || handoff === 'match')) return true;
+  if (cut.degraded !== false && cut.raw_difference !== undefined && cut.raw_difference >= handoffBreakDifference)
+    return true;
+  if (cut.degraded === true && (handoff === 'carry' || handoff === 'match' || handoff === 'match_cut')) return true;
   return false;
 }

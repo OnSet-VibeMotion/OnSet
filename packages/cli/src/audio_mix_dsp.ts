@@ -13,10 +13,13 @@ import {
   extractDuckEventsFromFoleyTraces,
   extractDuckEventsFromMixCues,
   isRoomPreset,
+  isSeamAudioBridgeMode,
   parseDuckEvents,
   type RoomPresetId,
   RoomPresetIds,
   readDuckEventsFile,
+  type SeamAudioBridgeMode,
+  SeamAudioBridgeModes,
 } from '@onset/engine/foley';
 import { type MixCue, MixSampleRate } from '@onset/engine/mediaprobe';
 import { rejectSymlinkPath } from '@onset/engine/project';
@@ -42,12 +45,19 @@ export const MixDspCliParams: Record<string, ParamSpec> = {
     cliOnly: true,
     description: '覆盖事件驱动 BGM 闪避默认深度（dB，-36..0）',
   },
+  seam_audio_bridge: {
+    type: 'string',
+    enum: SeamAudioBridgeModes,
+    cliOnly: true,
+    description: '电影级 J-Cut / L-Cut 氛围拟音音床音频桥接（auto/j-cut/l-cut/off，人声零重叠）',
+  },
 };
 
 export interface ResolvedMixDsp {
   room?: RoomPresetId;
   duckEvents: DuckEvent[];
   duckOptions?: DuckEnvelopeOptions;
+  seamAudioBridge: SeamAudioBridgeMode;
   signaturePart: Record<string, unknown>;
 }
 
@@ -164,10 +174,32 @@ export function resolveMixDspOptions(
     }
   }
 
+  // 4. 电影级 J-Cut / L-Cut 氛围/拟音音床音频桥接（默认 auto；无多分镜音床时零变动旁通）
+  let bridgeRaw: string | undefined;
+  if (isParamProvided(params, 'seam_audio_bridge')) {
+    bridgeRaw = str(params.seam_audio_bridge).trim().toLowerCase();
+  } else if (sheet.seam_audio_bridge !== undefined) {
+    if (typeof sheet.seam_audio_bridge !== 'string') {
+      throw new ParamError('cue-sheet.json 的 seam_audio_bridge 必须是字符串');
+    }
+    bridgeRaw = sheet.seam_audio_bridge.trim().toLowerCase();
+  }
+  let seamAudioBridge: SeamAudioBridgeMode = 'auto';
+  if (bridgeRaw) {
+    if (!isSeamAudioBridgeMode(bridgeRaw)) {
+      throw new ParamError(
+        `不支持的 --seam-audio-bridge 取值：${bridgeRaw}（可选：${SeamAudioBridgeModes.join(' / ')}）`,
+      );
+    }
+    seamAudioBridge = bridgeRaw;
+  }
+  const hasMultiBed = cues.filter((c) => c.kind === 'sfx' && c.isBed === true).length >= 2;
+
   const signaturePart: Record<string, unknown> = {
     ...(room ? { room } : {}),
     ...(duckEvents.length > 0 ? { duckSource, duckEvents, ...(duckOptions ? { duckOptions } : {}) } : {}),
+    ...(hasMultiBed ? { seamAudioBridge } : {}),
   };
 
-  return { room, duckEvents, duckOptions, signaturePart };
+  return { room, duckEvents, duckOptions, seamAudioBridge, signaturePart };
 }

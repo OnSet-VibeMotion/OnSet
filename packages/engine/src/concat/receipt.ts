@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from '../fsutil';
 import { marshalIndent } from '../gojson';
+import type { TransitionEngine, TransitionPrimitive } from './transitions';
 
 export const SeamsReportSchemaVersion = 1;
 export const DefaultSeamsReportRel = 'production/seams-report.json';
@@ -62,8 +63,19 @@ export interface ConcatSmoothedSeam {
   raw_difference: number;
   /** 向后兼容字段：与 raw_difference 保持一致。 */
   difference: number;
-  fallback_mode: 'static_crossfade';
-  degraded: true;
+  /** 转场/兜底模式标识（含历史 static_crossfade 与新版电影级动态桥接模式）。 */
+  fallback_mode: string;
+  /** 桥接执行引擎（ffmpeg_moving_bridge / none）。 */
+  transition_engine?: TransitionEngine;
+  /** 派发的转场原语（whip_pan / dof_push / occlusion_sweep / soft_dissolve / match_cut_fallback / stylized_*）。 */
+  transition_primitive?: TransitionPrimitive;
+  /** 是否属于符合电影级隐形剪辑标准的动态帧桥接（未修复的 match/carry 或风格化转场为 false）。 */
+  cinema_compliant?: boolean;
+  /** 单侧动态帧半窗口 k 与桥接总时长（秒）。 */
+  half_window_frames?: number;
+  duration_seconds?: number;
+  /** 仅当连续性无法被像素滤镜诚实修复（如未解决的 match/carry 或旧版静态叠化）时为 true。 */
+  degraded: boolean;
 }
 
 export interface ConcatUnverifiedHandoff {
@@ -88,6 +100,8 @@ export interface ConcatReceipt {
   unverified_handoffs: ConcatUnverifiedHandoff[];
   smoothed: ConcatSmoothedSeam[];
   warnings: string[];
+  /** 非阻断的电影剪辑克制提示（例如 whip_pan > 3 或 soft_dissolve > 2）。 */
+  restraint_warnings?: string[];
   degraded: boolean;
   degraded_ratio: number;
   ok: boolean;

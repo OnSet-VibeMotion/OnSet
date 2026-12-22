@@ -6,6 +6,21 @@
  */
 export { type AmbienceRenderOptions, renderAmbienceBed } from './ambience';
 export {
+  type ApplySeamAudioBridgesOptions,
+  type ApplySeamAudioBridgesResult,
+  applySeamAudioBridgesToCues,
+  type BridgableAudioCue,
+  DefaultSeamAudioBridgeSeconds,
+  isSeamAudioBridgeMode,
+  MaxSeamAudioBridgeSeconds,
+  MinSeamAudioBridgeSeconds,
+  measureVoiceoverOverlapMs,
+  type SeamAudioBridgeMode,
+  SeamAudioBridgeModes,
+  type SeamAudioBridgeRecord,
+  type VoiceoverSpan,
+} from './audio_bridge';
+export {
   applyDuckEnvelopeInPlace,
   applyDucking,
   buildDuckEnvelope,

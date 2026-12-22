@@ -25,3 +25,27 @@ export {
   writeMuxLineageJSON,
   writeSeamsReportJSON,
 } from './receipt';
+export type {
+  CinemaTransitionPrimitive,
+  FallbackTransitionPrimitive,
+  SeamTransitionMode,
+  StylizedTransitionPrimitive,
+  TransitionBoundaryInput,
+  TransitionDecision,
+  TransitionDispatchOptions,
+  TransitionEngine,
+  TransitionPrimitive,
+} from './transitions';
+export {
+  clampSeamDuration,
+  collectRestraintWarnings,
+  computeHalfWindowFrames,
+  DefaultSeamDurationSeconds,
+  isSeamTransitionMode,
+  MaxCinemaSoftDissolvePerFilm,
+  MaxCinemaWhipPanPerFilm,
+  MaxSeamDurationSeconds,
+  MinSeamDurationSeconds,
+  resolveTransitionDecision,
+  SeamTransitionModes,
+} from './transitions';
