@@ -166,7 +166,9 @@ describe('review director QA gates CLI & compact MCP +0 B budget', () => {
     const mp4 = path.join(dir, 'smoke.mp4');
     const reportPath = path.join(dir, 'join-profile.json');
     const filter = [
-      'color=c=#122244:s=320x180:r=30:d=1.2,drawbox=x=16+t*80:y=70:w=30:h=30:color=white:t=fill[a]',
+      'color=c=#122244:s=320x180:r=30:d=1.2[bg_a]',
+      'color=c=white:s=30x30:r=30:d=1.2[box_a]',
+      "[bg_a][box_a]overlay=x='16+t*80':y=70:shortest=1[a]",
       'color=c=#e8a820:s=320x180:r=30:d=1.2[b]',
       'color=c=#187858:s=320x180:r=30:d=1.2[c]',
       '[b][c]xfade=transition=fade:duration=0.4:offset=0.8[bc]',
