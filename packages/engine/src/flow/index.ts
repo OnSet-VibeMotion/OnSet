@@ -1,9 +1,56 @@
 export {
+  PromptEventPrefix,
+  StationBrowserBinEnv,
   type StationBrowserConnection,
   StationBrowserEnv,
   type StationBrowserLease,
   type StationBrowserRequest,
+  StationBrowserSessionsDirEnv,
+  type StationHostMode,
+  StationHostModeEnv,
+  type StationPromptEvent,
 } from './browser';
+export {
+  attachCdpPageSession,
+  type CdpClip,
+  CdpSocketClient,
+  type StandaloneCdpSession,
+} from './browser_cdp';
+export { CliStationBrowserHost, type CliStationBrowserHostOptions } from './browser_host';
+export {
+  findStandaloneBrowser,
+  type LaunchSessionOptions,
+  launchStandaloneChromeSession,
+  type SessionLauncher,
+} from './browser_launch';
+export {
+  buildPromptEvent,
+  decodeBase64Image,
+  detectInteractiveWaitKind,
+  formatPromptBanner,
+  parsePromptEventLine,
+  savePromptImage,
+} from './browser_prompt';
+export {
+  AllowedBrowserMethods,
+  acquireAccountLock,
+  allowedOrigin,
+  assertAccount,
+  assertStationId,
+  type BrowserBusy,
+  type BrowserPromptParams,
+  cliSessionDirectory,
+  cliSessionsRoot,
+  DefaultBrowserHint,
+  MaxBridgeBodyBytes,
+  parseBusyParams,
+  parseOpenParams,
+  parsePromptParams,
+  readBridgeBody,
+  UnloadGraceMs,
+  validateCdpCommand,
+  validateUploadFiles,
+} from './browser_protocol';
 export {
   builtinFlows,
   builtinStations,
@@ -145,6 +192,7 @@ export {
   normalizeMotionEffectRef,
   normalizeMotionEffects,
 } from './motion_catalog';
+export { encodeQRMatrix, renderTerminalQR } from './qrcode';
 export {
   allFlows,
   allStageTitles,
@@ -164,6 +212,7 @@ export {
   parseProgressLine,
   parseResultLine,
   ResultPrefix,
+  type RunStationOpHooks,
   resolveCommand,
   runStationOp,
   StationDataEnv,

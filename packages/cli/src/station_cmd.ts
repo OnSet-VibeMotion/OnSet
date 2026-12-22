@@ -8,13 +8,14 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { envMap } from '@onset/engine/envutil';
-import { usableGit } from '@onset/engine/toolpath';
 import * as config from '@onset/engine/config';
+import { envMap } from '@onset/engine/envutil';
 import * as flow from '@onset/engine/flow';
+import { usableGit } from '@onset/engine/toolpath';
 import { defineGroup } from './ops/cli';
-import { defineOp, ParamError } from './ops/op';
 import { bool, projectRoot, str } from './ops/common';
+import { defineOp, ParamError } from './ops/op';
+import { runStationOpWithCliBrowser } from './station_browser_cli';
 
 /** 取插件用的环境：设置里的 NETWORK_PROXY 只给 git。 */
 function fetchEnv(): Record<string, string | undefined> {
@@ -25,7 +26,12 @@ function fetchEnv(): Record<string, string | undefined> {
  * 插件中心给了内容摘要、来源是 GitHub 上的某个 commit：先下压缩包（不用 git），摘要对上了交给暂存。
  * 下不来或对不上时，有能用的 git 就退回克隆（克隆照旧核对 commit），没有就报两边的原因。返回取好的目录与要清掉的临时目录。
  */
-async function prefetch(spec: string, digest: string, log: (line: string) => void, signal?: AbortSignal): Promise<{ dir?: string; cleanup: () => void }> {
+async function prefetch(
+  spec: string,
+  digest: string,
+  log: (line: string) => void,
+  signal?: AbortSignal,
+): Promise<{ dir?: string; cleanup: () => void }> {
   const url = digest === '' ? '' : flow.githubArchiveURL(spec);
   if (url === '') return { cleanup: () => {} };
   const stations = flow.stationsDir(process.env);
@@ -34,7 +40,11 @@ async function prefetch(spec: string, digest: string, log: (line: string) => voi
   const cleanup = () => fs.rmSync(tmp, { recursive: true, force: true });
   const dir = path.join(tmp, 'src');
   try {
-    await flow.fetchArchive(url, digest, dir, process.env, { proxy: config.machineSetting(process.env, 'NETWORK_PROXY', config.parseConfFile), log, signal });
+    await flow.fetchArchive(url, digest, dir, process.env, {
+      proxy: config.machineSetting(process.env, 'NETWORK_PROXY', config.parseConfFile),
+      log,
+      signal,
+    });
     return { dir, cleanup };
   } catch (err) {
     if (signal?.aborted) {
@@ -43,7 +53,9 @@ async function prefetch(spec: string, digest: string, log: (line: string) => voi
     }
     if (usableGit(process.env) === '') {
       cleanup();
-      throw new Error(`下载插件压缩包没有成功（${(err as Error).message}），这台电脑上也没有能用的 git，取不了这个插件。可以在设置「网络与更新」里填代理后再试`);
+      throw new Error(
+        `下载插件压缩包没有成功（${(err as Error).message}），这台电脑上也没有能用的 git，取不了这个插件。可以在设置「网络与更新」里填代理后再试`,
+      );
     }
     log(`下载插件压缩包没有成功（${(err as Error).message}），改用 git 克隆`);
     return { cleanup };
@@ -51,7 +63,10 @@ async function prefetch(spec: string, digest: string, log: (line: string) => voi
 }
 
 const commitParam = { type: 'string' as const, description: '要求取回的 commit（从插件中心装时给，对不上就不装）' };
-const digestParam = { type: 'string' as const, description: '插件中心记的内容摘要（sha256:…）；给了且来源是 GitHub 上的 commit 时先下压缩包，不用 git' };
+const digestParam = {
+  type: 'string' as const,
+  description: '插件中心记的内容摘要（sha256:…）；给了且来源是 GitHub 上的 commit 时先下压缩包，不用 git',
+};
 
 defineGroup({
   path: ['station'],
@@ -66,9 +81,14 @@ type Out = { write: (text: string) => unknown };
 
 /** 装上之前给用户看的实情（与设置页的确认同一份：flow.StationPreview）。 */
 function writePreview(out: Out, p: flow.StationPreview): void {
-  out.write(`第三方插件 ${p.name}（${p.id} ${p.version}）${p.commit ? `，commit ${p.commit.slice(0, 12)}` : p.linked ? '，本机目录' : ''}\n`);
+  out.write(
+    `第三方插件 ${p.name}（${p.id} ${p.version}）${p.commit ? `，commit ${p.commit.slice(0, 12)}` : p.linked ? '，本机目录' : ''}\n`,
+  );
   if (p.description) out.write(`  ${p.description}\n`);
-  for (const op of p.ops) out.write(`  ${op.trigger === 'user' ? '[按钮]' : '[工具]'} ${op.trigger === 'user' ? op.name : op.tool}：${op.summary}\n`);
+  for (const op of p.ops)
+    out.write(
+      `  ${op.trigger === 'user' ? '[按钮]' : '[工具]'} ${op.trigger === 'user' ? op.name : op.tool}：${op.summary}\n`,
+    );
   // 页面在沙箱里，受清单的权限约束；操作不是：两者分开说，不混成一张「权限」表。
   if (p.ops_trust) out.write(`${p.ops_trust}\n`);
   if (p.page_permissions.length > 0) {
@@ -77,13 +97,20 @@ function writePreview(out: Out, p: flow.StationPreview): void {
   }
   for (const h of p.hooks) out.write(`  [自动执行] ${h.label}：${h.summary}\n`);
   for (const sc of p.schedules) out.write(`  [定时] 客户端开着时每 ${sc.every_minutes} 分钟：${sc.summary}\n`);
-  for (const rs of p.renderer_skills) out.write(`  [渲染技能] ${rs.name}：${rs.summary}（${rs.scenes === 'all' ? '每个镜头都用' : 'AI 点名的镜头才用'}）\n`);
+  for (const rs of p.renderer_skills)
+    out.write(
+      `  [渲染技能] ${rs.name}：${rs.summary}（${rs.scenes === 'all' ? '每个镜头都用' : 'AI 点名的镜头才用'}）\n`,
+    );
   if (p.rerender_all) out.write('  [渲染] 它给每个镜头都带上技能：装上后所有项目里已渲染的镜头都会标成要重渲染\n');
   if (p.flow) out.write(`  [做法] 新建项目时能选「${p.flow}」\n`);
   if (p.film_styles) out.write(`  [风格库] ${p.film_styles}\n`);
   if (p.replaces) out.write(`  [路线] 顶替自带的「${p.replaces}」这一站\n`);
-  else if (p.nodes.length > 0) out.write(`  [路线] ${p.after ? `接在「${p.after}」后面` : p.flow ? '只在它自己的做法里' : '接在每个项目路线的最后'}：${p.nodes.join('、')}\n`);
-  if (p.experimental.length > 0) out.write(`  [实验性] 用到了实验性能力：${p.experimental.join('、')}，以后的版本可能调整\n`);
+  else if (p.nodes.length > 0)
+    out.write(
+      `  [路线] ${p.after ? `接在「${p.after}」后面` : p.flow ? '只在它自己的做法里' : '接在每个项目路线的最后'}：${p.nodes.join('、')}\n`,
+    );
+  if (p.experimental.length > 0)
+    out.write(`  [实验性] 用到了实验性能力：${p.experimental.join('、')}，以后的版本可能调整\n`);
   out.write('装上后对这台电脑上的所有项目生效。\n');
 }
 
@@ -117,7 +144,9 @@ defineOp({
       got.cleanup();
     }
     writePreview(out, staged.preview);
-    out.write(`还没有装上。确认装上：station_install({"staged": "${staged.token}"})；不装：station_discard({"staged": "${staged.token}"})\n`);
+    out.write(
+      `还没有装上。确认装上：station_install({"staged": "${staged.token}"})；不装：station_discard({"staged": "${staged.token}"})\n`,
+    );
     return { data: { staged: staged.token, preview: staged.preview } };
   },
 });
@@ -136,7 +165,10 @@ link: 来源是本机目录，改动立即生效，不需要更新。`,
   scopes: ['cli'],
   params: {
     id: { type: 'string', description: '插件的 id', required: true, positional: 0 },
-    source: { type: 'string', description: '新一版的来源（插件中心给的 <仓库>#<commit>）；必须与已装的是同一个仓库，不写按已装时记的来源' },
+    source: {
+      type: 'string',
+      description: '新一版的来源（插件中心给的 <仓库>#<commit>）；必须与已装的是同一个仓库，不写按已装时记的来源',
+    },
     expect_commit: commitParam,
     expect_digest: digestParam,
   },
@@ -145,20 +177,29 @@ link: 来源是本机目录，改动立即生效，不需要更新。`,
     const got = await prefetch(str(p.source), str(p.expect_digest), log, signal);
     let staged: flow.Staged;
     try {
-      staged = flow.stageUpdate(str(p.id), fetchEnv(), log, { source: str(p.source), expect: { commit: str(p.expect_commit) }, prepared: got.dir });
+      staged = flow.stageUpdate(str(p.id), fetchEnv(), log, {
+        source: str(p.source),
+        expect: { commit: str(p.expect_commit) },
+        prepared: got.dir,
+      });
     } finally {
       got.cleanup();
     }
     const d = staged.preview.update!;
-    if (!d.changed) out.write(`第三方插件 ${d.id} 已是来源上的最新版本（${d.new_version}，commit ${d.commit_after.slice(0, 12)}）\n`);
+    if (!d.changed)
+      out.write(`第三方插件 ${d.id} 已是来源上的最新版本（${d.new_version}，commit ${d.commit_after.slice(0, 12)}）\n`);
     else {
       const from = d.old_version === '' ? '（本机已没有原来那一版）' : d.old_version;
-      out.write(`第三方插件 ${d.id} 有新版本：${from} → ${d.new_version}，commit ${d.commit_before.slice(0, 12)} → ${d.commit_after.slice(0, 12)}\n`);
+      out.write(
+        `第三方插件 ${d.id} 有新版本：${from} → ${d.new_version}，commit ${d.commit_before.slice(0, 12)} → ${d.commit_after.slice(0, 12)}\n`,
+      );
       for (const line of d.new_permissions) out.write(`  [新权限] ${line}\n`);
       if (d.new_experimental.length > 0) out.write(`  [新的实验性能力] ${d.new_experimental.join('、')}\n`);
     }
     writePreview(out, staged.preview);
-    out.write(`还没有换上。确认换上：station_install({"staged": "${staged.token}"})；不换：station_discard({"staged": "${staged.token}"})\n`);
+    out.write(
+      `还没有换上。确认换上：station_install({"staged": "${staged.token}"})；不换：station_discard({"staged": "${staged.token}"})\n`,
+    );
     return { data: { staged: staged.token, preview: staged.preview } };
   },
 });
@@ -172,11 +213,18 @@ git 来源再核对一遍内容摘要，看过之后被改过的不装。`,
   examples: ['station_install({"staged": "0123456789abcdef"})'],
   scopes: ['cli'],
   params: {
-    staged: { type: 'string', description: 'station_add 或 station_update 给出的待装编号', required: true, positional: 0 },
+    staged: {
+      type: 'string',
+      description: 'station_add 或 station_update 给出的待装编号',
+      required: true,
+      positional: 0,
+    },
   },
   run: (p, { out }) => {
     const entry = flow.installStaged(str(p.staged));
-    out.write(`已装上第三方插件 ${entry.id} ${entry.version}${entry.commit ? `（commit ${entry.commit.slice(0, 12)}）` : ''}，对所有项目生效\n`);
+    out.write(
+      `已装上第三方插件 ${entry.id} ${entry.version}${entry.commit ? `（commit ${entry.commit.slice(0, 12)}）` : ''}，对所有项目生效\n`,
+    );
     return { data: { entry } };
   },
 });
@@ -229,7 +277,8 @@ defineOp({
     const stations = loaded.stations.filter((s) => !s.builtin);
     const problems = loaded.problems.map((p) => p.message);
     if (stations.length === 0 && problems.length === 0) out.write('没有装第三方插件\n');
-    for (const s of stations) out.write(`${s.manifest.id} ${s.manifest.version}  ${s.manifest.name}  ${s.entry.source}\n`);
+    for (const s of stations)
+      out.write(`${s.manifest.id} ${s.manifest.version}  ${s.manifest.name}  ${s.entry.source}\n`);
     for (const problem of problems) out.write(`[问题] ${problem}\n`);
     return { data: { stations: stations.map((s) => ({ ...s.entry, name: s.manifest.name })), problems } };
   },
@@ -249,28 +298,48 @@ defineOp({
     params: { type: 'string', description: '操作的参数（JSON 对象）', default: '{}' },
     event: { type: 'string', description: '事件钩子触发时的事件（JSON 对象），交给插件', default: '' },
     host_scope: { type: 'boolean', description: '越界检查由调用方做，执行进程不重复扫描项目', default: false },
+    headed: {
+      type: 'boolean',
+      description: '纯 CLI 模式下以有界面窗口打开独立浏览器（需本机图形显示环境）',
+      default: false,
+    },
+    headless: { type: 'boolean', description: '纯 CLI 模式下以无头模式运行独立浏览器（默认）', default: false },
     project_root: projectRoot,
   },
-  run: async (p, { out, signal }) => {
+  run: async (p, { out, err, signal }) => {
     let event: Record<string, unknown> | undefined;
     if (str(p.event) !== '') {
       try {
         event = JSON.parse(str(p.event)) as Record<string, unknown>;
-      } catch (err) {
-        throw new ParamError(`event 不是合法的 JSON：${(err as Error).message}`);
+      } catch (e) {
+        throw new ParamError(`event 不是合法的 JSON：${(e as Error).message}`);
       }
     }
     let params: unknown;
     try {
       params = JSON.parse(str(p.params) || '{}');
-    } catch (err) {
-      throw new ParamError(`params 不是合法的 JSON：${(err as Error).message}`);
+    } catch (e) {
+      throw new ParamError(`params 不是合法的 JSON：${(e as Error).message}`);
     }
-    if (params === null || typeof params !== 'object' || Array.isArray(params)) throw new ParamError('params 要是 JSON 对象');
+    if (params === null || typeof params !== 'object' || Array.isArray(params))
+      throw new ParamError('params 要是 JSON 对象');
     // 空的项目根表示没打开项目（设置里点的、清单写了 project: false 的操作），原样交下去；
     // 不能按当前目录解析，不然执行进程的工作目录（插件目录）会被当成项目扫、插件也会往里写项目文件。
     const root = str(p.project_root) === '' ? '' : path.resolve(str(p.project_root));
-    const result = await flow.runStationOp(root, str(p.station), str(p.op), params as Record<string, unknown>, (t) => out.write(t), signal, process.env, event, !bool(p.host_scope));
+    const result = await runStationOpWithCliBrowser({
+      root,
+      stationID: str(p.station),
+      opName: str(p.op),
+      params: params as Record<string, unknown>,
+      out,
+      err,
+      signal,
+      env: process.env,
+      event,
+      scan: !bool(p.host_scope),
+      headed: bool(p.headed),
+      headless: bool(p.headless),
+    });
     if (!result.ok) throw new Error(result.error ?? '第三方插件的操作失败');
     return result.data === undefined ? undefined : { data: result.data };
   },

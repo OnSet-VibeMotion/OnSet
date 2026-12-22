@@ -17,6 +17,7 @@ import * as publishbundle from '@onset/engine/publishbundle';
 import * as studio from '@onset/engine/studio';
 import { bool, str } from './ops/common';
 import { defineOp, ParamError } from './ops/op';
+import { resolveCliBrowserMode, runStationOpWithCliBrowser } from './station_browser_cli';
 
 function pickUploadOp(station: flow.LoadedStation, explicit: string): flow.ManifestOp {
   if (explicit) {
@@ -70,12 +71,15 @@ defineOp({
   name: 'upload',
   cli: ['upload'],
   summary: '不打开 OnSet 项目，直接用已安装的上传插件上传发布包、收件箱条目或本地视频',
-  description: `三选一指定待上传内容：--bundle <.onset-publish.zip>、--inbox <收件箱ID> 或 --video <本地视频>。
-默认自动挑选插件的主上传操作（prepare / upload / publish / send），也可用 --op 指定。`,
+  description: `三选一指定待上传内容：--bundle <.onset-publish.zip>、--inbox <收件箱ID> 或 --video <本地视频>；
+执行登录或账号管理等无素材操作时可直接用 --op login / --op accounts / --op remove_account。
+默认自动挑选插件的主上传操作（prepare / upload / publish / send），也可用 --op 指定；
+插件声明了 browser 能力时会自动在纯 CLI 模式下启动独立隔离浏览器宿主（默认 --headless，可选 --headed）。`,
   examples: [
+    'upload({"station": "xiaohongshu-upload", "op": "login"})',
     'upload({"station": "xiaohongshu-upload", "account": "main", "bundle": "demo.onset-publish.zip"})',
     'upload({"station": "douyin-upload", "inbox": "pub-20261218010203-ab12cd"})',
-    'upload({"station": "bilibili-upload", "video": "clip.mp4", "title": "独立视频", "tags": "AI,效率"})',
+    'upload({"station": "bilibili-upload", "video": "clip.mp4", "title": "独立视频", "tags": "AI,效率", "headed": true})',
   ],
   scopes: ['cli'],
   params: {
@@ -98,14 +102,20 @@ defineOp({
     douyin_title: { type: 'string', description: '抖音专用标题' },
     bilibili_title: { type: 'string', description: 'B 站专用标题' },
     again: { type: 'boolean', description: '忽略重复上传检测再次执行（当插件支持 again 参数时透传）', default: false },
+    headed: { type: 'boolean', description: '以有界面窗口打开独立浏览器（需本机图形显示环境）', default: false },
+    headless: { type: 'boolean', description: '以无头模式运行独立浏览器（默认，适合远程/无显示环境）', default: false },
   },
-  run: async (p, { out, signal }) => {
+  run: async (p, { out, err, signal }) => {
+    const headed = bool(p.headed);
+    const headless = bool(p.headless);
+    resolveCliBrowserMode(headed, headless);
+
     const stationId = str(p.station).trim();
+    const explicitOp = str(p.op).trim();
     const bundlePath = str(p.bundle).trim();
     const inboxId = str(p.inbox).trim();
     const videoPath = str(p.video).trim();
     const chosen = [bundlePath, inboxId, videoPath].filter(Boolean).length;
-    if (chosen === 0) throw new ParamError('请指定 --bundle <zip>、--inbox <id> 或 --video <mp4> 之一');
     if (chosen > 1) throw new ParamError('--bundle、--inbox 与 --video 只能三选一');
 
     const { stations, problems } = flow.loadStations(process.env);
@@ -114,9 +124,33 @@ defineOp({
       const why = problems.find((x) => x.id === stationId);
       throw new Error(why?.message ?? `没有装插件 ${stationId}`);
     }
-    const op = pickUploadOp(station, str(p.op).trim());
+    const op = pickUploadOp(station, explicitOp);
     const account = str(p.account).trim();
     const again = bool(p.again);
+
+    // 显式指定了无需视频素材的无项目操作（如 --op login / accounts / open_account / remove_account）：直接执行。
+    const isMediaFreeOp = Boolean(explicitOp) && op.project === false && !('video' in op.params);
+    if (chosen === 0) {
+      if (!isMediaFreeOp) {
+        throw new ParamError('请指定 --bundle <zip>、--inbox <id> 或 --video <mp4> 之一');
+      }
+      const opParams = buildDirectParams(op, { account, again });
+      const res = await runStationOpWithCliBrowser({
+        root: '',
+        stationID: stationId,
+        opName: op.name,
+        params: opParams,
+        out,
+        err,
+        signal,
+        env: process.env,
+        headed,
+        headless,
+      });
+      if (!res.ok) throw new Error(res.error ?? '插件操作失败');
+      return { data: { station: stationId, op: op.name, mode: 'projectless', result: res.data ?? null } };
+    }
+
     const tagsList = publishbundle.normalizeTags(str(p.tags));
 
     // 兼容两代插件协议：
@@ -129,6 +163,9 @@ defineOp({
         throw new ParamError(`视频文件不存在：${absVideo}`);
       }
       const absCover = str(p.cover).trim() ? path.resolve(str(p.cover).trim()) : undefined;
+      if (absCover && (!fs.existsSync(absCover) || !fs.statSync(absCover).isFile())) {
+        throw new ParamError(`封面文件不存在：${absCover}`);
+      }
       const opParams = buildDirectParams(op, {
         account,
         again,
@@ -138,7 +175,19 @@ defineOp({
         content: str(p.content),
         tags: tagsList,
       });
-      const res = await flow.runStationOp('', stationId, op.name, opParams, (t) => out.write(t), signal, process.env);
+      const res = await runStationOpWithCliBrowser({
+        root: '',
+        stationID: stationId,
+        opName: op.name,
+        params: opParams,
+        out,
+        err,
+        signal,
+        env: process.env,
+        headed,
+        headless,
+        allowedFiles: [absVideo, ...(absCover ? [absCover] : [])],
+      });
       if (!res.ok) throw new Error(res.error ?? '上传操作失败');
       return { data: { station: stationId, op: op.name, mode: 'projectless', result: res.data ?? null } };
     }
@@ -187,7 +236,19 @@ defineOp({
           content: str(p.content) || draft.introduction,
           tags: tagsList.length > 0 ? tagsList : draft.hashtags,
         });
-        const res = await flow.runStationOp('', stationId, op.name, opParams, (t) => out.write(t), signal, process.env);
+        const res = await runStationOpWithCliBrowser({
+          root: '',
+          stationID: stationId,
+          opName: op.name,
+          params: opParams,
+          out,
+          err,
+          signal,
+          env: process.env,
+          headed,
+          headless,
+          allowedFiles: [absVideo, ...(absCover ? [absCover] : [])],
+        });
         if (!res.ok) throw new Error(res.error ?? '上传操作失败');
         return {
           data: {
@@ -201,15 +262,18 @@ defineOp({
       }
 
       const opParams = buildDirectParams(op, { account, again });
-      const res = await flow.runStationOp(
-        workspaceDir,
-        stationId,
-        op.name,
-        opParams,
-        (t) => out.write(t),
+      const res = await runStationOpWithCliBrowser({
+        root: workspaceDir,
+        stationID: stationId,
+        opName: op.name,
+        params: opParams,
+        out,
+        err,
         signal,
-        process.env,
-      );
+        env: process.env,
+        headed,
+        headless,
+      });
       if (!res.ok) throw new Error(res.error ?? '上传操作失败');
       return {
         data: {
