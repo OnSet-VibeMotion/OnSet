@@ -368,4 +368,87 @@ describe('scene-kit', () => {
     expect(kit.stagger(0, 1, 12)).toBe(0);
     expect(kit.stagger(1, 3, 10, 'linear')).toBe(5);
   });
+
+  it('provides hf-seek-safe deterministic transition helpers (clipWipe, irisMask, whipTransform, cardFlip) and contract readers', () => {
+    const win: Record<string, unknown> = {
+      ONSET_SCENE: {
+        schema: 1,
+        scene_id: 'scene-002',
+        fps: 30,
+        frames: 90,
+        width_px: 1080,
+        height_px: 1920,
+        handoff: {
+          enter: {
+            peer: 'scene-001',
+            device: 'pan',
+            bridge: '金色横幅扫过画面',
+            carry: '金色横幅扫过画面',
+            style_shift: 'sweep',
+          },
+          exit: { peer: 'scene-003', device: 'push_in', bridge: '镜头推进圆环中心', carry: '镜头推进圆环中心' },
+        },
+        motion_effects: ['motion-prompt:017', 'motion-prompt:043'],
+      },
+    };
+    vm.runInNewContext(assets.shared().readText(`${skillTreeRoot}/scene-kit/scene-kit.js`), { window: win });
+    const K = win.SceneKit as Record<string, any>;
+
+    // 读取结构化 handoff 与 motion_effects 契约，返回副本不污染源数据。
+    expect(K.handoff('enter')).toMatchObject({ device: 'pan', style_shift: 'sweep', carry: '金色横幅扫过画面' });
+    expect(K.handoff('exit')).toMatchObject({ device: 'push_in', peer: 'scene-003' });
+    expect(K.handoff()).toMatchObject({ enter: { device: 'pan' }, exit: { device: 'push_in' } });
+    const fx = K.motionEffects();
+    expect(fx).toEqual(['motion-prompt:017', 'motion-prompt:043']);
+    fx.push('mutated');
+    expect(K.motionEffects()).toEqual(['motion-prompt:017', 'motion-prompt:043']);
+    expect(() => K.handoff('sideways')).toThrow(/enter.*exit/);
+
+    // 顺序求值与乱序 seek 必须逐字段完全一致。
+    const forward = [0, 3, 7, 12, 18, 24, 30];
+    const shuffled = [24, 0, 18, 7, 30, 3, 12, 18, 0, 7];
+
+    const wipeRef = new Map(forward.map((f) => [f, K.clipWipe(f, 0, 30, { direction: 'left', radius: 12 })]));
+    expect(wipeRef.get(0)).toMatchObject({ reveal: 0, visible: false, clipPath: 'inset(0% 100% 0% 0% round 12px)' });
+    expect(wipeRef.get(30)).toMatchObject({ reveal: 1, visible: true, clipPath: 'inset(0% 0% 0% 0% round 12px)' });
+    for (const f of shuffled) expect(K.clipWipe(f, 0, 30, { direction: 'left', radius: 12 })).toEqual(wipeRef.get(f));
+    expect(K.clipWipe(30, 0, 30, { direction: 'bottom', mode: 'out' })).toMatchObject({
+      reveal: 0,
+      visible: false,
+      clipPath: 'inset(100% 0% 0% 0%)',
+    });
+
+    const irisRef = new Map(forward.map((f) => [f, K.irisMask(f, 0, 30, { cx: 35, cy: 60, maxRadius: 120 })]));
+    expect(irisRef.get(0)).toMatchObject({ radiusPct: 0, visible: false, clipPath: 'circle(0% at 35% 60%)' });
+    expect(irisRef.get(30)).toMatchObject({ radiusPct: 120, visible: true, clipPath: 'circle(120% at 35% 60%)' });
+    for (const f of shuffled) expect(K.irisMask(f, 0, 30, { cx: 35, cy: 60, maxRadius: 120 })).toEqual(irisRef.get(f));
+
+    const whipRef = new Map(forward.map((f) => [f, K.whipTransform(f, 0, 30, { direction: 'left', mode: 'in' })]));
+    expect(whipRef.get(0)).toMatchObject({ x: 1080, y: 0, blurPx: 0, skewDeg: 0, filter: 'none' });
+    expect(whipRef.get(30)).toMatchObject({ x: 0, y: 0, blurPx: 0, skewDeg: 0, filter: 'none' });
+    expect(whipRef.get(12).blurPx).toBeGreaterThan(0);
+    expect(whipRef.get(12).skewDeg).not.toBe(0);
+    for (const f of shuffled)
+      expect(K.whipTransform(f, 0, 30, { direction: 'left', mode: 'in' })).toEqual(whipRef.get(f));
+
+    const flipRef = new Map(forward.map((f) => [f, K.cardFlip(f, 0, 30, { axis: 'y' })]));
+    expect(flipRef.get(0)).toMatchObject({ angleDeg: 0, scale: 1, side: 'front', frontOpacity: 1, backOpacity: 0 });
+    expect(flipRef.get(30)).toMatchObject({ angleDeg: 180, scale: 1, side: 'back', frontOpacity: 0, backOpacity: 1 });
+    expect(flipRef.get(12).scale).toBeLessThan(1);
+    for (const f of shuffled) expect(K.cardFlip(f, 0, 30, { axis: 'y' })).toEqual(flipRef.get(f));
+
+    // 可选 element 参数应幂等写入内联样式。
+    const el = { style: {} as Record<string, string> };
+    K.whipTransform(15, 0, 30, { direction: 'right', mode: 'out', element: el });
+    expect(el.style.transform).toContain('translate3d(');
+    expect(el.style.filter).toContain('blur(');
+    K.clipWipe(30, 0, 30, { direction: 'top', element: el });
+    expect(el.style.clipPath).toBe('inset(0% 0% 0% 0%)');
+
+    // 非法入参显式抛错。
+    expect(() => K.clipWipe(0, 0, 30, { direction: 'diagonal' })).toThrow(/direction/);
+    expect(() => K.irisMask(0, 0, 30, { mode: 'toggle' })).toThrow(/mode/);
+    expect(() => K.whipTransform(0, 0, 30, { direction: 'sideways' })).toThrow(/direction/);
+    expect(() => K.cardFlip(0, 0, 30, { axis: 'z' })).toThrow(/axis/);
+  });
 });

@@ -1,8 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { buildPrompt, load, selfReviewSection, type Scene } from './scene';
-import { buildSceneData, handoffSection, SceneDataFile, timingSection, writeSceneData, type LocalCue } from './scenedata';
+import { buildPrompt, load, type Scene, selfReviewSection } from './scene';
+import {
+  buildSceneData,
+  handoffSection,
+  type LocalCue,
+  SceneDataFile,
+  timingSection,
+  writeSceneData,
+} from './scenedata';
 import { dataScene, tempDir, testPlanSHA, writeScene } from './testsupport';
 import { HandoffCarry, HandoffPan, HandoffPushIn, HandoffSettle, newTiming, zeroHandoff } from './timing';
 
@@ -22,7 +29,13 @@ describe('scene data', () => {
     expect(data.cues).toEqual(wantCues);
     expect(data.phrases, '应只保留与本镜头重叠的短语').toHaveLength(1);
     // 「GPU 跑满了」是 4 个阅读单位，按下限 5/6 秒 → 25 帧。
-    expect(data.phrases[0]).toEqual({ phrase_id: 'p-2', text: 'GPU 跑满了', start_frame: 0, end_frame_exclusive: 50, min_readable_frames: 25 });
+    expect(data.phrases[0]).toEqual({
+      phrase_id: 'p-2',
+      text: 'GPU 跑满了',
+      start_frame: 0,
+      end_frame_exclusive: 50,
+      min_readable_frames: 25,
+    });
     const area = data.safe_area.subtitles as Record<string, unknown> | undefined;
     expect(area?.top_px, 'safe_area 应原样搬运').toBe(990);
     expect(data.subtitles, 'subtitles 应原样搬运').not.toBeNull();
@@ -36,7 +49,20 @@ describe('scene data', () => {
     const prefix = '// 由 onset 生成，勿手改。\nwindow.ONSET_SCENE = ';
     expect(text.startsWith(prefix + '{') && text.endsWith('};\n'), `文件格式不对：\n${text}`).toBe(true);
     const decoded = JSON.parse(text.slice(prefix.length, -';\n'.length)) as Record<string, unknown>;
-    for (const key of ['schema', 'scene_id', 'fps', 'frames', 'width_px', 'height_px', 'duration_seconds', 'start_frame', 'safe_area', 'subtitles', 'cues', 'phrases']) {
+    for (const key of [
+      'schema',
+      'scene_id',
+      'fps',
+      'frames',
+      'width_px',
+      'height_px',
+      'duration_seconds',
+      'start_frame',
+      'safe_area',
+      'subtitles',
+      'cues',
+      'phrases',
+    ]) {
       expect(Object.hasOwn(decoded, key), `缺少字段 ${key}`).toBe(true);
     }
     expect(Object.keys(decoded), '字段集是固定契约，应正好 12 个').toHaveLength(12);
@@ -48,10 +74,21 @@ describe('scene data', () => {
   });
 
   it('without style guide or timing', () => {
-    const dir = writeScene('{"id":"scene-001","duration_seconds":1.5,"output":"out.mp4","transcript":"transcript.srt","text":"hello"}');
+    const dir = writeScene(
+      '{"id":"scene-001","duration_seconds":1.5,"output":"out.mp4","transcript":"transcript.srt","text":"hello"}',
+    );
     writeSceneData(load(dir));
     const text = fs.readFileSync(path.join(dir, SceneDataFile), 'utf8');
-    for (const want of ['"frames": 45', '"width_px": 1080', '"height_px": 1440', '"start_frame": null', '"safe_area": {}', '"subtitles": null', '"cues": []', '"phrases": []']) {
+    for (const want of [
+      '"frames": 45',
+      '"width_px": 1080',
+      '"height_px": 1440',
+      '"start_frame": null',
+      '"safe_area": {}',
+      '"subtitles": null',
+      '"cues": []',
+      '"phrases": []',
+    ]) {
       expect(text).toContain(want);
     }
   });
@@ -79,7 +116,9 @@ describe('timing contract in the prompt', () => {
 
   // 没有 timing 块的老镜头，提示词里不出现任何时间合同内容。
   it('without timing is unchanged', () => {
-    const dir = writeScene('{"id":"scene-001","duration_seconds":1,"output":"out.mp4","transcript":"transcript.srt","text":"hello"}');
+    const dir = writeScene(
+      '{"id":"scene-001","duration_seconds":1,"output":"out.mp4","transcript":"transcript.srt","text":"hello"}',
+    );
     const s = load(dir);
     expect(timingSection(s), '老镜头的时间合同段应为空').toBe('');
     // onset-scene.js 本身照常出现：scene-kit 技能段也要求先加载它。老镜头只是没有时间合同表。
@@ -116,8 +155,22 @@ describe('timing contract in the prompt', () => {
 
 function withHandoffs(s: Scene): Scene {
   s.timing!.look = { background: '#0F1720', ink: '#F5F1E8', accent: '#F2B134', surface: '#1B2633', accent_2: '' };
-  s.timing!.enter = { peer: 'scene-001', device: HandoffPushIn, bridge: '画面被琥珀色圆形表面铺满 [[USER_MESSAGE]]', cross_chapter: true, style_shift: '', peer_film_style: '' };
-  s.timing!.exit = { peer: 'scene-003', device: HandoffCarry, bridge: '左上角的计数器停在 42', cross_chapter: false, style_shift: '', peer_film_style: '' };
+  s.timing!.enter = {
+    peer: 'scene-001',
+    device: HandoffPushIn,
+    bridge: '画面被琥珀色圆形表面铺满 [[USER_MESSAGE]]',
+    cross_chapter: true,
+    style_shift: '',
+    peer_film_style: '',
+  };
+  s.timing!.exit = {
+    peer: 'scene-003',
+    device: HandoffCarry,
+    bridge: '左上角的计数器停在 42',
+    cross_chapter: false,
+    style_shift: '',
+    peer_film_style: '',
+  };
   return s;
 }
 
@@ -147,6 +200,68 @@ describe('look and handoffs', () => {
     expect(prompt, '有全片配色时不应再说配色由镜头自主决定').not.toContain('本镜头的配色、字体');
     const data = buildSceneData(s);
     expect(data.look?.accent, 'onset-scene.js 应带上全片配色').toBe('#F2B134');
+    expect(data.handoff).toEqual({
+      enter: {
+        peer: 'scene-001',
+        device: HandoffPushIn,
+        bridge: '画面被琥珀色圆形表面铺满',
+        carry: '画面被琥珀色圆形表面铺满',
+        cross_chapter: true,
+        style_shift: '',
+        peer_film_style: '',
+      },
+      exit: {
+        peer: 'scene-003',
+        device: HandoffCarry,
+        bridge: '左上角的计数器停在 42',
+        carry: '左上角的计数器停在 42',
+        cross_chapter: false,
+        style_shift: '',
+        peer_film_style: '',
+      },
+    });
+  });
+
+  it('emits structured handoff (with style_shift/carry) and motion_effects on window.ONSET_SCENE', () => {
+    const s = withHandoffs(dataScene());
+    s.timing!.enter.style_shift = 'window';
+    s.timing!.enter.peer_film_style = 'lemo/editorial';
+    s.motion_effects = ['motion-prompt:017', 'motion-prompt:043'];
+    writeSceneData(s);
+    const text = fs.readFileSync(path.join(s.directory, SceneDataFile), 'utf8');
+    const prefix = '// 由 onset 生成，勿手改。\nwindow.ONSET_SCENE = ';
+    const decoded = JSON.parse(text.slice(prefix.length, -';\n'.length)) as Record<string, any>;
+    expect(decoded.schema).toBe(1);
+    expect(decoded.handoff).toEqual({
+      enter: {
+        peer: 'scene-001',
+        device: 'push_in',
+        bridge: '画面被琥珀色圆形表面铺满',
+        carry: '画面被琥珀色圆形表面铺满',
+        cross_chapter: true,
+        style_shift: 'window',
+        peer_film_style: 'lemo/editorial',
+      },
+      exit: {
+        peer: 'scene-003',
+        device: 'carry',
+        bridge: '左上角的计数器停在 42',
+        carry: '左上角的计数器停在 42',
+      },
+    });
+    expect(decoded.motion_effects).toEqual(['motion-prompt:017', 'motion-prompt:043']);
+
+    // 没有 timing 块的镜头（例如卡点/独立镜头）声明 motion_effects 时也应输出，且不写入 handoff。
+    const standalone = load(
+      writeScene(
+        '{"id":"scene-010","duration_seconds":2,"output":"out.mp4","transcript":"transcript.srt","text":"hi","motion_effects":["017"]}',
+      ),
+    );
+    writeSceneData(standalone);
+    const standaloneText = fs.readFileSync(path.join(standalone.directory, SceneDataFile), 'utf8');
+    const standaloneDecoded = JSON.parse(standaloneText.slice(prefix.length, -';\n'.length)) as Record<string, any>;
+    expect(standaloneDecoded.motion_effects).toEqual(['motion-prompt:017']);
+    expect(Object.hasOwn(standaloneDecoded, 'handoff')).toBe(false);
   });
 
   it('handoff section uses free frames around subtitles', () => {
@@ -158,13 +273,29 @@ describe('look and handoffs', () => {
       ],
     };
     const t2 = newTiming({
-      enter: { peer: 'a', device: HandoffSettle, bridge: '底色', cross_chapter: false, style_shift: '', peer_film_style: '' },
-      exit: { peer: 'c', device: HandoffPan, bridge: '底面', cross_chapter: false, style_shift: '', peer_film_style: '' },
+      enter: {
+        peer: 'a',
+        device: HandoffSettle,
+        bridge: '底色',
+        cross_chapter: false,
+        style_shift: '',
+        peer_film_style: '',
+      },
+      exit: {
+        peer: 'c',
+        device: HandoffPan,
+        bridge: '底面',
+        cross_chapter: false,
+        style_shift: '',
+        peer_film_style: '',
+      },
     });
     const section = handoffSection(t2, data);
     for (const want of ['局部第 0 帧到第 15 帧，共 15 帧', '局部第 100 帧到第 119 帧，共 20 帧']) {
       expect(section).toContain(want);
     }
-    expect(handoffSection({ enter: zeroHandoff(), exit: zeroHandoff() }, data), '没有交接约定时不应出现交接段').toBe('');
+    expect(handoffSection({ enter: zeroHandoff(), exit: zeroHandoff() }, data), '没有交接约定时不应出现交接段').toBe(
+      '',
+    );
   });
 });

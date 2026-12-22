@@ -6,6 +6,9 @@
  * 精确区分“镜内连续运动（前后同场景）”与“真实硬切 / 软过渡（前后场景大面积变化）”。
  */
 import { goRound } from '../gofmt';
+import type { JoinSegmentComparison } from './join-profile-compare';
+
+export * from './join-profile-compare';
 
 export const JoinProfileSchemaVersion = 1;
 export const DefaultJoinProfileWidth = 32;
@@ -58,6 +61,7 @@ export interface JoinProfileReport {
   video_sha256?: string;
   joins: JoinEvent[];
   summary: JoinProfileSummary;
+  segment_comparison?: JoinSegmentComparison;
 }
 
 export interface JoinProfileConfig {

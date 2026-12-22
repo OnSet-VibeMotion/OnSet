@@ -150,16 +150,22 @@ export {
 export type { CropRect } from './image';
 export { cropImages, pngSize, shrinkPNG } from './image';
 export type {
+  BoundaryComparison,
+  BoundaryVerdict,
+  CompareJoinsOptions,
   JoinEvent,
   JoinKind,
   JoinProfileConfig,
   JoinProfileOptions,
   JoinProfileReport,
   JoinProfileSummary,
+  JoinSegmentComparison,
+  SegmentTransitionSpec,
 } from './join-profile';
 export {
   analyzeJoinProfile,
   analyzeJoinProfileFrames,
+  compareJoinsAgainstSegments,
   compareRgbFrames,
   DefaultActiveDeltaThreshold,
   DefaultCellDiffThreshold,
@@ -171,6 +177,7 @@ export {
   DefaultMaxSoftJoinSeconds,
   DefaultMinChangedCellRatio,
   DefaultMinSceneDelta,
+  isTransitionMotionEffect,
   JoinProfileAccumulator,
   JoinProfileSchemaVersion,
   writeJoinProfileReportJSON,

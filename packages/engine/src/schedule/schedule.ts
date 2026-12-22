@@ -44,6 +44,7 @@ export {
   reportExitCode,
   reportToJSON,
   type SceneResult,
+  type SeamPreflightCheck,
   Skipped,
   Stale,
   type Status,

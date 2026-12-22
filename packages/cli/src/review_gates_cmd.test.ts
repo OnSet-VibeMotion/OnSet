@@ -202,4 +202,109 @@ describe('review director QA gates CLI & compact MCP +0 B budget', () => {
     expect(payload.data.summary.softJoinCount).toBe(1);
     expect(fs.existsSync(reportPath)).toBe(true);
   });
+
+  it.skipIf(!hasFfmpeg())(
+    'cross-checks onset review join-profile --scenes --strict against declared handoff & motion_effects',
+    async () => {
+      const dir = mkTmp();
+      const mp4 = path.join(dir, 'film.mp4');
+      const reportPath = path.join(dir, 'join-profile-scenes.json');
+      // 0..1.2s (36f): navy -> hard cut at frame 36 -> 1.2..2.2s (30f) gold -> 0.4s xfade (frames ~60..72) -> emerald (total 96f)
+      const filter = [
+        'color=c=#122244:s=320x180:r=30:d=1.2[a]',
+        'color=c=#e8a820:s=320x180:r=30:d=1.2[b]',
+        'color=c=#187858:s=320x180:r=30:d=1.2[c]',
+        '[b][c]xfade=transition=fade:duration=0.4:offset=0.8[bc]',
+        '[a][bc]concat=n=2:v=1:a=0,format=yuv420p[v]',
+      ].join(';');
+      execFileSync(
+        'ffmpeg',
+        [
+          '-y',
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-filter_complex',
+          filter,
+          '-map',
+          '[v]',
+          '-c:v',
+          'libx264',
+          '-crf',
+          '18',
+          mp4,
+        ],
+        { stdio: 'pipe' },
+      );
+
+      fs.writeFileSync(path.join(dir, 'frame.md'), '---\ncanvas:\n  width_px: 320\n  height_px: 180\n  fps: 30\n---\n');
+      const scenesRoot = path.join(dir, 'scenes');
+      const writeTestScene = (id: string, dur: number, extra: Record<string, unknown> = {}) => {
+        const sdir = path.join(scenesRoot, id);
+        fs.mkdirSync(sdir, { recursive: true });
+        fs.writeFileSync(path.join(sdir, 'transcript.srt'), '1\n00:00:00,000 --> 00:00:03,200\nhello\n');
+        fs.writeFileSync(
+          path.join(sdir, 'scene.json'),
+          JSON.stringify({
+            id,
+            duration_seconds: dur,
+            output: 'out.mp4',
+            transcript: 'transcript.srt',
+            text: 'hi',
+            ...extra,
+          }),
+        );
+      };
+
+      // scene-002 declares pan handoff on boundary 36 (which is actually a hard_cut -> mismatch);
+      // scene-003 declares flood + motion-prompt:017 on boundary 66 (which is actually a soft_join -> matched).
+      writeTestScene('scene-001', 1.2);
+      writeTestScene('scene-002', 1.0, {
+        timing: {
+          fps: 30,
+          start_frame: 36,
+          end_frame_exclusive: 66,
+          plan: 'a'.repeat(64),
+          enter: { peer: 'scene-001', device: 'pan', bridge: '横移衔接' },
+        },
+      });
+      writeTestScene('scene-003', 1.0, {
+        motion_effects: ['motion-prompt:017'],
+        timing: {
+          fps: 30,
+          start_frame: 66,
+          end_frame_exclusive: 96,
+          plan: 'a'.repeat(64),
+          enter: { peer: 'scene-002', device: 'flood', bridge: '色块铺满' },
+        },
+      });
+
+      const nonStrict = await runCli([
+        'review',
+        'join-profile',
+        mp4,
+        '--scenes',
+        scenesRoot,
+        '--report-json',
+        reportPath,
+        '--json',
+      ]);
+      expect(nonStrict.code).toBe(0);
+      const nonStrictData = JSON.parse(nonStrict.stdout).data;
+      expect(nonStrictData.segment_comparison.ok).toBe(false);
+      expect(nonStrictData.segment_comparison.mismatchCount).toBe(1);
+      expect(nonStrictData.segment_comparison.mismatches[0].to).toBe('scene-002');
+      expect(JSON.parse(fs.readFileSync(reportPath, 'utf8')).segment_comparison.mismatchCount).toBe(1);
+
+      const strictFail = await runCli(['review', 'join-profile', mp4, '--scenes', scenesRoot, '--strict', '--json']);
+      expect(strictFail.code).toBe(1);
+      expect(JSON.parse(strictFail.stdout).ok).toBe(false);
+
+      // Remove the pan handoff on scene-002 so boundary 36 allows hard_cut -> strict mode passes!
+      writeTestScene('scene-002', 1.0);
+      const strictPass = await runCli(['review', 'join-profile', mp4, '--scenes', scenesRoot, '--strict', '--json']);
+      expect(strictPass.code).toBe(0);
+      expect(JSON.parse(strictPass.stdout).data.segment_comparison.ok).toBe(true);
+    },
+  );
 });

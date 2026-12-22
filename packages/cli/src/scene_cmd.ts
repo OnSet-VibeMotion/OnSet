@@ -3,13 +3,10 @@
  * 移植自 internal/cli/cli.go 里内联定义的部分。
  */
 
-import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
-import path from 'node:path';
 import * as config from '@onset/engine/config';
 import * as envutil from '@onset/engine/envutil';
-import { marshal } from '@onset/engine/gojson';
 import * as plugin from '@onset/engine/plugin';
 import * as scene from '@onset/engine/scene';
 import * as schedule from '@onset/engine/schedule';
@@ -23,7 +20,8 @@ import { bool, num, str, strs } from './ops/common';
 import { defineOp } from './ops/op';
 import { reuseDecision } from './reuse';
 import { assertBatchSceneGates, assertSingleSceneGates } from './scene_gates';
-import { attachWaitingToReport, collectWaitingScenes, deferDependentStageShots } from './scene_waiting';
+import { runSeamPreflightAndAutoRepair } from './scene_seams_preflight';
+import { attachWaitingToReport, collectWaitingScenes, deferDependentStageShots, openQueueTrace } from './scene_waiting';
 // 镜头组里的其余操作（frames、cues、lint、usage）在各自的模块里登记。
 import './components_cmd';
 import './inputs_cmd';
@@ -198,6 +196,11 @@ strict_coverage 让它在渲染前直接失败——漏掉一镜要等全部渲�
       description: '项目 production/ 内的新 JSONL 文件，记录派发、完成、并发和补位空闲时间；缺省自动创建',
     },
     strict_coverage: { type: 'boolean', description: '覆盖校验不通过时直接失败，而不是只打印警告' },
+    auto_seams: {
+      type: 'boolean',
+      description: '全部成功且接缝预检超阈值时，自动执行 scene_seams() 修补交界',
+      default: false,
+    },
     skip_pilot_gate: {
       type: 'boolean',
       description: '纯 CLI 自主模式下跳过单镜打样闸门（客户端托管会话禁止使用）',
@@ -306,35 +309,8 @@ strict_coverage 让它在渲染前直接失败——漏掉一镜要等全部渲�
     out.write(`镜头调度：并发上限 ${runJobs}，本批待渲染 ${pending} 个，最多同时运行 ${activeJobs} 个\n`);
     if (activeJobs > 0)
       out.write(`渲染预算：设置上限 ${jobs} 个，当前最多 ${activeJobs} 个镜头，每镜头 ${workers} 个浏览器 worker\n`);
-    let trace = '';
-    let traceFD: number | undefined;
-    // 队列日志写在项目的 production/ 里：没有项目根（独立的镜头目录、上层没有 onset.conf）时缺省就不写，
-    // 不拦整批渲染；只有显式要了 queue_trace_json 才非有项目根不可。
-    const project = scenes.length ? scene.findProjectRoot(scenes[0].directory) : '';
-    if (!project && str(p.queue_trace_json) !== '')
-      throw new Error('queue_trace_json 需要合法项目根目录（镜头目录上层要有 onset.conf）');
-    if (scenes.length && project) {
-      // newRunID has second precision; immediate reuse checks can start several queues in one second.
-      // Keep each trace distinct without overwriting earlier evidence or changing memory batch IDs.
-      trace = path.resolve(
-        project,
-        str(p.queue_trace_json) || path.join('production/render-queues', run + '-' + randomUUID() + '.jsonl'),
-      );
-      const relative = path.relative(project, trace).split(path.sep).join('/');
-      if (!relative.startsWith('production/') || relative.split('/').some((part) => part.startsWith('.'))) {
-        throw new Error('queue_trace_json 必须是 production/ 下的新文件');
-      }
-      for (let dir = path.dirname(trace); dir !== project; dir = path.dirname(dir)) {
-        if (fs.existsSync(dir) && fs.lstatSync(dir).isSymbolicLink()) throw new Error('队列日志目录不能经过链接');
-      }
-      fs.mkdirSync(path.dirname(trace), { recursive: true });
-      traceFD = fs.openSync(trace, 'wx');
-      out.write(
-        `连续队列：${scenes.length - unstarted.size} 个镜头已入队；优先 ${priority.join('、') || '按长镜头优先'}；日志 ${trace}\n`,
-      );
-    }
+    const queueTrace = openQueueTrace(scenes, unstarted, priority, run, str(p.queue_trace_json), out, err);
     let report: schedule.RunReport;
-    let traceFailed = false;
     try {
       report = await schedule.runAll(
         signal,
@@ -354,40 +330,32 @@ strict_coverage 让它在渲染前直接失败——漏掉一镜要等全部渲�
             throw e;
           }
         },
-        {
-          priority,
-          unstarted,
-          onEvent: (event) => {
-            if (traceFD === undefined || traceFailed) return;
-            try {
-              fs.writeSync(traceFD, marshal({ ...event, at: new Date().toISOString() }) + '\n');
-            } catch (error) {
-              traceFailed = true;
-              err.write('队列监控写入失败：' + (error as Error).message + '\n');
-            }
-          },
-        },
+        { priority, unstarted, onEvent: queueTrace.onEvent },
       );
     } finally {
-      if (traceFD !== undefined) {
-        try {
-          fs.closeSync(traceFD);
-        } catch (error) {
-          traceFailed = true;
-          err.write('队列监控关闭失败：' + (error as Error).message + '\n');
-        }
-      }
+      queueTrace.close();
     }
     schedule.attachUsage(report, usage);
     attachWaitingToReport(report, waiting, out);
     out.write(schedule.renderReport(report) + '\n');
-    if (reportPath !== '') schedule.writeReportJSON(report, reportPath);
     const code = schedule.reportExitCode(report);
+    if (code === 0) {
+      await runSeamPreflightAndAutoRepair({
+        planned,
+        scenesArg: str(p.scenes),
+        report,
+        unstarted,
+        autoSeams: bool(p.auto_seams),
+        jobs,
+        ctx: { out, err, signal, unsafe },
+      });
+    }
+    if (reportPath !== '') schedule.writeReportJSON(report, reportPath);
     if (code !== 0) throw new ExitError(code, '镜头执行未全部成功');
     return {
       data: {
         ...(schedule.reportToJSON(report) as Record<string, unknown>),
-        ...(trace ? { queue_trace_json: trace, queue_trace_ok: !traceFailed } : {}),
+        ...(queueTrace.path ? { queue_trace_json: queueTrace.path, queue_trace_ok: !queueTrace.failed() } : {}),
       },
     };
   },

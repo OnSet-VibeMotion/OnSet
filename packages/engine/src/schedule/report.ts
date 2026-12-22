@@ -20,6 +20,16 @@ export interface SceneResult {
   usage: Usage | null;
 }
 
+export interface SeamPreflightCheck {
+  from: string;
+  to: string;
+  device: string;
+  style_shift?: string;
+  difference: number;
+  threshold: number;
+  needs_repair: boolean;
+}
+
 export interface Report {
   schema_version: number;
   seconds: number;
@@ -41,6 +51,12 @@ export interface Report {
     waiting_for_stage: boolean;
     waiting_for_state_from?: string;
   }[];
+  /** 全部镜头成功后的只读接缝预检结果（存在声明交接的相邻镜头时写入）。 */
+  seam_checks?: SeamPreflightCheck[];
+  /** 存在超阈值接缝时的可执行修补提示。 */
+  seam_hint?: string;
+  /** 启用 auto_seams 时自动运行 scene_seams 的结果摘要。 */
+  auto_seams?: unknown;
 }
 
 /** runAll 给出的报告：scenes 总是数组（按时间轴顺序）。 */
@@ -106,6 +122,9 @@ export function reportToJSON(r: Report): unknown {
     usage: r.usage ? usageJSON(r.usage) : undefined,
     component_waiting: r.component_waiting,
     stage_waiting: r.stage_waiting,
+    seam_checks: r.seam_checks && r.seam_checks.length > 0 ? r.seam_checks : undefined,
+    seam_hint: r.seam_hint || undefined,
+    auto_seams: r.auto_seams,
   };
 }
 
