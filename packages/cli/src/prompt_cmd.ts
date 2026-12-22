@@ -41,6 +41,7 @@ function buildCliAutonomousHeader(inStudio: boolean): string {
     '3. **自主连续推进，不中途停轮**：忽略下文面向桌面客户端的 `studio_show`、`studio_confirm`、提问卡片及「每阶段停下来等用户确认」的交互要求；仅在开片前对齐一次素材/画幅/风格/音色（用户已指定或授权自选则直接开工），或仅在用户显式要求停下审看时暂停。',
     gateLine,
     '5. **拼接前先修接缝**：多镜头渲染完成后、调用 `onset concat` 之前，务必先运行 `onset scene seams scenes/ --json` 修复未接顺的约定交接（否则 `concat` 只能降级为静态叠化兜底并在 `concat.json` 与 `review` 中记录降级告警；需严格拦截时传 `--strict-seams`）。',
+    '6. **电影级隐形剪辑转场准则**：默认采用隐形剪辑手法——匹配剪辑（Match Cut）、前景遮挡划切（Occlusion/Pass-by Wipe）、3D 推穿+景深拉焦（Push-Through + DoF Pull）、克制的动机甩镜（180° 运动模糊，全片 ≤2–3 次）、J-Cut/L-Cut 声音桥（0.3–0.6s 环境/拟音先行或延尾、人声零重叠）与利落硬切（情感落点至多 1–2 处克制叠化）；禁用廉价 NLE/PPT 预设转场（立方体旋转、翻卡、百叶窗、圆形虹膜、水波、生硬擦除、像素化），除非特定风格（如纸艺翻书、复古像素）或用户明确点名。',
     '',
     '---',
     '',

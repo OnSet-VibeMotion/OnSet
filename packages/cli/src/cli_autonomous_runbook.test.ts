@@ -87,6 +87,9 @@ describe('Change 1: skills/onset-cli/SKILL.md autonomous runbook', () => {
       'onset review',
       'onset review join-profile',
       'onset review deliver-gate',
+      'Cinema-Grade Invisible-Edit Standard',
+      'Match Cut / Graphic Match',
+      'J-Cut / L-Cut audio bridges',
       'production/audio/candidate.mp4',
       'onset validate video final.mp4',
       'studio_show',
@@ -122,6 +125,7 @@ describe('Change 2: prompt guide / prompt show --mode cli | studio', () => {
     expect(guidePlain.stdout).toContain('--skip-pilot-gate');
     expect(guidePlain.stdout).toContain('onset gate confirm');
     expect(guidePlain.stdout).toContain('onset scene seams');
+    expect(guidePlain.stdout).toContain('电影级隐形剪辑转场准则');
     expect(guidePlain.stdout.endsWith(rawGuide)).toBe(true);
 
     const guideJsonRes = await runSplit(['prompt', 'guide', 'render', '--project-root', root, '--json']);

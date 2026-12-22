@@ -205,7 +205,35 @@ defineOp({
           `${r.from} → ${r.to}：没修成，已恢复原产物，拼接时会自动抹平\n  - ${(r.problems ?? []).join('\n  - ')}\n`,
         );
     }
-    const all = [...results, ...fixed];
+    const sceneById = new Map(scenes.map((sc) => [sc.id, sc]));
+    const repairedIds = new Set(fixed.filter((r) => r.status === 'fixed').map((r) => r.to));
+    const sceneOrder = new Map(scenes.map((sc, idx) => [sc.id, idx]));
+    const all = [...results, ...fixed].sort((a, b) => (sceneOrder.get(a.to) ?? 0) - (sceneOrder.get(b.to) ?? 0));
+
+    // 所有并行修复落盘后再统一计算最终产物 SHA-256，并对上游镜头被重渲过的交界（如 A→B 修好后重核 B→C）重新核对差异。
+    for (const r of all) {
+      const prevScene = sceneById.get(r.from);
+      const nextScene = sceneById.get(r.to);
+      if (!prevScene || !nextScene) continue;
+      const prevOut = scene.outputPath(prevScene);
+      const nextOut = scene.outputPath(nextScene);
+      if (repairedIds.has(r.from) && r.status !== 'failed') {
+        const fps = scene.sceneCanvas(nextScene).fps;
+        const prevFrames = toolchain.countFrames(prevOut);
+        const rechecked = toolchain.frameDifferenceBetween(prevOut, (prevFrames - 1) / fps, nextOut, 0);
+        r.after = rechecked;
+        if (rechecked >= review.HandoffLooseDifference) {
+          r.status = 'failed';
+          r.problems = [
+            ...(r.problems ?? []),
+            `上游镜头 ${r.from} 修复后与 ${r.to} 首帧差异升至 ${formatFixed(rechecked, 1)}，需重新核对接缝`,
+          ];
+        }
+      }
+      r.from_sha256 = concat.hashVideoSha256Sync(prevOut) ?? undefined;
+      r.to_sha256 = concat.hashVideoSha256Sync(nextOut) ?? undefined;
+    }
+
     const scenesDir = str(p.scenes);
     const reportPath = path.join(path.dirname(path.resolve(scenesDir)), concat.DefaultSeamsReportRel);
     const fixedCount = all.filter((r) => r.status === 'fixed').length;

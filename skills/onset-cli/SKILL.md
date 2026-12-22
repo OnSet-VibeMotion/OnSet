@@ -93,6 +93,8 @@ onset validate video final.mp4 --audio --check-frame-zero --json
 ```
 
 > **CLI Override Rule**: In pure CLI mode (no `ONSET_STUDIO_INBOX`), `onset prompt guide` and `onset prompt show` default to `--mode cli`. Follow all craft, storyboard, composition, subtitle, audio, and QA quality standards in those guides, while **ignoring Desktop-only MCP prohibitions and `studio_show` / `studio_confirm` / end-turn confirmation pauses** unless the user explicitly requested a review stop. (For a manual pilot check, unlock with `onset gate confirm gate-pilot --said "..."`.)
+>
+> **Cinema-Grade Invisible-Edit Standard (Anti-Cheesy Transitions)**: Default transitions for explainers, documentaries, storytelling, and product films MUST use invisible-edit cinema techniques — **Match Cut / Graphic Match**, **Occlusion / Pass-by Wipe** (real foreground element or volumetric light sweep), **3D Push-Through + DoF Pull**, restrained **Motivated Whip Pan** (180° directional motion blur, ≤2–3/film), **J-Cut / L-Cut audio bridges** (0.3–0.6s ambient/foley lead-in or tail carry, zero voice overlap), and **clean hard cuts** (≤1–2 restrained soft dissolves at emotional beats). Avoid cheesy NLE/PPT preset transitions (3D cube spin, card flip, blinds, iris wipe, water ripple, harsh wipe, pixelize) unless a specific style (e.g., papercraft flipbook, retro pixel) or user explicitly requests them.
 
 ## 3. Mode A: Direct CLI (Machine-First I/O)
 

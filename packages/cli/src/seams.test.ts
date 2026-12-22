@@ -1,8 +1,10 @@
 // scene_seams 端到端：假渲染器代替画面从哪来，修接缝的准备、提示词、按帧核对、恢复都是真的在跑。只在非 Windows 上跑。
 import fs from 'node:fs';
 import path from 'node:path';
+import * as concat from '@onset/engine/concat';
 import * as mediaprobe from '@onset/engine/mediaprobe';
 import { describe, expect, it } from 'vitest';
+import { execute } from './cli';
 import { Buffer, hasFfmpeg, lookPath, makeClip, run, setenv, tempDir } from './testutil';
 
 const skip = !hasFfmpeg;
@@ -171,5 +173,77 @@ describe.skipIf(skip)('scene seams', () => {
     expect(fs.existsSync(path.join(scenes, 'scene-002', 'seam'))).toBe(false);
     const seamsReport = JSON.parse(fs.readFileSync(path.join(root, 'production', 'seams-report.json'), 'utf8'));
     expect(seamsReport).toMatchObject({ ok: true, total_handoffs: 1, joined_count: 1, failed_count: 0 });
+  });
+
+  it('refreshes downstream joined seam hashes after repairing an upstream scene so strict concat passes', async () => {
+    const { root, scenes, second } = project();
+    // 新增第 3 镜（蓝色，与修复前后的 scene-002 末帧一致）：scene-001→scene-002 需修复，scene-002→scene-003 原本已接上。
+    const third = path.join(scenes, 'scene-003');
+    fs.mkdirSync(third, { recursive: true });
+    fs.writeFileSync(
+      path.join(third, 'transcript.srt'),
+      '1\n00:00:00,000 --> 00:00:01,000\nx\n\n2\n00:00:01,000 --> 00:00:02,000\ny\n\n3\n00:00:02,000 --> 00:00:03,000\nz\n',
+    );
+    fs.writeFileSync(
+      path.join(third, 'scene.json'),
+      JSON.stringify({
+        id: 'scene-003',
+        duration_seconds: 1,
+        output: 'out.mp4',
+        transcript: 'transcript.srt',
+        text: '内容',
+        timing: {
+          fps: 30,
+          start_frame: 60,
+          end_frame_exclusive: 90,
+          plan: 'a'.repeat(64),
+          phrases: '',
+          chapter: 'c2',
+          enter: { peer: 'scene-002', device: 'match', bridge: '蓝色铺满画面' },
+        },
+      }),
+    );
+    makeClip(path.join(third, 'out.mp4'), 'color=c=blue:size=320x240:rate=30:duration=1');
+
+    const binDir = tempDir();
+    seamRenderer(binDir, true);
+    process.chdir(root);
+    setenv('PATH', binDir + path.delimiter + path.dirname(lookPath('ffmpeg')));
+    setenv('HOME', tempDir());
+
+    const out = new Buffer();
+    const errOut = new Buffer();
+    expect(await run(['scene', 'seams', 'scenes/', '--frames', '10'], out, errOut), errOut.text).toBe(0);
+
+    const finalSecondSha = concat.hashVideoSha256Sync(path.join(second, 'out.mp4'));
+    const seamsReport = JSON.parse(fs.readFileSync(path.join(root, 'production', 'seams-report.json'), 'utf8'));
+    expect(seamsReport).toMatchObject({
+      ok: true,
+      total_handoffs: 2,
+      fixed_count: 1,
+      joined_count: 1,
+      failed_count: 0,
+    });
+    const downstream = seamsReport.seams.find(
+      (e: { from: string; to: string }) => e.from === 'scene-002' && e.to === 'scene-003',
+    );
+    expect(downstream.from_sha256).toBe(finalSecondSha);
+
+    const concatOut = new Buffer();
+    const concatErr = new Buffer();
+    const master = path.join(root, 'production', 'silent-master.mp4');
+    expect(
+      await execute(
+        ['concat', 'scenes/', '--out', master, '--canvas', '320x240', '--fps', '30', '--strict-seams', '--json'],
+        concatOut,
+        concatErr,
+      ),
+      concatErr.text,
+    ).toBe(0);
+    const payload = JSON.parse(concatOut.text);
+    expect(payload.ok).toBe(true);
+    expect(payload.data.seams_checked).toBe(true);
+    expect(payload.data.degraded).toBe(false);
+    expect(payload.data.unverified_handoffs).toEqual([]);
   });
 });
