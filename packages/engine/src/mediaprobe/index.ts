@@ -255,6 +255,17 @@ export {
   decodeStereoFloat32PCM,
   encodeStereoFloat32Wav,
 } from './mix_dsp';
+export type { MotionEnergyFrame, MotionPeak, MotionPeakAnalysis, MotionPeakOptions } from './motion_peaks';
+export {
+  DefaultMotionAnalysisHeight,
+  DefaultMotionAnalysisWidth,
+  DefaultMotionPeakDistanceFrames,
+  DefaultMotionPeakProminence,
+  DefaultSceneChangeEnergy,
+  detectMotionPeaks,
+  pickMotionPeaks,
+  samplesPerFrame,
+} from './motion_peaks';
 export type { RgbImage } from './png_codec';
 export { decodePngRgb, encodePngRgb, resizeRgb } from './png_codec';
 export type { EncodePreviewMp4Options } from './preview_encode';
