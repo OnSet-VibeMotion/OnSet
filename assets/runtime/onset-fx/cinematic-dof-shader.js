@@ -22,6 +22,7 @@ export const CINEMATIC_DOF_FRAG = /* glsl */ `
   uniform float uFocusDistance;
   uniform float uFStop;
   uniform float uMaxBlur;
+  uniform float uPixelRatio;
   uniform int uBlades;
   uniform float uBladeRotation;
   uniform float uAnamorphicSqueeze;
@@ -44,7 +45,8 @@ export const CINEMATIC_DOF_FRAG = /* glsl */ `
     float sensorCoc = diameter * focal * (subject - focus) /
       max(0.000001, subject * (focus - focal));
     float pixels = sensorCoc / max(0.001, uSensorWidth * 0.001) * uResolution.x;
-    return clamp(pixels, -uMaxBlur, uMaxBlur);
+    float maxBlur = uMaxBlur * max(0.01, uPixelRatio);
+    return clamp(pixels, -maxBlur, maxBlur);
   }
 
   float onsetDofApertureRadius(vec2 direction) {
@@ -60,6 +62,7 @@ export const CINEMATIC_DOF_FRAG = /* glsl */ `
     vec3 sum = center.rgb;
     float weightSum = 1.0;
     float centerAbs = abs(centerCoc);
+    float maxBlur = uMaxBlur * max(0.01, uPixelRatio);
     for (int i = 0; i < 48; i++) {
       float sampleIndex = float(i) + 0.5;
       float radius = sqrt(sampleIndex / 48.0);
@@ -67,12 +70,12 @@ export const CINEMATIC_DOF_FRAG = /* glsl */ `
       vec2 direction = vec2(cos(angle), sin(angle));
       vec2 disk = direction * radius * onsetDofApertureRadius(direction);
       disk.x /= max(1.0, uAnamorphicSqueeze);
-      vec2 offset = disk * uMaxBlur / max(uResolution, vec2(1.0));
+      vec2 offset = disk * maxBlur / max(uResolution, vec2(1.0));
       vec2 sampleUv = clamp(vUv + offset, vec2(0.0001), vec2(0.9999));
       vec4 sampleColor = texture2D(tDiffuse, sampleUv);
       float sampleDistance = onsetDofViewDistance(texture2D(tDepth, sampleUv).x);
       float sampleCoc = onsetDofSignedCoc(sampleDistance);
-      float tapDistance = length(disk * uMaxBlur);
+      float tapDistance = length(disk * maxBlur);
       float reach = max(centerAbs, abs(sampleCoc));
       float weight = smoothstep(max(0.0, tapDistance - 1.0), tapDistance + 1.0, reach);
       if (centerCoc < 0.0 && sampleDistance > centerDistance + 0.05) weight *= 0.12;
@@ -106,6 +109,7 @@ export const CINEMATIC_DOF_SHADER = Object.freeze({
     uFocusDistance: { value: 6 },
     uFStop: { value: 2.8 },
     uMaxBlur: { value: 24 },
+    uPixelRatio: { value: 1 },
     uBlades: { value: 6 },
     uBladeRotation: { value: 0 },
     uAnamorphicSqueeze: { value: 1 },

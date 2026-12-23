@@ -41,7 +41,43 @@ function thermalUniforms(variant, palette, intensity) {
     uBody: { value: new THREE.Color(palette[1] || palette[0]) },
     uCore: { value: new THREE.Color(palette[2] || '#fff3cf') },
     uCameraLocal: { value: new THREE.Vector3(0, 0, 4) },
+    uRayDirectionLocal: { value: new THREE.Vector3(0, 0, -1) },
+    uOrthographic: { value: 0 },
+    tSceneDepth: { value: null },
+    uHasSceneDepth: { value: 0 },
+    uDepthResolution: { value: new THREE.Vector2(1, 1) },
+    uProjectionInverse: { value: new THREE.Matrix4() },
+    uCameraToLocal: { value: new THREE.Matrix4() },
   };
+}
+
+function copySceneDepth(renderer, depthCopy, size) {
+  const target = renderer.getRenderTarget?.() || null;
+  const gl = renderer.getContext?.();
+  if (!gl || typeof gl.blitFramebuffer !== 'function') return null;
+  renderer.getDrawingBufferSize?.(size);
+  const width = Math.max(1, Math.round(target?.width || size.x || renderer.domElement?.width || 1));
+  const height = Math.max(1, Math.round(target?.height || size.y || renderer.domElement?.height || 1));
+  const sourceType = target?.depthTexture?.type;
+  if (sourceType !== undefined && depthCopy.depthTexture.type !== sourceType) {
+    depthCopy.depthTexture.type = sourceType;
+    depthCopy.dispose();
+  }
+  if (depthCopy.width !== width || depthCopy.height !== height) depthCopy.setSize(width, height);
+
+  const previousFace = renderer.getActiveCubeFace?.() ?? 0;
+  const previousMip = renderer.getActiveMipmapLevel?.() ?? 0;
+  const previousRead = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+  const sourceDraw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
+  try {
+    renderer.setRenderTarget(depthCopy);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, sourceDraw);
+    gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    return { width, height };
+  } finally {
+    renderer.setRenderTarget(target, previousFace, previousMip);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, previousRead);
+  }
 }
 
 function buildVolume(variant, size, palette, intensity) {
@@ -51,22 +87,43 @@ function buildVolume(variant, size, palette, intensity) {
     vertexShader: FIRE_VOLUME_VERT,
     fragmentShader: FIRE_VOLUME_FRAG,
     transparent: true,
+    depthTest: false,
     depthWrite: false,
     side: THREE.BackSide,
     premultipliedAlpha: true,
   });
+  // Sampling the active depth attachment is a WebGL feedback loop, so copy the
+  // completed opaque pass before disabling the back-face proxy's depth test.
+  const depthTexture = new THREE.DepthTexture(1, 1, THREE.UnsignedIntType);
+  const depthCopy = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: true, depthTexture });
+  depthCopy.texture.name = `Onset${variant}SceneDepth`;
+  material.uniforms.tSceneDepth.value = depthTexture;
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = `onset_${variant}_volume`;
   mesh.position.y = size[1] * 0.5;
   mesh.scale.set(size[0] * 0.5, size[1] * 0.5, size[2] * 0.5);
   mesh.frustumCulled = false;
   const cameraWorld = new THREE.Vector3();
-  mesh.onBeforeRender = (_renderer, _scene, camera) => {
+  const rayDirection = new THREE.Vector3();
+  const inverseWorld = new THREE.Matrix4();
+  const bufferSize = new THREE.Vector2(1, 1);
+  mesh.onBeforeRender = (renderer, _scene, camera) => {
     camera.getWorldPosition(cameraWorld);
-    mesh.worldToLocal(cameraWorld);
-    material.uniforms.uCameraLocal.value.copy(cameraWorld);
+    camera.getWorldDirection(rayDirection);
+    inverseWorld.copy(mesh.matrixWorld).invert();
+    const uniforms = material.uniforms;
+    uniforms.uCameraToLocal.value.multiplyMatrices(inverseWorld, camera.matrixWorld);
+    uniforms.uProjectionInverse.value.copy(camera.projectionMatrixInverse);
+    uniforms.uCameraLocal.value.copy(cameraWorld.applyMatrix4(uniforms.uCameraToLocal.value));
+    uniforms.uRayDirectionLocal.value.copy(rayDirection.transformDirection(inverseWorld));
+    uniforms.uOrthographic.value = camera.isOrthographicCamera ? 1 : 0;
+    const copied = copySceneDepth(renderer, depthCopy, bufferSize);
+    uniforms.uHasSceneDepth.value = copied ? 1 : 0;
+    // Unsupported depth-copy hosts retain Three's conservative proxy depth test.
+    material.depthTest = !copied;
+    if (copied) uniforms.uDepthResolution.value.set(copied.width, copied.height);
   };
-  return { mesh, geometry, material };
+  return { mesh, geometry, material, depthCopy };
 }
 
 function buildLava(size, palette, intensity) {
@@ -149,6 +206,7 @@ export function createFireFx(options = {}) {
   const dispose = () => {
     main.geometry.dispose();
     main.material.dispose();
+    main.depthCopy?.dispose();
     if (embers) {
       embers.geometry.dispose();
       embers.material.dispose();

@@ -13,7 +13,7 @@ afterAll(() => {
   for (const dir of temps.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function runtimeURL(): string {
+function runtimeURL(entry = 'fire-fx'): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-wave12-fire-'));
   temps.push(dir);
   const runtimeDir = path.join(assetsBase(), 'assets', 'runtime');
@@ -25,7 +25,7 @@ function runtimeURL(): string {
       .replace(/from '(\.[^']+)\.js'/g, "from '$1.mjs'");
     fs.writeFileSync(path.join(dir, file.replace(/\.js$/, '.mjs')), source);
   }
-  return pathToFileURL(path.join(dir, 'fire-fx.mjs')).href;
+  return pathToFileURL(path.join(dir, `${entry}.mjs`)).href;
 }
 
 interface FireState {
@@ -37,11 +37,16 @@ interface FireState {
 }
 
 interface FireMaterial {
+  depthTest: boolean;
   uniforms: Record<string, { value: unknown }>;
 }
 
 interface FireRig {
-  group: { children: unknown[] };
+  group: { children: unknown[]; updateMatrixWorld: (force?: boolean) => void };
+  mesh: {
+    material: FireMaterial;
+    onBeforeRender: (renderer: unknown, scene: unknown, camera: unknown) => void;
+  };
   materials: FireMaterial[];
   points: { geometry: { getAttribute: (name: string) => { array: Float32Array } } } | null;
   seek: (timeSeconds: number) => FireState;
@@ -124,6 +129,78 @@ describe('procedural fire, ember, lava and thermal plume primitives', () => {
     expect(first).toBeGreaterThanOrEqual(0);
     expect(first).toBeLessThan(1);
     embers.dispose();
+  });
+
+  it('copies scene depth and feeds parallel orthographic rays without proxy occlusion', async () => {
+    const mod = (await import(runtimeURL())) as FireModule;
+    const rig = mod.createFireFx({ variant: 'fire', seed: 5 });
+    rig.group.updateMatrixWorld(true);
+    const sourceTarget = { width: 640, height: 360 };
+    const bindings = { read: sourceTarget as unknown, draw: sourceTarget as unknown };
+    const blits: unknown[][] = [];
+    const targetCalls: unknown[][] = [];
+    let activeTarget: unknown = sourceTarget;
+    const gl = {
+      READ_FRAMEBUFFER_BINDING: 1,
+      DRAW_FRAMEBUFFER_BINDING: 2,
+      DEPTH_BUFFER_BIT: 256,
+      NEAREST: 9728,
+      getParameter: (key: number) => (key === 1 ? bindings.read : bindings.draw),
+      bindFramebuffer: (target: number, value: unknown) => {
+        if (target === 1) bindings.read = value;
+        else bindings.draw = value;
+      },
+      blitFramebuffer: (...args: unknown[]) => blits.push(args),
+    };
+    const renderer = {
+      getContext: () => gl,
+      getRenderTarget: () => activeTarget,
+      getActiveCubeFace: () => 2,
+      getActiveMipmapLevel: () => 1,
+      getDrawingBufferSize: (size: { x: number; y: number }) => {
+        size.x = 640;
+        size.y = 360;
+      },
+      setRenderTarget: (...args: unknown[]) => {
+        targetCalls.push(args);
+        activeTarget = args[0];
+        bindings.read = args[0];
+        bindings.draw = args[0];
+      },
+    };
+    const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const camera = {
+      isOrthographicCamera: true,
+      matrixWorld: { elements: identity },
+      projectionMatrixInverse: { elements: identity },
+      getWorldPosition: (target: { set: (x: number, y: number, z: number) => unknown }) => target.set(0, 2, 4),
+      getWorldDirection: (target: { set: (x: number, y: number, z: number) => unknown }) => target.set(0, 0, -1),
+    };
+
+    expect(rig.mesh.material.depthTest).toBe(false);
+    rig.mesh.onBeforeRender(renderer, {}, camera);
+    const uniforms = rig.mesh.material.uniforms;
+    expect(uniforms.uOrthographic.value).toBe(1);
+    expect(uniforms.uRayDirectionLocal.value).toMatchObject({ x: 0, y: 0, z: -1 });
+    expect(uniforms.uHasSceneDepth.value).toBe(1);
+    expect(uniforms.uDepthResolution.value).toMatchObject({ x: 640, y: 360 });
+    expect(uniforms.tSceneDepth.value).not.toBeNull();
+    expect(rig.mesh.material.depthTest).toBe(false);
+    expect(blits).toHaveLength(1);
+    expect(blits[0]?.slice(-2)).toEqual([gl.DEPTH_BUFFER_BIT, gl.NEAREST]);
+    expect(activeTarget).toBe(sourceTarget);
+    expect(targetCalls[targetCalls.length - 1]).toEqual([sourceTarget, 2, 1]);
+
+    camera.isOrthographicCamera = false;
+    rig.mesh.onBeforeRender(renderer, {}, camera);
+    expect(uniforms.uOrthographic.value).toBe(0);
+    expect(blits).toHaveLength(2);
+    rig.dispose();
+
+    const shaders = (await import(runtimeURL('fire-shaders'))) as { FIRE_VOLUME_FRAG: string };
+    expect(shaders.FIRE_VOLUME_FRAG).toContain('vFireLocal - ray * 4.0');
+    expect(shaders.FIRE_VOLUME_FRAG).toContain('farT = min(farT, dot(sceneLocal - origin, ray));');
+    expect(shaders.FIRE_VOLUME_FRAG).toContain('onsetThermalDensity(origin + ray * t)');
   });
 
   it('meets static GLSL, shader-ratchet and offline determinism rules', () => {

@@ -68,8 +68,13 @@ function applyLensParams(uniforms, params) {
  */
 export function createCinematicDoF(renderer, scene, camera, options = {}) {
   if (!renderer || !scene || !camera) throw new Error('createCinematicDoF requires renderer, scene and camera');
+  if (!camera.isPerspectiveCamera) throw new Error('createCinematicDoF requires a PerspectiveCamera');
+  if (renderer.reversedDepthBuffer || renderer.capabilities?.reversedDepthBuffer) {
+    throw new Error('createCinematicDoF does not support reversed depth buffers');
+  }
   const size = new THREE.Vector2();
-  renderer.getSize(size);
+  if (renderer.getDrawingBufferSize) renderer.getDrawingBufferSize(size);
+  else renderer.getSize(size);
   const width = Math.max(1, Math.round(size.x || renderer.domElement?.width || 1920));
   const height = Math.max(1, Math.round(size.y || renderer.domElement?.height || 1080));
   const depthTexture = new THREE.DepthTexture(width, height, THREE.UnsignedIntType);
@@ -85,12 +90,18 @@ export function createCinematicDoF(renderer, scene, camera, options = {}) {
   uniforms.tDiffuse.value = target.texture;
   uniforms.tDepth.value = depthTexture;
   uniforms.uResolution.value.set(width, height);
+  uniforms.uPixelRatio.value = Math.max(0.01, finite(renderer.getPixelRatio?.(), 1));
   uniforms.uCameraNear.value = camera.near;
   uniforms.uCameraFar.value = camera.far;
   uniforms.uFocusDistance.value = Math.max(0.01, finite(options.focusDistance, camera.focus || 6));
   uniforms.uFocalLength.value = finite(options.focalLength, camera.getFocalLength());
   applyLensParams(uniforms, options);
   let focalLengthOverride = options.focalLength === undefined ? null : finite(options.focalLength, 50);
+  const lensBase = {
+    focusDistance: uniforms.uFocusDistance.value,
+    fStop: uniforms.uFStop.value,
+    maxBlur: uniforms.uMaxBlur.value,
+  };
 
   const material = new THREE.ShaderMaterial({
     uniforms,
@@ -109,6 +120,9 @@ export function createCinematicDoF(renderer, scene, camera, options = {}) {
 
   const update = (params = {}) => {
     applyLensParams(uniforms, params);
+    if (params.focusDistance !== undefined) lensBase.focusDistance = uniforms.uFocusDistance.value;
+    if (params.fStop !== undefined || params.aperture !== undefined) lensBase.fStop = uniforms.uFStop.value;
+    if (params.maxBlur !== undefined) lensBase.maxBlur = uniforms.uMaxBlur.value;
     if (params.focalLength !== undefined) {
       focalLengthOverride = clamp(finite(params.focalLength, 50), 1, 500);
       uniforms.uFocalLength.value = focalLengthOverride;
@@ -125,27 +139,35 @@ export function createCinematicDoF(renderer, scene, camera, options = {}) {
     anamorphicSqueeze: uniforms.uAnamorphicSqueeze.value,
     focalLength: uniforms.uFocalLength.value,
   });
-  const seek = (progress, pullOptions = {}) => update(dofPullCurve(progress, pullOptions));
+  const seek = (progress, pullOptions = {}) => {
+    const params = dofPullCurve(progress, { ...lensBase, ...pullOptions });
+    applyLensParams(uniforms, params);
+    return getState();
+  };
   const setSize = (nextWidth, nextHeight) => {
     const w = Math.max(1, Math.round(nextWidth));
     const h = Math.max(1, Math.round(nextHeight));
     target.setSize(w, h);
     uniforms.uResolution.value.set(w, h);
+    uniforms.uPixelRatio.value = Math.max(0.01, finite(renderer.getPixelRatio?.(), 1));
   };
   const render = (outputTarget = null) => {
     const previousTarget = renderer.getRenderTarget?.() || null;
+    const previousFace = renderer.getActiveCubeFace?.() ?? 0;
+    const previousMip = renderer.getActiveMipmapLevel?.() ?? 0;
     uniforms.uCameraNear.value = camera.near;
     uniforms.uCameraFar.value = camera.far;
     if (focalLengthOverride === null) uniforms.uFocalLength.value = camera.getFocalLength();
     try {
       renderer.setRenderTarget(target);
+      renderer.clear(true, true, false);
       renderer.render(scene, camera);
       renderer.setRenderTarget(outputTarget);
       renderer.render(postScene, postCamera);
       const gl = renderer.getContext?.();
       if (gl && typeof gl.flush === 'function') gl.flush();
     } finally {
-      renderer.setRenderTarget(previousTarget);
+      renderer.setRenderTarget(previousTarget, previousFace, previousMip);
     }
   };
   const dispose = () => {

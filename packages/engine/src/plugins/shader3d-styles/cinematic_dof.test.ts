@@ -6,6 +6,15 @@ import { pathToFileURL } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { assetsBase } from '../../assets';
 import * as determinism from '../../determinism';
+import { envMap, lookPath } from '../../envutil';
+
+const env = envMap();
+let gitPath: string | null = null;
+try {
+  gitPath = lookPath('git', env.PATH ?? '');
+} catch {
+  gitPath = null;
+}
 
 const temps: string[] = [];
 const runtimeFiles = [
@@ -47,7 +56,7 @@ interface DofState {
 }
 
 interface DofPipeline {
-  target: { texture: object };
+  target: { texture: object; width: number; height: number };
   material: object;
   uniforms: Record<string, { value: unknown }>;
   update: (params: Record<string, number>) => DofState;
@@ -78,6 +87,7 @@ describe('cinematic optical DoF and DoF Pull', () => {
     expect(typeof mod.createFireFx).toBe('function');
     expect(typeof mod.createThermalPlume).toBe('function');
     expect(mod.CINEMATIC_DOF_FRAG).toContain('onsetDofApertureRadius');
+    expect(mod.CINEMATIC_DOF_FRAG).toContain('uPixelRatio');
 
     expect(mod.dofPullCurve(0).amount).toBe(0);
     expect(mod.dofPullCurve(1).amount).toBe(0);
@@ -99,25 +109,47 @@ describe('cinematic optical DoF and DoF Pull', () => {
   it('updates every lens control without rebuilding and survives out-of-order seeks', async () => {
     const mod = (await import(loadRuntime().url)) as RuntimeModule;
     const calls: string[] = [];
+    const clears: unknown[][] = [];
+    const targetCalls: unknown[][] = [];
+    const previousTarget = { name: 'previous-target' };
     let flushes = 0;
     const renderer = {
+      autoClear: false,
       domElement: { width: 320, height: 180 },
       getSize: (size: { x: number; y: number }) => {
         size.x = 320;
         size.y = 180;
         return size;
       },
-      getRenderTarget: () => null,
-      setRenderTarget: (target: unknown) => calls.push(target ? 'scene-target' : 'output-target'),
+      getDrawingBufferSize: (size: { x: number; y: number }) => {
+        size.x = 640;
+        size.y = 360;
+        return size;
+      },
+      getPixelRatio: () => 2,
+      getRenderTarget: () => previousTarget,
+      getActiveCubeFace: () => 2,
+      getActiveMipmapLevel: () => 3,
+      setRenderTarget: (...args: unknown[]) => targetCalls.push(args),
+      clear: (...args: unknown[]) => clears.push(args),
       render: () => calls.push('render'),
       getContext: () => ({ flush: () => flushes++ }),
     };
-    const camera = { near: 0.1, far: 120, focus: 6, getFocalLength: () => 65 };
+    const camera = { isPerspectiveCamera: true, near: 0.1, far: 120, focus: 9, getFocalLength: () => 65 };
     const pipeline = mod.createCinematicDoF(renderer, {}, camera, { blades: 6, maxBlur: 20 });
     const originalTarget = pipeline.target;
     const originalMaterial = pipeline.material;
+    expect(originalTarget.width).toBe(640);
+    expect(originalTarget.height).toBe(360);
+    expect(pipeline.uniforms.uResolution.value).toMatchObject({ x: 640, y: 360 });
+    expect(pipeline.uniforms.uPixelRatio.value).toBe(2);
     expect(pipeline.uniforms.tDiffuse.value).toBe(originalTarget.texture);
     expect(pipeline.uniforms.tDepth.value).not.toBeNull();
+
+    expect(pipeline.seek(0)).toMatchObject({ focusDistance: 9, maxBlur: 20 });
+    pipeline.update({ focusDistance: 7, fStop: 4, maxBlur: 5 });
+    expect(pipeline.seek(0)).toMatchObject({ focusDistance: 7, fStop: 4, maxBlur: 5 });
+    pipeline.update({ focusDistance: 8, fStop: 2.8, maxBlur: 20 });
 
     const order = [90, 0, 45, 90, 12];
     const expected = new Map<number, DofState>();
@@ -137,15 +169,31 @@ describe('cinematic optical DoF and DoF Pull', () => {
     expect(changed.aperture).toBe(0.5);
     expect(changed.blades).toBe(8);
     expect(changed.anamorphicSqueeze).toBe(1.8);
+    expect(pipeline.seek(0)).toMatchObject({ focusDistance: 8, fStop: 2, maxBlur: 17 });
     expect(pipeline.target).toBe(originalTarget);
     pipeline.setSize(640, 360);
     pipeline.render();
     expect(calls.filter((call) => call === 'render')).toHaveLength(2);
+    expect(clears).toEqual([[true, true, false]]);
+    expect(renderer.autoClear).toBe(false);
+    expect(targetCalls[0]?.[0]).toBe(originalTarget);
+    expect(targetCalls[targetCalls.length - 1]).toEqual([previousTarget, 2, 3]);
     expect(flushes).toBe(1);
     pipeline.dispose();
   });
 
-  it('passes GLSL checks, deterministic scanning, offline URLs and the single-Three invariant', () => {
+  it('rejects reversed-depth buffers and non-perspective cameras before allocating', async () => {
+    const mod = (await import(loadRuntime().url)) as RuntimeModule;
+    const perspective = { isPerspectiveCamera: true };
+    expect(() => mod.createCinematicDoF({ capabilities: { reversedDepthBuffer: true } }, {}, perspective)).toThrow(
+      'does not support reversed depth buffers',
+    );
+    expect(() => mod.createCinematicDoF({}, {}, { isPerspectiveCamera: false })).toThrow(
+      'requires a PerspectiveCamera',
+    );
+  });
+
+  it('passes GLSL checks, deterministic scanning and offline URL checks', () => {
     const fxDir = path.join(assetsBase(), 'assets', 'runtime', 'onset-fx');
     const glsl = determinism.checkSceneGlsl(fxDir, { files: runtimeFiles });
     expect(glsl.ok, JSON.stringify(glsl.errors)).toBe(true);
@@ -160,7 +208,10 @@ describe('cinematic optical DoF and DoF Pull', () => {
       expect(source).not.toMatch(/https?:\/\//);
       expect(source).not.toMatch(/\bfetch\s*\(/);
     }
-    const copies = execFileSync('git', ['ls-files', '**/three.module.js'], {
+  });
+
+  it.skipIf(!gitPath)('keeps exactly one vendored Three.js module when Git is available', () => {
+    const copies = execFileSync(gitPath!, ['ls-files', '**/three.module.js'], {
       cwd: assetsBase(),
       encoding: 'utf8',
     })
