@@ -71,23 +71,26 @@ describe('lookdev material and pixel diagnostics', () => {
     const scene = new THREE.Scene();
     const geometry = new THREE.BoxGeometry();
     const multi = new THREE.Mesh(geometry, [new THREE.MeshBasicMaterial(), new THREE.MeshStandardMaterial()]);
-    multi.name = 'multi-material';
+    multi.name = 'shared-name';
+    const sameName = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+    sameName.name = 'shared-name';
     const instanced = new THREE.InstancedMesh(geometry, new THREE.MeshBasicMaterial(), 1);
     instanced.setColorAt(0, new THREE.Color('#dd5533'));
     const coloredGeometry = geometry.clone();
     const colors = new Float32Array(coloredGeometry.attributes.position.count * 3).fill(1);
     coloredGeometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     const vertexColors = new THREE.Mesh(coloredGeometry, new THREE.MeshBasicMaterial({ vertexColors: true }));
-    scene.add(multi, instanced, vertexColors);
+    scene.add(multi, sameName, instanced, vertexColors);
     (globalThis as { __ONSET_STAGE__?: unknown }).__ONSET_STAGE__ = {
       scene,
       renderer: { getContext: () => ({ finish: () => {}, getError: () => 0 }) },
     };
 
     const audit = lookdevBrowserAudit() as Record<string, unknown>;
-    expect(audit.meshCount).toBe(3);
+    expect(audit.meshCount).toBe(4);
     expect(audit.meshes).toEqual([
-      expect.objectContaining({ name: 'multi-material', reason: expect.stringContaining('MeshStandardMaterial') }),
+      expect.objectContaining({ name: 'shared-name', reason: expect.stringContaining('MeshStandardMaterial') }),
+      expect.objectContaining({ name: 'shared-name', reason: 'default_material' }),
     ]);
   });
 

@@ -34,6 +34,7 @@ function makeMockTransport(opts: {
   emitExceptionOnNavigate?: boolean;
   emitExceptionOnCapture?: boolean;
   emitConsoleOnNavigate?: boolean;
+  emitConsoleErrorOnNavigate?: boolean;
 }) {
   const listeners = new Set<(m: string, p: Record<string, unknown>, s?: string) => void>();
   const closeSpy = vi.fn(async () => {});
@@ -53,9 +54,11 @@ function makeMockTransport(opts: {
               );
             }
           }
-          if (opts.emitConsoleOnNavigate) {
+          if (opts.emitConsoleOnNavigate || opts.emitConsoleErrorOnNavigate) {
+            const type = opts.emitConsoleErrorOnNavigate ? 'error' : 'warning';
+            const message = opts.emitConsoleErrorOnNavigate ? 'navigation failed' : 'shader warning';
             for (const fn of listeners) {
-              fn('Runtime.consoleAPICalled', { type: 'warning', args: [{ value: 'shader warning' }] }, sessionId);
+              fn('Runtime.consoleAPICalled', { type, args: [{ value: message }] }, sessionId);
             }
           }
           for (const fn of listeners) fn('Page.loadEventFired', {}, sessionId);
@@ -216,7 +219,7 @@ describe('withSceneSession cleanup and page error checks', () => {
       rgb: new Uint8Array([128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128]),
     });
     const { transport, evaluateExpressions } = makeMockTransport({
-      emitConsoleOnNavigate: true,
+      emitConsoleErrorOnNavigate: true,
       emitExceptionOnCapture: true,
       screenshot,
       sampleValue: {
@@ -229,7 +232,7 @@ describe('withSceneSession cleanup and page error checks', () => {
       probeLookdevSession({ sceneDir: dir, contactSheetPath: path.join(dir, 'sheet.png'), orbitAngles: [0] }, session),
     );
     expect(report.runtime.errors).toEqual(
-      expect.arrayContaining(['shader warning', 'Uncaught Error: late orbit failure']),
+      expect.arrayContaining(['navigation failed', 'Uncaught Error: late orbit failure']),
     );
     expect(report.contact_sheet?.angles).toEqual([0]);
     expect(evaluateExpressions.at(-1)).toContain('delete h.__lookdevOrbit');

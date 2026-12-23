@@ -113,6 +113,11 @@ describe('review_lookdev CLI registration and execution', () => {
     expect(failedOut.text).toContain('WebGL 错误：WebGL error 0x502');
     expect(failedOut.text).toContain('质检：未通过');
     expect(spy.mock.calls[1]?.[0].sampleTimeSeconds).toBe(0);
+    const nonStrictOut = new Buffer();
+    expect(await run(['review', 'lookdev', root], nonStrictOut, err)).toBe(0);
+    expect(nonStrictOut.text).toContain('运行时错误：seek failed');
+    expect(nonStrictOut.text).toContain('WebGL 错误：WebGL error 0x502');
+    expect(nonStrictOut.text).toContain('质检：未通过');
     expect(await run(['review', 'lookdev', root, '--orbit-angles', '0'], new Buffer(), err)).toBe(1);
   });
 });

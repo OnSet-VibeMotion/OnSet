@@ -132,6 +132,9 @@ describe('stage browser runtime helpers', () => {
     expect(direction.length()).toBeCloseTo(1);
     strong.layers.set(1);
     expect(helper.primaryDirectionalLightViewDirection(THREE, scene, camera).toArray()).toEqual([0, 1, 0]);
+    weak.layers.set(1);
+    expect(helper.primaryDirectionalLightViewDirection(THREE, scene, camera)).toBeNull();
+    expect(shadow.render()).toBe(false);
     shadow.setIntensity(0);
     expect(shadow.render()).toBe(false);
     shadow.dispose();
