@@ -1,0 +1,6 @@
+{
+  "id": "pixel-worlds-styles",
+  "version": "1",
+  "name": "像素微缩浮岛（MIT）",
+  "description": "源自 MIT 许可项目 aimrdy/pixel-worlds 的离线 Three.js 悬浮 3D 等距微缩立方体风格库：内置 2 套高辨识度 3D 风格（diorama-cel-3d 日系赛璐璐墨线浮岛、diorama-pixel-3d 真像素色板量化浮岛），四面独立剖面洞穴 + 顶部动画场景，配备可复用 diorama-kit.js 离线辅助运行时（悬浮立方体构建器、赛璐璐描边、3D 像素后处理、确定性水体/植被/粒子），复用公共 three@0.187.0 + onset-fx 共享运行时，零 CDN、零 Math.random、逐帧确定。"
+}

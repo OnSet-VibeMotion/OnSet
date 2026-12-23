@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pixel Worlds — Cel-Outlined Diorama Cube</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #1d2542; }
+  #root { position: relative; width: __W__px; height: __H__px; overflow: hidden; }
+  #c { display: block; width: 100%; height: 100%; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three/three.module.js",
+    "three/addons/": "./vendor/three/addons/",
+    "onset-fx/": "./vendor/onset-fx/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="__DUR__" data-width="__W__" data-height="__H__" data-no-timeline>
+  <canvas id="c" width="__W__" height="__H__"></canvas>
+</div>
+<script src="./onset-scene.js"></script>
+<script src="./scene-kit.js"></script>
+<script type="module">
+import * as THREE from 'three';
+import { createCelMaterial, createOutlineMesh } from 'onset-fx/materials.js';
+import { createStageHost, playStage } from 'onset-fx/stage-host.js';
+import {
+  buildCutawayCube,
+  createWaterPlane,
+  createFoliage,
+  createSparkEmitter,
+  applyFloatingBreath,
+  addCelOutlines,
+  fitPerspectiveDistance,
+} from './pixel-worlds/diorama-kit.js';
+
+playStage(() => {
+  const stage = createStageHost({
+    canvas: document.getElementById('c'),
+    background: '#222b4d',
+    cameraType: 'perspective',
+    fov: 32,
+    cameraPosition: [11, 7.5, 11],
+    cameraTarget: [0, 0.6, 0],
+    post: {
+      preset: 'cel',
+      bloom: { enabled: true, strength: 0.32, radius: 0.5, threshold: 0.92 },
+      vignetteStrength: 0.22,
+      grainStrength: 0.012,
+    },
+  });
+
+  const { scene, camera, target } = stage;
+  const lightDir = new THREE.Vector3(0.58, 0.86, 0.42).normalize();
+
+  // 1. 远景渐变穹顶（赛璐璐天空色阶）
+  const skyGeo = new THREE.SphereGeometry(60, 24, 18);
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: {
+      uTop: { value: new THREE.Color('#1c2754') },
+      uMid: { value: new THREE.Color('#477ec4') },
+      uHorizon: { value: new THREE.Color('#f0b68b') },
+    },
+    vertexShader: `
+      varying vec3 vPos;
+      void main() {
+        vPos = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uTop;
+      uniform vec3 uMid;
+      uniform vec3 uHorizon;
+      varying vec3 vPos;
+      void main() {
+        float h = clamp(vPos.y * 0.5 + 0.5, 0.0, 1.0);
+        vec3 col = mix(uHorizon, uMid, smoothstep(0.32, 0.58, h));
+        col = mix(col, uTop, smoothstep(0.58, 0.88, h));
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+  scene.add(new THREE.Mesh(skyGeo, skyMat));
+
+  // 2. 浮岛根组：所有浮岛内容挂入此 group 做整体悬浮呼吸。
+  const island = new THREE.Group();
+  island.name = 'pixel-worlds-island';
+  scene.add(island);
+
+  // 3. 四面剖面洞穴的浮岛立方体（grass/soil/rock/bedrock 4 分层）。
+  const cube = buildCutawayCube({
+    size: 6.4,
+    depth: 4.25,
+    seed: 7,
+    palette: {
+      grass: '#7cbc64', grassDark: '#5f9a4f',
+      soil: '#9a6b47', soilDark: '#7a5338',
+      rock: '#6c617a', rockDark: '#524a60',
+      bedrock: '#3a3350',
+      crystal: '#ffe07d',
+      water: '#4aa3df',
+    },
+    caves: [
+      { f: 0, y: -3.3, w: 1.7, h: 1.6, d: 1.4, c: '#2c2842', crystals: 3 },
+      { f: 1, y: -3.3, w: 1.7, h: 1.6, d: 1.4, c: '#352a4a', crystals: 2 },
+      { f: 2, y: -3.3, w: 1.7, h: 1.6, d: 1.4, c: '#2c2842', crystals: 3 },
+      { f: 3, y: -3.3, w: 1.7, h: 1.6, d: 1.4, c: '#352a4a', crystals: 2 },
+    ],
+  });
+  // 先收集原始 Mesh 再统一附壳，避免 traverse 回调递归访问新描边子节点。
+  addCelOutlines(cube, { color: '#1b1730', thickness: 0.03 });
+  island.add(cube);
+
+  // 4. 顶部赛璐璐化 + 墨线描边主体。
+  const celGroup = new THREE.Group();
+  island.add(celGroup);
+
+  const celMake = (geo, opts, { pos = [0, 0, 0], rot = [0, 0, 0], outline = 0.045 } = {}) => {
+    const mat = createCelMaterial({ lightDir, halftone: true, halftoneScale: 6.5, halftoneOpacity: 0.22, ...opts });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(pos[0], pos[1], pos[2]);
+    mesh.rotation.set(rot[0], rot[1], rot[2]);
+    if (outline > 0) {
+      const shell = createOutlineMesh(mesh, { color: '#1b1730', thickness: outline });
+      mesh.add(shell);
+    }
+    celGroup.add(mesh);
+    return mesh;
+  };
+
+  // 5. 顶部主体：标志性发光古树 + 几块漂浮水晶。
+  celMake(new THREE.CylinderGeometry(0.18, 0.24, 1.8, 6), { color: '#6b4a2c', midColor: '#7c5336', shadowColor: '#4b3020' }, { pos: [0, 0.9, 0] });
+  celMake(new THREE.IcosahedronGeometry(0.85, 0), { color: '#a3d977', midColor: '#74c67a', shadowColor: '#3f7032' }, { pos: [0, 2.0, 0] });
+  celMake(new THREE.IcosahedronGeometry(0.55, 0), { color: '#c8ec7f', midColor: '#a3d977', shadowColor: '#5f9a4f' }, { pos: [0.4, 2.3, 0.2] });
+
+  const crystalMat = { color: '#ffe07d', midColor: '#ffb84d', shadowColor: '#c97b3a', emissive: '#ffb84d', emissiveIntensity: 0.35 };
+  const crystalPositions = [[1.6, 0.7, 0.6], [-1.4, 0.8, -0.9], [0.3, 0.6, -1.7]];
+  const crystals = crystalPositions.map((p) =>
+    celMake(new THREE.OctahedronGeometry(0.32, 0), crystalMat, { pos: p }),
+  );
+
+  // 6. 顶部水面（闭式涟漪）。
+  const water = createWaterPlane({ size: 4.6, color: '#4aa3df', ripple: 0.05, period: 2.8 });
+  water.mesh.position.set(-1.4, 0.02, 1.3);
+  island.add(water.mesh);
+
+  // 7. 顶部植被（闭式摇摆）。
+  const foliage = createFoliage({
+    ground: 0,
+    size: 5.2,
+    count: 22,
+    seed: 17,
+    palette: { leaf: '#74c67a', leafDark: '#3f7032', trunk: '#6b4a2c' },
+  });
+  island.add(foliage.group);
+
+  // 8. 悬浮火花粒子（确定性 seed，闭式 f(t)）。
+  const sparks = createSparkEmitter({ count: 36, bounds: 5.6, color: '#ffe07d', seed: 9, speed: 0.35, lift: 0.7 });
+  island.add(sparks.mesh);
+
+  // 9. 悬浮呼吸 + 微自转（闭式 f(t)）。
+  const breathe = applyFloatingBreath(island, { amplitude: 0.28, period: 4.0, spin: 0.06 });
+
+  // 10. 注册主 3D 组到 W1-A 视锥探针。
+  stage.registerHero('pixel-worlds-cel-island', island);
+
+  // 11. 按包围尺寸、实际 FOV 与宽高比求距离，任意竖屏比例都完整容纳浮岛。
+  const dur = Math.max(2, stage.frame.duration);
+  const distance = Math.max(16.4, fitPerspectiveDistance(
+    new THREE.Box3().setFromObject(island),
+    target,
+    { fov: camera.fov, aspect: stage.frame.aspect, padding: 1.08, margin: 0.65 },
+  ));
+  const cameraDirection = new THREE.Vector3();
+  stage.onSeek((t) => {
+    const u = Math.min(1, t / dur);
+    const angle = -0.28 + u * 0.56;
+    cameraDirection.set(Math.sin(angle) * 14.2, 7.5, Math.cos(angle) * 14.2).normalize();
+    camera.position.copy(target).addScaledVector(cameraDirection, distance);
+    camera.position.y += Math.sin(t * 0.9) * 0.2;
+    camera.lookAt(target);
+
+    breathe(t);
+    water.update(t);
+    foliage.update(t);
+    sparks.update(t);
+
+    for (let i = 0; i < crystals.length; i++) {
+      const phase = t * 1.6 + i * 1.3;
+      crystals[i].rotation.y = phase;
+      crystals[i].position.y = crystalPositions[i][1] + Math.sin(phase) * 0.12;
+    }
+  });
+
+  return stage;
+});
+</script>
+</body>
+</html>
