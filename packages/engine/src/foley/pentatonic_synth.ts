@@ -28,8 +28,7 @@ export function pentatonicNoteForIndex(index: number): PentatonicNote {
 /** MIDI note numbers D5..D6; explicit integer semitone grid keeps pitch deterministic. */
 export function pentatonicMidiForIndex(index: number): number {
   if (!Number.isSafeInteger(index) || index < 0) throw new Error('五声音阶级数必须是非负安全整数');
-  const octave = Math.floor(index / ScaleOffsets.length);
-  return 74 + ScaleOffsets[index % ScaleOffsets.length]! + Math.min(1, octave) * 12;
+  return 74 + ScaleOffsets[Math.min(ScaleOffsets.length - 1, index)]!;
 }
 
 export function midiToHz(midi: number): number {
@@ -170,13 +169,13 @@ export function synthesizePentatonicHit(options: {
     filteredNoise += 0.16 * (rand() * 2 - 1 - filteredNoise);
     const transient = (rand() * 2 - 1 - filteredNoise) * spec.noise * Math.exp(-t / 0.0035);
     const detune = 1 + spec.detune * Math.sin(Tau * 1.7 * t);
-    const sample = attack * endFade * (tone * detune + transient) * intensity;
+    const sample = attack * endFade * (tone * detune + transient);
     left[i] = sample * Math.cos(angle);
     right[i] = sample * Math.sin(angle);
     peak = Math.max(peak, Math.abs(left[i]!), Math.abs(right[i]!));
   }
   if (peak > 0) {
-    const scale = 0.46 / peak;
+    const scale = (0.46 * intensity) / peak;
     for (let i = 0; i < length; i++) {
       left[i] *= scale;
       right[i] *= scale;

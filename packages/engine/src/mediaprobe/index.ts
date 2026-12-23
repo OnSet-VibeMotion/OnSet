@@ -264,6 +264,7 @@ export {
   DefaultSceneChangeEnergy,
   detectMotionPeaks,
   pickMotionPeaks,
+  sampleAtFrame,
   samplesPerFrame,
 } from './motion_peaks';
 export type { RgbImage } from './png_codec';

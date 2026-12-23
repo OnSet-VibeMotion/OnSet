@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { detectMotionPeaks, pickMotionPeaks, samplesPerFrame } from './motion_peaks';
+import { detectMotionPeaks, pickMotionPeaks, sampleAtFrame, samplesPerFrame } from './motion_peaks';
 import { ffmpeg, hasFfmpeg, tempDir, toolchain } from './testutil';
 
-function writeRawMotionClip(): string {
+function writeRawMotionClip(frameRate = '30'): string {
   const width = 160;
   const height = 90;
   const changes: Array<[number, number, number]> = [
@@ -38,7 +38,7 @@ function writeRawMotionClip(): string {
     '-video_size',
     `${width}x${height}`,
     '-framerate',
-    '30',
+    frameRate,
     '-i',
     raw,
     '-an',
@@ -67,6 +67,17 @@ describe('motion peak analysis', () => {
     expect(pickMotionPeaks([0, 0, 0], 30)).toEqual([]);
   });
 
+  it('keeps final-frame cuts and avoids cumulative NTSC sample-clock drift', () => {
+    expect(pickMotionPeaks([0, 30], 30).map((peak) => peak.frame)).toEqual([1]);
+    const fps = 30000 / 1001;
+    const energies = Array.from({ length: 1801 }, () => 0);
+    energies[1800] = 30;
+    const peaks = pickMotionPeaks(energies, fps);
+    expect(peaks).toHaveLength(1);
+    expect(peaks[0]).toMatchObject({ frame: 1800, start_sample: sampleAtFrame(1800, 48_000, fps) });
+    expect(peaks[0]!.start_sample).not.toBe(1800 * samplesPerFrame(48_000, fps));
+  });
+
   it.skipIf(!hasFfmpeg)('extracts exact scene-change timestamps from a real silent MP4', async () => {
     const file = writeRawMotionClip();
     const first = await detectMotionPeaks(toolchain(), file);
@@ -79,5 +90,46 @@ describe('motion peak analysis', () => {
     expect(first.motion_peaks.map((peak) => peak.frame)).toEqual([12, 18, 26, 30, 37, 43, 48, 52, 56]);
     expect(first.scene_changes).toHaveLength(9);
     for (const peak of first.motion_peaks) expect(peak.start_sample).toBe(peak.frame * 1600);
+  });
+
+  it.skipIf(!hasFfmpeg)('preserves the exact NTSC rational through probing and sample clocks', async () => {
+    const analyzed = await detectMotionPeaks(toolchain(), writeRawMotionClip('30000/1001'));
+    expect(analyzed.fps).toBe(30000 / 1001);
+    expect(analyzed.motion_peaks.length).toBeGreaterThan(0);
+    for (const peak of analyzed.motion_peaks) {
+      expect(peak.start_sample).toBe(sampleAtFrame(peak.frame, 48_000, 30000 / 1001));
+    }
+  });
+
+  it.skipIf(!hasFfmpeg)('decodes the same first video stream selected by probing', async () => {
+    const first = writeRawMotionClip();
+    const file = path.join(path.dirname(first), 'multi-video.mp4');
+    ffmpeg(
+      '-v',
+      'error',
+      '-y',
+      '-i',
+      first,
+      '-f',
+      'lavfi',
+      '-i',
+      'color=c=red:s=320x180:r=15:d=2',
+      '-map',
+      '0:v:0',
+      '-map',
+      '1:v:0',
+      '-c:v',
+      'libx264',
+      '-preset',
+      'ultrafast',
+      '-crf',
+      '18',
+      '-pix_fmt',
+      'yuv420p',
+      file,
+    );
+    const analyzed = await detectMotionPeaks(toolchain(), file);
+    expect(analyzed.fps).toBe(30);
+    expect(analyzed.motion_peaks.map((peak) => peak.frame)).toEqual([12, 18, 26, 30, 37, 43, 48, 52, 56]);
   });
 });

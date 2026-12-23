@@ -62,11 +62,17 @@ function requirePositive(value: number, label: string): void {
   if (!Number.isFinite(value) || value <= 0) throw new Error(`${label} 必须是有限正数`);
 }
 
-/** Sample-locked frame clock: exactly 1600 samples per frame at 48 kHz / 30 fps. */
+/** Nominal samples per frame; exact event positions use sampleAtFrame to avoid NTSC drift. */
 export function samplesPerFrame(sampleRate: number, fps: number): number {
+  return sampleAtFrame(1, sampleRate, fps);
+}
+
+/** Sample-locked cumulative clock: exactly 1600 samples per frame at 48 kHz / 30 fps. */
+export function sampleAtFrame(frame: number, sampleRate: number, fps: number): number {
+  if (!Number.isSafeInteger(frame) || frame < 0) throw new Error('帧号必须是非负安全整数');
   requirePositive(sampleRate, '采样率');
   requirePositive(fps, '帧率');
-  return goRound(sampleRate / fps);
+  return goRound((frame * sampleRate) / fps);
 }
 
 /** Pure peak picker, exported so synthetic energy curves can be tested without FFmpeg. */
@@ -77,12 +83,12 @@ export function pickMotionPeaks(
   options: Pick<MotionPeakOptions, 'minProminence' | 'minDistanceFrames' | 'sceneChangeEnergy'> = {},
 ): MotionPeak[] {
   requirePositive(fps, '帧率');
+  requirePositive(sampleRate, '采样率');
   const minProminence = options.minProminence ?? DefaultMotionPeakProminence;
   const minDistance = Math.max(1, goRound(options.minDistanceFrames ?? DefaultMotionPeakDistanceFrames));
   const sceneEnergy = options.sceneChangeEnergy ?? DefaultSceneChangeEnergy;
   requirePositive(minProminence, '运动峰显著度');
   requirePositive(sceneEnergy, '场景切换阈值');
-  const perFrame = samplesPerFrame(sampleRate, fps);
   const candidates: MotionPeak[] = [];
   const radius = Math.max(2, minDistance * 2);
 
@@ -97,13 +103,13 @@ export function pickMotionPeaks(
     for (let j = i + 1; j <= Math.min(energies.length - 1, i + radius); j++) {
       rightMin = Math.min(rightMin, energies[j]!);
     }
-    const prominence = energy - Math.max(leftMin, rightMin);
+    const prominence = energy - (i === energies.length - 1 ? leftMin : Math.max(leftMin, rightMin));
     if (prominence < minProminence) continue;
     candidates.push({
       frame: i,
       time_s: round3(i / fps),
       time_ms: round3((i / fps) * 1000),
-      start_sample: i * perFrame,
+      start_sample: sampleAtFrame(i, sampleRate, fps),
       energy: round3(energy),
       prominence: round3(prominence),
       kind: energy >= sceneEnergy ? 'scene_change' : 'motion',
@@ -158,7 +164,23 @@ export async function detectMotionPeaks(
   };
   const completed = await runStream(
     toolchain.ffmpegPath(),
-    ['-v', 'error', '-nostdin', '-i', video, '-an', '-sn', '-dn', '-vf', filter, '-f', 'rawvideo', 'pipe:1'],
+    [
+      '-v',
+      'error',
+      '-nostdin',
+      '-i',
+      video,
+      '-map',
+      '0:v:0',
+      '-an',
+      '-sn',
+      '-dn',
+      '-vf',
+      filter,
+      '-f',
+      'rawvideo',
+      'pipe:1',
+    ],
     toolchain.env,
     {
       signal: options.signal,
@@ -187,7 +209,7 @@ export async function detectMotionPeaks(
   return {
     schema: 1,
     video,
-    fps: round3(fps),
+    fps,
     sample_rate: sampleRate,
     samples_per_frame: perFrame,
     frame_count: frameIndex,

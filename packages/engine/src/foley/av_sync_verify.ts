@@ -4,40 +4,18 @@
  * (Copyright 2026 Resolui contributors). No reference Python or synthesis code is copied.
  */
 import { formatFixed } from '../gofmt';
-import {
-  decodeMonoFloat32PCM,
-  detectMotionPeaks,
-  type MotionPeakAnalysis,
-  measureEbur128Loudness,
-  type Toolchain,
-} from '../mediaprobe';
+import { decodeMonoFloat32PCM, detectMotionPeaks, type MotionPeakAnalysis, type Toolchain } from '../mediaprobe';
+import { commandError } from '../mediaprobe/run';
+import { measureEbur128LoudnessAsync } from './auto_foley';
+import { type AudioTransient, type AVSyncMatch, type AVSyncSummary, matchMotionTransients } from './av_sync_match';
 
-export const DefaultAVSyncSearchBeforeMs = 100;
-export const DefaultAVSyncSearchAfterMs = 140;
+export type { AudioTransient, AVSyncMatch, AVSyncSummary } from './av_sync_match';
+export {
+  DefaultAVSyncSearchAfterMs,
+  DefaultAVSyncSearchBeforeMs,
+  matchMotionTransients,
+} from './av_sync_match';
 
-export interface AudioTransient {
-  time_ms: number;
-  rms_db: number;
-  prominence_db: number;
-}
-export interface AVSyncMatch {
-  motion_frame: number;
-  motion_time_ms: number;
-  motion_energy: number;
-  audio_time_ms: number | null;
-  offset_ms: number | null;
-  confidence: number;
-  status: 'matched' | 'unmatched';
-}
-export interface AVSyncSummary {
-  matched_events: number;
-  unmatched_events: number;
-  mean_offset_ms: number | null;
-  max_abs_offset_ms: number | null;
-  p95_abs_offset_ms: number | null;
-  tolerance_ms: number;
-  passed: boolean;
-}
 export interface SpectralBalanceBand {
   band: string;
   low_hz: number;
@@ -50,6 +28,7 @@ export interface MotionAudioSyncReport {
   video: string;
   audio: string;
   audio_source: 'external' | 'muxed';
+  audio_container_offset_ms: number;
   sample_rate: number;
   duration_seconds: number;
   integrated_lufs: number;
@@ -135,7 +114,8 @@ export function detectAudioTransients(samples: Float32Array, sampleRate: number)
     let baseline = activity;
     for (let j = Math.max(0, i - 24); j < i; j++) baseline = Math.min(baseline, values[j]!);
     const prominence = activity / Math.max(floor, baseline);
-    if (prominence < 1.8) continue;
+    // A strong spectrum change is still an onset when a previous tail masks the RMS jump.
+    if (prominence < 1.8 && flux[i]! < maxFlux * 0.25) continue;
     let timeMs = (i + 1) * hopMs;
     if (baseline <= floor) {
       const onsetThreshold = Math.max(1e-5, baseline + (activity - baseline) * 0.01);
@@ -163,100 +143,6 @@ export function detectAudioTransients(samples: Float32Array, sampleRate: number)
     }
   }
   return found;
-}
-
-/** One-to-one minimum-absolute-offset matching, including explicit unmatched visual events. */
-export function matchMotionTransients(
-  motion: MotionPeakAnalysis,
-  transients: readonly AudioTransient[],
-  toleranceMs = 50,
-): { matches: AVSyncMatch[]; summary: AVSyncSummary } {
-  const candidates: Array<{ mi: number; ai: number; offset: number }> = [];
-  for (const [mi, peak] of motion.motion_peaks.entries()) {
-    for (const [ai, transient] of transients.entries()) {
-      const offset = transient.time_ms - peak.time_ms;
-      if (offset >= -DefaultAVSyncSearchBeforeMs && offset <= DefaultAVSyncSearchAfterMs) {
-        candidates.push({ mi, ai, offset });
-      }
-    }
-  }
-  // A coherent delay must not cross-assign close events: a +100 ms hit can otherwise be
-  // stolen by the next picture peak at -33 ms. Vote once per picture event and 1 ms bin,
-  // then greedily match around the consensus while retaining each event's signed offset.
-  const votes = new Map<number, { count: number; keys: Set<string> }>();
-  for (const candidate of candidates) {
-    const bin = Math.round(candidate.offset);
-    const key = `${candidate.mi}:${bin}`;
-    const vote = votes.get(bin) ?? { count: 0, keys: new Set<string>() };
-    if (!vote.keys.has(key)) {
-      vote.keys.add(key);
-      vote.count++;
-      votes.set(bin, vote);
-    }
-  }
-  let consensus = 0;
-  let bestVotes = 0;
-  for (const [bin, vote] of votes) {
-    if (vote.count > bestVotes || (vote.count === bestVotes && Math.abs(bin) < Math.abs(consensus))) {
-      consensus = bin;
-      bestVotes = vote.count;
-    }
-  }
-  candidates.sort(
-    (a, b) =>
-      Math.abs(a.offset - consensus) - Math.abs(b.offset - consensus) ||
-      Math.abs(a.offset) - Math.abs(b.offset) ||
-      a.mi - b.mi ||
-      a.ai - b.ai,
-  );
-  const usedMotion = new Set<number>();
-  const usedAudio = new Set<number>();
-  const selected = new Map<number, { ai: number; offset: number }>();
-  for (const candidate of candidates) {
-    if (usedMotion.has(candidate.mi) || usedAudio.has(candidate.ai)) continue;
-    usedMotion.add(candidate.mi);
-    usedAudio.add(candidate.ai);
-    selected.set(candidate.mi, { ai: candidate.ai, offset: candidate.offset });
-  }
-  const matches = motion.motion_peaks.map((peak, mi): AVSyncMatch => {
-    const match = selected.get(mi);
-    if (!match)
-      return {
-        motion_frame: peak.frame,
-        motion_time_ms: peak.time_ms,
-        motion_energy: peak.energy,
-        audio_time_ms: null,
-        offset_ms: null,
-        confidence: 0,
-        status: 'unmatched',
-      };
-    const audio = transients[match.ai]!;
-    return {
-      motion_frame: peak.frame,
-      motion_time_ms: peak.time_ms,
-      motion_energy: peak.energy,
-      audio_time_ms: audio.time_ms,
-      offset_ms: round3(match.offset),
-      confidence: round3(Math.min(1, audio.prominence_db / 12)),
-      status: 'matched',
-    };
-  });
-  const offsets = matches.flatMap((match) => (match.offset_ms === null ? [] : [match.offset_ms]));
-  const absolute = offsets.map(Math.abs).sort((a, b) => a - b);
-  const p95Index = Math.max(0, Math.ceil(absolute.length * 0.95) - 1);
-  return {
-    matches,
-    summary: {
-      matched_events: offsets.length,
-      unmatched_events: matches.length - offsets.length,
-      mean_offset_ms: offsets.length ? round3(offsets.reduce((a, b) => a + b, 0) / offsets.length) : null,
-      max_abs_offset_ms: absolute.length ? round3(absolute[absolute.length - 1]!) : null,
-      p95_abs_offset_ms: absolute.length ? round3(absolute[p95Index]!) : null,
-      tolerance_ms: toleranceMs,
-      passed:
-        offsets.length > 0 && matches.length === offsets.length && absolute.every((offset) => offset <= toleranceMs),
-    },
-  };
 }
 
 function fft(real: Float64Array, imag: Float64Array): void {
@@ -289,7 +175,7 @@ function fft(real: Float64Array, imag: Float64Array): void {
   }
 }
 
-/** Mean Hann-windowed power spectrum, summarized in six audibly useful bands. */
+/** Mean Hann-windowed power spectrum, summarized in six non-overlapping bands. */
 export function summarizeSpectralBalance(samples: Float32Array, sampleRate: number): SpectralBalanceBand[] {
   const bands = [
     [0, 80],
@@ -299,11 +185,18 @@ export function summarizeSpectralBalance(samples: Float32Array, sampleRate: numb
     [4000, 12000],
     [12000, 24000],
   ] as const;
+  const empty = () =>
+    bands.map(([low, high]) => ({
+      band: `${low}-${high}`,
+      low_hz: low,
+      high_hz: high,
+      relative_db: -120,
+      energy_ratio: 0,
+    }));
   const size = 2048;
-  const hop = 2048;
   const power = new Float64Array(size / 2 + 1);
   let windows = 0;
-  for (let start = 0; start + size <= samples.length; start += hop) {
+  for (let start = 0; start + size <= samples.length; start += size) {
     const real = new Float64Array(size);
     const imag = new Float64Array(size);
     for (let i = 0; i < size; i++)
@@ -312,32 +205,44 @@ export function summarizeSpectralBalance(samples: Float32Array, sampleRate: numb
     for (let i = 0; i < power.length; i++) power[i] += real[i]! ** 2 + imag[i]! ** 2;
     windows++;
   }
-  if (windows === 0)
-    return bands.map(([low, high]) => ({
-      band: `${low}-${high}`,
-      low_hz: low,
-      high_hz: high,
-      relative_db: -120,
-      energy_ratio: 0,
-    }));
-  const energies = bands.map(([low, high]) => {
+  if (windows === 0) return empty();
+  const energies = bands.map(([low, high], bandIndex) => {
     let sum = 0;
-    const lo = Math.floor((low * size) / sampleRate);
-    const hi = Math.min(power.length - 1, Math.ceil((high * size) / sampleRate));
-    for (let i = Math.max(0, lo); i <= hi; i++) sum += power[i]!;
+    for (let i = 0; i < power.length; i++) {
+      const hz = (i * sampleRate) / size;
+      const lastNyquistBin = bandIndex === bands.length - 1 && i === power.length - 1 && hz <= high;
+      if (hz >= low && (hz < high || lastNyquistBin)) sum += power[i]!;
+    }
     return sum / windows;
   });
-  const total = Math.max(
-    1e-30,
-    energies.reduce((a, b) => a + b, 0),
-  );
+  const total = energies.reduce((a, b) => a + b, 0);
+  if (total <= 1e-30) return empty();
   return bands.map(([low, high], i) => ({
     band: `${low}-${high}`,
     low_hz: low,
     high_hz: high,
-    relative_db: round2(10 * Math.log10(Math.max(1e-30, energies[i]!) / total)),
+    relative_db: energies[i]! <= 1e-30 ? -120 : round2(10 * Math.log10(energies[i]! / total)),
     energy_ratio: Number(formatFixed(energies[i]! / total, 6)),
   }));
+}
+
+async function muxedAudioOffsetMs(toolchain: Toolchain, video: string, signal?: AbortSignal): Promise<number> {
+  const ran = await toolchain.runAsync(
+    toolchain.ffprobe,
+    ['-v', 'error', '-show_entries', 'stream=codec_type,start_time', '-of', 'json', video],
+    { signal, captureStdout: true, captureStderr: true },
+  );
+  signal?.throwIfAborted();
+  if (ran.error) throw new Error(`无法读取音画流起始时间：${video}（${commandError(ran)}）`);
+  const parsed = JSON.parse(ran.stdout.toString('utf8')) as {
+    streams?: Array<{ codec_type?: string; start_time?: string }>;
+  };
+  const startMs = (kind: 'audio' | 'video') => {
+    const raw = parsed.streams?.find((stream) => stream.codec_type === kind)?.start_time;
+    const seconds = Number(raw ?? 0);
+    return Number.isFinite(seconds) ? seconds * 1000 : 0;
+  };
+  return startMs('audio') - startMs('video');
 }
 
 export async function verifyMotionAudioSync(
@@ -348,18 +253,24 @@ export async function verifyMotionAudioSync(
   const audio = options.audio ?? video;
   if (!options.audio && !toolchain.probe(video).audio) throw new Error(`成片不含音轨，请用 --audio 提供音轨：${video}`);
   const sampleRate = options.sampleRate ?? 48_000;
+  const containerOffsetMs = options.audio ? 0 : await muxedAudioOffsetMs(toolchain, video, options.signal);
   const motion = await detectMotionPeaks(toolchain, video, { sampleRate, signal: options.signal });
   const pcm = await decodeMonoFloat32PCM(toolchain, audio, sampleRate, { signal: options.signal });
-  const loudness = await measureEbur128Loudness(toolchain, audio);
-  const transients = detectAudioTransients(pcm, sampleRate);
+  const loudness = await measureEbur128LoudnessAsync(toolchain, audio, options.signal, true);
+  const transients = detectAudioTransients(pcm, sampleRate).map((transient) => ({
+    ...transient,
+    time_ms: round3(transient.time_ms + containerOffsetMs),
+  }));
   const { matches, summary } = matchMotionTransients(motion, transients, options.toleranceMs ?? 50);
+  options.signal?.throwIfAborted();
   return {
     schema: 1,
     video,
     audio,
     audio_source: options.audio ? 'external' : 'muxed',
+    audio_container_offset_ms: round3(containerOffsetMs),
     sample_rate: sampleRate,
-    duration_seconds: round3(pcm.length / sampleRate),
+    duration_seconds: round3(Math.max(0, pcm.length / sampleRate + containerOffsetMs / 1000)),
     integrated_lufs: round2(loudness.integrated_lufs),
     true_peak_dbtp: round2(loudness.true_peak_dbtp),
     lra_lu: round2(loudness.lra_lu),

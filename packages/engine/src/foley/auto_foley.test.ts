@@ -5,7 +5,13 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { measurePcm16Metrics } from '../baseassets/sfx';
 import { envMap } from '../envutil';
-import { decodeMonoFloat32PCM, type MotionPeakAnalysis, newToolchain } from '../mediaprobe';
+import {
+  decodeMonoFloat32PCM,
+  type MotionPeakAnalysis,
+  newToolchain,
+  sampleAtFrame,
+  type Toolchain,
+} from '../mediaprobe';
 import { ffmpeg, hasFfmpeg } from '../mediaprobe/testutil';
 import {
   AutoFoleyPaletteIds,
@@ -103,6 +109,8 @@ describe('automatic harmonic foley and sync DSP', () => {
     expect(pentatonicNoteForIndex(0)).toBe('D5');
     expect(pentatonicNoteForIndex(5)).toBe('D6');
     expect(pentatonicMidiForIndex(6)).toBe(86);
+    expect(pentatonicMidiForIndex(12)).toBe(86);
+    expect(pentatonicNoteForIndex(12)).toBe('D6');
     const expectedMidi = [74, 76, 78, 81, 83, 86];
     const fingerprints = new Set<string>();
     for (const palette of AutoFoleyPaletteIds) {
@@ -116,6 +124,10 @@ describe('automatic harmonic foley and sync DSP', () => {
     expect(fingerprints.size).toBe(5);
     expect(pentatonicMidiForIndex(2)).toBe(expectedMidi[2]);
     expect(midiToHz(81)).toBeCloseTo(880);
+    const quiet = synthesizePentatonicHit({ palette: 'clean-ui', noteIndex: 2, seed: 7, intensity: 0.5 });
+    const loud = synthesizePentatonicHit({ palette: 'clean-ui', noteIndex: 2, seed: 7, intensity: 1 });
+    const peak = (samples: Float64Array) => samples.reduce((maximum, sample) => Math.max(maximum, Math.abs(sample)), 0);
+    expect(peak(loud[0])).toBeCloseTo(peak(quiet[0]) * 2, 6);
   });
 
   it('drafts valid schema-1 events at exactly 1600 samples/frame with deterministic WAV SHA-256 and true-peak guard', async () => {
@@ -134,8 +146,53 @@ describe('automatic harmonic foley and sync DSP', () => {
       expect(metrics.channels).toBe(2);
       expect(metrics.duration_seconds).toBe(2);
       expect(metrics.true_peak_dbtp, palette).toBeLessThanOrEqual(-1.5);
-      expect(first.loudness_passed).toBe(true);
+      expect(first.loudness_measured).toBe(false);
+      expect(first.loudness_passed).toBeNull();
+      expect(first.integrated_lufs).toBeNull();
     }
+  });
+
+  it('uses cumulative frame time for NTSC event positions and total WAV length', async () => {
+    const fps = 30000 / 1001;
+    const source = analysis.motion_peaks[0]!;
+    const ntsc: MotionPeakAnalysis = {
+      ...analysis,
+      fps,
+      frame_count: 1800,
+      motion_peaks: [{ ...source, frame: 1799, start_sample: sampleAtFrame(1799, 48_000, fps) }],
+    };
+    const rendered = await renderAutoFoley({ analysis: ntsc, palette: 'clean-ui' });
+    expect(measurePcm16Metrics(rendered.wav).duration_seconds * 48_000).toBeCloseTo(
+      sampleAtFrame(1800, 48_000, fps),
+      6,
+    );
+  });
+
+  it('passes cancellation to asynchronous loudness measurement and stops before returning', async () => {
+    const controller = new AbortController();
+    let receivedSignal: AbortSignal | undefined;
+    const stderr = `Summary:\nIntegrated loudness:\n  I: -20.0 LUFS\nLoudness range:\n  LRA: 2.0 LU\nTrue peak:\n  Peak: -3.0 dBFS\n`;
+    const fake = {
+      ffmpegPath: () => 'ffmpeg',
+      runAsync: async (_command: string, _args: string[], options: { signal?: AbortSignal }) => {
+        receivedSignal = options.signal;
+        controller.abort();
+        return { stdout: Buffer.alloc(0), stderr: Buffer.from(stderr), error: null, exited: false };
+      },
+    } as unknown as Toolchain;
+    await expect(
+      renderAutoFoley({ analysis, palette: 'clean-ui', toolchain: fake, signal: controller.signal }),
+    ).rejects.toThrow();
+    expect(receivedSignal).toBe(controller.signal);
+  });
+
+  it('rejects an unrounded external true-peak measurement above the ceiling', async () => {
+    const stderr = `Summary:\nIntegrated loudness:\n  I: -20.0 LUFS\nLoudness range:\n  LRA: 2.0 LU\nTrue peak:\n  Peak: -1.494 dBFS\n`;
+    const fake = {
+      ffmpegPath: () => 'ffmpeg',
+      runAsync: async () => ({ stdout: Buffer.alloc(0), stderr: Buffer.from(stderr), error: null, exited: false }),
+    } as unknown as Toolchain;
+    await expect(renderAutoFoley({ analysis, palette: 'clean-ui', toolchain: fake })).rejects.toThrow('电平护栏');
   });
 
   it('detects an exact three-frame delay from decoded PCM and reports one-to-one matches', () => {
@@ -156,6 +213,30 @@ describe('automatic harmonic foley and sync DSP', () => {
     expect(matchMotionTransients(analysis, [], 50).summary.matched_events).toBe(0);
   });
 
+  it('preserves chronological matches, negative offsets, and the configured search tolerance', () => {
+    const ordered: MotionPeakAnalysis = {
+      ...analysis,
+      motion_peaks: [
+        { ...analysis.motion_peaks[0]!, time_ms: 350 },
+        { ...analysis.motion_peaks[1]!, time_ms: 400 },
+      ],
+    };
+    const transients = [
+      { time_ms: 300, rms_db: -12, prominence_db: 12 },
+      { time_ms: 360, rms_db: -12, prominence_db: 12 },
+    ];
+    const matched = matchMotionTransients(ordered, transients, 50);
+    expect(matched.matches.map((match) => match.audio_time_ms)).toEqual([300, 360]);
+    expect(matched.summary).toMatchObject({ matched_events: 2, mean_offset_ms: -45, passed: true });
+
+    const early = matchMotionTransients(
+      { ...analysis, motion_peaks: [{ ...analysis.motion_peaks[0]!, time_ms: 1000 }] },
+      [{ time_ms: 880, rms_db: -12, prominence_db: 12 }],
+      140,
+    );
+    expect(early.summary).toMatchObject({ matched_events: 1, mean_offset_ms: -120, passed: true });
+  });
+
   it('computes RMS envelope and finite normalized spectral balance', () => {
     const samples = new Float32Array(8192);
     for (let i = 0; i < samples.length; i++) samples[i] = 0.3 * Math.sin((2 * Math.PI * 500 * i) / 48_000);
@@ -170,7 +251,15 @@ describe('automatic harmonic foley and sync DSP', () => {
       '12000-24000',
     ]);
     expect(spectrum.reduce((sum, band) => sum + band.energy_ratio, 0)).toBeCloseTo(1, 5);
+    // Rounded display ratios may differ by a few parts per million, but cannot double-count bins.
+    expect(spectrum.reduce((sum, band) => sum + band.energy_ratio, 0)).toBeLessThanOrEqual(1.00001);
     expect(spectrum[2]!.relative_db).toBeGreaterThan(spectrum[4]!.relative_db);
+    const boundarySamples = new Float32Array(2048);
+    for (let i = 0; i < boundarySamples.length; i++) boundarySamples[i] = Math.sin((2 * Math.PI * 12 * i) / 2048);
+    const boundary = summarizeSpectralBalance(boundarySamples, 48_000);
+    expect(boundary.reduce((sum, band) => sum + band.energy_ratio, 0)).toBeLessThanOrEqual(1.00001);
+    const silence = summarizeSpectralBalance(new Float32Array(8192), 48_000);
+    expect(silence.every((band) => band.relative_db === -120 && band.energy_ratio === 0)).toBe(true);
   });
 });
 
@@ -185,6 +274,8 @@ describe('real FFmpeg auto foley / AV sync integration', () => {
       const rendered = await renderAutoFoley({ analysis: analyzed.analysis, palette: 'glass-bell', toolchain });
       expect(rendered.true_peak_dbtp).toBeLessThanOrEqual(-1.5);
       expect(rendered.integrated_lufs).toBeGreaterThan(-100);
+      expect(rendered.loudness_measured).toBe(true);
+      expect(rendered.loudness_passed).toBe(true);
       const wav = path.join(dir, 'auto.wav');
       fs.writeFileSync(wav, rendered.wav);
 
@@ -211,7 +302,41 @@ describe('real FFmpeg auto foley / AV sync integration', () => {
       const internal = await verifyMotionAudioSync(toolchain, muxed, { toleranceMs: 5 });
       expect(internal.audio_source).toBe('muxed');
       expect(internal.sync.matched_events).toBe(9);
+      expect(internal.sync.unmatched_events).toBe(0);
       expect(Math.abs(internal.sync.mean_offset_ms!)).toBeLessThanOrEqual(1);
+      expect(internal.sync.max_abs_offset_ms).toBeLessThanOrEqual(2);
+      expect(internal.sync.p95_abs_offset_ms).toBeLessThanOrEqual(2);
+      expect(internal.sync.passed).toBe(true);
+
+      const containerDelayed = path.join(dir, 'container-delayed.mp4');
+      ffmpeg(
+        '-v',
+        'error',
+        '-y',
+        '-copyts',
+        '-i',
+        video,
+        '-itsoffset',
+        '0.1',
+        '-i',
+        wav,
+        '-map',
+        '0:v:0',
+        '-map',
+        '1:a:0',
+        '-c:v',
+        'copy',
+        '-c:a',
+        'aac',
+        containerDelayed,
+      );
+      const delayed = await verifyMotionAudioSync(toolchain, containerDelayed, { toleranceMs: 50 });
+      expect(delayed.audio_container_offset_ms).toBeGreaterThan(50);
+      expect(delayed.sync.matched_events).toBe(9);
+      // copyts/itsoffset also exposes AAC priming in decoded PCM; presentation delay remains 100 ms.
+      expect(Math.abs(delayed.sync.mean_offset_ms! - 100)).toBeLessThanOrEqual(2);
+      expect(delayed.sync.max_abs_offset_ms).toBeLessThanOrEqual(102);
+      expect(delayed.sync.passed).toBe(false);
     },
     60_000,
   );
