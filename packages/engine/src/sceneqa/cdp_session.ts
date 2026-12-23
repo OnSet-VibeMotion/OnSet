@@ -27,8 +27,11 @@ export interface SceneSession {
   readonly heightPx: number;
   readonly fps: number;
   readonly durationSeconds: number;
+  /** Capture a PNG screenshot on the same page, or synthesize a deterministic test frame. */
+  captureScreenshot?(): Promise<Buffer>;
   readonly signal: AbortSignal;
   evaluate<T>(expression: string): Promise<T>;
+  evaluate<T>(expression: string, options: { collectErrors: true }): Promise<{ value: T; errors: RawPageError[] }>;
 }
 
 /** 解析相对路径入口 HTML：显式 entry 须为镜头目录内合法 HTML 常规文件，并按路径段编码。 */
@@ -221,6 +224,7 @@ export async function withSceneSession<T>(
     const { sessionId } = (await send('Target.attachToTarget', { targetId, flatten: true })) as { sessionId: string };
 
     const cdpErrors: RawPageError[] = [];
+    const consoleMessages: RawPageError[] = [];
     let loadResolve: (() => void) | null = null;
     const loadPromise = new Promise<void>((resolve) => {
       loadResolve = resolve;
@@ -229,6 +233,20 @@ export async function withSceneSession<T>(
       if (sid && sid !== sessionId) return;
       if (method === 'Page.loadEventFired') {
         loadResolve?.();
+        return;
+      }
+      if (method === 'Runtime.consoleAPICalled') {
+        const level = String(params.type ?? '');
+        if (level !== 'error' && level !== 'warning' && level !== 'warn') return;
+        const args = Array.isArray(params.args) ? params.args : [];
+        const message = args
+          .map((arg) => {
+            const a = arg as { value?: unknown; description?: string };
+            return typeof a.value === 'string' ? a.value : (a.description ?? '');
+          })
+          .filter(Boolean)
+          .join(' ');
+        consoleMessages.push({ kind: level, message: message || 'console error', source: 'console' });
         return;
       }
       if (method === 'Runtime.exceptionThrown') {
@@ -292,9 +310,18 @@ export async function withSceneSession<T>(
         fps,
         durationSeconds,
         signal: ac.signal,
-        async evaluate<R>(expression: string): Promise<R> {
+        async captureScreenshot(): Promise<Buffer> {
+          const shot = await send('Page.captureScreenshot', { format: 'png', fromSurface: true }, sessionId);
+          if (typeof shot.data !== 'string' || shot.data === '') throw new Error('无头浏览器未返回有效 PNG 截图');
+          return Buffer.from(shot.data, 'base64');
+        },
+        async evaluate<R>(
+          expression: string,
+          evaluateOptions?: { collectErrors?: boolean },
+        ): Promise<R | { value: R; errors: RawPageError[] }> {
           ac.signal.throwIfAborted();
-          if (cdpErrors.length > 0) throw new Error(formatPageErrors(cdpErrors.splice(0)));
+          if (cdpErrors.length > 0 && !evaluateOptions?.collectErrors)
+            throw new Error(formatPageErrors(cdpErrors.splice(0)));
           const wrapped = `(async () => {
             const __val = await (${expression});
             const __errors = Array.isArray(window.__onsetQAErrors) ? window.__onsetQAErrors.splice(0) : [];
@@ -308,16 +335,21 @@ export async function withSceneSession<T>(
           if (res.exceptionDetails) {
             throw new Error(`探针脚本执行异常：${formatCdpException(res.exceptionDetails)}`);
           }
-          const raw = (res.result as { value?: unknown } | undefined)?.value;
+          const raw = (res.result as { value?: unknown; description?: string } | undefined)?.value;
           const pageErrors = cdpErrors.splice(0);
-          if (raw && typeof raw === 'object' && (raw as { __onsetQaWrap?: boolean }).__onsetQaWrap === true) {
-            const env = raw as { value: R; errors?: RawPageError[] };
-            if (Array.isArray(env.errors) && env.errors.length > 0) pageErrors.push(...env.errors);
-            if (pageErrors.length > 0) throw new Error(formatPageErrors(pageErrors));
-            return env.value;
+          // Console warnings are diagnostic only for opt-in Lookdev. Existing probes retain
+          // their historical exception/unhandled-rejection failure behavior.
+          if (evaluateOptions?.collectErrors) pageErrors.push(...consoleMessages.splice(0));
+          else consoleMessages.length = 0;
+          if (!raw || typeof raw !== 'object' || (raw as { __onsetQaWrap?: boolean }).__onsetQaWrap !== true) {
+            const description = (res.result as { description?: string } | undefined)?.description;
+            throw new Error(`探针脚本返回值无法序列化为 CDP 结果${description ? `：${description}` : ''}`);
           }
+          const env = raw as { value: R; errors?: RawPageError[] };
+          if (Array.isArray(env.errors) && env.errors.length > 0) pageErrors.push(...env.errors);
+          if (evaluateOptions?.collectErrors) return { value: env.value, errors: pageErrors } as R;
           if (pageErrors.length > 0) throw new Error(formatPageErrors(pageErrors));
-          return raw as R;
+          return env.value;
         },
       };
 
