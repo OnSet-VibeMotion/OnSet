@@ -212,11 +212,6 @@ export function stationUIAPI(s: { projectOr404(): unknown }, request: Request, r
       },
     });
   }
-  // 插件页面可在打开的项目里用，也可在独立上传中心带有效 ?inbox=<id> 时使用。
-  if (!inboxRootFromQuery(request)) {
-    const p = s.projectOr404();
-    if (p instanceof Response) return p;
-  }
   const cut = rest.indexOf('/');
   if (cut <= 0) return notFound();
   const id = rest.slice(0, cut);
@@ -230,6 +225,12 @@ export function stationUIAPI(s: { projectOr404(): unknown }, request: Request, r
     return dir === '' ? file === pg.entry : file.startsWith(dir);
   });
   if (!allowed) return notFound();
+  // StationFrame 给 HTML 入口追加 ?inbox=<id>，但相对脚本、样式等子资源不会继承这个参数，也没有 Referer。
+  // HTML 仍要有打开的项目或有效 inbox；其他文件只从上面校验过的插件页面目录读，不接触项目或收件箱。
+  if (/\.html?$/i.test(file) && !inboxRootFromQuery(request)) {
+    const p = s.projectOr404();
+    if (p instanceof Response) return p;
+  }
   const full = path.join(station.dir, file);
   let real: string;
   try {
