@@ -120,21 +120,23 @@ export function inspectConcatSeams(opts: {
   };
 
   let declaredHandoffs = 0;
+  let frameCursor = 0;
   const unverifiedHandoffs: concat.ConcatUnverifiedHandoff[] = [];
   const smoothed: concat.ConcatSmoothedSeam[] = [];
   const bridges: PlannedSeamBridge[] = [];
   const decisions: concat.TransitionDecision[] = [];
 
   for (let i = 1; i < scenes.length; i++) {
+    const a = inputs[i - 1]!;
+    const aFrames = framesOf(a);
+    frameCursor += aFrames;
     const enter = scenes[i]!.timing?.enter;
     const device = enter?.device ?? '';
     if (device === '') continue;
     declaredHandoffs++;
     const prevScene = scenes[i - 1]!;
     const nextScene = scenes[i]!;
-    const a = inputs[i - 1]!;
     const b = inputs[i]!;
-    const aFrames = framesOf(a);
     // 先用未舍入实测差异做阈值判定，再对落盘字段舍入，避免 19.9997 被舍入到 20.0 触发误桥接。
     const rawDiffMeasured = toolchain.frameDifferenceBetween(a.path, (aFrames - 1) / fps, b.path, 0);
     const rawDiff = round2(rawDiffMeasured);
@@ -185,6 +187,7 @@ export function inspectConcatSeams(opts: {
       const seam: concat.ConcatSmoothedSeam = {
         from: a.id,
         to: b.id,
+        cut_frame: frameCursor,
         device,
         ...(styleShift ? { style_shift: styleShift } : {}),
         ...(motionEffects ? { motion_effects: motionEffects } : {}),

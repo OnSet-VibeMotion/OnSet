@@ -217,4 +217,49 @@ describe.skipIf(missing)('transition_bridge real FFmpeg frame-count invariance &
     // Middle untouched frame (frame 15) stays identical to original clipB.
     expect(tool.frameDifferenceBetween(outB, 15 / 30, clipB, 15 / 30)).toBeLessThan(3);
   });
+
+  it('normalizes mismatched input timebases (1/15360 vs 1/90000) cleanly before xfade', async () => {
+    const dir = mkTmp();
+    const clipA = path.join(dir, 'tb-15360.mp4');
+    const clipB = path.join(dir, 'tb-90000.mp4');
+    for (const [dest, color, timescale] of [
+      [clipA, '#cc2222', '15360'],
+      [clipB, '#2244cc', '90000'],
+    ] as const) {
+      const ran = spawnSync(
+        ffmpegBin!,
+        [
+          '-v',
+          'error',
+          '-y',
+          '-f',
+          'lavfi',
+          '-i',
+          `color=c=${color}:s=320x240:r=30:d=1`,
+          '-c:v',
+          'libx264',
+          '-pix_fmt',
+          'yuv420p',
+          '-video_track_timescale',
+          timescale,
+          dest,
+        ],
+        { encoding: 'utf8' },
+      );
+      if (ran.status !== 0) throw new Error(`生成不同时间基测试素材失败：${ran.stderr}`);
+    }
+    const tool = tc();
+    const bridgePath = path.join(dir, 'bridge-tb.mp4');
+    await synthesizeTransitionBridge(tool, {
+      fromPath: clipA,
+      toPath: clipB,
+      fromFrames: 30,
+      toFrames: 30,
+      halfWindowFrames: 5,
+      primitive: 'whip_pan',
+      target: targetSpec,
+      destPath: bridgePath,
+    });
+    expect(tool.countFrames(bridgePath)).toBe(10);
+  });
 });

@@ -99,15 +99,16 @@ export function buildBridgeFilterGraph(opts: {
 
   // 前镜 A 真实动态尾 k 帧（覆盖桥接前 k 帧），后 k 帧平滑延续末帧淡出；
   // 后镜 B 真实动态头 k 帧（覆盖桥接后 k 帧），前 k 帧平滑延续首帧切入。
+  // 显式 settb=1/${fps} 统一两侧时间基，避免不同封装/编码器（如 1/15360 vs 1/90000）导致 xfade 失败。
   const baseFilters: string[] = [
-    `[0:v]trim=start_frame=${tailStart}:end_frame=${opts.fromFrames},setpts=PTS-STARTPTS,tpad=stop=${k}:stop_mode=clone,trim=end_frame=${total},setpts=N/(${fps}*TB),scale=${W}:${H},setsar=1,format=yuv420p[a]`,
-    `[1:v]trim=start_frame=0:end_frame=${k},setpts=PTS-STARTPTS,tpad=start=${k}:start_mode=clone,trim=end_frame=${total},setpts=N/(${fps}*TB),scale=${W}:${H},setsar=1,format=yuv420p[b]`,
+    `[0:v]trim=start_frame=${tailStart}:end_frame=${opts.fromFrames},setpts=PTS-STARTPTS,tpad=stop=${k}:stop_mode=clone,trim=end_frame=${total},settb=1/${fps},setpts=N,scale=${W}:${H},setsar=1,format=yuv420p[a]`,
+    `[1:v]trim=start_frame=0:end_frame=${k},setpts=PTS-STARTPTS,tpad=start=${k}:start_mode=clone,trim=end_frame=${total},settb=1/${fps},setpts=N,scale=${W}:${H},setsar=1,format=yuv420p[b]`,
   ];
 
   const stylized = stylizedXfadeName(opts.primitive);
   if (stylized) {
     baseFilters.push(
-      `[a][b]xfade=transition=${stylized}:duration=${durationStr}:offset=0,trim=end_frame=${total},setpts=N/(${fps}*TB),format=${pixelFormat}[out]`,
+      `[a][b]xfade=transition=${stylized}:duration=${durationStr}:offset=0,trim=end_frame=${total},settb=1/${fps},setpts=N,format=${pixelFormat}[out]`,
     );
     return baseFilters.join(';');
   }
@@ -117,7 +118,7 @@ export function buildBridgeFilterGraph(opts: {
       // 有动机的甩镜平移：slideleft 方向滑移 + 钟形水平方向动态模糊（中点达峰、首尾归零）。
       const sigmaX = clamp(Math.round(W * 0.06), 12, 64);
       baseFilters.push(
-        `[a][b]xfade=transition=slideleft:duration=${durationStr}:offset=0,trim=end_frame=${total},setpts=N/(${fps}*TB),split=2[sharp][toblur]`,
+        `[a][b]xfade=transition=slideleft:duration=${durationStr}:offset=0,trim=end_frame=${total},settb=1/${fps},setpts=N,split=2[sharp][toblur]`,
         `[toblur]gblur=sigma=${sigmaX}:sigmaV=0.01,format=rgba,fade=t=in:s=0:n=${k}:alpha=1,fade=t=out:s=${k}:n=${k}:alpha=1[blur]`,
         '[sharp]format=rgba[base]',
         `[base][blur]overlay=shortest=1:eof_action=pass,format=${pixelFormat}[out]`,
@@ -129,7 +130,7 @@ export function buildBridgeFilterGraph(opts: {
       // 3D 推进穿越 / 景深呼吸拉焦：zoomin 连续推进 + 钟形光学柔焦（中点失焦、出点清晰回焦，绝不用 circleopen）。
       const dofSigma = clamp(Math.round(Math.min(W, H) * 0.016), 3, 24);
       baseFilters.push(
-        `[a][b]xfade=transition=zoomin:duration=${durationStr}:offset=0,trim=end_frame=${total},setpts=N/(${fps}*TB),split=2[sharp][toblur]`,
+        `[a][b]xfade=transition=zoomin:duration=${durationStr}:offset=0,trim=end_frame=${total},settb=1/${fps},setpts=N,split=2[sharp][toblur]`,
         `[toblur]gblur=sigma=${dofSigma},format=rgba,fade=t=in:s=0:n=${k}:alpha=1,fade=t=out:s=${k}:n=${k}:alpha=1[blur]`,
         '[sharp]format=rgba[base]',
         `[base][blur]overlay=shortest=1:eof_action=pass,format=${pixelFormat}[out]`,
@@ -141,8 +142,8 @@ export function buildBridgeFilterGraph(opts: {
       // 柔边前景遮挡 / 暖色体积光扫过：宽羽化 smoothleft + 低分辨率双线性放大暖色体积光带（高速无锯齿）。
       const denom = Math.max(1, total - 1);
       baseFilters.push(
-        `[a][b]xfade=transition=smoothleft:duration=${durationStr}:offset=0,trim=end_frame=${total},setpts=N/(${fps}*TB),format=rgba[base]`,
-        `color=c=black:s=64x1:r=${fps}:d=${durationStr},format=rgba,geq=r=255:g=232:b=196:a='clip(150*sin(PI*N/${denom})*exp(-pow((X/W-(1-N/${denom}))/0.18,2)),0,255)',scale=${W}:${H}:flags=bilinear,trim=end_frame=${total},setpts=N/(${fps}*TB)[glare]`,
+        `[a][b]xfade=transition=smoothleft:duration=${durationStr}:offset=0,trim=end_frame=${total},settb=1/${fps},setpts=N,format=rgba[base]`,
+        `color=c=black:s=64x1:r=${fps}:d=${durationStr},format=rgba,geq=r=255:g=232:b=196:a='clip(150*sin(PI*N/${denom})*exp(-pow((X/W-(1-N/${denom}))/0.18,2)),0,255)',scale=${W}:${H}:flags=bilinear,trim=end_frame=${total},settb=1/${fps},setpts=N[glare]`,
         `[base][glare]overlay=shortest=1:eof_action=pass,format=${pixelFormat}[out]`,
       );
       return baseFilters.join(';');
@@ -153,7 +154,7 @@ export function buildBridgeFilterGraph(opts: {
     default: {
       // 真实动态帧柔化叠化：双方真实动态帧在 2k 窗口内平滑交叉溶解（绝非单 PNG 静态重影）。
       baseFilters.push(
-        `[a][b]xfade=transition=fade:duration=${durationStr}:offset=0,trim=end_frame=${total},setpts=N/(${fps}*TB),format=${pixelFormat}[out]`,
+        `[a][b]xfade=transition=fade:duration=${durationStr}:offset=0,trim=end_frame=${total},settb=1/${fps},setpts=N,format=${pixelFormat}[out]`,
       );
       return baseFilters.join(';');
     }
@@ -245,7 +246,7 @@ export async function spliceClipWithBridges(t: Toolchain, opts: SpliceClipBridge
   if (head && kHead > 0) {
     args.push('-i', head.bridgePath);
     filters.push(
-      `[${inputIdx}:v]trim=start_frame=${kHead}:end_frame=${2 * kHead},setpts=N/(${target.fps}*TB),scale=${target.widthPx}:${target.heightPx},setsar=1,format=${target.pixelFormat}[seg_head]`,
+      `[${inputIdx}:v]trim=start_frame=${kHead}:end_frame=${2 * kHead},settb=1/${target.fps},setpts=N,scale=${target.widthPx}:${target.heightPx},setsar=1,format=${target.pixelFormat}[seg_head]`,
     );
     concatInputs.push('[seg_head]');
     inputIdx++;
@@ -253,14 +254,14 @@ export async function spliceClipWithBridges(t: Toolchain, opts: SpliceClipBridge
 
   const bodyEnd = totalFrames - kTail;
   filters.push(
-    `[0:v]trim=start_frame=${kHead}:end_frame=${bodyEnd},setpts=N/(${target.fps}*TB),scale=${target.widthPx}:${target.heightPx},setsar=1,format=${target.pixelFormat}[seg_body]`,
+    `[0:v]trim=start_frame=${kHead}:end_frame=${bodyEnd},settb=1/${target.fps},setpts=N,scale=${target.widthPx}:${target.heightPx},setsar=1,format=${target.pixelFormat}[seg_body]`,
   );
   concatInputs.push('[seg_body]');
 
   if (tail && kTail > 0) {
     args.push('-i', tail.bridgePath);
     filters.push(
-      `[${inputIdx}:v]trim=start_frame=0:end_frame=${kTail},setpts=N/(${target.fps}*TB),scale=${target.widthPx}:${target.heightPx},setsar=1,format=${target.pixelFormat}[seg_tail]`,
+      `[${inputIdx}:v]trim=start_frame=0:end_frame=${kTail},settb=1/${target.fps},setpts=N,scale=${target.widthPx}:${target.heightPx},setsar=1,format=${target.pixelFormat}[seg_tail]`,
     );
     concatInputs.push('[seg_tail]');
     inputIdx++;

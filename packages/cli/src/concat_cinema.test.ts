@@ -198,6 +198,7 @@ describe.skipIf(!hasFfmpeg)('cinema seam engine CLI end-to-end', () => {
             asset: 'production/audio/amb-b.wav',
             bed: true,
             start_frame: 60,
+            source_start_frame: 30,
             duration_frames: 60,
             gain_db: -18,
           },

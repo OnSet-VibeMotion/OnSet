@@ -132,8 +132,8 @@ describe('cinema J-Cut / L-Cut audio bridge engine', () => {
   it('clamps bridge duration to [0.3, 0.6]s, alternates cleanly in auto mode, and never exceeds source duration', () => {
     const beds = [
       makeBed('s1.wav', 0, 2, { sourceDurationSamples: Math.round(3.5 * SR) }),
-      makeBed('s2.wav', 2, 2, { sourceDurationSamples: Math.round(3.5 * SR) }),
-      makeBed('s3.wav', 4, 2, { sourceDurationSamples: Math.round(2.6 * SR) }),
+      makeBed('s2.wav', 2, 2, { sourceStart: Math.round(1.0 * SR), sourceDurationSamples: Math.round(4.0 * SR) }),
+      makeBed('s3.wav', 4, 2, { sourceStart: Math.round(1.0 * SR), sourceDurationSamples: Math.round(4.0 * SR) }),
     ];
     const res = applySeamAudioBridgesToCues(beds, {
       totalSamples: 6 * SR,
@@ -153,5 +153,53 @@ describe('cinema J-Cut / L-Cut audio bridge engine', () => {
       expect(cue.start + cue.length).toBeLessThanOrEqual(6 * SR);
       expect(cue.sourceStart + cue.length).toBeLessThanOrEqual(cue.sourceDurationSamples!);
     }
+  });
+
+  it('never uses tail headroom as J-cut pre-roll and enforces the 0.3s minimum after all headroom clamps', () => {
+    // 1) sourceStart === 0 on incoming bed: J-cut must NOT shift internal cue timing; auto falls back to l-cut, explicit j-cut skips.
+    const noPreRoll = [makeBed('s1.wav', 0, 2), makeBed('s2.wav', 2, 2, { sourceStart: 0 })];
+    const explicitJ = applySeamAudioBridgesToCues(noPreRoll, {
+      totalSamples: 4 * SR,
+      fps: FPS,
+      sampleRate: SR,
+      mode: 'j-cut',
+    });
+    expect(explicitJ.bridges).toEqual([]);
+    expect(explicitJ.cues[1]!.start).toBe(2 * SR);
+
+    const autoFallback = applySeamAudioBridgesToCues(noPreRoll, {
+      totalSamples: 4 * SR,
+      fps: FPS,
+      sampleRate: SR,
+      mode: 'auto',
+    });
+    expect(autoFallback.bridges).toHaveLength(1);
+    expect(autoFallback.bridges[0]!.mode).toBe('l-cut');
+
+    // 2) Short beds (15 frames = 0.5s -> safeMax ~0.167s < 0.3s) bypass cleanly.
+    const shortBeds = [
+      makeBed('short1.wav', 0, 0.5, { sourceDurationSamples: 2 * SR }),
+      makeBed('short2.wav', 0.5, 0.5, { sourceStart: Math.round(0.5 * SR), sourceDurationSamples: 2 * SR }),
+    ];
+    const shortRes = applySeamAudioBridgesToCues(shortBeds, {
+      totalSamples: 1 * SR,
+      fps: FPS,
+      sampleRate: SR,
+      mode: 'auto',
+    });
+    expect(shortRes.bridges).toEqual([]);
+
+    // 3) Insufficient source headroom (< 0.3s on both sides) bypasses cleanly.
+    const tightBeds = [
+      makeBed('tight1.wav', 0, 2, { sourceDurationSamples: Math.round(2.15 * SR) }),
+      makeBed('tight2.wav', 2, 2, { sourceStart: Math.round(0.15 * SR), sourceDurationSamples: Math.round(2.5 * SR) }),
+    ];
+    const tightRes = applySeamAudioBridgesToCues(tightBeds, {
+      totalSamples: 4 * SR,
+      fps: FPS,
+      sampleRate: SR,
+      mode: 'auto',
+    });
+    expect(tightRes.bridges).toEqual([]);
   });
 });

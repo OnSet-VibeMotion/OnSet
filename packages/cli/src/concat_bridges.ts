@@ -1,6 +1,7 @@
 /**
  * 电影级动态帧接缝桥接的 CLI 参数解析与片段合成/回嵌调度辅助模块（保持 media.ts 精简 ≤ 400 行）。
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import * as concat from '@onset/engine/concat';
 import type * as mediaprobe from '@onset/engine/mediaprobe';
@@ -61,7 +62,8 @@ export function resolveConcatTransitionOptions(p: ParamValues): ResolvedConcatTr
 }
 
 /**
- * 为全部需桥接的交界合成确定性 2k 帧动态桥接片段，并逐镜回嵌或规范化，输出可直接 -c copy 拼接的路径表。
+ * 为全部需桥接的交界在独立本轮临时目录中合成按交界序号命名的 2k 帧动态桥接片段（零碰撞、并发隔离），
+ * 并逐镜回嵌或规范化，输出可直接 -c copy 拼接的路径表。
  */
 export async function buildBridgedClipPaths(opts: {
   inputs: readonly concat.Input[];
@@ -76,47 +78,58 @@ export async function buildBridgedClipPaths(opts: {
   const { inputs, bridges, needsNormalize, destinations, target, runner, framesOf, signal } = opts;
   const inputById = new Map(inputs.map((x) => [x.id, x]));
   const clipSlices = new Map<string, { head?: concat.SeamBlend; tail?: concat.SeamBlend }>();
+  let bridgeRunDir: string | null = null;
 
-  for (const bridge of bridges) {
-    const a = inputById.get(bridge.from)!;
-    const b = inputById.get(bridge.to)!;
-    const prim = bridge.decision.transition_primitive as mediaprobe.TransitionBridgePrimitive;
-    const k = bridge.decision.half_window_frames;
-    const bridgePath = path.join(destinations, 'seams', `${bridge.from}__${bridge.to}__${prim}.mp4`);
-    await runner.synthesizeSeamBridge(
-      {
-        fromPath: a.path,
-        toPath: b.path,
-        fromFrames: bridge.fromFrames,
-        toFrames: bridge.toFrames,
-        halfWindowFrames: k,
-        primitive: prim,
-        destPath: bridgePath,
-      },
-      target,
-      signal,
-    );
-    const slice: concat.SeamBlend = { bridgePath, halfWindowFrames: k };
-    clipSlices.set(bridge.from, { ...clipSlices.get(bridge.from), tail: slice });
-    clipSlices.set(bridge.to, { ...clipSlices.get(bridge.to), head: slice });
-  }
+  try {
+    if (bridges.length > 0) {
+      fs.mkdirSync(destinations, { recursive: true });
+      bridgeRunDir = fs.mkdtempSync(path.join(destinations, '.seams-run-'));
+    }
 
-  const paths: string[] = [];
-  for (const input of inputs) {
-    const slices = clipSlices.get(input.id);
-    if (slices) {
+    for (let idx = 0; idx < bridges.length; idx++) {
+      const bridge = bridges[idx]!;
+      const a = inputById.get(bridge.from)!;
+      const b = inputById.get(bridge.to)!;
+      const prim = bridge.decision.transition_primitive as mediaprobe.TransitionBridgePrimitive;
+      const k = bridge.decision.half_window_frames;
+      const bridgePath = path.join(bridgeRunDir!, `bridge-${String(idx).padStart(4, '0')}-${prim}.mp4`);
+      await runner.synthesizeSeamBridge(
+        {
+          fromPath: a.path,
+          toPath: b.path,
+          fromFrames: bridge.fromFrames,
+          toFrames: bridge.toFrames,
+          halfWindowFrames: k,
+          primitive: prim,
+          destPath: bridgePath,
+        },
+        target,
+        signal,
+      );
+      const slice: concat.SeamBlend = { bridgePath, halfWindowFrames: k };
+      clipSlices.set(bridge.from, { ...clipSlices.get(bridge.from), tail: slice });
+      clipSlices.set(bridge.to, { ...clipSlices.get(bridge.to), head: slice });
+    }
+
+    const paths: string[] = [];
+    for (const input of inputs) {
+      const slices = clipSlices.get(input.id);
+      if (slices) {
+        const dest = path.join(destinations, `${input.id}.mp4`);
+        await runner.smoothSeams(input.path, dest, target, { ...slices, totalFrames: framesOf(input) }, signal);
+        paths.push(dest);
+        continue;
+      }
+      if (!needsNormalize.has(input.id)) {
+        paths.push(input.path);
+        continue;
+      }
       const dest = path.join(destinations, `${input.id}.mp4`);
-      await runner.smoothSeams(input.path, dest, target, { ...slices, totalFrames: framesOf(input) }, signal);
+      await runner.normalize(input.path, dest, target, signal);
       paths.push(dest);
-      continue;
     }
-    if (!needsNormalize.has(input.id)) {
-      paths.push(input.path);
-      continue;
-    }
-    const dest = path.join(destinations, `${input.id}.mp4`);
-    await runner.normalize(input.path, dest, target, signal);
-    paths.push(dest);
+    return paths;
+  } finally {
+    if (bridgeRunDir) fs.rmSync(bridgeRunDir, { recursive: true, force: true });
   }
-  return paths;
 }

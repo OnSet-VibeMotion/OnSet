@@ -314,4 +314,79 @@ describe('review concat.json unmasking', () => {
     expect(report.seam_degraded_count).toBe(1);
     expect(report.cuts[0]?.raw_difference).toBe(68);
   });
+
+  it('refuses cinema-bridge exemption on mismatched cut_frame or changed handoff device, and preserves seams_failed_count', () => {
+    const dir = mkTmp();
+    const video = path.join(dir, 'silent-master.mp4');
+    fs.writeFileSync(video, 'cinema-bridge-master');
+    const sha = hashVideoSha256Sync(video)!;
+    writeConcatReceiptJSON(
+      makeReceipt({
+        out: video,
+        video_sha256: sha,
+        seams_checked: true,
+        degraded: false,
+        degraded_ratio: 0,
+        unverified_handoffs: [{ from: 's1', to: 's2', device: 'pan', reason: 'seams_failed', raw_difference: 64 }],
+        smoothed: [
+          {
+            from: 's1',
+            to: 's2',
+            cut_frame: 30,
+            device: 'pan',
+            raw_difference: 64,
+            difference: 64,
+            fallback_mode: 'cinema_whip_pan',
+            transition_engine: 'ffmpeg_moving_bridge',
+            transition_primitive: 'whip_pan',
+            cinema_compliant: true,
+            degraded: false,
+          },
+        ],
+      }),
+      path.join(dir, 'concat.json'),
+    );
+
+    // 1) Shifted cut_frame (15 vs recorded 30): MUST NOT exempt measured break at frame 15!
+    const shifted = run(new FakeProber(makeMedia(2, false), 60, new Map([[0.5, 62]])), {
+      video,
+      fps: 30,
+      silent: true,
+      segments: [
+        { id: 's1', frames: 15 },
+        { id: 's2', frames: 45, handoff: 'pan' },
+      ],
+    });
+    expect(shifted.ok).toBe(false);
+    expect(shifted.seams_failed_count).toBe(1);
+    expect(handoffBroken(shifted.cuts[0]!)).toBe(true);
+
+    // 2) Changed handoff device (match vs recorded pan): MUST NOT exempt measured break!
+    const changedDevice = run(new FakeProber(makeMedia(2, false), 60, new Map([[1, 62]])), {
+      video,
+      fps: 30,
+      silent: true,
+      segments: [
+        { id: 's1', frames: 30 },
+        { id: 's2', frames: 30, handoff: 'match' },
+      ],
+    });
+    expect(changedDevice.ok).toBe(false);
+    expect(changedDevice.seams_failed_count).toBe(1);
+    expect(handoffBroken(changedDevice.cuts[0]!)).toBe(true);
+
+    // 3) Matching cut_frame=30 & device=pan: cinema bridge exempts high-velocity midpoint diff, while preserving seams_failed_count!
+    const matched = run(new FakeProber(makeMedia(2, false), 60, new Map([[1, 62]])), {
+      video,
+      fps: 30,
+      silent: true,
+      segments: [
+        { id: 's1', frames: 30 },
+        { id: 's2', frames: 30, handoff: 'pan' },
+      ],
+    });
+    expect(matched.ok).toBe(true);
+    expect(matched.seams_failed_count).toBe(1);
+    expect(handoffBroken(matched.cuts[0]!)).toBe(false);
+  });
 });

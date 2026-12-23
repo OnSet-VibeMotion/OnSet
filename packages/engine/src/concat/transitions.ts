@@ -182,12 +182,12 @@ function makeBridgeDecision(
       applyBridge: false,
       transition_engine: 'none',
       transition_primitive: 'clean_cut',
-      cinema_compliant: !meta.degraded,
-      degraded: meta.degraded,
+      cinema_compliant: false,
+      degraded: true,
       fallback_mode: 'clean_cut',
       half_window_frames: 0,
       duration_seconds: 0,
-      reason: '镜头帧数过短（≤3 帧），保留干净硬切以守住帧数不变性',
+      reason: '镜头帧数过短（≤3 帧），无法安全执行动态桥接，保留原样硬切与断裂核对',
     };
   }
   return {

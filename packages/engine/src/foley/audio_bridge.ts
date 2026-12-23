@@ -144,7 +144,8 @@ export function applySeamAudioBridgesToCues<T extends BridgableAudioCue>(
     MinSeamAudioBridgeSeconds,
     MaxSeamAudioBridgeSeconds,
   );
-  const targetSamples = Math.max(1, goRound(bridgeSec * sampleRate));
+  const minSamples = goRound(MinSeamAudioBridgeSeconds * sampleRate);
+  const targetSamples = Math.max(minSamples, goRound(bridgeSec * sampleRate));
   const cutTolerance = Math.max(1, Math.ceil(sampleRate / Math.max(1, opts.fps)));
   const bridges: SeamAudioBridgeRecord[] = [];
 
@@ -158,18 +159,14 @@ export function applySeamAudioBridgesToCues<T extends BridgableAudioCue>(
     const cutSample = origA.end;
     if (Math.abs(origB.start - cutSample) > cutTolerance) continue;
 
-    // 单侧桥接严格 < min(A, B) / 3，避免连续双切点相互挤压。
+    // 单侧桥接严格 < min(A, B) / 3，避免连续双切点相互挤压，同时在所有余量约束后严格满足 ≥ 0.3s 下限。
     const safeMax = Math.floor((Math.min(origA.length, origB.length) - 1) / 3);
-    if (safeMax < 1) continue;
+    if (safeMax < minSamples) continue;
     const desired = Math.min(targetSamples, safeMax);
 
-    const bSourceRoom =
-      b.sourceStart > 0
-        ? b.sourceStart
-        : b.sourceDurationSamples !== undefined
-          ? Math.max(0, b.sourceDurationSamples - (b.sourceStart + b.length))
-          : desired;
-    const jHeadroom = Math.min(desired, b.start, bSourceRoom);
+    // J-Cut 只能使用入镜床真实的前导余量（b.sourceStart），绝不把素材尾部余量当作前导以免平移床内事件时间。
+    const bPreRollRoom = Math.max(0, b.sourceStart);
+    const jHeadroom = Math.min(desired, b.start, bPreRollRoom);
 
     const aTimelineRoom = Math.max(0, totalSamples - (a.start + a.length));
     const aSourceRoom =
@@ -178,18 +175,21 @@ export function applySeamAudioBridgesToCues<T extends BridgableAudioCue>(
         : desired;
     const lHeadroom = Math.min(desired, aTimelineRoom, aSourceRoom);
 
+    const jValid = jHeadroom >= minSamples;
+    const lValid = lHeadroom >= minSamples;
+
     let chosen: 'j-cut' | 'l-cut' | null = null;
     if (mode === 'j-cut') {
-      if (jHeadroom > 0) chosen = 'j-cut';
+      if (jValid) chosen = 'j-cut';
     } else if (mode === 'l-cut') {
-      if (lHeadroom > 0) chosen = 'l-cut';
+      if (lValid) chosen = 'l-cut';
     } else {
-      // auto：双侧都有余量时优先 J-Cut（经典前导切入）并交替 L-Cut，单侧有余量时取可用侧。
-      if (jHeadroom > 0 && lHeadroom > 0) {
+      // auto：仅选择满足 ≥ 0.3s 下限的方向；双侧都满足时优先 J-Cut 并交替 L-Cut，均不足时旁通。
+      if (jValid && lValid) {
         chosen = bridges.length % 2 === 0 ? 'j-cut' : 'l-cut';
-      } else if (jHeadroom > 0) {
+      } else if (jValid) {
         chosen = 'j-cut';
-      } else if (lHeadroom > 0) {
+      } else if (lValid) {
         chosen = 'l-cut';
       }
     }
@@ -197,7 +197,7 @@ export function applySeamAudioBridgesToCues<T extends BridgableAudioCue>(
 
     if (chosen === 'j-cut') {
       const lead = jHeadroom;
-      if (b.sourceStart >= lead) b.sourceStart -= lead;
+      b.sourceStart -= lead;
       b.start -= lead;
       b.length += lead;
       b.fadeIn = Math.max(b.fadeIn, lead);

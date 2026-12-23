@@ -56,6 +56,8 @@ export interface SeamsReport {
 export interface ConcatSmoothedSeam {
   from: string;
   to: string;
+  /** 拼接时该交界在母版时间轴上的切点帧号（供 review 校验回执与当前计划切点一致）。 */
+  cut_frame?: number;
   device: string;
   style_shift?: string;
   motion_effects?: string[];

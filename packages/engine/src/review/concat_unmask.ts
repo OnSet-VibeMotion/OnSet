@@ -64,12 +64,19 @@ export function applyConcatReceipt(report: Report, options: Options, opts: Resol
   }
 
   const skippedCount = (receipt.unverified_handoffs ?? []).filter((u) => u.reason === 'seams_skipped').length;
+  const failedCount = (receipt.unverified_handoffs ?? []).filter((u) => u.reason === 'seams_failed').length;
   const degradedEntries = receipt.smoothed.filter((sm) => sm.degraded !== false);
   if (degradedEntries.length > 0) report.seam_degraded_count = degradedEntries.length;
   if (skippedCount > 0) {
     report.seams_skipped_count = skippedCount;
     report.hints.push(
       `拼接回执显示有 ${skippedCount} 处约定交接跳过了 scene_seams 修复，建议先运行 onset scene seams scenes/ --json 再重新拼接`,
+    );
+  }
+  if (failedCount > 0) {
+    report.seams_failed_count = failedCount;
+    report.hints.push(
+      `拼接回执显示有 ${failedCount} 处约定交接经 scene_seams 修复后仍未通过按帧核对，请检查 seams-report.json 并重渲染未接上的一侧`,
     );
   }
   for (const rw of receipt.restraint_warnings ?? []) {
@@ -93,8 +100,20 @@ export function applyConcatReceipt(report: Report, options: Options, opts: Resol
     const sm = smoothedByPair.get(key);
     if (!sm) continue;
     const rawDiff = typeof sm.raw_difference === 'number' ? sm.raw_difference : sm.difference;
-    const effectiveDevice = sm.device || cut.handoff;
+    const effectiveDevice = cut.handoff || sm.device;
     const isDegraded = sm.degraded !== false;
+    const bridgeExecuted = sm.transition_engine === 'ffmpeg_moving_bridge';
+    const cutFrameMatches = sm.cut_frame !== undefined && sm.cut_frame === cut.frame;
+    const handoffMatches = !cut.handoff || sm.device === cut.handoff;
+
+    // 回执与当前计划切点帧号或交接约定不一致时，绝不用旧桥接覆盖当前实测断层。
+    if (!isDegraded && (!bridgeExecuted || !cutFrameMatches || !handoffMatches)) {
+      report.hints.push(
+        `${cut.from} → ${cut.to} 交界（第 ${cut.frame} 帧）的拼接回执记录与当前计划切点或交接约定不一致，已保留当前实测断层检查`,
+      );
+      continue;
+    }
+
     cut.raw_difference = rawDiff;
     cut.fallback_mode = sm.fallback_mode;
     if (sm.transition_engine) cut.transition_engine = sm.transition_engine;
@@ -104,8 +123,7 @@ export function applyConcatReceipt(report: Report, options: Options, opts: Resol
 
     if (!isDegraded) {
       const prim = sm.transition_primitive || sm.fallback_mode;
-      // 高速动态转场（如 whip_pan）在切点中点天然具备高像素位移速率：
-      // 诚实的电影级桥接不应被静态逐像素差误判为断层，撤除 checkHandoff 的静态误报并转为提示。
+      // 仅对已执行、切点帧号与交接约定完全一致的电影级动态桥接（如 whip_pan）撤除静态像素差误报。
       if (sm.cinema_compliant === true) {
         const pairPrefix = `${cut.from} → ${cut.to} `;
         report.problems = report.problems.filter(

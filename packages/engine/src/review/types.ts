@@ -164,10 +164,12 @@ export interface Report {
   cut_continuity?: CutMotionContinuity[];
   /** 可选：由 blink-map.json 透出的帧间频闪/闪白探针摘要。 */
   blink_map?: BlinkMapSummary;
-  /** 可选：由 concat.json 透出的被 smoothSeams 静态叠化降级的交界数量。 */
+  /** 可选：由 concat.json 透出的被降级兜底的交界数量。 */
   seam_degraded_count?: number;
   /** 可选：由 concat.json 透出的跳过 scene_seams 的约定交界数量。 */
   seams_skipped_count?: number;
+  /** 可选：由 concat.json 透出的经 scene_seams 修复后仍失败的交界数量。 */
+  seams_failed_count?: number;
 }
 
 /** ReportSchemaVersion 是 Report 的结构版本。 */
@@ -237,6 +239,7 @@ export function reportToJSON(r: Report): unknown {
     blink_map: r.blink_map,
     seam_degraded_count: r.seam_degraded_count,
     seams_skipped_count: r.seams_skipped_count,
+    seams_failed_count: r.seams_failed_count,
   };
 }
 

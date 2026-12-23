@@ -127,7 +127,7 @@ describe('cinema transition dispatcher', () => {
     }
   });
 
-  it('clamps half-window k strictly below min(a.frames, b.frames) / 3', () => {
+  it('clamps half-window k strictly below min(a.frames, b.frames) / 3 and never exempts zero-window cuts', () => {
     expect(computeHalfWindowFrames(0.3, 30, 3, 30)).toBe(0);
     expect(computeHalfWindowFrames(0.3, 30, 4, 30)).toBe(1);
     expect(computeHalfWindowFrames(1.5, 30, 30, 30)).toBe(9);
@@ -135,6 +135,19 @@ describe('cinema transition dispatcher', () => {
     expect(computeHalfWindowFrames(1.5, 30, 31, 90)).toBe(10);
     expect(10).toBeLessThan(31 / 3);
     expect(computeHalfWindowFrames(0.3, 30, 90, 90)).toBe(5);
+
+    // Regression: 3-frame clip with device: pan and rawDifference: 64 cannot be bridged -> must NOT be cinema_compliant!
+    const unbridged = resolveTransitionDecision(
+      boundary({ device: 'pan', fromFrames: 3, toFrames: 30, rawDifference: 64 }),
+    );
+    expect(unbridged).toMatchObject({
+      applyBridge: false,
+      transition_engine: 'none',
+      transition_primitive: 'clean_cut',
+      cinema_compliant: false,
+      degraded: true,
+      half_window_frames: 0,
+    });
   });
 
   it('emits non-blocking restraint warnings when whip_pan > 3 or soft_dissolve > 2', () => {
