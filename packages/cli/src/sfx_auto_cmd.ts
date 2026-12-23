@@ -1,4 +1,5 @@
 /** CLI-only automatic motion foley and objective audio/visual sync verification. */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -8,7 +9,6 @@ import {
   renderAutoFoley,
   verifyMotionAudioSync,
 } from '@onset/engine/foley';
-import { atomicWrite } from '@onset/engine/fsutil';
 import { formatFixed } from '@onset/engine/gofmt';
 import { marshalIndent } from '@onset/engine/gojson';
 import { newToolchain } from '@onset/engine/mediaprobe';
@@ -43,7 +43,8 @@ function canonicalPath(file: string): string {
 function rejectPathConflicts(video: string, outputs: readonly (readonly [string, string])[]): void {
   const key = (file: string) => {
     const canonical = canonicalPath(file);
-    return process.platform === 'win32' || process.platform === 'darwin' ? canonical.toLowerCase() : canonical;
+    if (process.platform === 'darwin') return canonical.normalize('NFC').toLowerCase();
+    return process.platform === 'win32' ? canonical.toLowerCase() : canonical;
   };
   const claimed = new Map<string, string>([[key(video), '输入视频']]);
   for (const [label, file] of outputs) {
@@ -51,6 +52,84 @@ function rejectPathConflicts(video: string, outputs: readonly (readonly [string,
     const previous = claimed.get(canonical);
     if (previous) throw new ParamError(`${label}与${previous}不能指向同一路径：${file}`);
     claimed.set(canonical, label);
+  }
+}
+
+interface ArtifactWrite {
+  target: string;
+  data: string | Uint8Array;
+}
+interface PendingArtifact extends ArtifactWrite {
+  staged: string;
+  backup: string;
+  originalMoved: boolean;
+  published: boolean;
+}
+
+function removeQuietly(file: string): void {
+  try {
+    fs.rmSync(file, { force: true });
+  } catch {
+    // Cleanup failure must not hide a publication or rollback error.
+  }
+}
+
+/** Stage every artifact, then restore the whole previous set if any rename fails. */
+export function writeArtifactSet(artifacts: readonly ArtifactWrite[]): void {
+  const token = crypto.randomBytes(8).toString('hex');
+  const pending: PendingArtifact[] = artifacts.map((artifact, index) => {
+    const dir = path.dirname(artifact.target);
+    return {
+      ...artifact,
+      staged: path.join(dir, `.onset-auto-${token}-${index}.new`),
+      backup: path.join(dir, `.onset-auto-${token}-${index}.old`),
+      originalMoved: false,
+      published: false,
+    };
+  });
+  try {
+    for (const artifact of pending) {
+      fs.mkdirSync(path.dirname(artifact.target), { recursive: true });
+      fs.writeFileSync(artifact.staged, artifact.data, { mode: 0o644, flag: 'wx' });
+      fs.chmodSync(artifact.staged, 0o644);
+    }
+    for (const artifact of pending) {
+      const previous = fs.lstatSync(artifact.target, { throwIfNoEntry: false });
+      if (previous?.isDirectory()) throw new Error(`输出目标不能是目录：${artifact.target}`);
+      if (previous) {
+        fs.renameSync(artifact.target, artifact.backup);
+        artifact.originalMoved = true;
+      }
+      fs.renameSync(artifact.staged, artifact.target);
+      artifact.published = true;
+    }
+  } catch (error) {
+    const rollbackErrors: string[] = [];
+    for (const artifact of pending.toReversed()) {
+      if (artifact.published) {
+        try {
+          fs.rmSync(artifact.target, { force: true });
+        } catch (rollbackError) {
+          rollbackErrors.push(String(rollbackError));
+        }
+      }
+      if (artifact.originalMoved) {
+        try {
+          fs.renameSync(artifact.backup, artifact.target);
+          artifact.originalMoved = false;
+        } catch (rollbackError) {
+          rollbackErrors.push(String(rollbackError));
+        }
+      }
+    }
+    for (const artifact of pending) removeQuietly(artifact.staged);
+    const detail = error instanceof Error ? error.message : String(error);
+    const rollback = rollbackErrors.length ? `；回滚错误：${rollbackErrors.join('；')}` : '';
+    throw new Error(`发布拟音产物失败：${detail}${rollback}`, { cause: error });
+  }
+  for (const artifact of pending) {
+    removeQuietly(artifact.staged);
+    removeQuietly(artifact.backup);
   }
 }
 
@@ -102,18 +181,18 @@ defineOp({
     if (analyzed.events.events.length === 0) throw new ParamError('未检测到足够显著的运动峰，未生成自动拟音');
     const rendered = await renderAutoFoley({ analysis: analyzed.analysis, palette, toolchain, signal });
     signal.throwIfAborted();
-    fs.mkdirSync(path.dirname(wavPath), { recursive: true });
-    fs.mkdirSync(path.dirname(eventsPath), { recursive: true });
-    atomicWrite(wavPath, rendered.wav, 0o644);
-    atomicWrite(eventsPath, rendered.event_json, 0o644);
-    if (analysisPath) {
-      fs.mkdirSync(path.dirname(analysisPath), { recursive: true });
-      atomicWrite(
-        analysisPath,
-        `${marshalIndent({ ...analyzed.analysis, source_sha256: analyzed.source_sha256 }, '  ', false)}\n`,
-        0o644,
-      );
-    }
+    writeArtifactSet([
+      { target: wavPath, data: rendered.wav },
+      { target: eventsPath, data: rendered.event_json },
+      ...(analysisPath
+        ? [
+            {
+              target: analysisPath,
+              data: `${marshalIndent({ ...analyzed.analysis, source_sha256: analyzed.source_sha256 }, '  ', false)}\n`,
+            },
+          ]
+        : []),
+    ]);
     const data = {
       video,
       palette,
@@ -127,15 +206,16 @@ defineOp({
       sha256: rendered.sha256,
       integrated_lufs: rendered.integrated_lufs,
       true_peak_dbtp: rendered.true_peak_dbtp,
+      loudness_measured: rendered.loudness_measured,
       loudness_passed: rendered.loudness_passed,
     };
     out.write(
       `自动拟音完成：${data.event_count} 个运动事件，${palette}，${data.sample_rate}Hz / ${data.fps}fps（${data.samples_per_frame} 采样/帧）\n`,
     );
     out.write(`WAV：${wavPath}\n事件：${eventsPath}\nSHA-256：${rendered.sha256}\n`);
-    out.write(
-      `EBU R128：${formatFixed(rendered.integrated_lufs, 2)} LUFS，真峰 ${formatFixed(rendered.true_peak_dbtp, 2)} dBTP\n`,
-    );
+    const integratedText =
+      rendered.integrated_lufs === null ? '未测量' : `${formatFixed(rendered.integrated_lufs, 2)} LUFS`;
+    out.write(`EBU R128：${integratedText}，真峰 ${formatFixed(rendered.true_peak_dbtp, 2)} dBTP\n`);
     return { data };
   },
 });

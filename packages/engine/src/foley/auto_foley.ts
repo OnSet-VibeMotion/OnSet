@@ -72,11 +72,12 @@ export interface AutoFoleyRenderResult {
   sha256: string;
   events: AutoFoleyEventsDocument;
   event_json: string;
-  integrated_lufs: number;
-  lra_lu: number;
+  integrated_lufs: number | null;
+  lra_lu: number | null;
   true_peak_dbtp: number;
   ceiling_db: number;
-  loudness_passed: boolean;
+  loudness_measured: boolean;
+  loudness_passed: boolean | null;
 }
 export interface RenderAutoFoleyOptions extends AutoFoleyInput {
   toolchain?: Toolchain;
@@ -156,24 +157,28 @@ export async function renderAutoFoley(options: RenderAutoFoleyOptions): Promise<
   }
   const ceilingDb = options.ceilingDb ?? BaseSfxTargetTruePeakDB;
   const mastered = finalizeBusToWav(bus, spans, sampleRate, ceilingDb, true);
-  let loudness = { integrated_lufs: -120, lra_lu: 0, true_peak_dbtp: mastered.metrics.true_peak_dbtp };
-  if (options.toolchain && events.events.length > 0)
-    loudness = await measureWavBuffer(options.toolchain, mastered.wav, options.signal);
+  const loudness =
+    options.toolchain && events.events.length > 0
+      ? await measureWavBuffer(options.toolchain, mastered.wav, options.signal)
+      : null;
   options.signal?.throwIfAborted();
   const round2 = (value: number) => Number(formatFixed(value, 2));
-  const integrated = round2(loudness.integrated_lufs);
-  const truePeak = round2(Math.max(loudness.true_peak_dbtp, mastered.metrics.true_peak_dbtp));
-  const passed = truePeak <= ceilingDb + 0.01 && (!options.toolchain || integrated > -100);
-  if (!passed) throw new Error(`自动拟音母带未通过电平护栏：真峰 ${truePeak} dBTP / 响度 ${integrated} LUFS`);
+  const integrated = loudness ? round2(loudness.integrated_lufs) : null;
+  const truePeak = round2(Math.max(loudness?.true_peak_dbtp ?? -Infinity, mastered.metrics.true_peak_dbtp));
+  const loudnessPassed = integrated === null ? null : integrated > -100;
+  if (truePeak > ceilingDb + 0.01 || loudnessPassed === false) {
+    throw new Error(`自动拟音母带未通过电平护栏：真峰 ${truePeak} dBTP / 响度 ${integrated ?? '未测量'} LUFS`);
+  }
   return {
     wav: mastered.wav,
     sha256: crypto.createHash('sha256').update(mastered.wav).digest('hex'),
     events,
     event_json: serializeAutoFoleyEvents(events),
     integrated_lufs: integrated,
-    lra_lu: round2(loudness.lra_lu),
+    lra_lu: loudness ? round2(loudness.lra_lu) : null,
     true_peak_dbtp: truePeak,
     ceiling_db: ceilingDb,
-    loudness_passed: passed,
+    loudness_measured: loudness !== null,
+    loudness_passed: loudnessPassed,
   };
 }

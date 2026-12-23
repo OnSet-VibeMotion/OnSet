@@ -147,7 +147,10 @@ describe('automatic harmonic foley and sync DSP', () => {
       expect(metrics.channels).toBe(2);
       expect(metrics.duration_seconds).toBe(2);
       expect(metrics.true_peak_dbtp, palette).toBeLessThanOrEqual(-1.5);
-      expect(first.loudness_passed).toBe(true);
+      expect(first.loudness_measured).toBe(false);
+      expect(first.integrated_lufs).toBeNull();
+      expect(first.lra_lu).toBeNull();
+      expect(first.loudness_passed).toBeNull();
     }
   });
 
@@ -228,6 +231,49 @@ describe('automatic harmonic foley and sync DSP', () => {
     expect(early.summary).toMatchObject({ matched_events: 1, mean_offset_ms: -120, passed: true });
   });
 
+  it('prefers the fully in-tolerance alignment when total match counts tie', () => {
+    const input: MotionPeakAnalysis = {
+      ...analysis,
+      motion_peaks: [120, 300, 400].map((time_ms, index) => ({
+        ...analysis.motion_peaks[index]!,
+        time_ms,
+      })),
+    };
+    const transients = [140, 251, 380, 460].map((time_ms) => ({ time_ms, rms_db: -12, prominence_db: 12 }));
+    const matched = matchMotionTransients(input, transients, 50);
+    expect(matched.matches.map((match) => match.audio_time_ms)).toEqual([140, 251, 380]);
+    expect(matched.matches.map((match) => match.offset_ms)).toEqual([20, -49, -20]);
+    expect(matched.summary).toMatchObject({ matched_events: 3, unmatched_events: 0, passed: true });
+  });
+
+  it('stores only sparse candidates without losing a late match in distant event streams', () => {
+    // The former dense decision matrix would allocate about 648 MB for these dimensions.
+    const distant: MotionPeakAnalysis = {
+      ...analysis,
+      frame_count: 18_000,
+      motion_peaks: Array.from({ length: 18_000 }, (_, frame) => ({
+        ...analysis.motion_peaks[0]!,
+        frame,
+        time_ms: frame * 1000,
+      })),
+    };
+    const transients = Array.from({ length: 36_000 }, (_, index) => ({
+      time_ms: index * 1000 + 400,
+      rms_db: -12,
+      prominence_db: 12,
+    }));
+    transients.splice(17_999, 0, { time_ms: 17_999_000, rms_db: -12, prominence_db: 12 });
+    const matched = matchMotionTransients(distant, transients, 50);
+    expect(matched.summary).toMatchObject({ matched_events: 1, unmatched_events: 17_999, passed: false });
+    expect(matched.matches.slice(0, -1).every((match) => match.status === 'unmatched')).toBe(true);
+    expect(matched.matches[17_999]).toMatchObject({
+      motion_frame: 17_999,
+      audio_time_ms: 17_999_000,
+      offset_ms: 0,
+      status: 'matched',
+    });
+  });
+
   it('computes RMS envelope and finite normalized spectral balance', () => {
     const samples = new Float32Array(8192);
     for (let i = 0; i < samples.length; i++) samples[i] = 0.3 * Math.sin((2 * Math.PI * 500 * i) / 48_000);
@@ -266,6 +312,7 @@ describe('real FFmpeg auto foley / AV sync integration', () => {
       const rendered = await renderAutoFoley({ analysis: analyzed.analysis, palette: 'glass-bell', toolchain });
       expect(rendered.true_peak_dbtp).toBeLessThanOrEqual(-1.5);
       expect(rendered.integrated_lufs).toBeGreaterThan(-100);
+      expect(rendered.loudness_measured).toBe(true);
       expect(rendered.loudness_passed).toBe(true);
       const wav = path.join(dir, 'auto.wav');
       fs.writeFileSync(wav, rendered.wav);

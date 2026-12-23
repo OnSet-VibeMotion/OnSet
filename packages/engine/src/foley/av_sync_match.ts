@@ -29,7 +29,25 @@ export interface AVSyncSummary {
 }
 
 const round3 = (n: number) => Number(formatFixed(n, 3));
-type Score = { count: number; cost: number };
+type Score = { count: number; inTol: number; cost: number };
+type Chain = { mi: number; ai: number; score: Score; parent: Chain | null };
+
+function preferScore(candidate: Score, current: Score): boolean {
+  if (candidate.count !== current.count) return candidate.count > current.count;
+  if (candidate.inTol !== current.inTol) return candidate.inTol > current.inTol;
+  return candidate.cost < current.cost - 1e-9 || Math.abs(candidate.cost - current.cost) <= 1e-9;
+}
+
+function lowerBound(values: readonly number[], target: number, equalGoesRight = false): number {
+  let low = 0;
+  let high = values.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (values[middle]! < target || (equalGoesRight && values[middle] === target)) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
 
 /** Ordered one-to-one alignment; consensus prevents coherent delays from cross-assigning hits. */
 export function matchMotionTransients(
@@ -42,12 +60,18 @@ export function matchMotionTransients(
   const afterMs = Math.max(DefaultAVSyncSearchAfterMs, toleranceMs);
   const offsetAt = (mi: number, ai: number) => transients[ai]!.time_ms - motion.motion_peaks[mi]!.time_ms;
   const eligible = (offset: number) => offset >= -beforeMs && offset <= afterMs;
-
+  const audioTimes = transients.map((transient) => transient.time_ms);
+  const candidateAudio: number[][] = [];
   const votes = new Map<number, { count: number; keys: Set<string> }>();
   for (let mi = 0; mi < motion.motion_peaks.length; mi++) {
-    for (let ai = 0; ai < transients.length; ai++) {
+    const peak = motion.motion_peaks[mi]!;
+    const start = lowerBound(audioTimes, peak.time_ms - beforeMs);
+    const end = lowerBound(audioTimes, peak.time_ms + afterMs, true);
+    const candidates: number[] = [];
+    for (let ai = start; ai < end; ai++) {
       const offset = offsetAt(mi, ai);
       if (!eligible(offset)) continue;
+      candidates.push(ai);
       const bin = Math.round(offset);
       const key = `${mi}:${bin}`;
       const vote = votes.get(bin) ?? { count: 0, keys: new Set<string>() };
@@ -57,6 +81,7 @@ export function matchMotionTransients(
         votes.set(bin, vote);
       }
     }
+    candidateAudio.push(candidates);
   }
   let consensus = 0;
   let bestVotes = 0;
@@ -67,56 +92,50 @@ export function matchMotionTransients(
     }
   }
 
-  // Dynamic programming maximizes matches, then minimizes distance to consensus without crossing pairs.
+  // A majority delayed beyond tolerance is a coherent lag, not incidental in-tolerance cross-assignments.
+  const delayedConsensus =
+    bestVotes > 1 && bestVotes * 2 >= motion.motion_peaks.length && Math.abs(consensus) > toleranceMs;
+
+  // Each sparse state is one legal pair. Fenwick prefix bests skip all out-of-window pairs and free skips.
   const audioCount = transients.length;
-  const decisions = Array.from({ length: motion.motion_peaks.length + 1 }, () => new Uint8Array(audioCount + 1));
-  let previous: Score[] = Array.from({ length: audioCount + 1 }, () => ({ count: 0, cost: 0 }));
-  for (let mi = 1; mi <= motion.motion_peaks.length; mi++) {
-    const current: Score[] = [{ count: 0, cost: 0 }];
-    for (let ai = 1; ai <= audioCount; ai++) {
-      let best = previous[ai]!;
-      let decision = 1; // Skip this visual event.
-      const skipAudio = current[ai - 1]!;
-      if (skipAudio.count > best.count || (skipAudio.count === best.count && skipAudio.cost < best.cost - 1e-9)) {
-        best = skipAudio;
-        decision = 2;
+  const prefixBest: (Chain | null)[] = Array.from({ length: audioCount + 1 }, () => null);
+  let best: Chain | null = null;
+  for (let mi = 0; mi < candidateAudio.length; mi++) {
+    const row: Chain[] = [];
+    for (const ai of candidateAudio[mi]!) {
+      const offset = offsetAt(mi, ai);
+      if (delayedConsensus && Math.abs(offset - consensus) > toleranceMs) continue;
+      let parent: Chain | null = null;
+      for (let index = ai; index > 0; index -= index & -index) {
+        const candidate = prefixBest[index]!;
+        if (candidate && (!parent || preferScore(candidate.score, parent.score))) parent = candidate;
       }
-      const offset = offsetAt(mi - 1, ai - 1);
-      if (eligible(offset)) {
-        const before = previous[ai - 1]!;
-        const matched = {
+      const before = parent?.score ?? { count: 0, inTol: 0, cost: 0 };
+      const state: Chain = {
+        mi,
+        ai,
+        parent,
+        score: {
           count: before.count + 1,
+          inTol: before.inTol + (Math.abs(offset) <= toleranceMs ? 1 : 0),
           cost: before.cost + Math.abs(offset - consensus) + Math.abs(offset) * 1e-6,
-        };
-        if (
-          matched.count > best.count ||
-          (matched.count === best.count &&
-            (matched.cost < best.cost - 1e-9 || Math.abs(matched.cost - best.cost) <= 1e-9))
-        ) {
-          best = matched;
-          decision = 3;
-        }
-      }
-      current.push(best);
-      decisions[mi]![ai] = decision;
+        },
+      };
+      row.push(state);
+      if (!best || preferScore(state.score, best.score)) best = state;
     }
-    previous = current;
+    // Do not expose states from this visual event to other pairs in the same row.
+    for (const state of row) {
+      for (let index = state.ai + 1; index <= audioCount; index += index & -index) {
+        const current = prefixBest[index];
+        if (!current || preferScore(state.score, current.score)) prefixBest[index] = state;
+      }
+    }
   }
 
   const selected = new Map<number, { ai: number; offset: number }>();
-  let mi = motion.motion_peaks.length;
-  let ai = audioCount;
-  while (mi > 0 && ai > 0) {
-    const decision = decisions[mi]![ai];
-    if (decision === 3) {
-      selected.set(mi - 1, { ai: ai - 1, offset: offsetAt(mi - 1, ai - 1) });
-      mi--;
-      ai--;
-    } else if (decision === 2) {
-      ai--;
-    } else {
-      mi--;
-    }
+  for (let state = best; state; state = state.parent) {
+    selected.set(state.mi, { ai: state.ai, offset: offsetAt(state.mi, state.ai) });
   }
   const matches = motion.motion_peaks.map((peak, index): AVSyncMatch => {
     const match = selected.get(index);

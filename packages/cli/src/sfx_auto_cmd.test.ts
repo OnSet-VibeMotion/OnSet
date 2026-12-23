@@ -3,9 +3,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { measurePcm16Metrics } from '@onset/engine/baseassets';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { execute } from './cli';
 import { findOp } from './ops/op';
+import { writeArtifactSet } from './sfx_auto_cmd';
 import { Buffer, hasFfmpeg, tempDir } from './testutil';
 import { describeToolCatalog, describeTools } from './toolsmcp';
 import { CompactCoreOps } from './toolsmcp_policy';
@@ -163,6 +164,51 @@ describe('CLI-only automatic foley operations', () => {
       expect(aliasCollision.code).toBe(1);
       expect(JSON.parse(aliasCollision.stdout).error).toContain('同一路径');
     }
+  });
+
+  it.runIf(process.platform === 'darwin')('rejects NFC and NFD aliases of the same APFS output', async () => {
+    const dir = tempDir();
+    const video = path.join(dir, 'input.mp4');
+    fs.writeFileSync(video, 'source');
+    const nfc = path.join(dir, 'caf\u00e9.wav');
+    const nfd = path.join(dir, 'cafe\u0301.wav');
+    const result = await runCli(['sfx', 'auto', video, '--out', nfc, '--events-out', nfd, '--json']);
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.stdout).error).toContain('同一路径');
+    expect(fs.readdirSync(dir)).toEqual(['input.mp4']);
+  });
+
+  it('rolls back every artifact when a later commit rename fails', () => {
+    const dir = tempDir();
+    const targets = ['first.wav', 'events.json', 'analysis.json'].map((name) => path.join(dir, name));
+    const originals = ['wav-original', 'events-original', 'analysis-original'];
+    const modes = [0o600, 0o640, 0o604];
+    for (const [index, target] of targets.entries()) {
+      fs.writeFileSync(target, originals[index], { mode: modes[index] });
+      fs.chmodSync(target, modes[index]!);
+    }
+    const originalRename = fs.renameSync;
+    let injected = false;
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (!injected && String(from).endsWith('.new') && to === targets[2]) {
+        injected = true;
+        throw new Error('injected publication failure');
+      }
+      originalRename(from, to);
+    });
+    try {
+      expect(() =>
+        writeArtifactSet(targets.map((target, index) => ({ target, data: `replacement-${index}` }))),
+      ).toThrow('injected publication failure');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(injected).toBe(true);
+    for (const [index, target] of targets.entries()) {
+      expect(fs.readFileSync(target, 'utf8')).toBe(originals[index]);
+      if (process.platform !== 'win32') expect(fs.statSync(target).mode & 0o777).toBe(modes[index]);
+    }
+    expect(fs.readdirSync(dir).filter((name) => name.startsWith('.onset-auto-'))).toEqual([]);
   });
 
   it.skipIf(!hasFfmpeg)(
