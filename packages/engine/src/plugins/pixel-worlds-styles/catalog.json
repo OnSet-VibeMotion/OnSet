@@ -1,0 +1,98 @@
+{
+  "source": "pixel-worlds",
+  "license": "MIT",
+  "upstream": "aimrdy/pixel-worlds",
+  "version": "pixel-worlds@0.1.0",
+  "commit": "6a45cad2c6d171f6ebcdc3279285c9bfb8f9ff08",
+  "three_version": "0.187.0",
+  "styles": [
+    {
+      "slug": "diorama-cel-3d",
+      "order": "01",
+      "template": "template-cel-3d.html",
+      "cn": "浮岛立方体·赛璐璐墨线",
+      "en": "Pixel Worlds Cel-Outlined Diorama Cube",
+      "category_cn": "浮岛像素",
+      "category_en": "Pixel Worlds",
+      "uses": ["世界观叙事", "奇幻与科幻解说", "微缩故事片", "产品剖面演示"],
+      "summary": "离线 Three.js 悬浮 3D 等距浮岛立方体：四面独立剖面洞穴 + 顶部动画场景（发光古树、漂浮水晶、确定性水面涟漪与植被微风），日系赛璐璐 3 阶色带 + 反转法线墨线 + 柔焦辉光 + 悬浮呼吸与火花粒子。",
+      "tags": ["three.js", "3d", "cel-shading", "diorama", "cutaway-cube", "mit"],
+      "engine_contract": {
+        "required": ["threejs"],
+        "severity": "error",
+        "note": "必须使用离线 three@0.187.0 + onset-fx（createStageHost / createCelMaterial / createOutlineMesh）与本地 pixel-worlds/diorama-kit.js 构建真实 3D 浮岛立方体；严禁 CSS preserve-3d / rotateX / rotateY 伪装等距 3D。"
+      },
+      "motion_effects": ["motion-prompt:010", "motion-prompt:033", "motion-prompt:016"],
+      "palette": {
+        "bg": "#222B4D",
+        "surface": "#7CBC64",
+        "primary": "#9A6B47",
+        "secondary": "#6C617A",
+        "accent": "#FFE07D",
+        "ink": "#1B1730"
+      },
+      "typography": "清新圆润的无衬线粗体 + 深靛蓝微描边；场景内只在浮岛侧面或顶部放短标牌（≤ 6 字），长解说由 SceneKit.captions 叠于下三分之一安全区。",
+      "composition": "中长焦微缩透视（FOV 32°–36°）+ 等距方位轨道运镜；浮岛占画面 55%–70% 居中或偏上，四面剖面洞穴正对镜头（每 90° 切换一面）；9:16 竖屏自动抬高构图避让字幕，3:4 适当拉远轨道半径。",
+      "texture": "草皮/土壤/岩石/基岩 4 阶色带 + 反转法线墨线外壳（0.03–0.045 厚度）+ 阴影半调网点（halftone 6.5×、opacity 0.22）+ 漂浮水晶 emissive 柔焦辉光。",
+      "motion_grammar": "整岛闭式 f(t) 悬浮呼吸（amplitude 0.28、period 4s）+ 微自转；水面涟漪/植被微风/火花粒子全部由 t 严格驱动；相机确定性轨道横移 ±28°。",
+      "recipes": {
+        "transition": "浮岛随轨道转向另一面剖面洞穴时切入下一镜；或通过发光水晶扩张 Bloom 闪光完成转场。",
+        "impact": "关键叙事节点同步点亮浮岛顶部古树 emissive + 火花粒子 burst，触发柔和 Bloom 绽放。",
+        "camera": "PerspectiveCamera 缓慢轨道环绕（angle -0.28 → +0.28 rad），竖屏自动放大轨道半径至 17.5。",
+        "grain": "0.012 外部 uTime 驱动细胶片颗粒 + 柔暗角收口，赛璐璐色带保持干净硬边。",
+        "secondary": "pixel-worlds/diorama-kit.js 的 createSparkEmitter 闭式星尘、createFoliage 闭式植被微风、createWaterPlane 闭式涟漪按 f(t) 持续流转。"
+      },
+      "taboos": [
+        "严禁用 CSS preserve-3d / perspective / rotateX / rotateY 伪装 3D 等距浮岛",
+        "严禁引用外网 CDN（必须经 ./vendor/three/ 与 ./vendor/onset-fx/ 离线加载）",
+        "严禁在场景脚本中使用 Math.random()、Date.now()、performance.now() 或 requestAnimationFrame",
+        "严禁破坏四面剖面洞穴的 4 分层色带（草皮/土壤/岩石/基岩）",
+        "严禁在镜头内输出音轨或调用 WebAudio（镜头必须静音）"
+      ]
+    },
+    {
+      "slug": "diorama-pixel-3d",
+      "order": "02",
+      "template": "template-pixel-3d.html",
+      "cn": "浮岛立方体·真像素量化",
+      "en": "Pixel Worlds True Pixelart Diorama Cube",
+      "category_cn": "浮岛像素",
+      "category_en": "Pixel Worlds",
+      "uses": ["复古科技短片", "游戏解说", "知识科普", "极客内容创作"],
+      "summary": "真 3D 浮岛立方体的硬边像素化版本：低分辨率渲染目标 + Bayer 4×4 有序抖动 + 16 色 Oklab 色板量化 + 等距正交相机，呈现锐利像素颗粒与复古游戏美术质感。",
+      "tags": ["three.js", "3d", "pixel-art", "palette-quantization", "bayer-dither", "isometric", "mit"],
+      "engine_contract": {
+        "required": ["threejs"],
+        "severity": "error",
+        "note": "必须使用离线 three@0.187.0 + 本地 pixel-worlds/diorama-kit.js 的 createPixelartPass（Bayer 4×4 抖动 + 16 色量化后处理）渲染真实低分辨率像素化 3D 浮岛；严禁用 CSS image-rendering: pixelated 单独特效伪装。"
+      },
+      "motion_effects": ["motion-prompt:030", "motion-prompt:143", "motion-prompt:016"],
+      "palette": {
+        "bg": "#0D1B2A",
+        "surface": "#7CBC64",
+        "primary": "#9A6B47",
+        "secondary": "#778DA9",
+        "accent": "#E9C46A",
+        "ink": "#1B263B"
+      },
+      "typography": "像素点阵字优先（scene-kit 内置位图字体），场景内只在浮岛侧面或顶部放极短标牌（≤ 4 字）；解说字幕用 SceneKit.captions 并强制整数像素缩放，禁止亚像素混叠。",
+      "composition": "等距正交相机（OrthographicCamera）+ 慢速轨道 ±30° 环绕；浮岛占画面 50%–65% 居中偏上，9:16 竖屏自动放大轨道半径至 11.5；所有位移按整数艺术像素推进，避免半像素 shimmer。",
+      "texture": "MeshBasicMaterial 平涂色块（关闭抗锯齿 + 阴影）+ WebGLRenderTarget 低分辨率（画幅 ÷ 3）NearestFilter 采样 + Bayer 4×4 有序抖动 + 16 色 Oklab 调色板量化后处理。",
+      "motion_grammar": "整岛闭式 f(t) 悬浮呼吸（amplitude 0.32、period 3.6s）+ 微自转；所有相机/粒子/水面更新严格绑定 t，整数像素锁步推进；9:16 与 16:9 自动适配。",
+      "recipes": {
+        "transition": "浮岛环绕轨道切换剖面时下一镜接入；或通过 Bayer 阈值反向侵蚀完成像素风溶解转场。",
+        "impact": "关键节点提高 crystal emissive 让对应像素格突破量化色板至 accent 色，配合粒子 burst 营造像素闪光。",
+        "camera": "OrthographicCamera 等距轨道环绕（angle -0.3 → +0.3 rad），垂直方向严格整数像素微漂（sin(t) * 0.3）。",
+        "grain": "无额外胶片颗粒；颗粒感完全由 Bayer 4×4 有序抖动在量化阶段产生（ditherStrength 0.55）。",
+        "secondary": "createSparkEmitter 像素火花、createFoliage 闭式植被、createWaterPlane 像素涟漪按 f(t) 流转，全部平涂色块参与量化。"
+      },
+      "taboos": [
+        "严禁在 pixelart 风格里开启抗锯齿、阴影贴图或 onset-fx 默认 cel 后处理",
+        "严禁引用外网 CDN 或远程字体（必须经 ./vendor/three/ 离线加载）",
+        "严禁使用 Math.random()、Date.now()、performance.now() 或 requestAnimationFrame",
+        "严禁绕过 createPixelartPass 直接渲染原始 3D 场景（会破坏色板量化一致性）",
+        "严禁在镜头内输出音轨或调用 WebAudio（镜头必须静音）"
+      ]
+    }
+  ]
+}

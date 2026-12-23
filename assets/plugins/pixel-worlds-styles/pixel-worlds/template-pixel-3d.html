@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pixel Worlds — True Pixelart Diorama Cube</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #0d1b2a; image-rendering: pixelated; }
+  #root { position: relative; width: __W__px; height: __H__px; overflow: hidden; }
+  #c { display: block; width: 100%; height: 100%; image-rendering: pixelated; image-rendering: crisp-edges; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three/three.module.js",
+    "three/addons/": "./vendor/three/addons/",
+    "onset-fx/": "./vendor/onset-fx/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-duration="__DUR__" data-width="__W__" data-height="__H__" data-no-timeline>
+  <canvas id="c" width="__W__" height="__H__"></canvas>
+</div>
+<script src="./onset-scene.js"></script>
+<script src="./scene-kit.js"></script>
+<script type="module">
+import * as THREE from 'three';
+import { createStageHost, playStage } from 'onset-fx/stage-host.js';
+import {
+  buildCutawayCube,
+  createWaterPlane,
+  createFoliage,
+  createSparkEmitter,
+  applyFloatingBreath,
+  createPixelartPass,
+} from './pixel-worlds/diorama-kit.js';
+
+// 真像素风格：低分辨率渲染 + Bayer 4×4 有序抖动 + 16 色色板量化后处理。
+const PIXEL_PALETTE = [
+  '#0d1b2a', '#1b263b', '#415a77', '#778da9',
+  '#e0e1dd', '#ffffff', '#f4a261', '#e76f51',
+  '#2a9d8f', '#264653', '#e9c46a', '#ffe07d',
+  '#7cbc64', '#3f7032', '#9a6b47', '#4b3020',
+];
+
+playStage(() => {
+  // 1. 关闭 onset-fx 默认 cel 后处理：像素管线接管最终着色。
+  const stage = createStageHost({
+    canvas: document.getElementById('c'),
+    background: '#0d1b2a',
+    cameraType: 'orthographic',
+    orthoSize: 5.0,
+    cameraPosition: [10, 9, 10],
+    cameraTarget: [0, 0.6, 0],
+    antialias: false, // 像素艺术必须关抗锯齿。
+    shadows: false,
+    post: null,
+  });
+
+  const { scene, camera, renderer, target } = stage;
+
+  // 2. 像素后处理 pass（Bayer 抖动 + 16 色量化）。
+  const pixelPass = createPixelartPass(renderer, {
+    pixelScale: 3,
+    palette: PIXEL_PALETTE,
+    ditherStrength: 0.55,
+  });
+  pixelPass.setSize(stage.frame.width, stage.frame.height);
+
+  // 3. 浮岛根组。
+  const island = new THREE.Group();
+  island.name = 'pixel-worlds-pixel-island';
+  scene.add(island);
+
+  // 4. 四面剖面洞穴的浮岛立方体（像素风严格平涂色块）。
+  const cube = buildCutawayCube({
+    size: 6.4,
+    depth: 4.25,
+    seed: 11,
+    palette: {
+      grass: '#7cbc64', grassDark: '#3f7032',
+      soil: '#9a6b47', soilDark: '#4b3020',
+      rock: '#778da9', rockDark: '#415a77',
+      bedrock: '#1b263b',
+      crystal: '#ffe07d',
+      water: '#2a9d8f',
+    },
+    caves: [
+      { f: 0, y: -3.3, w: 1.7, h: 1.6, d: 1.4, c: '#1b263b', crystals: 3 },
+      { f: 1, y: -3.3, w: 1.7, h: 1.6, d: 1.4, c: '#264653', crystals: 2 },
+      { f: 2, y: -3.3, w: 1.7, h: 1.6, d: 1.4, c: '#1b263b', crystals: 3 },
+      { f: 3, y: -3.3, w: 1.7, h: 1.6, d: 1.4, c: '#264653', crystals: 2 },
+    ],
+  });
+  island.add(cube);
+
+  // 5. 顶部主体：平涂色块的发光古树（像素风格无赛璐璐渐变）。
+  const flat = (color) => new THREE.MeshBasicMaterial({ color });
+  const addFlat = (geo, color, pos = [0, 0, 0]) => {
+    const m = new THREE.Mesh(geo, flat(color));
+    m.position.set(pos[0], pos[1], pos[2]);
+    island.add(m);
+    return m;
+  };
+
+  addFlat(new THREE.CylinderGeometry(0.18, 0.24, 1.8, 6), '#4b3020', [0, 0.9, 0]);
+  addFlat(new THREE.IcosahedronGeometry(0.85, 0), '#7cbc64', [0, 2.0, 0]);
+  addFlat(new THREE.IcosahedronGeometry(0.55, 0), '#3f7032', [0.4, 2.3, 0.2]);
+
+  const crystalPositions = [[1.6, 0.7, 0.6], [-1.4, 0.8, -0.9], [0.3, 0.6, -1.7]];
+  const crystals = crystalPositions.map((p) =>
+    addFlat(new THREE.OctahedronGeometry(0.32, 0), '#ffe07d', p),
+  );
+
+  // 6. 顶部水面（像素风更深色）。
+  const water = createWaterPlane({ size: 4.6, color: '#2a9d8f', ripple: 0.04, period: 2.4 });
+  water.mesh.position.set(-1.4, 0.02, 1.3);
+  island.add(water.mesh);
+
+  // 7. 顶部植被（闭式摇摆）。
+  const foliage = createFoliage({
+    ground: 0,
+    size: 5.2,
+    count: 18,
+    seed: 23,
+    palette: { leaf: '#7cbc64', leafDark: '#3f7032', trunk: '#4b3020' },
+  });
+  island.add(foliage.group);
+
+  // 8. 悬浮火花粒子（像素风更醒目的强调色）。
+  const sparks = createSparkEmitter({ count: 28, bounds: 5.6, color: '#e9c46a', seed: 19, speed: 0.3, lift: 0.7 });
+  island.add(sparks.mesh);
+
+  // 9. 悬浮呼吸 + 微自转（闭式 f(t)）。
+  const breathe = applyFloatingBreath(island, { amplitude: 0.32, period: 3.6, spin: 0.08 });
+
+  // 10. 注册视锥探针。
+  stage.registerHero('pixel-worlds-pixel-island', island);
+
+  // 11. 接管最终渲染：先渲到 pixelPass.target（低分辨率），再量化输出到屏幕。
+  // 这里通过 onSeek 手动控制：先把 stage 的 renderer 渲染到目标，再触发后处理。
+  stage.onSeek((t) => {
+    const u = Math.min(1, t / Math.max(2, stage.frame.duration));
+    const angle = -0.3 + u * 0.6;
+    // 像素风用等距正交，缓慢轨道旋转 + 上下微漂。
+    const radius = stage.frame.portrait ? 11.5 : 10;
+    camera.position.set(Math.sin(angle) * radius, 9 + Math.sin(t * 0.7) * 0.3, Math.cos(angle) * radius);
+    camera.lookAt(target);
+
+    breathe(t);
+    water.update(t);
+    foliage.update(t);
+    sparks.update(t);
+
+    for (let i = 0; i < crystals.length; i++) {
+      const phase = t * 1.6 + i * 1.3;
+      crystals[i].rotation.y = phase;
+      crystals[i].position.y = crystalPositions[i][1] + Math.sin(phase) * 0.12;
+    }
+  });
+
+  // 替换 stage 的 render 入口：用 pixelPass.render 包装 scene + camera。
+  const origRender = stage.render.bind(stage);
+  stage.render = (timeSeconds) => {
+    // 我们在这里接管 stage 的渲染管线，绘制低分辨率量化像素。
+    scene.updateMatrixWorld(true);
+    camera.updateMatrixWorld(true);
+    pixelPass.render(scene, camera);
+    const gl = renderer.getContext();
+    if (gl && typeof gl.flush === 'function') gl.flush();
+    void origRender; // 保留引用避免 tree-shaking；实际不再调用默认 render。
+    void timeSeconds;
+  };
+
+  return stage;
+});
+</script>
+</body>
+</html>
