@@ -24,6 +24,9 @@ export interface DeliverEvidenceEntry {
   recorded_at?: string;
   summary?: string;
   blocking_errors?: string[];
+  warnings?: string[];
+  seam_degraded_count?: number;
+  seams_skipped_count?: number;
 }
 
 export interface DeliverReceipt {
@@ -77,6 +80,7 @@ export interface VerifyDeliverGateOptions {
   projectRoot?: string;
   maxAgeHours?: number;
   verifyReferencedFiles?: boolean;
+  strictSeams?: boolean;
   now?: Date | number;
 }
 
@@ -124,9 +128,11 @@ function classifyEvidenceReport(obj: Record<string, unknown>): {
   const isBlinkMap = typeof obj.flickerScore === 'number' && typeof obj.passed === 'boolean';
   const isFrameQc = summary !== null && Array.isArray(obj.issues) && typeof summary.verdict === 'string';
   const isSmearProbe = summary !== null && typeof summary.verdict === 'string' && typeof obj.passed === 'boolean';
+  const isConcatReceipt =
+    typeof obj.degraded === 'boolean' && Array.isArray(obj.smoothed) && typeof obj.seams_checked === 'boolean';
 
   if (isJoinProfile) return { kind: 'video_report', requiresVideoSha: true, implicitPass: true };
-  if (isReviewReport || isFilmMetrics || isBlinkMap || isFrameQc || isSmearProbe) {
+  if (isReviewReport || isFilmMetrics || isBlinkMap || isFrameQc || isSmearProbe || isConcatReceipt) {
     return { kind: 'video_report', requiresVideoSha: true, implicitPass: isFilmMetrics };
   }
 
@@ -220,6 +226,36 @@ export function inspectEvidenceJson(filePath: string): DeliverEvidenceEntry {
       ? parsed.video_sha256.trim()
       : undefined;
 
+  const warnings: string[] = [];
+  if (Array.isArray(parsed.warnings)) {
+    for (const w of parsed.warnings) if (typeof w === 'string' && w.trim()) warnings.push(w.trim());
+  }
+  let seamDegradedCount =
+    typeof parsed.seam_degraded_count === 'number' && parsed.seam_degraded_count > 0
+      ? Math.trunc(parsed.seam_degraded_count)
+      : 0;
+  let seamsSkippedCount =
+    typeof parsed.seams_skipped_count === 'number' && parsed.seams_skipped_count > 0
+      ? Math.trunc(parsed.seams_skipped_count)
+      : 0;
+  if (parsed.degraded === true && Array.isArray(parsed.smoothed) && seamDegradedCount === 0) {
+    seamDegradedCount = parsed.smoothed.length;
+    if (warnings.length === 0) {
+      warnings.push(`拼接回执记录 ${seamDegradedCount} 处接缝被降级为静态叠化兜底`);
+    }
+  }
+  if (parsed.seams_checked === false && Array.isArray(parsed.unverified_handoffs) && seamsSkippedCount === 0) {
+    seamsSkippedCount = parsed.unverified_handoffs.filter(
+      (u) => isObjectRecord(u) && u.reason === 'seams_skipped',
+    ).length;
+  }
+  if (seamDegradedCount > 0 && !warnings.some((w) => w.includes('降级') || w.includes('static_crossfade'))) {
+    warnings.push(`${name} 报告 ${seamDegradedCount} 处接缝被降级为静态叠化兜底`);
+  }
+  if (seamsSkippedCount > 0 && !warnings.some((w) => w.includes('scene_seams'))) {
+    warnings.push(`${name} 报告 ${seamsSkippedCount} 处约定交接跳过了 scene_seams 修复`);
+  }
+
   return {
     name,
     path: resolved,
@@ -230,7 +266,56 @@ export function inspectEvidenceJson(filePath: string): DeliverEvidenceEntry {
     recorded_at: recordedAt,
     ...(videoSha ? { video_sha256: videoSha } : {}),
     ...(blockingErrors.length > 0 ? { blocking_errors: blockingErrors } : {}),
+    ...(warnings.length > 0 ? { warnings } : {}),
+    ...(seamDegradedCount > 0 ? { seam_degraded_count: seamDegradedCount } : {}),
+    ...(seamsSkippedCount > 0 ? { seams_skipped_count: seamsSkippedCount } : {}),
   };
+}
+
+/** 汇总证据清单或 review.json 中的接缝降级/跳过告警；strictSeams 开启时升级为阻断级错误。 */
+export function collectDeliverSeamIssues(
+  topObj: Record<string, unknown>,
+  evidenceList: readonly DeliverEvidenceEntry[],
+  strictSeams: boolean,
+): { issues: DeliverGateIssue[]; blocked: boolean } {
+  const issues: DeliverGateIssue[] = [];
+  const severity: 'error' | 'warn' = strictSeams ? 'error' : 'warn';
+  const suggestion = '先运行 onset scene seams scenes/ --json 修复交界，再重新拼接并刷新复查报告';
+
+  if (typeof topObj.seam_degraded_count === 'number' && topObj.seam_degraded_count > 0) {
+    issues.push({
+      code: 'failed_floor',
+      severity,
+      message: `复查报告记录 ${topObj.seam_degraded_count} 处接缝被降级为静态叠化兜底`,
+      suggestion,
+    });
+  }
+  if (typeof topObj.seams_skipped_count === 'number' && topObj.seams_skipped_count > 0) {
+    issues.push({
+      code: 'failed_floor',
+      severity,
+      message: `复查报告记录 ${topObj.seams_skipped_count} 处约定交接跳过了 scene_seams 修复`,
+      suggestion,
+    });
+  }
+  for (const ev of evidenceList) {
+    if (!ev || typeof ev !== 'object') continue;
+    const hasSeamSignal = (ev.seam_degraded_count ?? 0) > 0 || (ev.seams_skipped_count ?? 0) > 0;
+    if (Array.isArray(ev.warnings) && ev.warnings.length > 0) {
+      for (const w of ev.warnings) {
+        if (typeof w !== 'string' || !w.trim()) continue;
+        issues.push({ code: 'failed_floor', severity, message: `[${ev.name}] ${w}`, suggestion });
+      }
+    } else if (hasSeamSignal) {
+      issues.push({
+        code: 'failed_floor',
+        severity,
+        message: `[${ev.name}] 存在接缝降级（${ev.seam_degraded_count ?? 0}）或跳过 scene_seams（${ev.seams_skipped_count ?? 0}）`,
+        suggestion,
+      });
+    }
+  }
+  return { issues, blocked: strictSeams && issues.length > 0 };
 }
 
 /** 定位项目下的交付证据清单（.onset-qa-receipt.json）或兼容 review.json。 */

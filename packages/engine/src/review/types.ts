@@ -94,6 +94,12 @@ export interface Options {
   filmMetricsPath?: string;
   /** 可选：显式指定已生成的 blink-map.json 路径；省略时若 outDir 下存在 blink-map.json 会自动透出频闪探针摘要。 */
   blinkMapPath?: string;
+  /** 可选：显式指定 concat.json 拼接回执路径（覆盖语义：只检查该路径）。 */
+  concatReceiptPath?: string;
+  /** 可选：自动发现的 concat.json 候选路径列表（按顺序逐个校验，跳过失效候选）。 */
+  concatReceiptCandidates?: readonly string[];
+  /** 可选：混音/封装血缘凭证路径列表（如 machine-qc.json / mux-lineage.json），用于核验候选视频与静音母版的产出关系。 */
+  lineagePaths?: readonly string[];
 }
 
 /** Tile 是联系表里的一格。position 是 start / middle / end / sample（交界条带里是 before / after）。scene_id 为空时不写出。 */
@@ -121,6 +127,10 @@ export interface Cut {
   /** handoff 与 difference 只在该交界声明了交接时出现（handoff 为空串、difference 为 null 时不写出）。 */
   handoff: string;
   difference: number | null;
+  /** 若拼接阶段对该交界做了 smoothSeams 降级兜底，记录抹平前实测差异、兜底模式与降级标记。 */
+  raw_difference?: number;
+  fallback_mode?: string;
+  degraded?: boolean;
 }
 
 /** Report 是复查的机器可读结果。ok 只由 problems 决定。零值字段按 Go 的 omitempty 不写出，见 reportToJSON。 */
@@ -151,6 +161,10 @@ export interface Report {
   cut_continuity?: CutMotionContinuity[];
   /** 可选：由 blink-map.json 透出的帧间频闪/闪白探针摘要。 */
   blink_map?: BlinkMapSummary;
+  /** 可选：由 concat.json 透出的被 smoothSeams 静态叠化降级的交界数量。 */
+  seam_degraded_count?: number;
+  /** 可选：由 concat.json 透出的跳过 scene_seams 的约定交界数量。 */
+  seams_skipped_count?: number;
 }
 
 /** ReportSchemaVersion 是 Report 的结构版本。 */
@@ -204,6 +218,9 @@ export function reportToJSON(r: Report): unknown {
             after: frameStatsJSON(c.after),
             handoff: c.handoff || undefined,
             difference: c.difference ?? undefined,
+            raw_difference: c.raw_difference,
+            fallback_mode: c.fallback_mode,
+            degraded: c.degraded,
           }))
         : undefined,
     sheets: r.sheets.map(sheetJSON),
@@ -212,6 +229,8 @@ export function reportToJSON(r: Report): unknown {
     film_metrics: r.film_metrics,
     cut_continuity: r.cut_continuity && r.cut_continuity.length > 0 ? r.cut_continuity : undefined,
     blink_map: r.blink_map,
+    seam_degraded_count: r.seam_degraded_count,
+    seams_skipped_count: r.seams_skipped_count,
   };
 }
 
@@ -259,12 +278,12 @@ export function frameTime(frame: number, fps: number): number {
   return frame / fps;
 }
 
-/** HandoffBroken 报告这个交界是否约定了交接却没接上（与 problems 里的判定一致）。 */
-export function handoffBroken(cut: Pick<Cut, 'handoff' | 'difference'>): boolean {
-  return (
-    (cut.handoff ?? '') !== '' &&
-    cut.difference !== null &&
-    cut.difference !== undefined &&
-    cut.difference >= handoffBreakDifference
-  );
+/** HandoffBroken 报告这个交界是否约定了交接却没接上（含被 smoothSeams 静态叠化掩盖的断层）。 */
+export function handoffBroken(cut: Pick<Cut, 'handoff' | 'difference' | 'raw_difference' | 'degraded'>): boolean {
+  const handoff = cut.handoff ?? '';
+  if (handoff === '') return false;
+  if (cut.difference !== null && cut.difference !== undefined && cut.difference >= handoffBreakDifference) return true;
+  if (cut.raw_difference !== undefined && cut.raw_difference >= handoffBreakDifference) return true;
+  if (cut.degraded === true && (handoff === 'carry' || handoff === 'match')) return true;
+  return false;
 }

@@ -46,7 +46,7 @@ onset ops schema scene run-all --json
 | `onset init` / `onset status` / `onset config get\|set` | Initialize a project, inspect progress/gates, and read or set resolved config |
 | `onset film-style` / `onset voice` / `onset align` / `onset audio` | Pick a film style, synthesize voice-over, align subtitles, compute timing reports, and mix audio |
 | `onset prompt show` / `onset prompt guide <stage>` | Print full prompt or stage craft rules (`--mode cli\|studio`; pure CLI defaults to `--mode cli`) |
-| `onset scene prepare\|cues\|run\|run-all\|qa-probe` | Prepare scenes, compute cues, batch-render (`--skip-pilot-gate` in pure CLI), and run QA probes |
+| `onset scene prepare\|cues\|run\|run-all\|seams\|qa-probe` | Prepare scenes, compute cues, batch-render (`--skip-pilot-gate` in pure CLI), repair handoff seams, and run QA probes |
 | `onset gate list\|confirm\|reset` | Manage review gates in pure CLI mode (blocked inside Desktop Studio sessions) |
 | `onset concat` / `onset media frame-qc` / `onset review` / `onset validate video` | Concatenate scenes, run frame QC, review candidate film, and validate final delivery |
 | `onset split` / `onset series` | Zero-rerender episode splitting and cross-episode series management |
@@ -75,7 +75,8 @@ onset scene prepare --json
 onset scene cues scenes/ --plan production/scene-plan.json --srt transcription-production.srt --total-frames <total-frames> --json
 onset scene run-all scenes --skip-pilot-gate --json
 
-# QA, concat, audio mix, review & validate
+# Seam repair, QA, concat, audio mix, review & validate
+onset scene seams scenes/ --json
 onset concat scenes/ --out production/silent-master.mp4 --json
 onset media frame-qc production/silent-master.mp4 --scenes scenes/ --out production/review/frame-qc.json --json
 onset audio mix --json

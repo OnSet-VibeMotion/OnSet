@@ -65,19 +65,20 @@ onset align run --publish --json   # or `onset align build` for manual chunks; w
 onset audio timing-report --closing-hold-frames 15 --max-closing-hold-frames 30 --json
 
 # 3. Read stage craft rules on demand (defaults to `--mode cli`), write scene-plan.json & scene-briefs.json, prepare THEN compute cues
-onset prompt guide render --json
+onset prompt guide render --json && onset prompt guide assemble --json
 onset scene prepare --json         # creates scenes/<id>/ + scene.json + prompt.md + transcript copy
 onset scene cues scenes/ --plan production/scene-plan.json --srt transcription-production.srt --total-frames <total-frames> --json
 
 # 4. Batch render all scenes without stopping for pilot gate
 onset scene run-all scenes --skip-pilot-gate --json
 
-# 5. Automated QA & targeted repair loop (probe suspect scenes / QC assembled frames, then re-render flagged scenes)
+# 5. Repair unjoined handoffs FIRST, then QA, concat & frame-QC (re-render flagged scenes as needed)
+onset scene seams scenes/ --json   # re-renders head of unjoined handoff scenes from real prev last frame; writes production/seams-report.json
 onset scene qa-probe scenes/<scene-id> --json
 onset scene encode scenes/<scene-id> --motion-blur auto --shutter-angle 180 --json && onset media smear-probe scenes/<scene-id>/out.mp4 --json
-onset concat scenes/ --out production/silent-master.mp4 --json
+onset concat scenes/ --out production/silent-master.mp4 --json   # writes production/concat.json; --smooth-seams degrades unjoined cuts to static crossfade (use --strict-seams to fail instead)
 onset media frame-qc production/silent-master.mp4 --scenes scenes/ --out production/review/frame-qc.json --json
-onset scene run scenes/<scene-id> --json   # repair any flagged scene, then re-concat
+onset scene run scenes/<scene-id> --json   # repair any flagged scene, then re-run seams & concat
 
 # 6. Conditional SFX & audio mix -> outputs production/audio/candidate.mp4
 # Offline-first default: procedural Foley via `sfx render-events` (when sfx-events.json or ambience is configured);
@@ -92,6 +93,8 @@ onset validate video final.mp4 --audio --check-frame-zero --json
 ```
 
 > **CLI Override Rule**: In pure CLI mode (no `ONSET_STUDIO_INBOX`), `onset prompt guide` and `onset prompt show` default to `--mode cli`. Follow all craft, storyboard, composition, subtitle, audio, and QA quality standards in those guides, while **ignoring Desktop-only MCP prohibitions and `studio_show` / `studio_confirm` / end-turn confirmation pauses** unless the user explicitly requested a review stop. (For a manual pilot check, unlock with `onset gate confirm gate-pilot --said "..."`.)
+>
+> **Cinema-Grade Invisible-Edit Standard (Anti-Cheesy Transitions)**: Default transitions for explainers, documentaries, storytelling, and product films MUST use invisible-edit cinema techniques — **Match Cut / Graphic Match**, **Occlusion / Pass-by Wipe** (real foreground element or volumetric light sweep), **3D Push-Through + DoF Pull**, restrained **Motivated Whip Pan** (180° directional motion blur, ≤2–3/film), **J-Cut / L-Cut audio bridges** (0.3–0.6s ambient/foley lead-in or tail carry, zero voice overlap), and **clean hard cuts** (≤1–2 restrained soft dissolves at emotional beats). Avoid cheesy NLE/PPT preset transitions (3D cube spin, card flip, blinds, iris wipe, water ripple, harsh wipe, pixelize) unless a specific style (e.g., papercraft flipbook, retro pixel) or user explicitly requests them.
 
 ## 3. Mode A: Direct CLI (Machine-First I/O)
 
@@ -148,8 +151,10 @@ onset init dance --delivery beat --canvas vertical-3x4 --fps 60 --skip-hyperfram
 onset beat demo-bgm --out demo.wav --duration 12 --bpm 118 --style funk --json && onset beat cues demo.wav --fps 60 --out cues.json --json
 onset beat score --preset tech-launch --bars 8 --out bgm.wav --json   # presets: tech-launch|doc-wonder|story-warm|kinetic-beat, or --score score.json / --compile-only / --export-duck-events
 onset review seams candidate.mp4 --frames 120,240 --out seam-sheet.png --json && onset review seams candidate.mp4 --board --out board.png --json
-# Film QA: --scenes supplies shot durations for --rhythm; --continuity & --legibility inspect --scene (scene-001) only
+# Film QA & delivery gates: join-profile, film continuity/rhythm/legibility, and SHA-256 deliver-gate
+onset review join-profile production/audio/candidate.mp4 --report-json production/review/join-profile.json --json
 onset review film --scene scenes/scene-001 --scenes scenes/ --video production/audio/candidate.mp4 --continuity --rhythm --legibility --json
+onset review deliver-gate final.mp4 --record --evidence production/review/review.json --json && onset review deliver-gate final.mp4 --json
 # Portable Publish Bundles & Standalone Upload (cross-device / projectless)
 onset publish pack --project . --out demo.onset-publish.zip --json && onset publish inspect demo.onset-publish.zip --json
 onset publish inbox add demo.onset-publish.zip --json && onset publish inbox list --json

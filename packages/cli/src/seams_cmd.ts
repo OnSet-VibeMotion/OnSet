@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import * as concat from '@onset/engine/concat';
 import * as config from '@onset/engine/config';
 import * as envutil from '@onset/engine/envutil';
 import { formatFixed } from '@onset/engine/gofmt';
@@ -17,6 +18,11 @@ import { defineOp } from './ops/op';
 interface SeamResult {
   from: string;
   to: string;
+  device: string;
+  style_shift?: string;
+  bridge?: string;
+  from_sha256?: string;
+  to_sha256?: string;
   /** fixed 修好了；failed 两次都没修成，已恢复原产物；joined 本来就接上了，没动。 */
   status: 'fixed' | 'failed' | 'joined';
   before: number;
@@ -62,10 +68,14 @@ defineOp({
     const toolchain = mediaprobe.newToolchain(env);
     const scenes = schedule.plan(str(p.scenes));
     const results: SeamResult[] = [];
-    const todo: { previous: scene.Scene; next: scene.Scene; before: number }[] = [];
+    const todo: { previous: scene.Scene; next: scene.Scene; device: string; before: number }[] = [];
     for (let i = 1; i < scenes.length; i++) {
       const next = scenes[i];
-      if ((next.timing?.enter?.device ?? '') === '') continue;
+      const enter = next.timing?.enter;
+      const device = enter?.device ?? '';
+      if (device === '') continue;
+      const styleShift = enter?.style_shift || undefined;
+      const bridge = enter?.bridge || undefined;
       const previous = scenes[i - 1];
       const prevOut = scene.outputPath(previous);
       const nextOut = scene.outputPath(next);
@@ -80,13 +90,18 @@ defineOp({
         results.push({
           from: previous.id,
           to: next.id,
+          device,
+          ...(styleShift ? { style_shift: styleShift } : {}),
+          ...(bridge ? { bridge } : {}),
+          from_sha256: concat.hashVideoSha256Sync(prevOut) ?? undefined,
+          to_sha256: concat.hashVideoSha256Sync(nextOut) ?? undefined,
           status: 'joined',
           before,
           ...(continuity ? { motion_continuity: continuity } : {}),
         });
         continue;
       }
-      todo.push({ previous, next, before });
+      todo.push({ previous, next, device, before });
     }
     for (const r of results) out.write(`${r.from} → ${r.to}：已经接上（差异 ${formatFixed(r.before, 1)}），不动\n`);
 
@@ -102,7 +117,9 @@ defineOp({
     if (todo.length) out.write(`接缝渲染预算：最多 ${jobs} 个镜头，每镜头 ${workers} 个浏览器 worker\n`);
 
     const fix = async (job: (typeof todo)[number]): Promise<SeamResult> => {
-      const { previous, next, before } = job;
+      const { previous, next, device, before } = job;
+      const styleShift = next.timing?.enter?.style_shift || undefined;
+      const bridge = next.timing?.enter?.bridge || undefined;
       const fps = scene.sceneCanvas(next).fps;
       const total = toolchain.countFrames(scene.outputPath(next));
       const wanted = num(p.frames) > 0 ? num(p.frames) : Math.round(scene.SeamSeconds * fps);
@@ -138,6 +155,11 @@ defineOp({
           return {
             from: previous.id,
             to: next.id,
+            device,
+            ...(styleShift ? { style_shift: styleShift } : {}),
+            ...(bridge ? { bridge } : {}),
+            from_sha256: concat.hashVideoSha256Sync(scene.outputPath(previous)) ?? undefined,
+            to_sha256: concat.hashVideoSha256Sync(scene.outputPath(next)) ?? undefined,
             status: 'fixed',
             before,
             after,
@@ -152,7 +174,18 @@ defineOp({
         }
       }
       restore(next, record, recordBackup);
-      return { from: previous.id, to: next.id, status: 'failed', before, problems };
+      return {
+        from: previous.id,
+        to: next.id,
+        device,
+        ...(styleShift ? { style_shift: styleShift } : {}),
+        ...(bridge ? { bridge } : {}),
+        from_sha256: concat.hashVideoSha256Sync(scene.outputPath(previous)) ?? undefined,
+        to_sha256: concat.hashVideoSha256Sync(scene.outputPath(next)) ?? undefined,
+        status: 'failed',
+        before,
+        problems,
+      };
     };
 
     const queue = [...todo];
@@ -172,12 +205,73 @@ defineOp({
           `${r.from} → ${r.to}：没修成，已恢复原产物，拼接时会自动抹平\n  - ${(r.problems ?? []).join('\n  - ')}\n`,
         );
     }
-    const all = [...results, ...fixed];
+    const sceneById = new Map(scenes.map((sc) => [sc.id, sc]));
+    const repairedIds = new Set(fixed.filter((r) => r.status === 'fixed').map((r) => r.to));
+    const sceneOrder = new Map(scenes.map((sc, idx) => [sc.id, idx]));
+    const all = [...results, ...fixed].sort((a, b) => (sceneOrder.get(a.to) ?? 0) - (sceneOrder.get(b.to) ?? 0));
+
+    // 所有并行修复落盘后再统一计算最终产物 SHA-256，并对上游镜头被重渲过的交界（如 A→B 修好后重核 B→C）重新核对差异。
+    for (const r of all) {
+      const prevScene = sceneById.get(r.from);
+      const nextScene = sceneById.get(r.to);
+      if (!prevScene || !nextScene) continue;
+      const prevOut = scene.outputPath(prevScene);
+      const nextOut = scene.outputPath(nextScene);
+      if (repairedIds.has(r.from) && r.status !== 'failed') {
+        const fps = scene.sceneCanvas(nextScene).fps;
+        const prevFrames = toolchain.countFrames(prevOut);
+        const rechecked = toolchain.frameDifferenceBetween(prevOut, (prevFrames - 1) / fps, nextOut, 0);
+        r.after = rechecked;
+        if (rechecked >= review.HandoffLooseDifference) {
+          r.status = 'failed';
+          r.problems = [
+            ...(r.problems ?? []),
+            `上游镜头 ${r.from} 修复后与 ${r.to} 首帧差异升至 ${formatFixed(rechecked, 1)}，需重新核对接缝`,
+          ];
+        }
+      }
+      r.from_sha256 = concat.hashVideoSha256Sync(prevOut) ?? undefined;
+      r.to_sha256 = concat.hashVideoSha256Sync(nextOut) ?? undefined;
+    }
+
+    const scenesDir = str(p.scenes);
+    const reportPath = path.join(path.dirname(path.resolve(scenesDir)), concat.DefaultSeamsReportRel);
+    const fixedCount = all.filter((r) => r.status === 'fixed').length;
+    const joinedCount = all.filter((r) => r.status === 'joined').length;
+    const failedCount = all.filter((r) => r.status === 'failed').length;
+    const seamsReport: concat.SeamsReport = {
+      schema_version: concat.SeamsReportSchemaVersion,
+      recorded_at: new Date().toISOString(),
+      scenes_dir: scenesDir,
+      ok: failedCount === 0,
+      total_handoffs: all.length,
+      fixed_count: fixedCount,
+      joined_count: joinedCount,
+      failed_count: failedCount,
+      seams: all.map((r) => ({
+        from: r.from,
+        to: r.to,
+        device: r.device,
+        ...(r.style_shift ? { style_shift: r.style_shift } : {}),
+        ...(r.bridge ? { bridge: r.bridge } : {}),
+        ...(r.from_sha256 ? { from_sha256: r.from_sha256 } : {}),
+        ...(r.to_sha256 ? { to_sha256: r.to_sha256 } : {}),
+        status: r.status,
+        before: r.before,
+        ...(r.after !== undefined ? { after: r.after } : {}),
+        ...(r.problems && r.problems.length > 0 ? { problems: r.problems } : {}),
+      })),
+    };
+    concat.writeSeamsReportJSON(seamsReport, reportPath);
+    out.write(`接缝报告：${reportPath}\n`);
     return {
       data: {
+        ok: seamsReport.ok,
+        report_path: reportPath,
         seams: all.map((r) => ({
           from: r.from,
           to: r.to,
+          device: r.device,
           status: r.status,
           before: r.before,
           after: r.after,

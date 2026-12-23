@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as brandbumper from '@onset/engine/brandbumper';
+import * as concat from '@onset/engine/concat';
 import * as determinism from '@onset/engine/determinism';
 import { atomicWrite } from '@onset/engine/fsutil';
 import { formatFixed } from '@onset/engine/gofmt';
@@ -16,7 +17,7 @@ import * as schedule from '@onset/engine/schedule';
 import { sha256File } from '@onset/engine/toolinstall';
 import { resolveExisting, safeRelative } from '@onset/engine/validate';
 import { currentEnvironment } from './cli';
-import { inProject, requireReviewTarget } from './deliverables';
+import { inProject, requireReviewTarget, SilentMaster } from './deliverables';
 import { type Finding, recordCheckFindings } from './memory_cmd';
 import { bool, num, str } from './ops/common';
 import { defineOp } from './ops/op';
@@ -188,6 +189,22 @@ production/silent-master.mp4）：客户端的成片页与制作路线只认这�
         out.write(`规格与完整解码校验：${validationPath}\n`);
         verifiedMedia = validation.media;
       }
+      const videoDir = path.dirname(path.resolve(video));
+      const silentMasterDir = project ? path.dirname(path.resolve(rootDir, SilentMaster)) : '';
+      const concatReceiptCandidates = [
+        path.join(videoDir, concat.DefaultConcatReceiptName),
+        ...(silentMasterDir ? [path.join(silentMasterDir, concat.DefaultConcatReceiptName)] : []),
+      ];
+      const lineagePaths = [
+        path.join(videoDir, 'machine-qc.json'),
+        path.join(videoDir, concat.DefaultMuxLineageName),
+        ...(project
+          ? [
+              path.join(rootDir, 'production', 'audio', 'machine-qc.json'),
+              path.join(rootDir, 'production', concat.DefaultMuxLineageName),
+            ]
+          : []),
+      ];
       report = review.run(toolchain, {
         video: source,
         fps: rate,
@@ -196,6 +213,8 @@ production/silent-master.mp4）：客户端的成片页与制作路线只认这�
         silent,
         loudness,
         verifiedMedia,
+        concatReceiptCandidates,
+        lineagePaths,
         syncTolerance: num(p.sync_tolerance),
         every: num(p.every),
         tilesPerSheet: num(p.per_sheet),
@@ -228,7 +247,8 @@ production/silent-master.mp4）：客户端的成片页与制作路线只认这�
     const broken = new Map<string, Finding[]>();
     for (const cut of report.cuts ?? []) {
       if (review.handoffBroken(cut)) {
-        const problem = `${cut.from} → ${cut.to} 约定了 ${cut.handoff} 交接，但交界两帧差异 ${formatFixed(cut.difference as number, 1)}，没接上`;
+        const diff = cut.raw_difference ?? (cut.difference as number);
+        const problem = `${cut.from} → ${cut.to} 约定了 ${cut.handoff} 交接，但交界两帧差异 ${formatFixed(diff, 1)}，没接上`;
         for (const id of [cut.from, cut.to])
           broken.set(id, [...(broken.get(id) ?? []), { check: scene.CheckReviewHandoff, problem }]);
       }

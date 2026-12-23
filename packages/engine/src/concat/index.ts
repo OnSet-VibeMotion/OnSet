@@ -1,3 +1,27 @@
 // Package concat：把镜头产物按顺序拼成静音母版，刻意不提供重定时。
-export { DefaultCodec, DefaultPixelFormat, Runner, SeamBlendSeconds, analyze, newRunner } from './concat';
+
 export type { Input, Plan, SeamBlend, Target } from './concat';
+export { analyze, DefaultCodec, DefaultPixelFormat, newRunner, Runner, SeamBlendSeconds } from './concat';
+export type {
+  ConcatReceipt,
+  ConcatSmoothedSeam,
+  ConcatUnverifiedHandoff,
+  MuxLineageReceipt,
+  ReadConcatReceiptOptions,
+  ReadConcatReceiptResult,
+  SeamReportEntry,
+  SeamsReport,
+} from './receipt';
+export {
+  ConcatReceiptSchemaVersion,
+  DefaultConcatReceiptName,
+  DefaultMuxLineageName,
+  DefaultSeamsReportRel,
+  hashVideoSha256Sync,
+  readConcatReceiptForVideo,
+  readSeamsReport,
+  SeamsReportSchemaVersion,
+  writeConcatReceiptJSON,
+  writeMuxLineageJSON,
+  writeSeamsReportJSON,
+} from './receipt';

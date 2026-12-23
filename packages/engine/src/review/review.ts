@@ -7,6 +7,7 @@
 import path from 'node:path';
 import { formatFixed } from '../gofmt';
 import { isBlank, type Media, readBlinkMapForVideo, readFilmMetricsForVideo, readFrameQCForVideo } from '../mediaprobe';
+import { applyConcatReceipt } from './concat_unmask';
 import { writeSeams, writeSheets } from './sheets';
 import {
   type Cut,
@@ -149,6 +150,7 @@ export function run(p: Prober, options: Options): Report {
       }
     }
   }
+  applyConcatReceipt(report, options, opts);
   report.ok = report.problems.length === 0;
   return report;
 }

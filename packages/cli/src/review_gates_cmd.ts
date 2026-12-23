@@ -130,6 +130,11 @@ defineOp({
       default: sceneqa.DefaultDeliverMaxAgeHours,
     },
     verify_files: { type: 'boolean', description: '同时核对清单中引用的子证据文件 SHA-256', default: false },
+    strict_seams: {
+      type: 'boolean',
+      description: '证据中存在接缝静态叠化降级或跳过 scene_seams 时阻断交付',
+      default: false,
+    },
     report_json: { type: 'string', description: '可选：把校验报告写到此 JSON 路径' },
   },
   run: (p, { out }) => {
@@ -163,6 +168,7 @@ defineOp({
       reviewPath: str(p.review_json) || undefined,
       maxAgeHours: num(p.max_age_hours),
       verifyReferencedFiles: bool(p.verify_files),
+      strictSeams: bool(p.strict_seams),
     });
     const reportPath = str(p.report_json);
     if (reportPath) sceneqa.writeDeliverGateReportJSON(report, reportPath);

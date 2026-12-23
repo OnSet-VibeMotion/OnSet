@@ -3,6 +3,7 @@
  * （songOps），cli 的操作表经 plugin_ops.ts 照旧 defineOp。
  */
 import path from 'node:path';
+import * as concat from '../../concat';
 import { envMap } from '../../envutil';
 import { newToolchain } from '../../mediaprobe';
 import { bool, positiveDuration, projectRoot, str, timeout, withTimeoutSignal } from '../../opkit';
@@ -128,6 +129,21 @@ export function songOps(ctx: PluginContext): void {
       songCoverage(root, scenes, t, true);
       songOutputsCurrent(scenes, master);
       await m.muxSong(master, path.join(dir, c.audio), output, t.duration_seconds, canvas.fps, signal);
+      const sourceSha = concat.hashVideoSha256Sync(master);
+      const outputSha = concat.hashVideoSha256Sync(output);
+      if (sourceSha && outputSha) {
+        concat.writeMuxLineageJSON(
+          {
+            schema_version: 1,
+            recorded_at: new Date().toISOString(),
+            source: master,
+            output,
+            source_video_sha256: sourceSha,
+            output_video_sha256: outputSha,
+          },
+          path.join(path.dirname(path.resolve(output)), concat.DefaultMuxLineageName),
+        );
+      }
       return { data: { out: output } };
     },
   });

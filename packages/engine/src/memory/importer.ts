@@ -5,6 +5,7 @@ import { compareBytes } from '../gojson';
 import * as reads from '../reads';
 import { handoffBroken } from '../review';
 import {
+  type Attempt,
   attemptLog,
   CheckReviewHandoff,
   load as loadScene,
@@ -12,11 +13,10 @@ import {
   OutcomeVerificationFailed,
   parseAttempt,
   ReadsCheckPrefix,
-  type Attempt,
   type Scene,
 } from '../scene';
 import type { Finding } from './checks';
-import { newEpisode, saveEpisode, SourceRender, type Episode } from './episode';
+import { type Episode, newEpisode, SourceRender, saveEpisode } from './episode';
 import { EventEpisode } from './events';
 import { features } from './features';
 import { readDirSorted, walkDir } from './io';
@@ -76,7 +76,15 @@ const archiveNumber = /attempt-([0-9]+)/;
 export function importProject(s: Store, rootDir: string, opts: ImportOptions): ImportResult {
   const root = path.resolve(rootDir);
   const project = path.basename(root);
-  const result: ImportResult = { project, run: 'import:' + project, scenes: 0, attempts: 0, failures: 0, checks: 0, skipped: 0 };
+  const result: ImportResult = {
+    project,
+    run: 'import:' + project,
+    scenes: 0,
+    attempts: 0,
+    failures: 0,
+    checks: 0,
+    skipped: 0,
+  };
   const imported = new Set<string>();
   for (const e of s.episodes()) if (e.imported !== '') imported.add(e.imported);
   const scenes = discoverScenes(root);
@@ -86,7 +94,9 @@ export function importProject(s: Store, rootDir: string, opts: ImportOptions): I
     byID.set(sc.id, sc);
     const attempts: ImportedAttempt[] = [];
     const archiveRoot = path.join(sc.directory, 'attempts');
-    const archives = (readDirSorted(archiveRoot) ?? []).filter((e) => e.name.startsWith('attempt-')).map((e) => path.join(archiveRoot, e.name));
+    const archives = (readDirSorted(archiveRoot) ?? [])
+      .filter((e) => e.name.startsWith('attempt-'))
+      .map((e) => path.join(archiveRoot, e.name));
     for (const dir of archives) {
       let order = '0';
       const m = archiveNumber.exec(path.basename(dir));
@@ -197,6 +207,8 @@ interface ReviewCut {
   to?: string;
   handoff?: string;
   difference?: number | null;
+  raw_difference?: number;
+  degraded?: boolean;
 }
 
 /** 导入整片检查的结果：没接上的交接与阅读时间问题。返回记下的问题数。 */
@@ -217,9 +229,15 @@ function importProjectChecks(s: Store, root: string, byID: Map<string, Scene>): 
       report = null;
     }
     for (const cut of report?.cuts ?? []) {
-      const c = { handoff: cut.handoff ?? '', difference: cut.difference ?? null };
+      const c = {
+        handoff: cut.handoff ?? '',
+        difference: cut.difference ?? null,
+        raw_difference: cut.raw_difference,
+        degraded: cut.degraded,
+      };
       if (handoffBroken(c)) {
-        const problem = `${cut.from ?? ''} → ${cut.to ?? ''} 约定了 ${c.handoff} 交接，但交界两帧差异 ${formatFixed(c.difference!, 1)}，没接上`;
+        const diff = c.raw_difference ?? c.difference ?? 0;
+        const problem = `${cut.from ?? ''} → ${cut.to ?? ''} 约定了 ${c.handoff} 交接，但交界两帧差异 ${formatFixed(diff, 1)}，没接上`;
         for (const id of [cut.from ?? '', cut.to ?? '']) add(id, { check: CheckReviewHandoff, problem });
       }
     }

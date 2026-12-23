@@ -11,6 +11,7 @@ import { atomicWrite } from '../fsutil';
 import { goRound } from '../gofmt';
 import { marshalIndent } from '../gojson';
 import {
+  collectDeliverSeamIssues,
   DefaultDeliverMaxAgeHours,
   DefaultQaReceiptFile,
   type DeliverEvidenceEntry,
@@ -350,6 +351,10 @@ export function verifyDeliverGate(opts: VerifyDeliverGateOptions): DeliverGateRe
       }
     }
   }
+
+  const seamFindings = collectDeliverSeamIssues(obj, evidenceList, opts.strictSeams === true);
+  if (seamFindings.issues.length > 0) issues.push(...seamFindings.issues);
+  if (seamFindings.blocked) elevate('failed_floor');
 
   return {
     schema_version: DeliverGateSchemaVersion,
