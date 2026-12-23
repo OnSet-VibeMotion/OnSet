@@ -177,6 +177,7 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
           room: dsp.room,
           duckEvents: dsp.duckEvents,
           duckOptions: dsp.duckOptions,
+          seamAudioBridge: dsp.seamAudioBridge,
           signal,
         });
         if (!report.ok) {
@@ -317,6 +318,7 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
             ...(stitched ? { total_frames: stitched.totalFrames } : {}),
             ...(report.room_preset ? { room_preset: report.room_preset } : {}),
             ...(report.duck_event_count !== undefined ? { duck_event_count: report.duck_event_count } : {}),
+            ...(report.audio_bridges ? { audio_bridges: report.audio_bridges } : {}),
             reused: false,
             ...(report.clamped_cues.length > 0 ? { clamped_cues: report.clamped_cues } : {}),
           },

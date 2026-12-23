@@ -239,6 +239,7 @@ export function readMixCues(
       gainDB: gain,
       fadeIn: samples(fadeIn),
       fadeOut: samples(fadeOut),
+      ...(isBed ? { isBed: true } : {}),
       ...(cue.allow_clip ? { allowClip: true } : {}),
     };
   });

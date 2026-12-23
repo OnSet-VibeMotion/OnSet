@@ -127,9 +127,12 @@ export interface Cut {
   /** handoff 与 difference 只在该交界声明了交接时出现（handoff 为空串、difference 为 null 时不写出）。 */
   handoff: string;
   difference: number | null;
-  /** 若拼接阶段对该交界做了 smoothSeams 降级兜底，记录抹平前实测差异、兜底模式与降级标记。 */
+  /** 若拼接阶段对该交界做了桥接或降级兜底，记录抹平前实测差异、转场原语与降级标记。 */
   raw_difference?: number;
   fallback_mode?: string;
+  transition_engine?: string;
+  transition_primitive?: string;
+  cinema_compliant?: boolean;
   degraded?: boolean;
 }
 
@@ -161,10 +164,12 @@ export interface Report {
   cut_continuity?: CutMotionContinuity[];
   /** 可选：由 blink-map.json 透出的帧间频闪/闪白探针摘要。 */
   blink_map?: BlinkMapSummary;
-  /** 可选：由 concat.json 透出的被 smoothSeams 静态叠化降级的交界数量。 */
+  /** 可选：由 concat.json 透出的被降级兜底的交界数量。 */
   seam_degraded_count?: number;
   /** 可选：由 concat.json 透出的跳过 scene_seams 的约定交界数量。 */
   seams_skipped_count?: number;
+  /** 可选：由 concat.json 透出的经 scene_seams 修复后仍失败的交界数量。 */
+  seams_failed_count?: number;
 }
 
 /** ReportSchemaVersion 是 Report 的结构版本。 */
@@ -220,6 +225,9 @@ export function reportToJSON(r: Report): unknown {
             difference: c.difference ?? undefined,
             raw_difference: c.raw_difference,
             fallback_mode: c.fallback_mode,
+            transition_engine: c.transition_engine,
+            transition_primitive: c.transition_primitive,
+            cinema_compliant: c.cinema_compliant,
             degraded: c.degraded,
           }))
         : undefined,
@@ -231,6 +239,7 @@ export function reportToJSON(r: Report): unknown {
     blink_map: r.blink_map,
     seam_degraded_count: r.seam_degraded_count,
     seams_skipped_count: r.seams_skipped_count,
+    seams_failed_count: r.seams_failed_count,
   };
 }
 
@@ -278,12 +287,16 @@ export function frameTime(frame: number, fps: number): number {
   return frame / fps;
 }
 
-/** HandoffBroken 报告这个交界是否约定了交接却没接上（含被 smoothSeams 静态叠化掩盖的断层）。 */
-export function handoffBroken(cut: Pick<Cut, 'handoff' | 'difference' | 'raw_difference' | 'degraded'>): boolean {
+/** HandoffBroken 报告这个交界是否约定了交接却没接上（含被降级兜底掩盖的断层；诚实的电影级桥接不误判）。 */
+export function handoffBroken(
+  cut: Pick<Cut, 'handoff' | 'difference' | 'raw_difference' | 'degraded' | 'cinema_compliant'>,
+): boolean {
   const handoff = cut.handoff ?? '';
   if (handoff === '') return false;
+  if (cut.degraded === false && cut.cinema_compliant === true) return false;
   if (cut.difference !== null && cut.difference !== undefined && cut.difference >= handoffBreakDifference) return true;
-  if (cut.raw_difference !== undefined && cut.raw_difference >= handoffBreakDifference) return true;
-  if (cut.degraded === true && (handoff === 'carry' || handoff === 'match')) return true;
+  if (cut.degraded !== false && cut.raw_difference !== undefined && cut.raw_difference >= handoffBreakDifference)
+    return true;
+  if (cut.degraded === true && (handoff === 'carry' || handoff === 'match' || handoff === 'match_cut')) return true;
   return false;
 }

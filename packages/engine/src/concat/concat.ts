@@ -12,10 +12,18 @@ import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { find } from '../toolpath';
 import { atomicWrite } from '../fsutil';
 import { formatFixed, goTrimSpace } from '../gofmt';
-import { videoFPS, videoResolution, type Toolchain } from '../mediaprobe';
+import {
+  type ClipBridgeSlice,
+  spliceClipWithBridges,
+  synthesizeTransitionBridge,
+  type Toolchain,
+  type TransitionBridgePrimitive,
+  videoFPS,
+  videoResolution,
+} from '../mediaprobe';
+import { find } from '../toolpath';
 
 /** Target 是母版的目标规格。 */
 export interface Target {
@@ -82,7 +90,9 @@ export function analyze(toolchain: Pick<Toolchain, 'probe'>, inputs: Input[] | n
       continue;
     }
     if (target.fps > 0 && !sameFPS(videoFPS(video), target.fps)) {
-      plan.blocking.push(`${input.id} 帧率是 ${formatFPS(videoFPS(video))}，母版要求 ${target.fps}——改帧率会动到时间轴，请回镜头工程重渲染`);
+      plan.blocking.push(
+        `${input.id} 帧率是 ${formatFPS(videoFPS(video))}，母版要求 ${target.fps}——改帧率会动到时间轴，请回镜头工程重渲染`,
+      );
       continue;
     }
     if (media.audio !== null) {
@@ -90,7 +100,8 @@ export function analyze(toolchain: Pick<Toolchain, 'probe'>, inputs: Input[] | n
       continue;
     }
     // 只有编码和像素格式的差异才靠规范化统一。
-    if (!equalFold(video.codec, target.codec) || !equalFold(video.pixel_format, target.pixelFormat)) plan.normalize.push(input);
+    if (!equalFold(video.codec, target.codec) || !equalFold(video.pixel_format, target.pixelFormat))
+      plan.normalize.push(input);
   }
   return plan;
 }
@@ -105,14 +116,11 @@ function formatFPS(value: number): string {
   return formatFixed(value, 3);
 }
 
-/** 抹平交界时叠在一端的那一帧（另一镜头的末帧或首帧，PNG）与淡掉用的帧数。 */
-export interface SeamBlend {
-  plate: string;
-  frames: number;
-}
+/** 电影级动态帧桥接的一侧切入参数（引用已合成的 2k 帧动态桥接片段）。 */
+export type SeamBlend = ClipBridgeSlice;
 
-/** 抹平交界缺省用几秒：两边各这么长，合起来是一次很短的溶解。 */
-export const SeamBlendSeconds = 0.25;
+/** 抹平交界缺省总时长（秒）：由 cinema transition dispatcher 派生单侧半窗口 k 帧（严格 < min/3）。 */
+export const SeamBlendSeconds = 0.3;
 
 /** NewRunner 解析 ffmpeg 并返回可用的执行器。缺失时抛 MissingToolError。 */
 export function newRunner(env: Record<string, string>, toolchain: Toolchain): Runner {
@@ -143,7 +151,23 @@ export class Runner {
     if (!equalFold(target.codec, 'h264')) throw new Error(`规范化目前只支持 h264，收到 ${target.codec}`);
     const ran = await combinedOutput(
       this.ffmpeg,
-      ['-v', 'error', '-y', '-i', source, '-c:v', codec, '-pix_fmt', target.pixelFormat, '-fps_mode', 'passthrough', '-an', '-movflags', '+faststart', dest],
+      [
+        '-v',
+        'error',
+        '-y',
+        '-i',
+        source,
+        '-c:v',
+        codec,
+        '-pix_fmt',
+        target.pixelFormat,
+        '-fps_mode',
+        'passthrough',
+        '-an',
+        '-movflags',
+        '+faststart',
+        dest,
+      ],
       this.env,
       signal,
     );
@@ -151,39 +175,62 @@ export class Runner {
   }
 
   /**
-   * 抹平没接上的镜头交界：在片头叠上一镜的末帧（head）、在片尾叠下一镜的首帧（tail），各在 frames 帧里
-   * 淡掉，交界那一刻两边都是一半一半，看上去是一次短暂的溶解。只叠画面、不增删帧，总帧数与时长不变
-   * （刻意不提供重定时，见包注释）；输出按 target 编码，所以同时完成了规范化。
-   *
-   * 这是兜底：约定的交接本该由画面里的物件接过去（scene_seams 让渲染器按真实末帧重做开头），
-   * 只用在拼接前量出来仍没接上的交界。
+   * 合成单个交界的确定性 2k 帧电影级动态转场桥接片段（全部 FFmpeg 执行委托给 mediaprobe）。
    */
-  async smoothSeams(source: string, dest: string, target: Target, seams: { head?: SeamBlend; tail?: SeamBlend; totalFrames: number }, signal?: AbortSignal): Promise<void> {
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
+  async synthesizeSeamBridge(
+    opts: {
+      fromPath: string;
+      toPath: string;
+      fromFrames: number;
+      toFrames: number;
+      halfWindowFrames: number;
+      primitive: TransitionBridgePrimitive;
+      destPath: string;
+    },
+    target: Target,
+    signal?: AbortSignal,
+  ): Promise<void> {
     if (!equalFold(target.codec, 'h264')) throw new Error(`规范化目前只支持 h264，收到 ${target.codec}`);
-    const fps = target.fps;
-    if (!(fps > 0)) throw new Error('抹平交界要知道帧率');
-    const args = ['-v', 'error', '-y', '-i', source];
-    const filters: string[] = [];
-    let current = '0:v';
-    let input = 1;
-    const plate = (blend: SeamBlend, fade: string, offsetFrames: number, label: string) => {
-      args.push('-loop', '1', '-framerate', String(fps), '-i', blend.plate);
-      const k = Math.max(1, Math.round(blend.frames));
-      filters.push(
-        `[${input}:v]scale=${target.widthPx}:${target.heightPx},format=rgba,fade=t=${fade}:s=0:n=${k}:alpha=1,colorchannelmixer=aa=0.5,trim=end_frame=${k},setpts=PTS-STARTPTS+${offsetFrames}/(${fps}*TB)[${label}p]`,
-        `[${current}][${label}p]overlay=eof_action=pass[${label}]`,
-      );
-      current = label;
-      input++;
-    };
-    if (seams.head) plate(seams.head, 'out', 0, 'head');
-    if (seams.tail) plate(seams.tail, 'in', Math.max(0, seams.totalFrames - Math.max(1, Math.round(seams.tail.frames))), 'tail');
-    if (filters.length === 0) throw new Error('没有要抹平的交界');
-    filters.push(`[${current}]format=${target.pixelFormat}[out]`);
-    args.push('-filter_complex', filters.join(';'), '-map', '[out]', '-frames:v', String(seams.totalFrames), '-c:v', 'libx264', '-pix_fmt', target.pixelFormat, '-fps_mode', 'passthrough', '-an', '-movflags', '+faststart', dest);
-    const ran = await combinedOutput(this.ffmpeg, args, this.env, signal);
-    if (!ran.ok) throw new Error(`抹平交界失败：${source}（${firstLine(ran.output)}）`);
+    await synthesizeTransitionBridge(this.toolchain, {
+      ...opts,
+      target: {
+        widthPx: target.widthPx,
+        heightPx: target.heightPx,
+        fps: target.fps,
+        pixelFormat: target.pixelFormat,
+      },
+      signal,
+    });
+  }
+
+  /**
+   * 将动态帧桥接片段回嵌到镜头片段首尾：
+   * - head：取前一个交界桥接的后半段 [k..2k-1] 替换片头 k 帧；
+   * - tail：取后一个交界桥接的前半段 [0..k-1] 替换片尾 k 帧；
+   * - 中间主体原样保留，严格保证输出帧数 === totalFrames，零重定时且顺带按 target 规范化编码。
+   */
+  async smoothSeams(
+    source: string,
+    dest: string,
+    target: Target,
+    seams: { head?: SeamBlend; tail?: SeamBlend; totalFrames: number },
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (!equalFold(target.codec, 'h264')) throw new Error(`规范化目前只支持 h264，收到 ${target.codec}`);
+    await spliceClipWithBridges(this.toolchain, {
+      sourcePath: source,
+      destPath: dest,
+      totalFrames: seams.totalFrames,
+      target: {
+        widthPx: target.widthPx,
+        heightPx: target.heightPx,
+        fps: target.fps,
+        pixelFormat: target.pixelFormat,
+      },
+      head: seams.head,
+      tail: seams.tail,
+      signal,
+    });
   }
 
   /**
@@ -208,7 +255,22 @@ export class Runner {
       atomicWrite(listPath, Buffer.from(list, 'utf8'), 0o644);
       const ran = await combinedOutput(
         this.ffmpeg,
-        ['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', listPath, '-c', 'copy', '-movflags', '+faststart', dest],
+        [
+          '-v',
+          'error',
+          '-y',
+          '-f',
+          'concat',
+          '-safe',
+          '0',
+          '-i',
+          listPath,
+          '-c',
+          'copy',
+          '-movflags',
+          '+faststart',
+          dest,
+        ],
         this.env,
         signal,
       );
@@ -233,7 +295,12 @@ function createTemp(dir: string, prefix: string, suffix: string): string {
 }
 
 /** exec.CommandContext(...).CombinedOutput()：stdout 与 stderr 按到达顺序写进同一份输出。 */
-function combinedOutput(command: string, args: string[], env: Record<string, string>, signal?: AbortSignal): Promise<{ ok: boolean; output: string }> {
+function combinedOutput(
+  command: string,
+  args: string[],
+  env: Record<string, string>,
+  signal?: AbortSignal,
+): Promise<{ ok: boolean; output: string }> {
   return new Promise((resolve) => {
     if (signal?.aborted) {
       resolve({ ok: false, output: '' });

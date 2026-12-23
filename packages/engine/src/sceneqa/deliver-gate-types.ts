@@ -27,6 +27,7 @@ export interface DeliverEvidenceEntry {
   warnings?: string[];
   seam_degraded_count?: number;
   seams_skipped_count?: number;
+  seams_failed_count?: number;
 }
 
 export interface DeliverReceipt {
@@ -238,10 +239,15 @@ export function inspectEvidenceJson(filePath: string): DeliverEvidenceEntry {
     typeof parsed.seams_skipped_count === 'number' && parsed.seams_skipped_count > 0
       ? Math.trunc(parsed.seams_skipped_count)
       : 0;
+  let seamsFailedCount =
+    typeof parsed.seams_failed_count === 'number' && parsed.seams_failed_count > 0
+      ? Math.trunc(parsed.seams_failed_count)
+      : 0;
   if (parsed.degraded === true && Array.isArray(parsed.smoothed) && seamDegradedCount === 0) {
-    seamDegradedCount = parsed.smoothed.length;
+    const degradedItems = parsed.smoothed.filter((s) => isObjectRecord(s) && s.degraded !== false);
+    seamDegradedCount = degradedItems.length > 0 ? degradedItems.length : parsed.smoothed.length;
     if (warnings.length === 0) {
-      warnings.push(`拼接回执记录 ${seamDegradedCount} 处接缝被降级为静态叠化兜底`);
+      warnings.push(`拼接回执记录 ${seamDegradedCount} 处接缝被降级兜底`);
     }
   }
   if (parsed.seams_checked === false && Array.isArray(parsed.unverified_handoffs) && seamsSkippedCount === 0) {
@@ -249,11 +255,19 @@ export function inspectEvidenceJson(filePath: string): DeliverEvidenceEntry {
       (u) => isObjectRecord(u) && u.reason === 'seams_skipped',
     ).length;
   }
+  if (Array.isArray(parsed.unverified_handoffs) && seamsFailedCount === 0) {
+    seamsFailedCount = parsed.unverified_handoffs.filter(
+      (u) => isObjectRecord(u) && u.reason === 'seams_failed',
+    ).length;
+  }
   if (seamDegradedCount > 0 && !warnings.some((w) => w.includes('降级') || w.includes('static_crossfade'))) {
     warnings.push(`${name} 报告 ${seamDegradedCount} 处接缝被降级为静态叠化兜底`);
   }
   if (seamsSkippedCount > 0 && !warnings.some((w) => w.includes('scene_seams'))) {
     warnings.push(`${name} 报告 ${seamsSkippedCount} 处约定交接跳过了 scene_seams 修复`);
+  }
+  if (seamsFailedCount > 0 && !warnings.some((w) => w.includes('仍未通过'))) {
+    warnings.push(`${name} 报告 ${seamsFailedCount} 处约定交接经 scene_seams 修复后仍未通过按帧核对`);
   }
 
   return {
@@ -269,6 +283,7 @@ export function inspectEvidenceJson(filePath: string): DeliverEvidenceEntry {
     ...(warnings.length > 0 ? { warnings } : {}),
     ...(seamDegradedCount > 0 ? { seam_degraded_count: seamDegradedCount } : {}),
     ...(seamsSkippedCount > 0 ? { seams_skipped_count: seamsSkippedCount } : {}),
+    ...(seamsFailedCount > 0 ? { seams_failed_count: seamsFailedCount } : {}),
   };
 }
 
@@ -298,9 +313,18 @@ export function collectDeliverSeamIssues(
       suggestion,
     });
   }
+  if (typeof topObj.seams_failed_count === 'number' && topObj.seams_failed_count > 0) {
+    issues.push({
+      code: 'failed_floor',
+      severity,
+      message: `复查报告记录 ${topObj.seams_failed_count} 处约定交接经 scene_seams 修复后仍未通过按帧核对`,
+      suggestion,
+    });
+  }
   for (const ev of evidenceList) {
     if (!ev || typeof ev !== 'object') continue;
-    const hasSeamSignal = (ev.seam_degraded_count ?? 0) > 0 || (ev.seams_skipped_count ?? 0) > 0;
+    const hasSeamSignal =
+      (ev.seam_degraded_count ?? 0) > 0 || (ev.seams_skipped_count ?? 0) > 0 || (ev.seams_failed_count ?? 0) > 0;
     if (Array.isArray(ev.warnings) && ev.warnings.length > 0) {
       for (const w of ev.warnings) {
         if (typeof w !== 'string' || !w.trim()) continue;

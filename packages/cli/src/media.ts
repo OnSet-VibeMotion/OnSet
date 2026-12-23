@@ -16,6 +16,7 @@ import * as scene from '@onset/engine/scene';
 import * as schedule from '@onset/engine/schedule';
 import { resolveOpCustomBrand } from './brand_bumper_cmd';
 import { currentEnvironment } from './cli';
+import { buildBridgedClipPaths, ConcatTransitionCliParams, resolveConcatTransitionOptions } from './concat_bridges';
 import { inspectConcatSeams, resolveConcatReportPath, strictSeamsError, writeConcatReceipt } from './concat_receipt';
 import { inProject, requireSilentMaster, SilentMaster } from './deliverables';
 import './media_frames';
@@ -70,6 +71,7 @@ dry_run 只打印分析结果，不写任何文件，用于拼接前确认。
     normalized_dir: { type: 'string', description: '规范化副本目录，缺省为 <out 所在目录>/normalized' },
     dry_run: { type: 'boolean', description: '只分析并打印结果，不写任何文件' },
     smooth_seams: { type: 'boolean', description: '抹平没接上的约定交接（缺省打开）', default: true },
+    ...ConcatTransitionCliParams,
     report_json: { type: 'string', description: '拼接回执 JSON 路径，缺省为 <out 所在目录>/concat.json' },
     strict_seams: {
       type: 'boolean',
@@ -151,6 +153,7 @@ dry_run 只打印分析结果，不写任何文件，用于拼接前确认。
       throw new Error(`拼接前必须先修复以下问题：\n  - ${plan.blocking.join('\n  - ')}`);
     const normalize = (plan.normalize ?? []).map((item) => item.id);
     const strictSeams = bool(p.strict_seams) || bool(p.fail_on_degraded);
+    const transitionOpts = resolveConcatTransitionOptions(p);
     const reportPath = resolveConcatReportPath(outPath, str(p.report_json));
     const seamAnalysis = inspectConcatSeams({
       scenes,
@@ -158,6 +161,9 @@ dry_run 只打印分析结果，不写任何文件，用于拼接前确认。
       toolchain,
       fps: target.fps,
       smoothSeams: p.smooth_seams !== false,
+      seamTransition: transitionOpts.seamTransition,
+      seamDurationSeconds: transitionOpts.seamDurationSeconds,
+      allowStylizedTransitions: transitionOpts.allowStylizedTransitions,
       rootDir,
       scenesDir: str(p.scenes),
       outPath,
@@ -168,9 +174,14 @@ dry_run 只打印分析结果，不写任何文件，用于拼接前确认。
         seamAnalysis.frameCounts.set(input.id, toolchain.countFrames(input.path));
       return seamAnalysis.frameCounts.get(input.id)!;
     };
-    for (const seam of seams)
-      out.write(`  抹平交界：${seam.from} → ${seam.to}（末帧与首帧差异 ${formatFixed(seam.raw_difference, 1)}）\n`);
+    for (const seam of seams) {
+      const prim = seam.transition_primitive ?? seam.fallback_mode;
+      out.write(
+        `  抹平交界：${seam.from} → ${seam.to}（${prim}，末帧与首帧差异 ${formatFixed(seam.raw_difference, 1)}）\n`,
+      );
+    }
     for (const warning of seamAnalysis.warnings) out.write(`警告：${warning}\n`);
+    for (const rw of seamAnalysis.restraintWarnings) out.write(`提示：${rw}\n`);
     if (bool(p.dry_run)) {
       const strictErr = strictSeams ? strictSeamsError(seamAnalysis) : null;
       if (strictErr) throw new Error(strictErr);
@@ -183,6 +194,7 @@ dry_run 只打印分析结果，不写任何文件，用于拼接前确认。
           normalize,
           smoothed: seams,
           warnings: seamAnalysis.warnings,
+          ...(seamAnalysis.restraintWarnings.length > 0 ? { restraint_warnings: seamAnalysis.restraintWarnings } : {}),
           degraded: seamAnalysis.degraded,
           degraded_ratio: seamAnalysis.degradedRatio,
           seams_checked: seamAnalysis.seamsChecked,
@@ -197,37 +209,16 @@ dry_run 只打印分析结果，不写任何文件，用于拼接前确认。
     const needsNormalize = new Set(normalize);
     const destinations =
       str(p.normalized_dir) !== '' ? str(p.normalized_dir) : path.join(path.dirname(outPath), 'normalized');
-    // 每个镜头片头、片尾各要叠哪一帧：交界 A → B 给 A 的片尾叠 B 的首帧、给 B 的片头叠 A 的末帧。
-    const blends = new Map<string, { head?: concat.SeamBlend; tail?: concat.SeamBlend }>();
-    const blendFrames = Math.max(1, Math.round(concat.SeamBlendSeconds * target.fps));
-    for (const seam of seams) {
-      const a = inputs.find((x) => x.id === seam.from)!;
-      const b = inputs.find((x) => x.id === seam.to)!;
-      const aLast = path.join(destinations, 'seams', `${seam.from}-last.png`);
-      const bFirst = path.join(destinations, 'seams', `${seam.to}-first.png`);
-      toolchain.extractFrame(a.path, (framesOf(a) - 1) / target.fps, aLast);
-      toolchain.extractFrame(b.path, 0, bFirst);
-      blends.set(seam.from, { ...blends.get(seam.from), tail: { plate: bFirst, frames: blendFrames } });
-      blends.set(seam.to, { ...blends.get(seam.to), head: { plate: aLast, frames: blendFrames } });
-    }
-    const paths: string[] = [];
-    for (const input of inputs) {
-      const blend = blends.get(input.id);
-      if (blend) {
-        // 抹平时按 target 重新编码，规范化顺带完成。
-        const dest = path.join(destinations, input.id + '.mp4');
-        await runner.smoothSeams(input.path, dest, target, { ...blend, totalFrames: framesOf(input) }, signal);
-        paths.push(dest);
-        continue;
-      }
-      if (!needsNormalize.has(input.id)) {
-        paths.push(input.path);
-        continue;
-      }
-      const dest = path.join(destinations, input.id + '.mp4');
-      await runner.normalize(input.path, dest, target, signal);
-      paths.push(dest);
-    }
+    const paths = await buildBridgedClipPaths({
+      inputs,
+      bridges: seamAnalysis.bridges,
+      needsNormalize,
+      destinations,
+      target,
+      runner,
+      framesOf,
+      signal,
+    });
     if (applyBumpersNow) {
       const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-concat-bumper-'));
       try {
@@ -281,6 +272,9 @@ dry_run 只打印分析结果，不写任何文件，用于拼接前确认。
             normalize,
             smoothed: seams,
             warnings: seamAnalysis.warnings,
+            ...(seamAnalysis.restraintWarnings.length > 0
+              ? { restraint_warnings: seamAnalysis.restraintWarnings }
+              : {}),
             degraded: seamAnalysis.degraded,
             degraded_ratio: seamAnalysis.degradedRatio,
             seams_checked: seamAnalysis.seamsChecked,

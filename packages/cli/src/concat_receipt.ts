@@ -1,5 +1,5 @@
 /**
- * 拼接前接缝降级检测与 concat.json 回执构造辅助模块（供 media.ts 的 concat 操作复用，保持单文件精简）。
+ * 拼接前接缝降级检测、电影级动态转场派发与 concat.json 回执构造辅助模块（供 media.ts 的 concat 操作复用）。
  */
 import path from 'node:path';
 import * as concat from '@onset/engine/concat';
@@ -8,13 +8,24 @@ import type * as mediaprobe from '@onset/engine/mediaprobe';
 import * as review from '@onset/engine/review';
 import type * as scene from '@onset/engine/scene';
 
+export interface PlannedSeamBridge {
+  from: string;
+  to: string;
+  fromFrames: number;
+  toFrames: number;
+  decision: concat.TransitionDecision;
+  seam: concat.ConcatSmoothedSeam;
+}
+
 export interface ConcatSeamAnalysis {
   declaredHandoffs: number;
   seamsChecked: boolean;
   seamsReportPath?: string;
   unverifiedHandoffs: concat.ConcatUnverifiedHandoff[];
   smoothed: concat.ConcatSmoothedSeam[];
+  bridges: PlannedSeamBridge[];
   warnings: string[];
+  restraintWarnings: string[];
   degraded: boolean;
   degradedRatio: number;
   frameCounts: Map<string, number>;
@@ -76,18 +87,22 @@ function isSeamEntryFresh(
   return entry.from_sha256 === shaOf(prevPath) && entry.to_sha256 === shaOf(nextPath);
 }
 
-/** 扫描全部声明交接，判定 scene_seams 是否已针对当前产物完成核对、哪些交界将被 smoothSeams 降级，并汇总结构化告警。 */
+/** 扫描全部声明交接，核对 scene_seams 回执，派发电影级动态转场桥接并汇总告警与克制提示。 */
 export function inspectConcatSeams(opts: {
   scenes: readonly scene.Scene[];
   inputs: readonly concat.Input[];
   toolchain: mediaprobe.Toolchain;
   fps: number;
   smoothSeams: boolean;
+  seamTransition?: concat.SeamTransitionMode;
+  seamDurationSeconds?: number;
+  allowStylizedTransitions?: boolean;
   rootDir: string;
   scenesDir: string;
   outPath: string;
 }): ConcatSeamAnalysis {
   const { scenes, inputs, toolchain, fps, smoothSeams, rootDir, scenesDir, outPath } = opts;
+  const transitionMode: concat.SeamTransitionMode = smoothSeams ? (opts.seamTransition ?? 'auto') : 'none';
   const outDir = path.dirname(path.resolve(outPath));
   const located = locateSeamsReport(rootDir, scenesDir, outDir);
   const reportByPair = new Map<string, concat.SeamReportEntry>();
@@ -105,20 +120,25 @@ export function inspectConcatSeams(opts: {
   };
 
   let declaredHandoffs = 0;
+  let frameCursor = 0;
   const unverifiedHandoffs: concat.ConcatUnverifiedHandoff[] = [];
   const smoothed: concat.ConcatSmoothedSeam[] = [];
+  const bridges: PlannedSeamBridge[] = [];
+  const decisions: concat.TransitionDecision[] = [];
 
   for (let i = 1; i < scenes.length; i++) {
+    const a = inputs[i - 1]!;
+    const aFrames = framesOf(a);
+    frameCursor += aFrames;
     const enter = scenes[i]!.timing?.enter;
     const device = enter?.device ?? '';
     if (device === '') continue;
     declaredHandoffs++;
     const prevScene = scenes[i - 1]!;
     const nextScene = scenes[i]!;
-    const a = inputs[i - 1]!;
     const b = inputs[i]!;
-    // 先用未舍入实测差异做阈值判定，再对落盘字段舍入，避免 19.9997 被舍入到 20.0 触发误降级。
-    const rawDiffMeasured = toolchain.frameDifferenceBetween(a.path, (framesOf(a) - 1) / fps, b.path, 0);
+    // 先用未舍入实测差异做阈值判定，再对落盘字段舍入，避免 19.9997 被舍入到 20.0 触发误桥接。
+    const rawDiffMeasured = toolchain.frameDifferenceBetween(a.path, (aFrames - 1) / fps, b.path, 0);
     const rawDiff = round2(rawDiffMeasured);
 
     const entry = reportByPair.get(`${a.id}->${b.id}`);
@@ -141,25 +161,56 @@ export function inspectConcatSeams(opts: {
       });
     }
 
-    if (smoothSeams && rawDiffMeasured >= review.HandoffLooseDifference) {
+    if (transitionMode !== 'none' && rawDiffMeasured >= review.HandoffLooseDifference) {
+      const bFrames = framesOf(b);
       const styleShift = enter?.style_shift || undefined;
       const motionEffects = nextScene.motion_effects.length > 0 ? [...nextScene.motion_effects] : undefined;
-      smoothed.push({
+      const decision = concat.resolveTransitionDecision(
+        {
+          from: a.id,
+          to: b.id,
+          device,
+          styleShift,
+          motionEffects,
+          rawDifference: rawDiff,
+          fromFrames: aFrames,
+          toFrames: bFrames,
+          fps,
+        },
+        {
+          mode: transitionMode,
+          durationSeconds: opts.seamDurationSeconds,
+          allowStylizedTransitions: opts.allowStylizedTransitions,
+        },
+      );
+      decisions.push(decision);
+      const seam: concat.ConcatSmoothedSeam = {
         from: a.id,
         to: b.id,
+        cut_frame: frameCursor,
         device,
         ...(styleShift ? { style_shift: styleShift } : {}),
         ...(motionEffects ? { motion_effects: motionEffects } : {}),
         raw_difference: rawDiff,
         difference: rawDiff,
-        fallback_mode: 'static_crossfade',
-        degraded: true,
-      });
+        fallback_mode: decision.fallback_mode,
+        transition_engine: decision.transition_engine,
+        transition_primitive: decision.transition_primitive,
+        cinema_compliant: decision.cinema_compliant,
+        ...(decision.half_window_frames > 0 ? { half_window_frames: decision.half_window_frames } : {}),
+        ...(decision.duration_seconds > 0 ? { duration_seconds: decision.duration_seconds } : {}),
+        degraded: decision.degraded,
+      };
+      smoothed.push(seam);
+      if (decision.applyBridge) {
+        bridges.push({ from: a.id, to: b.id, fromFrames: aFrames, toFrames: bFrames, decision, seam });
+      }
     }
   }
 
   const skipped = unverifiedHandoffs.filter((u) => u.reason === 'seams_skipped');
   const failed = unverifiedHandoffs.filter((u) => u.reason === 'seams_failed');
+  const degradedSeams = smoothed.filter((s) => s.degraded);
   const warnings: string[] = [];
   if (skipped.length > 0) {
     const names = skipped.map((u) => `${u.from}→${u.to}(${u.device})`).join('、');
@@ -171,18 +222,19 @@ export function inspectConcatSeams(opts: {
     const names = failed.map((u) => `${u.from}→${u.to}(${u.device})`).join('、');
     warnings.push(`有 ${failed.length} 处约定交接经 scene_seams 修复后仍未通过按帧核对（${names}）`);
   }
-  if (smoothed.length > 0) {
-    const names = smoothed
+  if (degradedSeams.length > 0) {
+    const names = degradedSeams
       .map((s) => `${s.from}→${s.to}[${s.device}, raw_diff=${formatFixed(s.raw_difference, 1)}]`)
       .join('、');
     warnings.push(
-      `有 ${smoothed.length}/${declaredHandoffs} 处约定交接已降级为 0.25s 静态叠化兜底（static_crossfade）：${names}`,
+      `有 ${degradedSeams.length}/${declaredHandoffs} 处连续性交接（match/carry）无法由像素滤镜诚实修复，已降级为动态柔化兜底（moving_dissolve_fallback）：${names}`,
     );
   }
 
+  const restraintWarnings = concat.collectRestraintWarnings(decisions);
   const seamsChecked = declaredHandoffs === 0 || skipped.length === 0;
-  const degraded = smoothed.length > 0;
-  const degradedRatio = declaredHandoffs > 0 ? round4(smoothed.length / declaredHandoffs) : 0;
+  const degraded = degradedSeams.length > 0;
+  const degradedRatio = declaredHandoffs > 0 ? round4(degradedSeams.length / declaredHandoffs) : 0;
 
   return {
     declaredHandoffs,
@@ -190,7 +242,9 @@ export function inspectConcatSeams(opts: {
     ...(located ? { seamsReportPath: located.path } : {}),
     unverifiedHandoffs,
     smoothed,
+    bridges,
     warnings,
+    restraintWarnings,
     degraded,
     degradedRatio,
     frameCounts,
@@ -221,6 +275,7 @@ export function writeConcatReceipt(opts: {
     unverified_handoffs: opts.analysis.unverifiedHandoffs,
     smoothed: opts.analysis.smoothed,
     warnings: opts.analysis.warnings,
+    ...(opts.analysis.restraintWarnings.length > 0 ? { restraint_warnings: opts.analysis.restraintWarnings } : {}),
     degraded: opts.analysis.degraded,
     degraded_ratio: opts.analysis.degradedRatio,
     ok: opts.ok,

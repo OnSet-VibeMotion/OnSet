@@ -325,4 +325,12 @@ export {
 } from './smear';
 export type { VerifyOptions } from './toolchain';
 export { newToolchain, Toolchain } from './toolchain';
+export type {
+  BridgeTargetSpec,
+  ClipBridgeSlice,
+  SpliceClipBridgesOptions,
+  SynthesizeBridgeOptions,
+  TransitionBridgePrimitive,
+} from './transition_bridge';
+export { buildBridgeFilterGraph, spliceClipWithBridges, synthesizeTransitionBridge } from './transition_bridge';
 export { patchVoice } from './voicepatch';

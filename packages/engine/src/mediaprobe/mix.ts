@@ -1,10 +1,11 @@
 import path from 'node:path';
+import type { SeamAudioBridgeMode } from '../foley/audio_bridge';
 import type { DuckEnvelopeOptions, DuckEvent } from '../foley/ducking';
 import type { RoomPresetId } from '../foley/room_reverb';
-import { formatFixed, goRound } from './gofmt';
+import { goRound } from './gofmt';
 import { parseLoudnorm, SilenceFloorDB } from './loudness';
 import { AudioAbsent, AudioPresent } from './mediaprobe';
-import { applyMixStemDsp } from './mix_dsp';
+import { applyCuePeakGuard, applyMixStemDsp, applySeamAudioBridgesForMix } from './mix_dsp';
 import { commandError } from './run';
 import type { Toolchain } from './toolchain';
 
@@ -24,6 +25,8 @@ export interface MixCue {
   gainDB: number;
   fadeIn: number;
   fadeOut: number;
+  /** 是否为分镜/全片氛围或拟音音床（用于 J-Cut / L-Cut 电影级音频桥接，不影响人声）。 */
+  isBed?: boolean;
   /** 显式关闭本条 cue 的入轨真峰值防削波夹取（默认 false，保持防护开启）。 */
   allowClip?: boolean;
 }
@@ -63,6 +66,8 @@ export interface MixOptions {
   duckEvents?: readonly DuckEvent[];
   /** 可选：事件闪避默认参数覆盖（如 defaultDuckDb）。 */
   duckOptions?: DuckEnvelopeOptions;
+  /** 可选：电影级 J-Cut / L-Cut 氛围/拟音音床音频桥接模式（auto / j-cut / l-cut / off）。 */
+  seamAudioBridge?: SeamAudioBridgeMode;
   signal?: AbortSignal;
 }
 
@@ -87,73 +92,6 @@ export function buildLimiterFilter(limitDB: number): string {
   const clampedDB = Math.min(-0.05, Math.max(-24, limitDB));
   const linear = Math.min(1, Math.max(0.0625, 10 ** (clampedDB / 20)));
   return `alimiter=limit=${linear.toFixed(6)}:attack=5:release=50:level=false:latency=true`;
-}
-
-async function probeCueTruePeak(t: Toolchain, cue: MixCue, signal?: AbortSignal): Promise<number | null> {
-  const trim = `atrim=start_sample=${cue.sourceStart}:end_sample=${cue.sourceStart + cue.length}`;
-  const ran = await t.runAsync(
-    t.ffmpegPath(),
-    [
-      '-hide_banner',
-      '-nostats',
-      '-nostdin',
-      '-i',
-      cue.file,
-      '-vn',
-      '-af',
-      `${format},${trim},asetpts=PTS-STARTPTS,ebur128=peak=true`,
-      '-f',
-      'null',
-      '-',
-    ],
-    { signal, captureStderr: true },
-  );
-  if (ran.error) return null;
-  return parseEbur128TruePeak(ran.stderr.toString('utf8'));
-}
-
-async function applyCuePeakGuard(
-  t: Toolchain,
-  cues: readonly MixCue[],
-  ceilingDB: number,
-  allowAllClip: boolean,
-  signal?: AbortSignal,
-): Promise<{ cues: MixCue[]; clamped: CueClampRecord[]; hints: string[] }> {
-  const guarded: MixCue[] = [];
-  const clamped: CueClampRecord[] = [];
-  const hints: string[] = [];
-  for (let i = 0; i < cues.length; i++) {
-    const cue = cues[i];
-    if (allowAllClip || cue.allowClip) {
-      guarded.push(cue);
-      continue;
-    }
-    const sourcePeak = await probeCueTruePeak(t, cue, signal);
-    if (sourcePeak === null || sourcePeak <= SilenceFloorDB + 1) {
-      guarded.push(cue);
-      continue;
-    }
-    if (sourcePeak + cue.gainDB > ceilingDB) {
-      // 向下取两位小数，保证 sourcePeak + appliedGainDB 严格不超过 ceilingDB。
-      const applied = Math.floor((ceilingDB - sourcePeak) * 100) / 100;
-      const reason = `源真峰值 ${formatFixed(sourcePeak, 1)} dBFS + 目标增益 ${formatFixed(cue.gainDB, 2)} dB 超出 ${formatFixed(ceilingDB, 1)} dBFS 上限，已夹取至 ${formatFixed(applied, 2)} dB`;
-      guarded.push({ ...cue, gainDB: applied });
-      clamped.push({
-        index: i,
-        kind: cue.kind,
-        file: cue.file,
-        source_true_peak_dbtp: goRound(sourcePeak * 100) / 100,
-        clamped_from_db: cue.gainDB,
-        applied_gain_db: applied,
-        ceiling_db: ceilingDB,
-        reason,
-      });
-      hints.push(`入轨真峰值防削波：cue #${i + 1}（${path.basename(cue.file)}）${reason}`);
-    } else {
-      guarded.push(cue);
-    }
-  }
-  return { cues: guarded, clamped, hints };
 }
 
 async function mixStem(
@@ -263,15 +201,20 @@ export async function mixProgram(t: Toolchain, opts: MixOptions) {
       if (Math.abs(tail.stdout.readInt16LE(i)) > 130) throw new Error('节目终点之后还有发声，请先修正时间轴');
     }
   }
+  const sourceDurations = new Map<string, number>();
   for (const cue of opts.cues) {
     const source = t.probe(cue.file);
-    if (!source.audio || (cue.sourceStart + cue.length) / MixSampleRate > source.duration_seconds + 1 / MixSampleRate) {
+    if (!source.audio || (cue.sourceStart + cue.length) / MixSampleRate > source.duration_seconds + 1 / MixSampleRate)
       throw new Error(`cue 超出素材可用时间：${cue.file}`);
-    }
+    sourceDurations.set(cue.file, Math.floor(source.duration_seconds * MixSampleRate));
   }
-
-  // 入轨前真峰值防削波：检查各条 cue 的「源真峰值 + gain_db」是否超过安全上限并自动夹取。
-  const guard = await applyCuePeakGuard(t, opts.cues, cuePeakCeilingDB, Boolean(opts.allowCueClip), signal);
+  const bridged = applySeamAudioBridgesForMix(opts.cues, sourceDurations, {
+    totalSamples: samples,
+    fps,
+    sampleRate: MixSampleRate,
+    mode: opts.seamAudioBridge,
+  });
+  const guard = await applyCuePeakGuard(t, bridged.cues, cuePeakCeilingDB, Boolean(opts.allowCueClip), signal);
   const guardedCues = guard.cues;
 
   const musicCues = guardedCues.filter((cue) => cue.kind === 'music');
@@ -388,6 +331,7 @@ export async function mixProgram(t: Toolchain, opts: MixOptions) {
     limiter_limit_db,
     limiter_passes,
     ...stemDsp,
+    ...(bridged.bridges.length > 0 ? { audio_bridges: bridged.bridges } : {}),
     clamped_cues: guard.clamped,
     fps,
     total_frames: frames,
