@@ -74,7 +74,11 @@ interface CatalogDocument {
 const doc = rawCatalog as CatalogDocument;
 
 /** 所有 pixel-worlds 风格共用的离线辅助运行时（不含 three / onset-fx / node_modules）。 */
-export const CoreRuntimeFiles: readonly string[] = ['pixel-worlds/diorama-kit.js'];
+export const CoreRuntimeFiles: readonly string[] = [
+  'pixel-worlds/diorama-cave.js',
+  'pixel-worlds/diorama-kit.js',
+  'pixel-worlds/pixelart-pass.js',
+];
 
 export function runtimeFilesFor(entry: Pick<PixelWorldsStyleEntry, 'template'>): readonly string[] {
   return [...CoreRuntimeFiles, `pixel-worlds/${entry.template}`];

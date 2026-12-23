@@ -1,7 +1,7 @@
 /**
  * 像素微缩浮岛（MIT）的 filmstyle.Source 实现。
  *
- * 仅拷入轻量 diorama-kit.js + 起步模板与契约文件；重型 three@0.187.0 + onset-fx 全部经公共离线池
+ * 仅拷入轻量 pixel-worlds 辅助模块 + 起步模板与契约文件；重型 three@0.187.0 + onset-fx 全部经公共离线池
  * （assets/runtime/three + assets/runtime/onset-fx）通过 sharedRuntimes 软链挂载，与 shader3d-styles
  * 完全同款共享机制，安装包中 three.module.js 永远保持单份。
  */

@@ -47,7 +47,8 @@ const PIXEL_PALETTE = [
 ];
 
 playStage(() => {
-  // 1. 关闭 onset-fx 默认 cel 后处理：像素管线接管最终着色。
+  // 1. 关闭默认后处理；renderHook 位于 seek 的实际渲染路径中。
+  let pixelPass;
   const stage = createStageHost({
     canvas: document.getElementById('c'),
     background: '#0d1b2a',
@@ -58,12 +59,13 @@ playStage(() => {
     antialias: false, // 像素艺术必须关抗锯齿。
     shadows: false,
     post: null,
+    renderHook: ({ scene, camera }) => pixelPass.render(scene, camera),
   });
 
   const { scene, camera, renderer, target } = stage;
 
   // 2. 像素后处理 pass（Bayer 抖动 + 16 色量化）。
-  const pixelPass = createPixelartPass(renderer, {
+  pixelPass = createPixelartPass(renderer, {
     pixelScale: 3,
     palette: PIXEL_PALETTE,
     ditherStrength: 0.55,
@@ -161,19 +163,6 @@ playStage(() => {
       crystals[i].position.y = crystalPositions[i][1] + Math.sin(phase) * 0.12;
     }
   });
-
-  // 替换 stage 的 render 入口：用 pixelPass.render 包装 scene + camera。
-  const origRender = stage.render.bind(stage);
-  stage.render = (timeSeconds) => {
-    // 我们在这里接管 stage 的渲染管线，绘制低分辨率量化像素。
-    scene.updateMatrixWorld(true);
-    camera.updateMatrixWorld(true);
-    pixelPass.render(scene, camera);
-    const gl = renderer.getContext();
-    if (gl && typeof gl.flush === 'function') gl.flush();
-    void origRender; // 保留引用避免 tree-shaking；实际不再调用默认 render。
-    void timeSeconds;
-  };
 
   return stage;
 });

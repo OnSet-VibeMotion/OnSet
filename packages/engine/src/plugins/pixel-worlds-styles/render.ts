@@ -77,7 +77,7 @@ export function renderSkillMD(entry: PixelWorldsStyleEntry): string {
       ]
     : [
         '- `buildCutawayCube({ size, depth, seed, palette, caves })`：与赛璐璐同款浮岛立方体，使用更对比的像素色板。',
-        '- `createPixelartPass(renderer, { pixelScale, palette, ditherStrength })`：WebGLRenderTarget 低分辨率 NearestFilter + Bayer 4×4 有序抖动 + 16 色 Oklab 量化后处理。务必接管 stage.render 入口。',
+        '- `createPixelartPass(renderer, { pixelScale, palette, ditherStrength })`：低分辨率 NearestFilter + 低分辨率整数坐标 Bayer 4×4 抖动 + Oklab 最近色量化。创建 stage 时传入 `renderHook: ({ scene, camera }) => pixelPass.render(scene, camera)`；`seek` 与 `stage.render` 都会经过该钩子。',
         '- 顶部主体一律使用 `new THREE.MeshBasicMaterial({ color })` 平涂色块，**不引入赛璐璐渐变或描边**。',
         '- `createWaterPlane` / `createFoliage` / `createSparkEmitter` / `applyFloatingBreath`：与赛璐璐完全同款的闭式确定性模块，只是平涂色块参与量化。',
         '- 等距正交相机（`cameraType: "orthographic"`），关闭 antialias 与 shadows。',

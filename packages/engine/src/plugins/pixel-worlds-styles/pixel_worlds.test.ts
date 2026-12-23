@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { assetsBase } from '../../assets';
 import * as determinism from '../../determinism';
 import * as filmstyle from '../../filmstyle';
-import '../../plugin';
+import { pluginOps } from '../../plugin';
 import { load as loadScene, resolveAllSkills } from '../../scene';
 import { verifySceneMotionEffects } from '../../scene/motion_prompt';
 import { prepareResources } from '../../scene/resources';
@@ -19,6 +19,7 @@ import {
   PinnedStyleCount,
   PinnedVersion,
   pixelWorldsSource,
+  renderSkillMD,
   runtimeFilesFor,
   SharedRuntimes,
   SourceID,
@@ -162,6 +163,11 @@ describe('pixel-worlds-styles catalog, shared runtime pool & packaging invariant
       expect(html, entry.template).not.toMatch(/\brequestAnimationFrame\b/);
       expect(html, entry.template).toContain('stage.registerHero');
       expect(html, entry.template).toContain('stage.onSeek');
+      if (entry.slug === 'diorama-pixel-3d') {
+        expect(html).toContain('renderHook:');
+        expect(renderSkillMD(entry)).toContain('renderHook: ({ scene, camera })');
+        expect(renderSkillMD(entry)).not.toContain('务必接管 stage.render 入口');
+      }
     }
   });
 
@@ -246,8 +252,10 @@ describe('pixel-worlds-styles install, shared runtime mounting, determinism & of
       expect(styleJSON.upstream_commit).toBe(PinnedCommit);
       // 风格目录本身不拷贝重型 three.module.js，全部经公共池软链挂载。
       expect(fs.existsSync(path.join(styleDir, 'vendor'))).toBe(false);
-      // diorama-kit.js 与模板应已落盘。
-      expect(fs.existsSync(path.join(styleDir, 'pixel-worlds', 'diorama-kit.js'))).toBe(true);
+      // 全部辅助运行时与模板应已落盘。
+      for (const rel of CoreRuntimeFiles) {
+        expect(fs.existsSync(path.join(styleDir, rel)), rel).toBe(true);
+      }
       expect(fs.existsSync(path.join(styleDir, 'pixel-worlds', entry.template))).toBe(true);
       expect(fs.existsSync(path.join(styleDir, 'LICENSE'))).toBe(true);
 
@@ -282,21 +290,14 @@ describe('pixel-worlds-styles install, shared runtime mounting, determinism & of
     },
   );
 
-  it('diorama-kit.js is fully deterministic under determinism.scan (zero clock/random/CDN)', () => {
+  it('all pixel-worlds runtime modules pass determinism.scan (zero clock/random/CDN)', () => {
     const dir = tempDir();
-    const kitSrc = path.join(
-      assetsBase(),
-      'assets',
-      'plugins',
-      'pixel-worlds-styles',
-      'pixel-worlds',
-      'diorama-kit.js',
-    );
-    fs.copyFileSync(kitSrc, path.join(dir, 'diorama-kit.js'));
-    fs.writeFileSync(
-      path.join(dir, 'index.html'),
-      '<!doctype html><script type="module">import "./diorama-kit.js";</script>',
-    );
+    for (const rel of CoreRuntimeFiles) {
+      const source = path.join(assetsBase(), 'assets', 'plugins', 'pixel-worlds-styles', rel);
+      fs.copyFileSync(source, path.join(dir, path.basename(rel)));
+    }
+    const imports = CoreRuntimeFiles.map((rel) => `import "./${path.basename(rel)}";`).join(' ');
+    fs.writeFileSync(path.join(dir, 'index.html'), `<!doctype html><script type="module">${imports}</script>`);
     const scan = determinism.scan(dir);
     expect(scan.ok, JSON.stringify(scan.findings)).toBe(true);
     expect(scan.findings).toEqual([]);
@@ -306,6 +307,7 @@ describe('pixel-worlds-styles install, shared runtime mounting, determinism & of
     // 内置风格插件仅 ctx.filmStyleSource()，不注册任何 CLI 子命令或 MCP 工具。
     // 因此 eager CompactCoreOps schema 字节预算恒为 +0 B；这里在引擎侧再校验一次：
     // pixel-worlds-styles 不应出现在 plugin 工具操作表里。
+    expect(pluginOps().filter((op) => op.owner === 'pixel-worlds-styles')).toEqual([]);
     const manifests = catalog();
     for (const entry of manifests) {
       expect(entry.engine_contract.required).toEqual(['threejs']);

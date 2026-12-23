@@ -36,6 +36,8 @@ import {
   createFoliage,
   createSparkEmitter,
   applyFloatingBreath,
+  addCelOutlines,
+  fitPerspectiveDistance,
 } from './pixel-worlds/diorama-kit.js';
 
 playStage(() => {
@@ -114,13 +116,8 @@ playStage(() => {
       { f: 3, y: -3.3, w: 1.7, h: 1.6, d: 1.4, c: '#352a4a', crystals: 2 },
     ],
   });
-  // 给立方体所有面附赛璐璐墨线外壳（薄描边）。
-  cube.traverse((obj) => {
-    if (obj.isMesh && !Array.isArray(obj.material)) {
-      const shell = createOutlineMesh(obj, { color: '#1b1730', thickness: 0.03 });
-      if (shell) obj.add(shell);
-    }
-  });
+  // 先收集原始 Mesh 再统一附壳，避免 traverse 回调递归访问新描边子节点。
+  addCelOutlines(cube, { color: '#1b1730', thickness: 0.03 });
   island.add(cube);
 
   // 4. 顶部赛璐璐化 + 墨线描边主体。
@@ -176,14 +173,20 @@ playStage(() => {
   // 10. 注册主 3D 组到 W1-A 视锥探针。
   stage.registerHero('pixel-worlds-cel-island', island);
 
-  // 11. 确定性按时间求值（乱序 seek 安全，无时钟无 rAF）。
+  // 11. 按包围尺寸、实际 FOV 与宽高比求距离，任意竖屏比例都完整容纳浮岛。
   const dur = Math.max(2, stage.frame.duration);
+  const distance = Math.max(16.4, fitPerspectiveDistance(
+    new THREE.Box3().setFromObject(island),
+    target,
+    { fov: camera.fov, aspect: stage.frame.aspect, padding: 1.08, margin: 0.65 },
+  ));
+  const cameraDirection = new THREE.Vector3();
   stage.onSeek((t) => {
     const u = Math.min(1, t / dur);
     const angle = -0.28 + u * 0.56;
-    const radius = stage.frame.portrait ? 17.5 : 14.2;
-    const camHeight = 7.5 * (radius / 14.2);
-    camera.position.set(Math.sin(angle) * radius, camHeight + Math.sin(t * 0.9) * 0.2, Math.cos(angle) * radius);
+    cameraDirection.set(Math.sin(angle) * 14.2, 7.5, Math.cos(angle) * 14.2).normalize();
+    camera.position.copy(target).addScaledVector(cameraDirection, distance);
+    camera.position.y += Math.sin(t * 0.9) * 0.2;
     camera.lookAt(target);
 
     breathe(t);
