@@ -70,12 +70,12 @@ describe('motion peak analysis', () => {
   it('keeps final-frame cuts and avoids cumulative NTSC sample-clock drift', () => {
     expect(pickMotionPeaks([0, 30], 30).map((peak) => peak.frame)).toEqual([1]);
     const fps = 30000 / 1001;
-    const energies = Array.from({ length: 1801 }, () => 0);
-    energies[1800] = 30;
+    const energies = Array.from({ length: 10_001 }, () => 0);
+    energies[10_000] = 30;
     const peaks = pickMotionPeaks(energies, fps);
     expect(peaks).toHaveLength(1);
-    expect(peaks[0]).toMatchObject({ frame: 1800, start_sample: sampleAtFrame(1800, 48_000, fps) });
-    expect(peaks[0]!.start_sample).not.toBe(1800 * samplesPerFrame(48_000, fps));
+    expect(peaks[0]).toMatchObject({ frame: 10_000, start_sample: sampleAtFrame(10_000, 48_000, fps) });
+    expect(peaks[0]!.start_sample).not.toBe(10_000 * samplesPerFrame(48_000, fps));
   });
 
   it.skipIf(!hasFfmpeg)('extracts exact scene-change timestamps from a real silent MP4', async () => {

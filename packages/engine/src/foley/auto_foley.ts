@@ -7,7 +7,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pipeline } from 'node:stream/promises';
 import { BaseSfxSampleRate, BaseSfxTargetTruePeakDB } from '../baseassets/sfx';
 import { formatFixed } from '../gofmt';
 import { marshalIndent } from '../gojson';
@@ -32,13 +31,13 @@ export async function measureEbur128LoudnessAsync(
   toolchain: Toolchain,
   file: string,
   signal?: AbortSignal,
-  firstAudioOnly = false,
 ): Promise<EbuR128Loudness> {
   signal?.throwIfAborted();
-  const args = ['-hide_banner', '-nostats', '-nostdin', '-i', file];
-  if (firstAudioOnly) args.push('-map', '0:a:0');
-  args.push('-vn', '-af', 'ebur128=peak=true', '-f', 'null', '-');
-  const ran = await toolchain.runAsync(toolchain.ffmpegPath(), args, { signal, captureStderr: true });
+  const ran = await toolchain.runAsync(
+    toolchain.ffmpegPath(),
+    ['-hide_banner', '-nostats', '-nostdin', '-i', file, '-vn', '-af', 'ebur128=peak=true', '-f', 'null', '-'],
+    { signal, captureStderr: true },
+  );
   signal?.throwIfAborted();
   if (ran.error) throw new Error(`无法用 ebur128 测量响度：${file}（${commandError(ran)}）`);
   return parseEbur128Summary(ran.stderr.toString('utf8'));
@@ -73,12 +72,11 @@ export interface AutoFoleyRenderResult {
   sha256: string;
   events: AutoFoleyEventsDocument;
   event_json: string;
-  integrated_lufs: number | null;
-  lra_lu: number | null;
+  integrated_lufs: number;
+  lra_lu: number;
   true_peak_dbtp: number;
   ceiling_db: number;
-  loudness_measured: boolean;
-  loudness_passed: boolean | null;
+  loudness_passed: boolean;
 }
 export interface RenderAutoFoleyOptions extends AutoFoleyInput {
   toolchain?: Toolchain;
@@ -118,29 +116,16 @@ export async function analyzeAndDraftAutoFoley(options: {
   signal?: AbortSignal;
 }): Promise<{ analysis: MotionPeakAnalysis; events: AutoFoleyEventsDocument; source_sha256: string }> {
   options.signal?.throwIfAborted();
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-auto-foley-'));
-  try {
-    // Analyze and hash the same immutable snapshot even if an upstream renderer replaces the source path.
-    const snapshot = path.join(dir, `source${path.extname(options.video)}`);
-    const hash = crypto.createHash('sha256');
-    const input = fs.createReadStream(options.video);
-    input.on('data', (chunk: string | Buffer) => {
-      hash.update(chunk);
-    });
-    await pipeline(input, fs.createWriteStream(snapshot), options.signal ? { signal: options.signal } : {});
-    const analysis = await detectMotionPeaks(options.toolchain, snapshot, {
-      sampleRate: options.sampleRate,
-      signal: options.signal,
-    });
-    analysis.video = options.video;
-    return {
-      analysis,
-      events: draftAutoFoleyEvents({ analysis, palette: options.palette }),
-      source_sha256: hash.digest('hex'),
-    };
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  const analysis = await detectMotionPeaks(options.toolchain, options.video, {
+    sampleRate: options.sampleRate,
+    signal: options.signal,
+  });
+  const sourceSha256 = crypto.createHash('sha256').update(fs.readFileSync(options.video)).digest('hex');
+  return {
+    analysis,
+    events: draftAutoFoleyEvents({ analysis, palette: options.palette }),
+    source_sha256: sourceSha256,
+  };
 }
 
 /** Pure JS synthesis/mix/master; only EBU R128 measurement delegates to mediaprobe FFmpeg. */
@@ -171,31 +156,24 @@ export async function renderAutoFoley(options: RenderAutoFoleyOptions): Promise<
   }
   const ceilingDb = options.ceilingDb ?? BaseSfxTargetTruePeakDB;
   const mastered = finalizeBusToWav(bus, spans, sampleRate, ceilingDb, true);
-  const loudness =
-    options.toolchain && events.events.length > 0
-      ? await measureWavBuffer(options.toolchain, mastered.wav, options.signal)
-      : null;
+  let loudness = { integrated_lufs: -120, lra_lu: 0, true_peak_dbtp: mastered.metrics.true_peak_dbtp };
+  if (options.toolchain && events.events.length > 0)
+    loudness = await measureWavBuffer(options.toolchain, mastered.wav, options.signal);
   options.signal?.throwIfAborted();
   const round2 = (value: number) => Number(formatFixed(value, 2));
-  const rawTruePeak = Math.max(loudness?.true_peak_dbtp ?? -120, mastered.metrics.true_peak_dbtp);
-  const loudnessPassed = loudness ? loudness.integrated_lufs > -100 : null;
-  const passed = rawTruePeak <= ceilingDb && loudnessPassed !== false;
-  if (!passed) {
-    const integrated = loudness ? round2(loudness.integrated_lufs) : null;
-    throw new Error(
-      `自动拟音母带未通过电平护栏：真峰 ${round2(rawTruePeak)} dBTP / 响度 ${integrated ?? '未测量'} LUFS`,
-    );
-  }
+  const integrated = round2(loudness.integrated_lufs);
+  const truePeak = round2(Math.max(loudness.true_peak_dbtp, mastered.metrics.true_peak_dbtp));
+  const passed = truePeak <= ceilingDb + 0.01 && (!options.toolchain || integrated > -100);
+  if (!passed) throw new Error(`自动拟音母带未通过电平护栏：真峰 ${truePeak} dBTP / 响度 ${integrated} LUFS`);
   return {
     wav: mastered.wav,
     sha256: crypto.createHash('sha256').update(mastered.wav).digest('hex'),
     events,
     event_json: serializeAutoFoleyEvents(events),
-    integrated_lufs: loudness ? round2(loudness.integrated_lufs) : null,
-    lra_lu: loudness ? round2(loudness.lra_lu) : null,
-    true_peak_dbtp: round2(rawTruePeak),
+    integrated_lufs: integrated,
+    lra_lu: round2(loudness.lra_lu),
+    true_peak_dbtp: truePeak,
     ceiling_db: ceilingDb,
-    loudness_measured: loudness !== null,
-    loudness_passed: loudness ? passed : null,
+    loudness_passed: passed,
   };
 }

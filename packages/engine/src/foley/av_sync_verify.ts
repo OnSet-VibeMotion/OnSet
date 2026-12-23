@@ -5,7 +5,6 @@
  */
 import { formatFixed } from '../gofmt';
 import { decodeMonoFloat32PCM, detectMotionPeaks, type MotionPeakAnalysis, type Toolchain } from '../mediaprobe';
-import { commandError } from '../mediaprobe/run';
 import { measureEbur128LoudnessAsync } from './auto_foley';
 import { type AudioTransient, type AVSyncMatch, type AVSyncSummary, matchMotionTransients } from './av_sync_match';
 
@@ -28,7 +27,6 @@ export interface MotionAudioSyncReport {
   video: string;
   audio: string;
   audio_source: 'external' | 'muxed';
-  audio_container_offset_ms: number;
   sample_rate: number;
   duration_seconds: number;
   integrated_lufs: number;
@@ -226,25 +224,6 @@ export function summarizeSpectralBalance(samples: Float32Array, sampleRate: numb
   }));
 }
 
-async function muxedAudioOffsetMs(toolchain: Toolchain, video: string, signal?: AbortSignal): Promise<number> {
-  const ran = await toolchain.runAsync(
-    toolchain.ffprobe,
-    ['-v', 'error', '-show_entries', 'stream=codec_type,start_time', '-of', 'json', video],
-    { signal, captureStdout: true, captureStderr: true },
-  );
-  signal?.throwIfAborted();
-  if (ran.error) throw new Error(`无法读取音画流起始时间：${video}（${commandError(ran)}）`);
-  const parsed = JSON.parse(ran.stdout.toString('utf8')) as {
-    streams?: Array<{ codec_type?: string; start_time?: string }>;
-  };
-  const startMs = (kind: 'audio' | 'video') => {
-    const raw = parsed.streams?.find((stream) => stream.codec_type === kind)?.start_time;
-    const seconds = Number(raw ?? 0);
-    return Number.isFinite(seconds) ? seconds * 1000 : 0;
-  };
-  return startMs('audio') - startMs('video');
-}
-
 export async function verifyMotionAudioSync(
   toolchain: Toolchain,
   video: string,
@@ -253,14 +232,10 @@ export async function verifyMotionAudioSync(
   const audio = options.audio ?? video;
   if (!options.audio && !toolchain.probe(video).audio) throw new Error(`成片不含音轨，请用 --audio 提供音轨：${video}`);
   const sampleRate = options.sampleRate ?? 48_000;
-  const containerOffsetMs = options.audio ? 0 : await muxedAudioOffsetMs(toolchain, video, options.signal);
   const motion = await detectMotionPeaks(toolchain, video, { sampleRate, signal: options.signal });
   const pcm = await decodeMonoFloat32PCM(toolchain, audio, sampleRate, { signal: options.signal });
-  const loudness = await measureEbur128LoudnessAsync(toolchain, audio, options.signal, true);
-  const transients = detectAudioTransients(pcm, sampleRate).map((transient) => ({
-    ...transient,
-    time_ms: round3(transient.time_ms + containerOffsetMs),
-  }));
+  const loudness = await measureEbur128LoudnessAsync(toolchain, audio, options.signal);
+  const transients = detectAudioTransients(pcm, sampleRate);
   const { matches, summary } = matchMotionTransients(motion, transients, options.toleranceMs ?? 50);
   options.signal?.throwIfAborted();
   return {
@@ -268,9 +243,8 @@ export async function verifyMotionAudioSync(
     video,
     audio,
     audio_source: options.audio ? 'external' : 'muxed',
-    audio_container_offset_ms: round3(containerOffsetMs),
     sample_rate: sampleRate,
-    duration_seconds: round3(Math.max(0, pcm.length / sampleRate + containerOffsetMs / 1000)),
+    duration_seconds: round3(pcm.length / sampleRate),
     integrated_lufs: round2(loudness.integrated_lufs),
     true_peak_dbtp: round2(loudness.true_peak_dbtp),
     lra_lu: round2(loudness.lra_lu),

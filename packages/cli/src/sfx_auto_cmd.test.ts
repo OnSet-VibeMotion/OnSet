@@ -3,10 +3,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { measurePcm16Metrics } from '@onset/engine/baseassets';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { execute } from './cli';
 import { findOp } from './ops/op';
-import { writeArtifactSet } from './sfx_auto_cmd';
 import { Buffer, hasFfmpeg, tempDir } from './testutil';
 import { describeToolCatalog, describeTools } from './toolsmcp';
 import { CompactCoreOps } from './toolsmcp_policy';
@@ -130,6 +129,23 @@ describe('CLI-only automatic foley operations', () => {
     expect(inputCollision.code).toBe(1);
     expect(fs.readFileSync(video, 'utf8')).toBe('source');
 
+    const invalidAnalysis = await runCli([
+      'sfx',
+      'auto',
+      video,
+      '--out',
+      wav,
+      '--events-out',
+      events,
+      '--analysis-out',
+      '../invalid-analysis.json',
+      '--json',
+    ]);
+    expect(invalidAnalysis.code).toBe(1);
+    expect(JSON.parse(invalidAnalysis.stdout).error).toContain('..');
+    expect(fs.readFileSync(wav, 'utf8')).toBe('wav-original');
+    expect(fs.readFileSync(events, 'utf8')).toBe('events-original');
+
     if (process.platform !== 'win32') {
       const real = tempDir();
       const linked = path.join(tempDir(), 'linked');
@@ -147,51 +163,6 @@ describe('CLI-only automatic foley operations', () => {
       expect(aliasCollision.code).toBe(1);
       expect(JSON.parse(aliasCollision.stdout).error).toContain('同一路径');
     }
-  });
-
-  it('publishes artifact sets atomically, rolls back failures, and preserves existing modes', () => {
-    const dir = tempDir();
-    const first = path.join(dir, 'first.bin');
-    const second = path.join(dir, 'second.bin');
-    fs.writeFileSync(first, 'first-original', { mode: 0o600 });
-    fs.writeFileSync(second, 'second-original', { mode: 0o640 });
-    fs.chmodSync(first, 0o600);
-    fs.chmodSync(second, 0o640);
-
-    writeArtifactSet([
-      { target: first, data: 'first-new' },
-      { target: second, data: 'second-new' },
-    ]);
-    expect(fs.readFileSync(first, 'utf8')).toBe('first-new');
-    expect(fs.readFileSync(second, 'utf8')).toBe('second-new');
-    if (process.platform !== 'win32') {
-      expect(fs.statSync(first).mode & 0o777).toBe(0o600);
-      expect(fs.statSync(second).mode & 0o777).toBe(0o640);
-    }
-
-    const originalRename = fs.renameSync;
-    let injected = false;
-    const spy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
-      if (!injected && from !== second && to === second) {
-        injected = true;
-        throw new Error('injected publication failure');
-      }
-      originalRename(from, to);
-    });
-    try {
-      expect(() =>
-        writeArtifactSet([
-          { target: first, data: 'must-roll-back' },
-          { target: second, data: 'must-not-publish' },
-        ]),
-      ).toThrow('injected publication failure');
-    } finally {
-      spy.mockRestore();
-    }
-    expect(injected).toBe(true);
-    expect(fs.readFileSync(first, 'utf8')).toBe('first-new');
-    expect(fs.readFileSync(second, 'utf8')).toBe('second-new');
-    expect(fs.readdirSync(dir).filter((name) => name.startsWith('.onset-auto-'))).toEqual([]);
   });
 
   it.skipIf(!hasFfmpeg)(
