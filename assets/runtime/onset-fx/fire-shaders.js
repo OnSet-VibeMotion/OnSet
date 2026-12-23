@@ -35,6 +35,7 @@ export const FIRE_VOLUME_FRAG = /* glsl */ `
   uniform highp sampler2D tSceneDepth;
   uniform float uHasSceneDepth;
   uniform vec2 uDepthResolution;
+  uniform vec4 uViewport;
   uniform mat4 uProjectionInverse;
   uniform mat4 uCameraToLocal;
   varying vec3 vFireLocal;
@@ -83,7 +84,8 @@ export const FIRE_VOLUME_FRAG = /* glsl */ `
     if (uHasSceneDepth > 0.5) {
       vec2 depthUv = gl_FragCoord.xy / max(uDepthResolution, vec2(1.0));
       float depth = texture2D(tSceneDepth, clamp(depthUv, vec2(0.0), vec2(1.0))).x;
-      vec4 viewPosition = uProjectionInverse * vec4(depthUv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+      vec2 viewportUv = (gl_FragCoord.xy - uViewport.xy) / max(uViewport.zw, vec2(1.0));
+      vec4 viewPosition = uProjectionInverse * vec4(viewportUv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
       vec3 sceneLocal = (uCameraToLocal * vec4(viewPosition.xyz / viewPosition.w, 1.0)).xyz;
       farT = min(farT, dot(sceneLocal - origin, ray));
     }

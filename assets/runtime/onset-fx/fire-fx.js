@@ -46,18 +46,19 @@ function thermalUniforms(variant, palette, intensity) {
     tSceneDepth: { value: null },
     uHasSceneDepth: { value: 0 },
     uDepthResolution: { value: new THREE.Vector2(1, 1) },
+    uViewport: { value: new THREE.Vector4(0, 0, 1, 1) },
     uProjectionInverse: { value: new THREE.Matrix4() },
     uCameraToLocal: { value: new THREE.Matrix4() },
   };
 }
 
-function copySceneDepth(renderer, depthCopy, size) {
+function copySceneDepth(renderer, depthCopy, frame) {
   const target = renderer.getRenderTarget?.() || null;
   const gl = renderer.getContext?.();
   if (!gl || typeof gl.blitFramebuffer !== 'function') return null;
-  renderer.getDrawingBufferSize?.(size);
-  const width = Math.max(1, Math.round(target?.width || size.x || renderer.domElement?.width || 1));
-  const height = Math.max(1, Math.round(target?.height || size.y || renderer.domElement?.height || 1));
+  renderer.getDrawingBufferSize?.(frame.size);
+  const width = Math.max(1, Math.round(target?.width || frame.size.x || renderer.domElement?.width || 1));
+  const height = Math.max(1, Math.round(target?.height || frame.size.y || renderer.domElement?.height || 1));
   const sourceType = target?.depthTexture?.type;
   if (sourceType !== undefined && depthCopy.depthTexture.type !== sourceType) {
     depthCopy.depthTexture.type = sourceType;
@@ -67,6 +68,10 @@ function copySceneDepth(renderer, depthCopy, size) {
 
   const previousFace = renderer.getActiveCubeFace?.() ?? 0;
   const previousMip = renderer.getActiveMipmapLevel?.() ?? 0;
+  const previousScissorTest = renderer.getScissorTest();
+  renderer.getViewport(frame.viewport);
+  renderer.getCurrentViewport(frame.pixelViewport);
+  renderer.getScissor(frame.scissor);
   const previousRead = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
   const sourceDraw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
   try {
@@ -76,6 +81,9 @@ function copySceneDepth(renderer, depthCopy, size) {
     return { width, height };
   } finally {
     renderer.setRenderTarget(target, previousFace, previousMip);
+    renderer.setViewport(frame.viewport);
+    renderer.setScissor(frame.scissor);
+    renderer.setScissorTest(previousScissorTest);
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, previousRead);
   }
 }
@@ -106,7 +114,12 @@ function buildVolume(variant, size, palette, intensity) {
   const cameraWorld = new THREE.Vector3();
   const rayDirection = new THREE.Vector3();
   const inverseWorld = new THREE.Matrix4();
-  const bufferSize = new THREE.Vector2(1, 1);
+  const frame = {
+    size: new THREE.Vector2(1, 1),
+    viewport: new THREE.Vector4(),
+    pixelViewport: new THREE.Vector4(),
+    scissor: new THREE.Vector4(),
+  };
   mesh.onBeforeRender = (renderer, _scene, camera) => {
     camera.getWorldPosition(cameraWorld);
     camera.getWorldDirection(rayDirection);
@@ -114,14 +127,17 @@ function buildVolume(variant, size, palette, intensity) {
     const uniforms = material.uniforms;
     uniforms.uCameraToLocal.value.multiplyMatrices(inverseWorld, camera.matrixWorld);
     uniforms.uProjectionInverse.value.copy(camera.projectionMatrixInverse);
-    uniforms.uCameraLocal.value.copy(cameraWorld.applyMatrix4(uniforms.uCameraToLocal.value));
+    uniforms.uCameraLocal.value.copy(cameraWorld).applyMatrix4(inverseWorld);
     uniforms.uRayDirectionLocal.value.copy(rayDirection.transformDirection(inverseWorld));
     uniforms.uOrthographic.value = camera.isOrthographicCamera ? 1 : 0;
-    const copied = copySceneDepth(renderer, depthCopy, bufferSize);
+    const copied = copySceneDepth(renderer, depthCopy, frame);
     uniforms.uHasSceneDepth.value = copied ? 1 : 0;
     // Unsupported depth-copy hosts retain Three's conservative proxy depth test.
     material.depthTest = !copied;
-    if (copied) uniforms.uDepthResolution.value.set(copied.width, copied.height);
+    if (copied) {
+      uniforms.uDepthResolution.value.set(copied.width, copied.height);
+      uniforms.uViewport.value.copy(frame.pixelViewport);
+    }
   };
   return { mesh, geometry, material, depthCopy };
 }

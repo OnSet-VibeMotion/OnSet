@@ -131,14 +131,20 @@ describe('procedural fire, ember, lava and thermal plume primitives', () => {
     embers.dispose();
   });
 
-  it('copies scene depth and feeds parallel orthographic rays without proxy occlusion', async () => {
+  it('copies scene depth with local rays and restores viewport state on every path', async () => {
     const mod = (await import(runtimeURL())) as FireModule;
-    const rig = mod.createFireFx({ variant: 'fire', seed: 5 });
+    const rig = mod.createFireFx({ variant: 'fire', seed: 5, size: [2, 2, 2] });
     rig.group.updateMatrixWorld(true);
     const sourceTarget = { width: 640, height: 360 };
     const bindings = { read: sourceTarget as unknown, draw: sourceTarget as unknown };
     const blits: unknown[][] = [];
     const targetCalls: unknown[][] = [];
+    const expectedViewport = { x: 320, y: 0, z: 320, w: 360 };
+    const expectedScissor = { x: 340, y: 20, z: 260, w: 300 };
+    const viewport = { ...expectedViewport };
+    const pixelViewport = { ...expectedViewport };
+    const scissor = { ...expectedScissor };
+    let scissorTest = true;
     let activeTarget: unknown = sourceTarget;
     const gl = {
       READ_FRAMEBUFFER_BINDING: 1,
@@ -161,44 +167,81 @@ describe('procedural fire, ember, lava and thermal plume primitives', () => {
         size.x = 640;
         size.y = 360;
       },
+      getViewport: (target: object) => Object.assign(target, viewport),
+      getCurrentViewport: (target: object) => Object.assign(target, pixelViewport),
+      getScissor: (target: object) => Object.assign(target, scissor),
+      getScissorTest: () => scissorTest,
+      setViewport: (value: object) => {
+        Object.assign(viewport, value);
+        Object.assign(pixelViewport, value);
+      },
+      setScissor: (value: object) => Object.assign(scissor, value),
+      setScissorTest: (value: boolean) => {
+        scissorTest = value;
+      },
       setRenderTarget: (...args: unknown[]) => {
         targetCalls.push(args);
         activeTarget = args[0];
         bindings.read = args[0];
         bindings.draw = args[0];
+        const target = args[0] as { width: number; height: number } | null;
+        const full = { x: 0, y: 0, z: target?.width || 640, w: target?.height || 360 };
+        Object.assign(viewport, full);
+        Object.assign(pixelViewport, full);
+        Object.assign(scissor, full);
+        scissorTest = false;
       },
     };
     const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
     const camera = {
       isOrthographicCamera: true,
-      matrixWorld: { elements: identity },
+      matrixWorld: { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 3, 5, 1] },
       projectionMatrixInverse: { elements: identity },
-      getWorldPosition: (target: { set: (x: number, y: number, z: number) => unknown }) => target.set(0, 2, 4),
+      getWorldPosition: (target: { set: (x: number, y: number, z: number) => unknown }) => target.set(2, 3, 5),
       getWorldDirection: (target: { set: (x: number, y: number, z: number) => unknown }) => target.set(0, 0, -1),
+    };
+    const expectStateRestored = () => {
+      expect(activeTarget).toBe(sourceTarget);
+      expect(viewport).toEqual(expectedViewport);
+      expect(scissor).toEqual(expectedScissor);
+      expect(scissorTest).toBe(true);
+      expect(bindings.read).toBe(sourceTarget);
     };
 
     expect(rig.mesh.material.depthTest).toBe(false);
     rig.mesh.onBeforeRender(renderer, {}, camera);
     const uniforms = rig.mesh.material.uniforms;
     expect(uniforms.uOrthographic.value).toBe(1);
+    expect(uniforms.uCameraLocal.value).toMatchObject({ x: 2, y: 2, z: 5 });
     expect(uniforms.uRayDirectionLocal.value).toMatchObject({ x: 0, y: 0, z: -1 });
     expect(uniforms.uHasSceneDepth.value).toBe(1);
     expect(uniforms.uDepthResolution.value).toMatchObject({ x: 640, y: 360 });
+    expect(uniforms.uViewport.value).toMatchObject(expectedViewport);
     expect(uniforms.tSceneDepth.value).not.toBeNull();
     expect(rig.mesh.material.depthTest).toBe(false);
     expect(blits).toHaveLength(1);
     expect(blits[0]?.slice(-2)).toEqual([gl.DEPTH_BUFFER_BIT, gl.NEAREST]);
-    expect(activeTarget).toBe(sourceTarget);
+    expectStateRestored();
     expect(targetCalls[targetCalls.length - 1]).toEqual([sourceTarget, 2, 1]);
 
     camera.isOrthographicCamera = false;
     rig.mesh.onBeforeRender(renderer, {}, camera);
     expect(uniforms.uOrthographic.value).toBe(0);
+    expect(uniforms.uCameraLocal.value).toMatchObject({ x: 2, y: 2, z: 5 });
     expect(blits).toHaveLength(2);
+    expectStateRestored();
+
+    gl.blitFramebuffer = () => {
+      throw new Error('depth blit failed');
+    };
+    expect(() => rig.mesh.onBeforeRender(renderer, {}, camera)).toThrow('depth blit failed');
+    expectStateRestored();
     rig.dispose();
 
     const shaders = (await import(runtimeURL('fire-shaders'))) as { FIRE_VOLUME_FRAG: string };
     expect(shaders.FIRE_VOLUME_FRAG).toContain('vFireLocal - ray * 4.0');
+    expect(shaders.FIRE_VOLUME_FRAG).toContain('(gl_FragCoord.xy - uViewport.xy) / max(uViewport.zw, vec2(1.0))');
+    expect(shaders.FIRE_VOLUME_FRAG).toContain('uProjectionInverse * vec4(viewportUv * 2.0 - 1.0');
     expect(shaders.FIRE_VOLUME_FRAG).toContain('farT = min(farT, dot(sceneLocal - origin, ray));');
     expect(shaders.FIRE_VOLUME_FRAG).toContain('onsetThermalDensity(origin + ray * t)');
   });
