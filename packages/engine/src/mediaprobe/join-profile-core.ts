@@ -1,11 +1,11 @@
 /**
- * 纯 Node 低清（32×18 RGB24）镜间过渡剖面分析核心算法（join-profile-core）。
- *
- * 干净自研实现，设计受 MIT `Phantom-Con-Artist/unparalleled-motion-design` 的 `join-profile` 启发：
- * 仅在内存滑动窗口中计算相邻帧像素差与窗口前后画面全局差异，零像素落盘、O(1) 内存上限，
- * 精确区分“镜内连续运动（前后同场景）”与“真实硬切 / 软过渡（前后场景大面积变化）”。
+ * 纯 Node 低清（32×18 RGB24）镜间过渡剖面分析核心算法（join-profile-core），设计受 MIT `unparalleled-motion-design` 启发：
+ * 内存滑动窗口内零像素落盘、O(1) 内存上限，精确区分镜内连续运动与真实硬切 / 软过渡。
  */
 import { goRound } from '../gofmt';
+import type { JoinSegmentComparison } from './join-profile-compare';
+
+export * from './join-profile-compare';
 
 export const JoinProfileSchemaVersion = 1;
 export const DefaultJoinProfileWidth = 32;
@@ -54,10 +54,12 @@ export interface JoinProfileSummary {
 
 export interface JoinProfileReport {
   schema_version: number;
+  ok?: boolean;
   path?: string;
   video_sha256?: string;
   joins: JoinEvent[];
   summary: JoinProfileSummary;
+  segment_comparison?: JoinSegmentComparison;
 }
 
 export interface JoinProfileConfig {

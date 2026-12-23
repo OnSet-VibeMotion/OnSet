@@ -6,9 +6,11 @@
  * - `review_spatial_lint`（`review spatial-lint`）：免浏览器 Three.js 3D 空间静态预检
  */
 import path from 'node:path';
-import { formatFixed } from '@onset/engine/gofmt';
+import { formatFixed, goRound } from '@onset/engine/gofmt';
 import * as mediaprobe from '@onset/engine/mediaprobe';
+import * as scene from '@onset/engine/scene';
 import * as sceneqa from '@onset/engine/sceneqa';
+import * as schedule from '@onset/engine/schedule';
 import { currentEnvironment } from './cli';
 import { bool, num, str } from './ops/common';
 import { defineOp } from './ops/op';
@@ -60,13 +62,19 @@ defineOp({
   cli: ['review', 'join-profile'],
   summary: '纯 Node + FFmpeg 32×18 RGB 镜间过渡剖面分析（精确区分硬切、软过渡与镜内运动）',
   description: `经单遍 FFmpeg 管道输出 32×18 RGB24 原始帧流，在纯 Node 滑动窗口中计算相邻帧差与窗口前后全局画面差异（零临时图、零像素留存），
-精确区分“镜内连续运动（前后仍属同场景）”与“真实硬切（hard_cut）/ 软过渡（soft_join）”，输出 joins[] 时间区间与汇总指标。`,
+精确区分“镜内连续运动（前后仍属同场景）”与“真实硬切（hard_cut）/ 软过渡（soft_join）”，输出 joins[] 时间区间与汇总指标。
+传入 scenes 时按各镜头时长、timing.enter 与 motion_effects 交叉核对每个分镜边界的实测过渡类型，strict=true 时对转场退化为硬切的边界阻断。`,
   examples: [
     'review_join_profile({"video": "production/audio/candidate.mp4"})',
     'review_join_profile({"video": "final.mp4", "report_json": "production/review/join-profile.json"})',
+    'review_join_profile({"video": "final.mp4", "scenes": "scenes/", "strict": true})',
   ],
   params: {
     video: { type: 'string', description: '要分析的视频文件路径', required: true, positional: 0 },
+    scenes: {
+      type: 'string',
+      description: '可选：镜头根目录（如 scenes/）；传入后按预期分镜切点与声明交接/动效交叉校验实测切镜',
+    },
     fps: { type: 'number', description: '可选：帧率覆盖值，缺省自动探测', default: 0 },
     width: { type: 'integer', description: '降采样宽度（像素，默认 32）', default: mediaprobe.DefaultJoinProfileWidth },
     height: {
@@ -74,7 +82,17 @@ defineOp({
       description: '降采样高度（像素，默认 18）',
       default: mediaprobe.DefaultJoinProfileHeight,
     },
+    tolerance_frames: {
+      type: 'integer',
+      description: '可选：分镜边界与实测切点的帧号对齐容差（0 表示按帧率自动取约 0.25 秒）',
+      default: 0,
+    },
     report_json: { type: 'string', description: '可选：把 join-profile.json 写到此路径' },
+    strict: {
+      type: 'boolean',
+      description: '传入 scenes 且检测到转场契约不匹配（如声明连续转场却实测硬切）时以非零退出码阻断',
+      default: false,
+    },
   },
   run: async (p, { out, signal }) => {
     const video = str(p.video);
@@ -82,13 +100,14 @@ defineOp({
     const outArg = str(p.report_json);
     const outPath = !outArg ? undefined : outArg.endsWith('.json') ? outArg : path.join(outArg, 'join-profile.json');
     const fps = num(p.fps);
+    const scenesDir = str(p.scenes);
 
     const report = await mediaprobe.analyzeJoinProfile(video, {
       toolchain,
       fps: fps > 0 ? fps : undefined,
       width: num(p.width) || mediaprobe.DefaultJoinProfileWidth,
       height: num(p.height) || mediaprobe.DefaultJoinProfileHeight,
-      outPath,
+      outPath: scenesDir ? undefined : outPath,
       signal,
     });
     const s = report.summary;
@@ -101,6 +120,50 @@ defineOp({
       out.write(
         `  #${j.index} [${j.kind}] ${formatFixed(j.startSec, 3)}s–${formatFixed(j.endSec, 3)}s (${j.durationMs}ms，delta=${formatFixed(j.deltaBeforeAfter, 3)})\n`,
       );
+    }
+    if (scenesDir) {
+      const planned = schedule.plan(scenesDir);
+      const segments: mediaprobe.SegmentTransitionSpec[] = planned.map((item) => {
+        const frames =
+          item.timing && item.timing.fps > 0
+            ? Math.abs(item.timing.fps - s.fps) < 0.01
+              ? scene.timingFrames(item.timing)
+              : goRound((scene.timingFrames(item.timing) / item.timing.fps) * s.fps)
+            : goRound(item.duration_seconds * s.fps);
+        return {
+          id: item.id,
+          frames,
+          enterDevice: item.timing?.enter.device || undefined,
+          enterStyleShift: item.timing?.enter.style_shift || undefined,
+          motionEffects: item.motion_effects.length > 0 ? item.motion_effects : undefined,
+          crossChapter: item.timing?.enter.cross_chapter || undefined,
+        };
+      });
+      const tol = num(p.tolerance_frames);
+      const comparison = mediaprobe.compareJoinsAgainstSegments(report.joins, segments, {
+        fps: s.fps,
+        ...(tol > 0 ? { toleranceFrames: tol } : {}),
+      });
+      report.ok = comparison.ok;
+      report.segment_comparison = comparison;
+      if (outPath) mediaprobe.writeJoinProfileReportJSON(report, outPath);
+      out.write(
+        `分镜转场对齐：${comparison.totalBoundaries} 处边界（声明交接/转场 ${comparison.declaredBoundaries} 处），` +
+          `匹配 ${comparison.matchedCount}，不匹配 ${comparison.mismatchCount}\n`,
+      );
+      for (const m of comparison.mismatches) {
+        out.write(`  - [mismatch] ${m.reason}\n`);
+      }
+      for (const a of comparison.advisories) {
+        out.write(`  - [advisory] (${a.code}) ${a.message}\n`);
+      }
+      if (outPath) out.write(`报告：${outPath}\n`);
+      if (bool(p.strict) && !comparison.ok) {
+        throw new Error(
+          `分镜转场契约校验未通过（${comparison.mismatchCount} 处不匹配）：\n  - ${comparison.mismatches.map((m) => m.reason).join('\n  - ')}`,
+        );
+      }
+      return { data: report };
     }
     if (outPath) out.write(`报告：${outPath}\n`);
     return { data: report };

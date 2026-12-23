@@ -6,8 +6,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   analyzeJoinProfile,
   analyzeJoinProfileFrames,
+  compareJoinsAgainstSegments,
   DefaultJoinProfileHeight,
   DefaultJoinProfileWidth,
+  isCheesyPresetTransitionEffect,
+  isTransitionMotionEffect,
+  type JoinEvent,
   writeJoinProfileReportJSON,
 } from './join-profile';
 import { newToolchain } from './toolchain';
@@ -237,5 +241,157 @@ describe('join-profile real FFmpeg integration', () => {
     const copyPath = path.join(dir, 'nested', 'copy.json');
     writeJoinProfileReportJSON(report, copyPath);
     expect(JSON.parse(fs.readFileSync(copyPath, 'utf8')).summary.totalJoins).toBe(2);
+  });
+});
+
+describe('compareJoinsAgainstSegments transition contract verification', () => {
+  const mkJoin = (index: number, startFrame: number, endFrame: number, kind: 'hard_cut' | 'soft_join'): JoinEvent => ({
+    index,
+    startFrame,
+    endFrame,
+    startSec: startFrame / 30,
+    endSec: (endFrame + 1) / 30,
+    durationMs: kind === 'hard_cut' ? 0 : Math.round(((endFrame - startFrame + 1) / 30) * 1000),
+    kind,
+    peakAdjDelta: kind === 'hard_cut' ? 0.45 : 0.08,
+    deltaBeforeAfter: 0.45,
+    changedCellRatio: 0.9,
+  });
+
+  it('classifies built-in and custom transition motion_effects accurately while excluding explicit cuts', () => {
+    for (const yes of [
+      '017',
+      'motion-prompt:017',
+      'motion-prompt:043',
+      'motion-prompt:137',
+      'station:iris-wipe',
+      'station:water-ripple',
+      'station:pixelize',
+    ]) {
+      expect(isTransitionMotionEffect(yes), yes).toBe(true);
+    }
+    for (const no of [
+      '005',
+      'motion-prompt:005',
+      'motion-prompt:041',
+      'motion-prompt:042',
+      'motion-prompt:046',
+      'station:match-cut',
+      '',
+    ]) {
+      expect(isTransitionMotionEffect(no), no).toBe(false);
+    }
+  });
+
+  it('flags unexpected hard_cut on pan/flood/push_in/sweep/transition-effect boundaries and passes soft_join or seamless joins', () => {
+    const segments = [
+      { id: 'scene-001', frames: 30 },
+      { id: 'scene-002', frames: 30, enterDevice: 'pan' },
+      { id: 'scene-003', frames: 30, enterDevice: 'flood', enterStyleShift: 'sweep' },
+      { id: 'scene-004', frames: 30, enterDevice: 'push_in' },
+      { id: 'scene-005', frames: 30, motionEffects: ['motion-prompt:017'] },
+      { id: 'scene-006', frames: 30, enterDevice: 'match', enterStyleShift: 'match_cut' },
+      { id: 'scene-007', frames: 30 },
+    ];
+    const joins: JoinEvent[] = [
+      mkJoin(1, 30, 30, 'hard_cut'), // scene-001 -> scene-002 (pan): mismatch!
+      mkJoin(2, 56, 66, 'soft_join'), // scene-002 -> scene-003 (flood + sweep): matched
+      // boundary 90 (scene-003 -> scene-004 push_in): seamless (none) -> matched
+      mkJoin(3, 120, 120, 'hard_cut'), // scene-004 -> scene-005 (motion-prompt:017): mismatch!
+      mkJoin(4, 150, 150, 'hard_cut'), // scene-005 -> scene-006 (match + match_cut): allowed -> matched
+      mkJoin(5, 180, 180, 'hard_cut'), // scene-006 -> scene-007 (undeclared): allowed -> matched
+      mkJoin(6, 200, 200, 'hard_cut'), // unmatched extra cut
+    ];
+
+    const cmp = compareJoinsAgainstSegments(joins, segments, { fps: 30 });
+    expect(cmp.ok).toBe(false);
+    expect(cmp.totalBoundaries).toBe(6);
+    expect(cmp.declaredBoundaries).toBe(5);
+    expect(cmp.mismatchCount).toBe(2);
+    expect(cmp.matchedCount).toBe(4);
+    expect(cmp.mismatches.map((m) => `${m.from}->${m.to}`)).toEqual(['scene-001->scene-002', 'scene-004->scene-005']);
+    expect(cmp.mismatches[0]!.reason).toContain('device=pan');
+    expect(cmp.mismatches[1]!.reason).toContain('motion-prompt:017');
+    expect(cmp.boundaries[1]!.detectedKind).toBe('soft_join');
+    expect(cmp.boundaries[2]!.detectedKind).toBe('none');
+    expect(cmp.boundaries[2]!.verdict).toBe('matched');
+    expect(cmp.unmatchedJoins).toHaveLength(1);
+    expect(cmp.unmatchedJoins[0]!.startFrame).toBe(200);
+  });
+
+  it('returns ok=true when all declared non-hard-cut boundaries resolve as soft_join or seamless', () => {
+    const segments = [
+      { id: 's1', frames: 45 },
+      { id: 's2', frames: 45, enterDevice: 'flood', motionEffects: ['motion-prompt:043'] },
+      { id: 's3', frames: 45 },
+    ];
+    const joins: JoinEvent[] = [mkJoin(1, 41, 50, 'soft_join'), mkJoin(2, 90, 90, 'hard_cut')];
+    const cmp = compareJoinsAgainstSegments(joins, segments, { fps: 30 });
+    expect(cmp.ok).toBe(true);
+    expect(cmp.mismatchCount).toBe(0);
+    expect(cmp.boundaries[0]!.declaredTransitionEffects).toEqual(['motion-prompt:043']);
+    expect(cmp.boundaries[0]!.verdict).toBe('matched');
+    expect(cmp.boundaries[1]!.verdict).toBe('matched');
+    expect(cmp.advisories).toEqual([]);
+  });
+
+  it('emits non-blocking restraint advisories for >3 whip-pan transitions or cheesy full-frame presets without a stylized theme note', () => {
+    for (const cheesy of [
+      'motion-prompt:138',
+      'motion-prompt:139',
+      'motion-prompt:140',
+      'motion-prompt:141',
+      'station:water-ripple',
+      'station:card-flip',
+    ]) {
+      expect(isCheesyPresetTransitionEffect(cheesy), cheesy).toBe(true);
+    }
+    for (const cinema of ['motion-prompt:017', 'motion-prompt:020', 'motion-prompt:043', 'station:occlusion-pass']) {
+      expect(isCheesyPresetTransitionEffect(cinema), cinema).toBe(false);
+    }
+
+    const segments = [
+      { id: 's1', frames: 30 },
+      { id: 's2', frames: 30, enterDevice: 'pan' },
+      { id: 's3', frames: 30, motionEffects: ['motion-prompt:043'] },
+      { id: 's4', frames: 30, enterDevice: 'pan' },
+      { id: 's5', frames: 30, enterDevice: 'pan', motionEffects: ['motion-prompt:139', 'station:water-ripple'] },
+    ];
+    // 全部软过渡（不产生 mismatch），仅触发非阻断克制性建议。
+    const joins: JoinEvent[] = [
+      mkJoin(1, 26, 34, 'soft_join'),
+      mkJoin(2, 56, 64, 'soft_join'),
+      mkJoin(3, 86, 94, 'soft_join'),
+      mkJoin(4, 116, 124, 'soft_join'),
+    ];
+    const cmp = compareJoinsAgainstSegments(joins, segments, { fps: 30 });
+    expect(cmp.ok).toBe(true);
+    expect(cmp.mismatchCount).toBe(0);
+    expect(cmp.advisories.map((a) => a.code)).toEqual(['excessive_whip_pan', 'cheesy_preset_transition']);
+    expect(cmp.advisories[0]!.scenes).toEqual(['s2', 's3', 's4', 's5']);
+    expect(cmp.advisories[1]!.effects).toEqual(['motion-prompt:139', 'station:water-ripple']);
+
+    // 显式标注 stylizedThemeNote 或全片 stylizedTheme=true 时豁免整屏预设建议。
+    const themed = compareJoinsAgainstSegments(
+      joins,
+      segments.map((s) => (s.id === 's5' ? { ...s, stylizedThemeNote: '复古电视综艺风格专题' } : s)),
+      { fps: 30 },
+    );
+    expect(themed.advisories.map((a) => a.code)).toEqual(['excessive_whip_pan']);
+    const globalThemed = compareJoinsAgainstSegments(joins, segments, { fps: 30, stylizedTheme: true });
+    expect(globalThemed.advisories.map((a) => a.code)).toEqual(['excessive_whip_pan']);
+
+    // 仅声明 station:water-ripple（无 timing.enter）且实测 hard_cut 时，应同时标记 mismatch 与 preset advisory。
+    const rippleHard = compareJoinsAgainstSegments(
+      [mkJoin(1, 30, 30, 'hard_cut')],
+      [
+        { id: 'r1', frames: 30 },
+        { id: 'r2', frames: 30, motionEffects: ['station:water-ripple'] },
+      ],
+      { fps: 30 },
+    );
+    expect(rippleHard.ok).toBe(false);
+    expect(rippleHard.mismatchCount).toBe(1);
+    expect(rippleHard.advisories.map((a) => a.code)).toEqual(['cheesy_preset_transition']);
   });
 });

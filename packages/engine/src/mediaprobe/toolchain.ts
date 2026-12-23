@@ -10,7 +10,14 @@ import {
   labeledContactSheetFromVideo,
   type VideoContactSample,
 } from './contact_sheet';
-import { extractFrameRegion, extractFramesRegion, frameDifference, frameDifferenceBetween, frameStats } from './frames';
+import {
+  extractFrameRegion,
+  extractFramesRegion,
+  frameDifference,
+  frameDifferenceBetween,
+  frameDifferenceBetweenAsync,
+  frameStats,
+} from './frames';
 import {
   type AudioLevels,
   type EbuR128Loudness,
@@ -137,6 +144,43 @@ export class Toolchain {
     throw new Error(`ffprobe 未能统计出帧数：${file}`);
   }
 
+  /** countFrames 的异步可取消版本（响应 AbortSignal）。 */
+  async countFramesAsync(file: string, signal?: AbortSignal): Promise<number> {
+    signal?.throwIfAborted();
+    const ran = await runAsync(
+      this.ffprobe,
+      [
+        '-v',
+        'error',
+        '-count_frames',
+        '-select_streams',
+        'v:0',
+        '-show_entries',
+        'stream=nb_read_frames',
+        '-print_format',
+        'json',
+        file,
+      ],
+      this.env,
+      { signal, captureStdout: true, captureStderr: true },
+    );
+    signal?.throwIfAborted();
+    if (ran.error) throw new Error(`无法统计帧数：${file}（${commandError(ran)}）`);
+    let raw: RawProbe;
+    try {
+      raw = JSON.parse(ran.stdout.toString('utf8')) as RawProbe;
+    } catch (err) {
+      throw new Error(`ffprobe 帧数输出不是合法 JSON：${err instanceof Error ? err.message : String(err)}`, {
+        cause: err,
+      });
+    }
+    for (const stream of raw?.streams ?? []) {
+      const frames = parseIntField(typeof stream.nb_read_frames === 'string' ? stream.nb_read_frames : '');
+      if (frames > 0) return frames;
+    }
+    throw new Error(`ffprobe 未能统计出帧数：${file}`);
+  }
+
   /** 完整解码一遍，确认文件没有截断或损坏。产物丢弃。 */
   decode(file: string): void {
     const ffmpeg = this.ffmpegPath();
@@ -174,6 +218,11 @@ export class Toolchain {
   /** 两个文件各取一帧比较，口径与 frameDifference 相同。 */
   frameDifferenceBetween(a: string, atA: number, b: string, atB: number): number {
     return frameDifferenceBetween(this, a, atA, b, atB);
+  }
+
+  /** frameDifferenceBetween 的异步可取消版本（响应 AbortSignal）。 */
+  frameDifferenceBetweenAsync(a: string, atA: number, b: string, atB: number, signal?: AbortSignal): Promise<number> {
+    return frameDifferenceBetweenAsync(this, a, atA, b, atB, signal);
   }
 
   /** 在首帧、中点、末帧三个代表时间点做 framemd5 seek 解码校验。 */

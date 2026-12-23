@@ -1,6 +1,10 @@
 /**
  * 批量渲染（scene_run_all）前置依赖收集：共用组件（component_waiting）与共享舞台/末帧状态（stage_waiting）。
  */
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { marshal } from '@onset/engine/gojson';
 import * as scene from '@onset/engine/scene';
 import * as schedule from '@onset/engine/schedule';
 import { stageWaitingForScene } from '@onset/engine/stage';
@@ -129,4 +133,69 @@ export function attachWaitingToReport(
       `还有 ${waiting.stageWaiting.length} 个镜头等待共享舞台或上游末帧状态。主镜头登记舞台或上游完成渲染后，再派发等待的镜头。\n`,
     );
   }
+}
+
+export interface QueueTraceHandle {
+  path: string;
+  onEvent: (event: unknown) => void;
+  close: () => void;
+  failed: () => boolean;
+}
+
+/** 创建批量渲染队列 JSONL 日志；没有项目根（独立镜头目录）时缺省跳过，显式传 queueTraceJson 则报错。 */
+export function openQueueTrace(
+  scenes: readonly scene.Scene[],
+  unstarted: ReadonlyMap<string, unknown>,
+  priority: readonly string[],
+  run: string,
+  queueTraceJson: string,
+  out: { write(s: string): unknown },
+  err: { write(s: string): unknown },
+): QueueTraceHandle {
+  const project = scenes.length ? scene.findProjectRoot(scenes[0].directory) : '';
+  if (!project && queueTraceJson !== '')
+    throw new Error('queue_trace_json 需要合法项目根目录（镜头目录上层要有 onset.conf）');
+  let trace = '';
+  let traceFD: number | undefined;
+  let traceFailed = false;
+  if (scenes.length && project) {
+    trace = path.resolve(
+      project,
+      queueTraceJson || path.join('production/render-queues', run + '-' + randomUUID() + '.jsonl'),
+    );
+    const relative = path.relative(project, trace).split(path.sep).join('/');
+    if (!relative.startsWith('production/') || relative.split('/').some((part) => part.startsWith('.'))) {
+      throw new Error('queue_trace_json 必须是 production/ 下的新文件');
+    }
+    for (let dir = path.dirname(trace); dir !== project; dir = path.dirname(dir)) {
+      if (fs.existsSync(dir) && fs.lstatSync(dir).isSymbolicLink()) throw new Error('队列日志目录不能经过链接');
+    }
+    fs.mkdirSync(path.dirname(trace), { recursive: true });
+    traceFD = fs.openSync(trace, 'wx');
+    out.write(
+      `连续队列：${scenes.length - unstarted.size} 个镜头已入队；优先 ${priority.join('、') || '按长镜头优先'}；日志 ${trace}\n`,
+    );
+  }
+  return {
+    path: trace,
+    onEvent: (event) => {
+      if (traceFD === undefined || traceFailed) return;
+      try {
+        fs.writeSync(traceFD, marshal({ ...(event as Record<string, unknown>), at: new Date().toISOString() }) + '\n');
+      } catch (error) {
+        traceFailed = true;
+        err.write('队列监控写入失败：' + (error as Error).message + '\n');
+      }
+    },
+    close: () => {
+      if (traceFD === undefined) return;
+      try {
+        fs.closeSync(traceFD);
+      } catch (error) {
+        traceFailed = true;
+        err.write('队列监控关闭失败：' + (error as Error).message + '\n');
+      }
+    },
+    failed: () => traceFailed,
+  };
 }

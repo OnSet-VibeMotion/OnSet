@@ -368,4 +368,160 @@ describe('scene-kit', () => {
     expect(kit.stagger(0, 1, 12)).toBe(0);
     expect(kit.stagger(1, 3, 10, 'linear')).toBe(5);
   });
+
+  it('provides hf-seek-safe cinema-grade transition helpers (matchAnchor, occlusionPass, dofPushThrough, whipPan) and omits cheesy presets', () => {
+    const win: Record<string, unknown> = {
+      ONSET_SCENE: {
+        schema: 1,
+        scene_id: 'scene-002',
+        fps: 30,
+        frames: 90,
+        width_px: 1080,
+        height_px: 1920,
+        handoff: {
+          enter: {
+            peer: 'scene-001',
+            device: 'pan',
+            bridge: '金色横幅扫过画面',
+            carry: '金色横幅扫过画面',
+            style_shift: 'sweep',
+          },
+          exit: { peer: 'scene-003', device: 'push_in', bridge: '镜头推进圆环中心', carry: '镜头推进圆环中心' },
+        },
+        motion_effects: ['motion-prompt:017', 'motion-prompt:043'],
+      },
+    };
+    vm.runInNewContext(assets.shared().readText(`${skillTreeRoot}/scene-kit/scene-kit.js`), { window: win });
+    const K = win.SceneKit as Record<string, any>;
+
+    // 确认整屏套路预设已移除，不提供 irisMask / cardFlip。
+    expect(K.irisMask).toBeUndefined();
+    expect(K.cardFlip).toBeUndefined();
+
+    // 读取结构化 handoff 与 motion_effects 契约，返回副本不污染源数据。
+    expect(K.handoff('enter')).toMatchObject({ device: 'pan', style_shift: 'sweep', carry: '金色横幅扫过画面' });
+    expect(K.handoff('exit')).toMatchObject({ device: 'push_in', peer: 'scene-003' });
+    expect(K.handoff()).toMatchObject({ enter: { device: 'pan' }, exit: { device: 'push_in' } });
+    const fx = K.motionEffects();
+    expect(fx).toEqual(['motion-prompt:017', 'motion-prompt:043']);
+    fx.push('mutated');
+    expect(K.motionEffects()).toEqual(['motion-prompt:017', 'motion-prompt:043']);
+    expect(() => K.handoff('sideways')).toThrow(/enter.*exit/);
+
+    // 顺序求值与乱序 seek 必须逐字段完全一致。
+    const forwardFrames = [0, 3, 7, 12, 15, 18, 24, 30];
+    const shuffledFrames = [24, 0, 15, 18, 7, 30, 3, 12, 15, 0, 7];
+    const pOf = (f: number) => K.progress(f, 0, 30);
+
+    // 1) matchAnchor: 图形匹配锚点插值（兼容 x/y 与 safeRect 的 left/top），验证非等比缩放 + 旋转的 CSS 变换顺序（rotate 在 scale 左侧）。
+    const fromRect = { x: 100, y: 200, width: 100, height: 50, rotation: 0 };
+    const toRect = { left: 400, top: 500, width: 200, height: 50, rotation: 90 };
+    const anchorRef = new Map(forwardFrames.map((f) => [f, K.matchAnchor(fromRect, toRect, pOf(f))]));
+    expect(anchorRef.get(0)).toMatchObject({
+      x: 100,
+      y: 200,
+      width: 100,
+      height: 50,
+      dx: 0,
+      dy: 0,
+      scaleX: 1,
+      scaleY: 1,
+      rotationDeg: 0,
+    });
+    expect(anchorRef.get(30)).toMatchObject({
+      x: 400,
+      y: 500,
+      width: 200,
+      height: 50,
+      scaleX: 2,
+      scaleY: 1,
+      rotationDeg: 90,
+    });
+    expect(anchorRef.get(30).transform).toContain('rotate(90deg) scale(2, 1)');
+    for (const f of shuffledFrames) expect(K.matchAnchor(fromRect, toRect, pOf(f))).toEqual(anchorRef.get(f));
+
+    // 2) occlusionPass: 前景遮挡划过 / 柔和羽化与体积光带。
+    const occRef = new Map(
+      forwardFrames.map((f) => [
+        f,
+        K.occlusionPass(pOf(f), { direction: 'left', kind: 'light_sweep', featherPct: 14 }),
+      ]),
+    );
+    expect(occRef.get(0)).toMatchObject({ reveal: 0, visible: false, glowOpacity: 0, blurPx: 0 });
+    expect(occRef.get(30)).toMatchObject({ reveal: 1, visible: true, glowOpacity: 0, blurPx: 0, maskImage: 'none' });
+    expect(occRef.get(15).glowOpacity).toBeGreaterThan(0.4);
+    expect(occRef.get(15).maskImage).toContain('linear-gradient(to right');
+    for (const f of shuffledFrames) {
+      expect(K.occlusionPass(pOf(f), { direction: 'left', kind: 'light_sweep', featherPct: 14 })).toEqual(
+        occRef.get(f),
+      );
+    }
+
+    // 3) dofPushThrough: 3D 推进穿越与景深抽焦（full / exit / enter 三模式）。
+    const dofRef = new Map(forwardFrames.map((f) => [f, K.dofPushThrough(pOf(f), { maxBlurPx: 16, toScale: 1.4 })]));
+    expect(dofRef.get(0)).toMatchObject({ scale: 1, zPx: 0, blurPx: 0, focusFactor: 1, filter: 'none' });
+    expect(dofRef.get(15).blurPx).toBe(16);
+    expect(dofRef.get(15).focusFactor).toBe(0);
+    expect(dofRef.get(30)).toMatchObject({ scale: 1.4, zPx: 240, blurPx: 0, focusFactor: 1, filter: 'none' });
+    for (const f of shuffledFrames) {
+      expect(K.dofPushThrough(pOf(f), { maxBlurPx: 16, toScale: 1.4 })).toEqual(dofRef.get(f));
+    }
+    expect(K.dofPushThrough(1, { phase: 'exit', maxBlurPx: 14 })).toMatchObject({ blurPx: 14, focusFactor: 0 });
+    expect(K.dofPushThrough(0, { phase: 'enter', maxBlurPx: 14 })).toMatchObject({ blurPx: 14, focusFactor: 0 });
+    expect(K.dofPushThrough(1, { phase: 'enter', maxBlurPx: 14 })).toMatchObject({
+      blurPx: 0,
+      focusFactor: 1,
+      scale: 1,
+    });
+
+    // 4) whipPan: 180° 快门克制甩镜（端点模糊归零；CSS filter 为各向同性近似，blurX/blurY 与 svgStdDeviation 提供单轴参数）。
+    const whipRef = new Map(
+      forwardFrames.map((f) => [f, K.whipPan(pOf(f), { direction: 'left', mode: 'in', shutterAngle: 180 })]),
+    );
+    expect(whipRef.get(0)).toMatchObject({
+      x: 1080,
+      y: 0,
+      blurPx: 0,
+      blurX: 0,
+      blurY: 0,
+      svgStdDeviation: '0 0',
+      filter: 'none',
+    });
+    expect(whipRef.get(30)).toMatchObject({
+      x: 0,
+      y: 0,
+      blurPx: 0,
+      blurX: 0,
+      blurY: 0,
+      svgStdDeviation: '0 0',
+      filter: 'none',
+    });
+    expect(whipRef.get(15).blurX).toBe(14);
+    expect(whipRef.get(15).blurY).toBe(0);
+    expect(whipRef.get(15).svgStdDeviation).toBe('14 0');
+    expect(whipRef.get(15).filter).toBe('blur(14px)');
+    for (const f of shuffledFrames) {
+      expect(K.whipPan(pOf(f), { direction: 'left', mode: 'in', shutterAngle: 180 })).toEqual(whipRef.get(f));
+    }
+
+    // 可选 element 参数应幂等写入内联样式，且有羽化宽度时不叠加硬裁剪 clipPath。
+    const el = { style: {} as Record<string, string> };
+    K.whipPan(0.5, { direction: 'right', mode: 'out', element: el });
+    expect(el.style.transform).toContain('translate3d(');
+    expect(el.style.filter).toBe('blur(14px)');
+    K.occlusionPass(0.5, { direction: 'top', featherPct: 12, element: el });
+    expect(el.style.maskImage).toContain('linear-gradient(to bottom');
+    expect(el.style.clipPath).toBe('none');
+    K.occlusionPass(0.5, { direction: 'top', featherPct: 0, element: el });
+    expect(el.style.clipPath).toContain('inset(');
+    expect(el.style.maskImage).toBe('none');
+    K.dofPushThrough(0.5, { element: el });
+    expect(el.style.transform).toContain('perspective(');
+
+    // 非法入参显式抛错。
+    expect(() => K.matchAnchor({ x: 0, y: 0, width: 0, height: 10 }, toRect, 0.5)).toThrow(/正宽高/);
+    expect(() => K.occlusionPass(0.5, { direction: 'diagonal' })).toThrow(/direction/);
+    expect(() => K.dofPushThrough(0.5, { phase: 'warp' })).toThrow(/phase/);
+    expect(() => K.whipPan(0.5, { shutterAngle: 0 })).toThrow(/shutterAngle/);
+  });
 });
