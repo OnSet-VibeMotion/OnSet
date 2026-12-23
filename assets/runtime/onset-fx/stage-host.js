@@ -4,7 +4,8 @@
  * - 强制 preserveDrawingBuffer: true 与 2D 画布 willReadFrequently: true，杜绝无头黑帧与硬件差异；
  * - 自动读取 window.ONSET_SCENE 适配 16:9 / 9:16 / 3:4 / 1:1 画幅，竖屏自动微调焦距与构图中心避让字幕；
  * - 自动注册 window.__onsetQA = () => ({ camera, heroes }) 供 W1-A 视锥探针消费；
- * - 原生接好 window.__hf.buildReady 与 hf-seek，支持任意乱序帧精确求值。
+ * - 原生接好 window.__hf.buildReady 与 hf-seek，支持任意乱序帧精确求值；
+ * - renderHook 可在 seek 的实际渲染路径接管自定义后处理。
  */
 import * as THREE from 'three';
 import { createStageBudgetGuard } from './budget-guard.js';
@@ -82,6 +83,7 @@ export function createStageHost({
   antialias = true,
   shadows = true,
   post = null,
+  renderHook = null,
   budgetGuard = null,
   textureCache = true,
   registerQA = true,
@@ -201,10 +203,14 @@ export function createStageHost({
   const renderFrame = (timeSeconds = currentTime) => {
     scene.updateMatrixWorld(true);
     camera.updateMatrixWorld(true);
-    if (pipeline) {
+    if (typeof renderHook === 'function') {
+      renderHook({ scene, camera, renderer, post: pipeline, frame, time: timeSeconds });
+    } else if (pipeline) {
       pipeline.render(timeSeconds);
     } else {
       renderer.render(scene, camera);
+    }
+    if (!pipeline || typeof renderHook === 'function') {
       const gl = renderer.getContext();
       if (gl && typeof gl.flush === 'function') gl.flush();
     }
