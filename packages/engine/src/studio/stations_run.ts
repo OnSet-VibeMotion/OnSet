@@ -139,7 +139,17 @@ export async function runStationTask(
         project_root: p.path,
         host_scope: true,
       },
-      { onText, ...(browser ? { env: { [flow.StationBrowserEnv]: JSON.stringify(browser.connection) } } : {}) },
+      {
+        onText,
+        ...(browser
+          ? {
+              env: {
+                [flow.StationBrowserEnv]: JSON.stringify(browser.connection),
+                [flow.StationHostModeEnv]: 'desktop',
+              },
+            }
+          : {}),
+      },
     );
     const report = scope();
     if (report && report.reserved.length > 0) {
@@ -223,7 +233,17 @@ export async function runUserStationTask(
       signal,
       'station_run',
       { station: id, op, params: JSON.stringify(params), event: '', project_root: '' },
-      { onText, ...(browser ? { env: { [flow.StationBrowserEnv]: JSON.stringify(browser.connection) } } : {}) },
+      {
+        onText,
+        ...(browser
+          ? {
+              env: {
+                [flow.StationBrowserEnv]: JSON.stringify(browser.connection),
+                [flow.StationHostModeEnv]: 'desktop',
+              },
+            }
+          : {}),
+      },
     );
     lastRuns.set(key, {
       task_id: task.task_id,
