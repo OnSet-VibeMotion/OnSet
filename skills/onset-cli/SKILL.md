@@ -56,22 +56,18 @@ Do **not** stop mid-pipeline to wait for human approval unless the user explicit
 # 1. Initialize project, enter project dir & apply visual style
 onset init my-video --canvas vertical-3x4 --json && cd my-video
 onset film-style use <style-key> --json
-
 # 2. Write production/script-final.md, extract TTS text, synthesize voiceover & align subtitles
 onset align text --script production/script-final.md --out production/audio/tts-text.txt --json
 onset voice synthesize --text-file production/audio/tts-text.txt --voice "<Step-0-voice>" --output production/audio/voice.wav --json
 onset align run --publish --json   # or `onset align build` for manual chunks; writes production/audio/voice.srt
 # Build & check root transcription-production.srt from production/audio/voice.srt, then generate timing-report.json:
 onset audio timing-report --closing-hold-frames 15 --max-closing-hold-frames 30 --json
-
 # 3. Read stage craft rules on demand (defaults to `--mode cli`), write scene-plan.json & scene-briefs.json, prepare THEN compute cues
 onset prompt guide render --json && onset prompt guide assemble --json
 onset scene prepare --json         # creates scenes/<id>/ + scene.json + prompt.md + transcript copy
 onset scene cues scenes/ --plan production/scene-plan.json --srt transcription-production.srt --total-frames <total-frames> --json
-
 # 4. Batch render all scenes without stopping for pilot gate
 onset scene run-all scenes --skip-pilot-gate --json
-
 # 5. Repair unjoined handoffs FIRST, then QA, concat & frame-QC (re-render flagged scenes as needed)
 onset scene seams scenes/ --json   # re-renders head of unjoined handoff scenes from real prev last frame; writes production/seams-report.json
 onset scene qa-probe scenes/<scene-id> --json
@@ -79,13 +75,11 @@ onset scene encode scenes/<scene-id> --motion-blur auto --shutter-angle 180 --js
 onset concat scenes/ --out production/silent-master.mp4 --json   # writes production/concat.json; --smooth-seams degrades unjoined cuts to static crossfade (use --strict-seams to fail instead)
 onset media frame-qc production/silent-master.mp4 --scenes scenes/ --out production/review/frame-qc.json --json
 onset scene run scenes/<scene-id> --json   # repair any flagged scene, then re-run seams & concat
-
 # 6. Conditional SFX & audio mix -> outputs production/audio/candidate.mp4
 # Offline-first default: procedural Foley via `sfx render-events` (when sfx-events.json or ambience is configured);
 # optional online CC0 real-world SFX: `onset sfx search "<cue>" --license cc0 --json` -> `onset sfx get <id> --out assets/sfx --normalize --json` (inspect via `onset sfx inspect <file> --json`)
 onset sfx render-events --json
 onset audio mix --json   # optional: --room <dry|intimate|studio|hall> --duck-events <file.json|auto> --duck-db -10
-
 # 7. Review candidate.mp4, atomically promote to root final.mp4, validate & deliver summary in one reply
 onset review production/audio/candidate.mp4 --scenes scenes/ --out production/review --json
 cp production/audio/candidate.mp4 .final.mp4.tmp && mv .final.mp4.tmp final.mp4
@@ -151,6 +145,10 @@ onset init dance --delivery beat --canvas vertical-3x4 --fps 60 --skip-hyperfram
 onset beat demo-bgm --out demo.wav --duration 12 --bpm 118 --style funk --json && onset beat cues demo.wav --fps 60 --out cues.json --json
 onset beat score --preset tech-launch --bars 8 --out bgm.wav --json   # presets: tech-launch|doc-wonder|story-warm|kinetic-beat, or --score score.json / --compile-only / --export-duck-events
 onset review seams candidate.mp4 --frames 120,240 --out seam-sheet.png --json && onset review seams candidate.mp4 --board --out board.png --json
+# Local clean-room video reverse engineering (CLI only; zero MCP schema growth, no source assets in compiled styles)
+onset mimic probe reference.mp4 --out reference-mimic --max-shots 24 --sensitivity 0.45 --json
+onset mimic inspect reference-mimic --json && onset mimic list --json
+onset mimic extract-style reference-mimic --name clean-tech --title "Clean Tech" --install --json   # or pass reference.mp4 directly
 # Film QA & delivery gates: join-profile, film continuity/rhythm/legibility, and SHA-256 deliver-gate
 onset review join-profile production/audio/candidate.mp4 --report-json production/review/join-profile.json --json
 onset review film --scene scenes/scene-001 --scenes scenes/ --video production/audio/candidate.mp4 --continuity --rhythm --legibility --json
