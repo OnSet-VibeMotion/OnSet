@@ -1,7 +1,33 @@
 export { analyzePcm } from './audio';
 export { generateArtifacts } from './burst';
+export { createClonePlan } from './clone_plan';
+export { parseClonePlan } from './clone_schema';
+export type {
+  CloneCanvas,
+  ClonePlan,
+  ClonePlanOptions,
+  ClonePlanResult,
+  CloneShot,
+  MimicBrandKit,
+  MimicMode,
+  OnsetSceneSkeleton,
+} from './clone_types';
 export type { FrameMetric, VideoScan } from './cuts';
 export { cutScore, detectCuts, floor6, frameSeconds, scanVideo } from './cuts';
+export type {
+  CadenceAdherence,
+  CloneDeliveryGates,
+  CutAlignment,
+  DiffShotDiagnostic,
+  FrameSimilarity,
+  MimicDiffOptions,
+  MimicDiffReport,
+  MimicDiffResult,
+  MotionAdherence,
+  PaletteAdherence,
+  SeamCleanliness,
+} from './diff_types';
+export { mimicDiff } from './mimic_diff';
 export { motionLevel, summarizeLayout, summarizeMotion, summarizeShotMotion } from './motion';
 export { prepareProbeOutput } from './output_guard';
 export { clusterPalette, contrastRatio, hexOf, relativeLuminance, rgbOfHex, rgbToOklab, shotPalette } from './palette';

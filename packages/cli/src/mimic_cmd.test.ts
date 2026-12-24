@@ -15,7 +15,15 @@ async function runJson(args: string[]): Promise<{ code: number; body: any; err: 
 
 describe('mimic CLI-only registration and skill documentation', () => {
   it('keeps all mimic operations out of orchestrator, renderer, and compact MCP core', () => {
-    for (const name of ['mimic_probe', 'mimic_extract_style', 'mimic_inspect', 'mimic_list']) {
+    for (const name of [
+      'mimic_probe',
+      'mimic_extract_style',
+      'mimic_inspect',
+      'mimic_list',
+      'mimic_clone',
+      'mimic_diff',
+      'review_mimic_diff',
+    ]) {
       expect(opScopes(findOp(name)!)).toEqual(['cli']);
       expect(CompactCoreOps.has(name)).toBe(false);
       expect(describeToolCatalog('orchestrator').all.some((tool) => tool.name === name)).toBe(false);
@@ -24,7 +32,21 @@ describe('mimic CLI-only registration and skill documentation', () => {
     const skill = fs.readFileSync(path.resolve(import.meta.dirname, '../../../skills/onset-cli/SKILL.md'), 'utf8');
     expect(skill).toContain('onset mimic probe');
     expect(skill).toContain('onset mimic extract-style');
+    expect(skill).toContain('onset mimic clone');
+    expect(skill).toContain('onset mimic diff');
+    expect(skill).toContain('onset review mimic-diff');
     expect(skill.trimEnd().split('\n').length).toBeLessThan(200);
+  });
+
+  it('uses registered script and Brand Kit parameters in examples and both diff operations', () => {
+    const example = findOp('mimic_clone')?.examples?.[1] ?? '';
+    expect(example).toContain('"script":"script.md"');
+    expect(example).not.toContain('script_file');
+    for (const name of ['mimic_diff', 'review_mimic_diff']) {
+      expect(Object.keys(findOp(name)?.params ?? {})).toEqual(
+        expect.arrayContaining(['brand_primary', 'brand_accent', 'brand_bg', 'brand_ink', 'brand_name', 'brand_font']),
+      );
+    }
   });
 });
 
@@ -77,6 +99,76 @@ describe.skipIf(!hasFfmpeg)('mimic CLI real video workflow', () => {
     expect(rejected.code).toBe(1);
     expect(rejected.body.ok).toBe(false);
     expect(fs.existsSync(path.join(root, 'escape'))).toBe(false);
+  }, 90_000);
+
+  it('runs clone, strict diff, and review mimic-diff with JSON reports', async () => {
+    const root = tempDir();
+    const video = path.join(root, 'reference.mp4');
+    const wrong = path.join(root, 'wrong.mp4');
+    const probe = path.join(root, 'probe');
+    makeClip(video, 'color=c=0x102030:size=96x64:rate=6:duration=1');
+    makeClip(wrong, 'color=c=0xe0e0e0:size=96x64:rate=6:duration=1');
+    expect((await runJson(['mimic', 'probe', video, '--out', probe])).code).toBe(0);
+
+    const cloned = await runJson(['mimic', 'clone', probe, '--out', path.join(root, 'blueprint')]);
+    expect(cloned.code, cloned.err).toBe(0);
+    expect(cloned.body.op).toBe('mimic_clone');
+    expect(cloned.body.data.plan.source_assets_copied).toBe(false);
+    expect(fs.existsSync(cloned.body.data.cloneMDPath)).toBe(true);
+
+    const same = await runJson(['mimic', 'diff', probe, video, '--strict', '--out', path.join(root, 'same-diff')]);
+    expect(same.code, same.err).toBe(0);
+    expect(same.body.data.passed).toBe(true);
+    expect(fs.existsSync(same.body.data.reportPath)).toBe(true);
+
+    const rejected = await runJson(['mimic', 'diff', video, wrong, '--strict', '--out', path.join(root, 'wrong-diff')]);
+    expect(rejected.code).toBe(1);
+    expect(rejected.body.ok).toBe(false);
+    expect(rejected.body.error).toContain('shot 1');
+    expect(JSON.parse(fs.readFileSync(path.join(root, 'wrong-diff', 'mimic-diff.json'), 'utf8')).passed).toBe(false);
+
+    const alias = await runJson(['review', 'mimic-diff', video, video, '--mode', 'remix', '--strict']);
+    expect(alias.code, alias.err).toBe(0);
+    expect(alias.body.op).toBe('review_mimic_diff');
+    expect(alias.body.data.mode).toBe('remix');
+    expect(alias.body.data.passed).toBe(true);
+
+    const withoutBrand = await runJson([
+      'mimic',
+      'diff',
+      video,
+      wrong,
+      '--mode',
+      'remix',
+      '--min-score',
+      '0',
+      '--strict',
+    ]);
+    expect(withoutBrand.code).toBe(1);
+    for (const command of [
+      ['mimic', 'diff'],
+      ['review', 'mimic-diff'],
+    ]) {
+      const branded = await runJson([
+        ...command,
+        video,
+        wrong,
+        '--mode',
+        'remix',
+        '--min-score',
+        '0',
+        '--brand-bg',
+        '#ffffff',
+        '--brand-primary',
+        '#ffffff',
+        '--brand-accent',
+        '#ffffff',
+        '--strict',
+      ]);
+      expect(branded.code, branded.err).toBe(0);
+      expect(branded.body.data.paletteAdherence.referenceMood).toBe('light');
+      expect(branded.body.data.passed).toBe(true);
+    }
   }, 90_000);
 
   it('keeps the default plugin output after direct-video temporary probing is cleaned up', async () => {
