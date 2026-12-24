@@ -151,6 +151,10 @@ onset init dance --delivery beat --canvas vertical-3x4 --fps 60 --skip-hyperfram
 onset beat demo-bgm --out demo.wav --duration 12 --bpm 118 --style funk --json && onset beat cues demo.wav --fps 60 --out cues.json --json
 onset beat score --preset tech-launch --bars 8 --out bgm.wav --json   # presets: tech-launch|doc-wonder|story-warm|kinetic-beat, or --score score.json / --compile-only / --export-duck-events
 onset review seams candidate.mp4 --frames 120,240 --out seam-sheet.png --json && onset review seams candidate.mp4 --board --out board.png --json
+# Local clean-room video reverse engineering (CLI only; zero MCP schema growth, no source assets in compiled styles)
+onset mimic probe reference.mp4 --out reference-mimic --max-shots 24 --sensitivity 0.45 --json
+onset mimic inspect reference-mimic --json && onset mimic list --json
+onset mimic extract-style reference-mimic --name clean-tech --title "Clean Tech" --install --json   # or pass reference.mp4 directly
 # Film QA & delivery gates: join-profile, film continuity/rhythm/legibility, and SHA-256 deliver-gate
 onset review join-profile production/audio/candidate.mp4 --report-json production/review/join-profile.json --json
 onset review film --scene scenes/scene-001 --scenes scenes/ --video production/audio/candidate.mp4 --continuity --rhythm --legibility --json

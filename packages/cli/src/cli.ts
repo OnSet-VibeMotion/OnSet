@@ -33,6 +33,7 @@ import './layer_cmd';
 import './logs_cmd';
 import './media';
 import './mediagen_cmd';
+import './mimic_cmd';
 import './motion_cmd';
 import './patterns_cmd';
 import './phrase_frames';

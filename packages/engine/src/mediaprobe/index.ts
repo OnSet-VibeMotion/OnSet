@@ -279,6 +279,8 @@ export {
 } from './preview_encode';
 export type { EncodeRawRgbMp4Options } from './raw_encode';
 export { DefaultRawEncodeCRF, DefaultRawEncodePreset, encodeRawRgbVideoFromPipe } from './raw_encode';
+export type { RgbFrame } from './rgb_frames';
+export { decodeRgbFrames, extractExactPngs } from './rgb_frames';
 export type { AlphaBBox, PngAlphaReport, RgbaImage } from './rgba_image';
 export { analyzePngAlpha, analyzeRgbaAlpha, decodePngRgba, encodePngRgba, resizeRgba } from './rgba_image';
 export type { SeamPairStats, SeamSheetOptions, SeamSheetReport } from './seam_sheet';
