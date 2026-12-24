@@ -14,6 +14,7 @@ import { onsetExecutable } from '../envutil';
 import * as series from '../series';
 import * as skin from '../skin';
 import { formatRFC3339Nano, goMap, nowRFC3339, writeError, writeJSON } from './http';
+import { cancelMimicProbes } from './mimic_api';
 import { BusyError, type Session } from './sessions';
 import { cancelSetup } from './setup';
 import { SkillsState } from './skills';
@@ -81,6 +82,7 @@ export class Server {
     clearInterval(this.scheduleTimer);
     for (const session of this.sessions.values()) session.cancel?.abort();
     for (const controller of this.tasks.cancel.values()) controller.abort();
+    cancelMimicProbes();
     cancelSetup();
   }
 
