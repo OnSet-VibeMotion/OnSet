@@ -1,0 +1,385 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { assetsBase } from '../assets';
+
+// biome-ignore lint/suspicious/noExplicitAny: untyped browser runtime and deterministic WebGL fakes
+type Any = any;
+let THREE: Any;
+let ibl: Any;
+let pbr: Any;
+let cinema: Any;
+let cacheModule: Any;
+let barrel: Any;
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-cinema-pbr-'));
+
+beforeAll(async () => {
+  const source = path.join(assetsBase(), 'assets', 'runtime');
+  const threeURL = pathToFileURL(path.join(source, 'three', 'three.module.js')).href;
+  const files = [
+    'stage/index.js',
+    'stage/auto-frame.js',
+    'stage/contact-shadow.js',
+    'stage/ibl-studio.js',
+    'stage/pbr-materials.js',
+    'stage/cinema-renderer.js',
+    'stage/cinema-shaders.js',
+    'onset-fx/texture-cache.js',
+    'onset-fx/cinematic-dof.js',
+    'onset-fx/cinematic-dof-shader.js',
+  ];
+  for (const file of files) {
+    const output = path.join(temp, file);
+    fs.mkdirSync(path.dirname(output), { recursive: true });
+    const code = fs
+      .readFileSync(path.join(source, file), 'utf8')
+      .replaceAll('"three"', JSON.stringify(threeURL))
+      .replaceAll("'three'", JSON.stringify(threeURL));
+    fs.writeFileSync(output, code);
+  }
+  THREE = await import(threeURL);
+  const load = (file: string) => import(pathToFileURL(path.join(temp, file)).href);
+  [ibl, pbr, cinema, cacheModule, barrel] = await Promise.all([
+    load('stage/ibl-studio.js'),
+    load('stage/pbr-materials.js'),
+    load('stage/cinema-renderer.js'),
+    load('onset-fx/texture-cache.js'),
+    load('stage/index.js'),
+  ]);
+});
+
+afterAll(() => {
+  pbr?.disposePBRTextureCache();
+  fs.rmSync(temp, { recursive: true, force: true });
+});
+
+function pmremStub() {
+  let targetDisposals = 0;
+  let generatorDisposals = 0;
+  const target = {
+    texture: new THREE.Texture(),
+    dispose: () => {
+      targetDisposals++;
+    },
+  };
+  const factory = () => ({
+    fromScene: (environment: Any) => {
+      expect(environment.isScene).toBe(true);
+      return target;
+    },
+    dispose: () => {
+      generatorDisposals++;
+    },
+  });
+  return { target, factory, counts: () => [targetDisposals, generatorDisposals] };
+}
+
+function rendererStub(width = 320, height = 180) {
+  let target: Any = null;
+  const rendered: Any[] = [];
+  const renderer: Any = {
+    shadowMap: {},
+    toneMapping: 0,
+    toneMappingExposure: 1,
+    outputColorSpace: null,
+    autoClear: false,
+    getDrawingBufferSize: (out: Any) => out.set(width, height),
+    setPixelRatio: (value: number) => {
+      renderer.pixelRatio = value;
+    },
+    setSize: (w: number, h: number) => {
+      width = w;
+      height = h;
+    },
+    getRenderTarget: () => target,
+    setRenderTarget: (value: Any) => {
+      target = value;
+    },
+    getActiveCubeFace: () => 0,
+    getActiveMipmapLevel: () => 0,
+    getCurrentViewport: (out: Any) => out.set(0, 0, width, height),
+    setViewport: () => {},
+    setScissor: () => {},
+    setScissorTest: () => {},
+    clear: () => {},
+    render: (scene: Any, camera: Any) => {
+      rendered.push({ scene, camera });
+    },
+    getContext: () => ({
+      SCISSOR_BOX: 0x0c10,
+      SCISSOR_TEST: 0x0c11,
+      getParameter: () => [0, 0, width, height],
+      isEnabled: () => false,
+      flush: () => {
+        renderer.flushes = (renderer.flushes || 0) + 1;
+      },
+    }),
+  };
+  return { renderer, rendered };
+}
+
+function disposeMaterial(material: Any) {
+  const textures = new Set();
+  for (const key of ['normalMap', 'roughnessMap', 'map', 'aoMap']) {
+    if (material[key]) textures.add(material[key]);
+  }
+  for (const texture of textures) (texture as Any).dispose();
+  material.dispose();
+}
+
+describe('offline cinema runtime boundaries', () => {
+  it('ships one Three.js, short deterministic modules, and clean barrel exports', () => {
+    const root = path.join(assetsBase(), 'assets');
+    const entries = fs.readdirSync(root, { recursive: true }) as string[];
+    expect(entries.filter((entry) => path.basename(entry) === 'three.module.js')).toHaveLength(1);
+    for (const file of ['ibl-studio.js', 'pbr-materials.js', 'cinema-renderer.js', 'cinema-shaders.js', 'index.js']) {
+      const code = fs.readFileSync(path.join(root, 'runtime', 'stage', file), 'utf8');
+      expect(code.split('\n').length, file).toBeLessThanOrEqual(400);
+      expect(code, file).not.toMatch(/Math\.random\s*\(|https?:\/\//);
+    }
+    expect(barrel.createCinemaStage).toBeTypeOf('function');
+    expect(barrel.createPBRMaterial).toBeTypeOf('function');
+    expect(barrel.createContactShadow).toBeTypeOf('function');
+  });
+});
+
+describe('seeded procedural PBR textures', () => {
+  it('repeats PRNG, seamless fBm and every generated byte exactly', () => {
+    const a = pbr.createSeededRandom(42);
+    const b = pbr.createSeededRandom(42);
+    const sequence = Array.from({ length: 16 }, () => a());
+    expect(sequence).toEqual(Array.from({ length: 16 }, () => b()));
+    expect(sequence.every((value) => value >= 0 && value < 1)).toBe(true);
+    const other = pbr.createSeededRandom(43);
+    expect(sequence).not.toEqual(Array.from({ length: 16 }, () => other()));
+    expect(pbr.valueNoise2D(0.2, 0.7, 4, 9)).toBeCloseTo(pbr.valueNoise2D(1.2, 0.7, 4, 9), 14);
+    expect(pbr.fbm2D(0.3, 0.1, 12)).toBeCloseTo(pbr.fbm2D(1.3, 0.1, 12), 14);
+    const options = { size: 32, seed: 42, pattern: 'wood', albedo: true, ao: true };
+    const first = pbr.generateSurfaceTextures(options);
+    const second = pbr.generateSurfaceTextures(options);
+    for (const key of ['normalMap', 'roughnessMap', 'map', 'aoMap']) {
+      expect(Buffer.from(first[key].image.data).equals(Buffer.from(second[key].image.data))).toBe(true);
+    }
+    expect(first.heightfield).toEqual(second.heightfield);
+    for (let i = 0; i < first.normalMap.image.data.length; i += 4) {
+      const data = first.normalMap.image.data;
+      const length = Math.hypot(...[0, 1, 2].map((c) => (data[i + c] / 255) * 2 - 1));
+      expect(length).toBeGreaterThan(0.97);
+      expect(length).toBeLessThan(1.03);
+      expect(data[i + 2]).toBeGreaterThanOrEqual(128);
+    }
+    for (const texture of [first.normalMap, first.roughnessMap, first.map, first.aoMap]) texture.dispose();
+  });
+
+  it('uses the existing byte-bounded LRU and evicts deterministically', () => {
+    const cache = cacheModule.createProceduralTextureCache({ maxEntries: 4, maxBytes: 1024 * 1024 });
+    const first = pbr.createPBRMaterial('brushed-metal', { cache, textureSize: 16 });
+    expect(pbr.createPBRMaterial('brushed-metal', { cache, textureSize: 16 }).normalMap).toBe(first.normalMap);
+    const repeated = pbr.createPBRMaterial('brushed-metal', { cache, textureSize: 16, repeat: [1, 2] });
+    expect(repeated.normalMap).not.toBe(first.normalMap);
+    expect(first.normalMap.repeat.toArray()).toEqual([2, 5]);
+    expect(repeated.normalMap.repeat.toArray()).toEqual([1, 2]);
+    pbr.createPBRMaterial('anodized-aluminum', { cache, textureSize: 16 });
+    pbr.createPBRMaterial('matte-ceramic', { cache, textureSize: 16 });
+    const stats = cache.getStats();
+    expect(stats.entries).toBeLessThanOrEqual(4);
+    expect(stats.evictions).toBeGreaterThan(0);
+    expect(stats.disposedCount).toBe(stats.evictions);
+    cache.dispose();
+    expect(cache.getStats().entries).toBe(0);
+  });
+});
+
+describe('quantified IBL and material presets', () => {
+  it('validates, bakes, lights and disposes all seven looks', () => {
+    expect(Object.keys(ibl.IBL_PRESETS)).toHaveLength(7);
+    for (const [name, preset] of Object.entries(ibl.IBL_PRESETS) as [string, Any][]) {
+      expect(Object.isFrozen(preset)).toBe(true);
+      for (const field of [
+        'sunElevationDeg',
+        'keyIntensity',
+        'fogDensity',
+        'exposure',
+        'bloomThreshold',
+        'bloomStrength',
+      ]) {
+        expect(Number.isFinite(preset[field]), `${name}.${field}`).toBe(true);
+      }
+      expect(preset.bloomThreshold).toBeGreaterThanOrEqual(1);
+      expect(preset.bloomStrength).toBeLessThanOrEqual(0.35);
+      expect(preset.fogDensity).toBeGreaterThanOrEqual(0);
+      const scene = new THREE.Scene();
+      const previousEnvironment = new THREE.Texture();
+      scene.environment = previousEnvironment;
+      scene.environmentIntensity = 0.7;
+      const renderer = { toneMappingExposure: 0.8 };
+      const pmrem = pmremStub();
+      const rig = ibl.applyIBLStudio(renderer, scene, { preset: name, pmremFactory: pmrem.factory });
+      expect(scene.environment).toBe(pmrem.target.texture);
+      expect(scene.environmentIntensity).toBeGreaterThan(0);
+      expect(rig.lights.key.castShadow).toBe(true);
+      expect(rig.lights.key.shadow.normalBias).toBeGreaterThan(0);
+      expect(rig.lights.key.shadow.bias).toBeLessThan(0);
+      expect(rig.fog.isFogExp2).toBe(true);
+      expect(renderer.toneMappingExposure).toBe(preset.exposure);
+      rig.dispose();
+      rig.dispose();
+      expect(scene.environment).toBe(previousEnvironment);
+      expect(scene.fog).toBeNull();
+      expect(renderer.toneMappingExposure).toBe(0.8);
+      expect(pmrem.counts()).toEqual([1, 1]);
+      expect(scene.children.filter((child: Any) => child.isLight)).toHaveLength(0);
+    }
+    expect(ibl.IBL_PRESETS['golden-hour'].sunElevationDeg).toBe(16);
+  });
+
+  it('creates physically bounded versions of all nine materials and disposes them', () => {
+    expect(Object.keys(pbr.PBR_MATERIAL_PRESETS)).toHaveLength(9);
+    for (const name of Object.keys(pbr.PBR_MATERIAL_PRESETS)) {
+      const material = pbr.createPBRMaterial(name, { cache: false, textureSize: 16 });
+      expect(material.isMeshPhysicalMaterial).toBe(true);
+      expect(material.roughness).toBeGreaterThanOrEqual(0.04);
+      expect(material.roughness).toBeLessThanOrEqual(1);
+      expect(material.metalness).toBeGreaterThanOrEqual(0);
+      expect(material.metalness).toBeLessThanOrEqual(1);
+      expect(Math.max(material.color.r, material.color.g, material.color.b)).toBeLessThanOrEqual(0.92);
+      expect(material.normalMap.isDataTexture).toBe(true);
+      expect(material.roughnessMap.isDataTexture).toBe(true);
+      expect(material.normalMap.image.data).toHaveLength(16 * 16 * 4);
+      disposeMaterial(material);
+    }
+    const clamped = pbr.createPBRMaterial('matte-ceramic', {
+      cache: false,
+      textureSize: 8,
+      color: '#ffffff',
+      roughness: 0,
+    });
+    expect(clamped.roughness).toBe(1);
+    expect(clamped.userData.onsetPBR.baseRoughness).toBe(0.04);
+    expect(Math.max(clamped.color.r, clamped.color.g, clamped.color.b)).toBeLessThanOrEqual(0.92);
+    disposeMaterial(clamped);
+  });
+});
+
+describe('whole-scene PBR consistency', () => {
+  it('upgrades plastic, preserves covered/custom/skipped meshes, and reports exact coverage', () => {
+    const scene = new THREE.Scene();
+    const geometry = new THREE.BoxGeometry(1, 1, 1);
+    const add = (material: Any, name: string) => {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.name = name;
+      scene.add(mesh);
+      return mesh;
+    };
+    const bare = add(new THREE.MeshStandardMaterial({ roughness: 0.8 }), 'bare');
+    const physical = add(new THREE.MeshPhysicalMaterial({ roughness: 0.3, metalness: 0.8 }), 'physical');
+    const maps = pbr.generateSurfaceTextures({ size: 8 });
+    add(new THREE.MeshStandardMaterial({ normalMap: maps.normalMap, roughnessMap: maps.roughnessMap }), 'covered');
+    const skipped = add(new THREE.MeshStandardMaterial(), 'skipped');
+    skipped.userData.onsetSkipPBR = true;
+    const shader = new THREE.ShaderMaterial();
+    const basic = new THREE.MeshBasicMaterial();
+    add(shader, 'shader');
+    add(basic, 'basic');
+    const report = pbr.enforceScenePBR(scene, { cache: false, textureSize: 8 });
+    expect(report).toMatchObject({
+      inspectedMeshes: 6,
+      upgradedMeshes: 2,
+      skippedCustomShaders: 1,
+      skippedBasicMaterials: 1,
+      skippedExplicitly: 1,
+      eligibleMeshes: 3,
+      coveredMeshes: 3,
+      pbrCoverageRatio: 1,
+    });
+    expect(bare.material.normalMap.isDataTexture).toBe(true);
+    expect(physical.material.roughnessMap.isDataTexture).toBe(true);
+    expect(bare.castShadow && bare.receiveShadow).toBe(true);
+    expect(skipped.material.normalMap).toBeNull();
+    expect(skipped.castShadow).toBe(false);
+    expect(shader.uniforms).toEqual({});
+    expect(basic.map).toBeNull();
+    expect(pbr.enforceScenePBR(new THREE.Scene()).pbrCoverageRatio).toBe(1);
+    for (const mesh of [bare, physical]) disposeMaterial(mesh.material);
+    maps.normalMap.dispose();
+    maps.roughnessMap.dispose();
+    geometry.dispose();
+  });
+});
+
+describe('createCinemaStage', () => {
+  it('configures HDR/MSAA, clamps bloom, renders seeded frames, resizes and disposes cleanly', () => {
+    const { renderer, rendered } = rendererStub();
+    const scene = new THREE.Scene();
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()));
+    const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
+    const pmrem = pmremStub();
+    const stage = cinema.createCinemaStage({
+      renderer,
+      scene,
+      camera,
+      preset: 'golden-hour',
+      msaaSamples: 99,
+      bloom: { threshold: 0.2, strength: 9 },
+      contactShadow: true,
+      groundReflector: true,
+      pmremFactory: pmrem.factory,
+    });
+    expect(renderer.toneMapping).toBe(THREE.AgXToneMapping);
+    expect(renderer.outputColorSpace).toBe(THREE.SRGBColorSpace);
+    expect(renderer.shadowMap).toMatchObject({ enabled: true, type: THREE.PCFSoftShadowMap });
+    expect(stage.renderTarget.samples).toBe(8);
+    expect(stage.renderTarget.texture.type).toBe(THREE.HalfFloatType);
+    expect(stage.getTelemetry().bloom).toMatchObject({ threshold: 1, strength: 0.35 });
+    expect(scene.userData.onsetCinemaStage).toMatchObject({ preset: 'golden-hour', hasIBL: true, pbrCoverage: 1 });
+    expect(Object.isFrozen(scene.userData.onsetCinemaStage)).toBe(true);
+    expect(stage.renderAt(7).lastFrame).toBe(7);
+    const postScene = rendered.at(-1).scene;
+    expect(postScene.children[0].material.uniforms.uFrame.value).toBe(7);
+    expect(stage.render(7).lastFrame).toBe(7);
+    expect(renderer.autoClear).toBe(false);
+    expect(renderer.getRenderTarget()).toBeNull();
+    stage.resize(640, 360);
+    expect(stage.renderTarget.width).toBe(640);
+    expect(stage.bloomTargets[0].width).toBe(320);
+    expect(camera.aspect).toBeCloseTo(16 / 9);
+    scene.add(new THREE.Mesh(new THREE.SphereGeometry(), new THREE.MeshStandardMaterial()));
+    expect(stage.prepareScene().pbrCoverageRatio).toBe(1);
+    stage.dispose();
+    stage.dispose();
+    expect(pmrem.counts()).toEqual([1, 1]);
+    expect(scene.environment).toBeNull();
+    expect(scene.userData.onsetCinemaStage).toBeUndefined();
+    expect(() => stage.render()).toThrow('已释放');
+  });
+
+  it('supports ACES override and existing cinematic DoF focus/aperture controls', () => {
+    const { renderer } = rendererStub(160, 90);
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 50);
+    const pmrem = pmremStub();
+    Object.defineProperty(globalThis, 'window', { value: {}, configurable: true });
+    const stage = cinema.createCinemaStage({
+      renderer,
+      scene,
+      camera,
+      toneMapping: THREE.ACESFilmicToneMapping,
+      bloom: false,
+      dof: { focusDistance: 4, fStop: 2, maxBlur: 8 },
+      enforcePBR: false,
+      pmremFactory: pmrem.factory,
+    });
+    expect(stage.getTelemetry()).toMatchObject({ toneMappingName: 'ACESFilmic', msaaSamples: 4, contactShadow: false });
+    expect(Object.isFrozen((globalThis as Any).__ONSET_CINEMA_STAGE__)).toBe(true);
+    expect((globalThis as Any).__ONSET_CINEMA_STAGE__.preset).toBe('studio-softbox');
+    expect(stage.setFocus({ aperture: 0.25 }).fStop).toBe(4);
+    expect(stage.renderAt(3).lastFrame).toBe(3);
+    expect(stage.getTelemetry().dof).toMatchObject({ enabled: true, focusDistance: 4 });
+    stage.dispose();
+    expect(pmrem.counts()).toEqual([1, 1]);
+    expect((globalThis as Any).__ONSET_CINEMA_STAGE__).toBeUndefined();
+    delete (globalThis as Any).window;
+  });
+});
