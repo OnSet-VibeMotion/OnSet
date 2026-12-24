@@ -6,7 +6,7 @@ import * as mimic from '@onset/engine/mimic';
 import { currentEnvironment } from './cli';
 import { defineGroup } from './ops/cli';
 import { bool, num, str } from './ops/common';
-import { defineOp, ParamError } from './ops/op';
+import { defineOp, isParamProvided, type OpContext, type OpResult, ParamError, type ParamValues } from './ops/op';
 
 defineGroup({
   path: ['mimic'],
@@ -163,3 +163,136 @@ defineOp({
     return { data: { styles, count: styles.length } };
   },
 });
+
+function modeOf(value: string): mimic.MimicMode {
+  if (value !== 'clone' && value !== 'remix') throw new ParamError('--mode 必须是 clone 或 remix');
+  return value;
+}
+
+const diffParams = {
+  reference: {
+    type: 'string' as const,
+    description: '参考视频或含 style-dna.json 的 probe 目录',
+    required: true,
+    positional: 0,
+  },
+  candidate: { type: 'string' as const, description: '候选渲染 MP4', required: true, positional: 1 },
+  mode: {
+    type: 'string' as const,
+    description: 'clone 做 1:1 重建门禁；remix 只检查风格保真',
+    enum: ['clone', 'remix'],
+    default: 'clone',
+  },
+  min_score: { type: 'number' as const, description: '通过分数 0..100（clone 默认 75，remix 默认 70）' },
+  out: { type: 'string' as const, description: '可选报告目录，写 mimic-diff.json 与可用时的对照条' },
+  strict: { type: 'boolean' as const, description: '未通过门禁时以非零状态退出', default: false },
+  sensitivity: probeParams.sensitivity,
+};
+
+async function runDiff(p: ParamValues, { out, signal }: OpContext): Promise<OpResult> {
+  const result = await mimic.mimicDiff(str(p.reference), str(p.candidate), {
+    mode: modeOf(str(p.mode)),
+    minScore: isParamProvided(p, 'min_score') ? num(p.min_score) : undefined,
+    outDir: str(p.out) || undefined,
+    sensitivity: sensitivity(num(p.sensitivity)),
+    env: currentEnvironment(),
+    signal,
+  });
+  const report = result.report;
+  out.write(
+    `mimic ${report.mode} diff：${report.overallScore}/100（门槛 ${report.minScore}），${report.passed ? '通过' : '未通过'}\n`,
+  );
+  if (result.reportPath) out.write(`报告：${result.reportPath}\n`);
+  if (result.stripPath) out.write(`对照条：${result.stripPath}\n`);
+  if (bool(p.strict) && !report.passed) {
+    const diagnostics = (report.shots ?? [])
+      .filter((shot) => shot.verdict !== 'pass')
+      .map((shot) => `shot ${shot.index + 1}: ${shot.reasons.join(',')}`)
+      .join('; ');
+    throw new ParamError(
+      `mimic diff 未通过：得分 ${report.overallScore}，门槛 ${report.minScore}，或存在 repair 镜头${diagnostics ? `；${diagnostics}` : ''}`,
+    );
+  }
+  return { data: report };
+}
+
+defineOp({
+  name: 'mimic_clone',
+  cli: ['mimic', 'clone'],
+  summary: '生成 1:1 净室克隆或 SRT 单词锚点 remix 制作蓝图',
+  description:
+    '从参考视频、probe 目录或 style-dna.json 生成 schema 校验的 clone-plan.json 与 CLONE.md。clone 保留镜头时间轴；remix 可把切点锚到 voice.srt cue/单词区间并应用安全 Brand Kit。只输出设计指令与 scene 元数据，不复制源帧、标识、人脸或媒体。',
+  examples: [
+    'mimic_clone({"input":"reference.mp4","mode":"clone","out":"clone-blueprint"})',
+    'mimic_clone({"input":"reference-mimic","mode":"remix","script_file":"script.md","srt":"voice.srt","brand_primary":"#246bfe","out":"remix-blueprint"})',
+  ],
+  scopes: ['cli'],
+  params: {
+    input: { type: 'string', description: '参考视频、probe 目录或 style-dna.json', required: true, positional: 0 },
+    mode: { type: 'string', description: 'clone 或 remix', enum: ['clone', 'remix'], default: 'clone' },
+    script: { type: 'string', description: 'remix 新文稿文件' },
+    srt: { type: 'string', description: 'remix voice.srt；按 cue/单词锚定切点与强调' },
+    brand_primary: { type: 'string', description: 'Brand Kit 主色 #rrggbb' },
+    brand_accent: { type: 'string', description: 'Brand Kit 强调色 #rrggbb' },
+    brand_bg: { type: 'string', description: 'Brand Kit 背景色 #rrggbb' },
+    brand_ink: { type: 'string', description: 'Brand Kit 文字色 #rrggbb（低对比会自动修正）' },
+    brand_name: { type: 'string', description: 'Brand Kit 品牌名' },
+    brand_font: { type: 'string', description: 'Brand Kit 本地字体 token' },
+    out: { type: 'string', description: '蓝图输出目录（默认 <input>.clone）' },
+    max_shots: probeParams.max_shots,
+    sensitivity: probeParams.sensitivity,
+  },
+  run: async (p, { out, signal }) => {
+    const brandKit = {
+      primary: str(p.brand_primary) || undefined,
+      accent: str(p.brand_accent) || undefined,
+      background: str(p.brand_bg) || undefined,
+      ink: str(p.brand_ink) || undefined,
+      brandName: str(p.brand_name) || undefined,
+      font: str(p.brand_font) || undefined,
+    };
+    const result = await mimic.createClonePlan(str(p.input), {
+      mode: modeOf(str(p.mode)),
+      scriptFile: str(p.script) || undefined,
+      srtPath: str(p.srt) || undefined,
+      brandKit: Object.values(brandKit).some((value) => value !== undefined) ? brandKit : undefined,
+      outDir: str(p.out) || undefined,
+      maxShots: maxShots(num(p.max_shots)),
+      sensitivity: sensitivity(num(p.sensitivity)),
+      env: currentEnvironment(),
+      signal,
+    });
+    out.write(
+      `蓝图：${result.clonePlanPath}\nCLONE.md：${result.cloneMDPath}\n${result.plan.shots.length} 镜头；source_assets_copied=false\n`,
+    );
+    return { data: result };
+  },
+});
+
+defineOp({
+  name: 'mimic_diff',
+  cli: ['mimic', 'diff'],
+  summary: '本地帧级 1:1 相似度或新主题风格保真 QA 门禁',
+  description:
+    'clone 对时长、切点、对齐 RGB MAD、OKLab 色板和节奏打分并给逐镜头 repair 原因；remix 不比较新主题像素，只检查色板、明暗、节奏、运动能量分布和接缝黑帧。--out 写报告与对照条，--strict 未通过时退出非零。',
+  examples: ['mimic_diff({"reference":"reference.mp4","candidate":"candidate.mp4","mode":"clone","strict":true})'],
+  scopes: ['cli'],
+  params: diffParams,
+  run: runDiff,
+});
+
+/** Called by review_cmd after the parent review operation, so CLI mounting never creates a shadow group. */
+export function registerReviewMimicDiffAlias(): void {
+  defineOp({
+    name: 'review_mimic_diff',
+    cli: ['review', 'mimic-diff'],
+    summary: 'mimic diff 的 review QA 工作流别名',
+    description: '与 mimic diff 完全相同的本地净室帧级相似度/风格保真门禁；参数与报告格式一致。',
+    examples: [
+      'review_mimic_diff({"reference":"reference-mimic","candidate":"candidate.mp4","mode":"remix","strict":true})',
+    ],
+    scopes: ['cli'],
+    params: diffParams,
+    run: runDiff,
+  });
+}

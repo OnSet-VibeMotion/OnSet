@@ -149,6 +149,8 @@ onset review seams candidate.mp4 --frames 120,240 --out seam-sheet.png --json &&
 onset mimic probe reference.mp4 --out reference-mimic --max-shots 24 --sensitivity 0.45 --json
 onset mimic inspect reference-mimic --json && onset mimic list --json
 onset mimic extract-style reference-mimic --name clean-tech --title "Clean Tech" --install --json   # or pass reference.mp4 directly
+onset mimic clone reference-mimic --mode remix --script script.md --srt voice.srt --brand-primary '#246bfe' --out remix-blueprint --json
+onset mimic diff reference.mp4 candidate.mp4 --mode clone --strict --out production/review/mimic --json   # alias: onset review mimic-diff
 # Film QA & delivery gates: join-profile, film continuity/rhythm/legibility, and SHA-256 deliver-gate
 onset review join-profile production/audio/candidate.mp4 --report-json production/review/join-profile.json --json
 onset review film --scene scenes/scene-001 --scenes scenes/ --video production/audio/candidate.mp4 --continuity --rhythm --legibility --json

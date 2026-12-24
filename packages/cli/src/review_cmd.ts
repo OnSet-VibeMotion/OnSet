@@ -1,6 +1,4 @@
-/**
- * 本文件收拢整片复查（review）与合成源码扫描（scene_lint）两条操作。移植自 internal/cli/review.go。
- */
+/** 整片复查与合成源码扫描，移植自 internal/cli/review.go。 */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,6 +17,7 @@ import { resolveExisting, safeRelative } from '@onset/engine/validate';
 import { currentEnvironment } from './cli';
 import { inProject, requireReviewTarget, SilentMaster } from './deliverables';
 import { type Finding, recordCheckFindings } from './memory_cmd';
+import { registerReviewMimicDiffAlias } from './mimic_cmd';
 import { bool, num, str } from './ops/common';
 import { defineOp } from './ops/op';
 
@@ -397,3 +396,5 @@ defineOp({
     };
   },
 });
+
+registerReviewMimicDiffAlias();
