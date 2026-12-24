@@ -1,5 +1,14 @@
 // Package stage：持久化共享舞台（Shared Stage）契约、DAG 计划、原子登记与确定性末帧状态交接。
 export {
+  AspectRatios,
+  type AutoFrame,
+  type AutoFrameOptions,
+  computeAutoFrame,
+  FocalLengthPresets,
+  type FrameBounds,
+  normalizeFrameBounds,
+} from './auto-frame';
+export {
   isValidSceneId,
   listStageFiles,
   loadStageContract,

@@ -13,3 +13,8 @@ This built-in style plugin ships two original offline 3D shader styles powered b
    - Version: `0.187.0`
    - License: MIT License (see `assets/runtime/three/LICENSE`)
    - Served from OnSet's single shared offline pool (`assets/runtime/three/`) and mounted via `shared_runtimes: ["three", "onset-fx"]` into scene `vendor/three/` and `vendor/onset-fx/`.
+
+3. **Wave 12 Clean-Room Mechanism Studies**
+   - `kajukabla/three-cinematic-dof`: optical CoC, aperture and anamorphic bokeh mechanisms; copyright 2026 kajukabla, MIT.
+   - `maxliebscher/FireyJS`: object-local thermal volumes, advected combustion and exhaust mechanisms; copyright 2026 Max Liebscher and FireyJS contributors, MIT.
+   - No upstream source, shader, texture, model or additional Three.js copy is bundled. Full notices: `assets/runtime/onset-fx/THIRD_PARTY_NOTICES.md`.

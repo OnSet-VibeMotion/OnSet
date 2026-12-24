@@ -88,7 +88,7 @@ export function renderSkillMD(entry: Shader3DStyleEntry): string {
     `| \`shader3d/${entry.template}\` | 含双端相对路径 \`importmap\` 与 \`playStage()\` 接线的离线 3D 起步模板 |`,
     '| `vendor/three/three.module.js` | 公共池自动软链挂载的离线 `three@0.187.0` 单文件 ESM |',
     '| `vendor/three/addons/...` | 离线 `EffectComposer`/`RenderPass`/`ShaderPass`/`UnrealBloomPass`/`BufferGeometryUtils` |',
-    '| `vendor/onset-fx/{materials,post,vfx,vfx-primitives,env-spread,stage-host}.js` | 确定性材质、电影后处理、GPU 粒子、5 类声明式 3D 特效原语、无闪烁环境色阶扩散与 `hf-seek` 宿主 |',
+    '| `vendor/onset-fx/{materials,post,vfx,vfx-primitives,env-spread,cinematic-dof,fire-fx,stage-host}.js` | 确定性材质、电影后处理、GPU 粒子、3D 特效、光学景深、火焰热流与 `hf-seek` 宿主 |',
     '',
     '## 规则（渲染镜头时）',
     '1. **离线相对路径 `importmap`（强制，严禁用 `/` 根路径或 CDN）**：',
@@ -112,6 +112,8 @@ export function renderSkillMD(entry: Shader3DStyleEntry): string {
     '- `createStageHost({ canvas, background, cameraType, fov, orthoSize, cameraPosition, cameraTarget, post })` + `playStage(() => stage)`：强制 `preserveDrawingBuffer: true` + `gl.flush()` 防无头黑帧，自动适配 16:9 / 9:16 / 3:4。',
     '- `createVfxPrimitive({ kind: "energy-ring" | "ember-spark" | "frost-crystal" | "shockwave-ground" | "volumetric-mist", seed, palette, intensity, duration, loop })` / `createVfxRig(specs)`（`onset-fx/vfx-primitives.js`）：声明式确定性 3D 程序化特效原语。',
     '- `createEnvironmentSpread({ from, to, mode: "bayer8" | "bayer4" | "blue-hash" | "radial-dither", seed })`（`onset-fx/env-spread.js`）：像素级有序阈值渐进环境光照过渡，消除低色深场景光照切换闪烁脉冲。',
+    '- `createCinematicDoF(renderer, scene, camera, { focusDistance, fStop, maxBlur, blades, anamorphicSqueeze })` + `dofPullCurve(progress, opts)`：深度感知光学散景与 Push-Through + DoF Pull 无剪辑点转场；只更新 uniform，乱序 `hf-seek` 不重建管线。',
+    '- `createFireFx({ variant: "fire" | "embers" | "exhaust" | "lava", seed, size, intensity })` / `createThermalPlume(opts)`：离线程序化 3D 火焰、火星、火箭尾焰与熔岩；用 `seek(timeSeconds)` 驱动，零纹理与零外网。',
     '- **离线 GLSL 片段库（按需引用）**：引擎内置 `assets/runtime/shader-lib/`（MIT，源自 `gokayfem/shader-skills`，含 SDF / Simplex & fBm 噪声 / 域扭曲 / 体积雾与天空 / 水面波纹 / 赛璐璐色带 / Bayer 4×4 抖动 9 个模块），并在 `scene_lint` 与渲染验收阶段自动执行静态 GLSL 检查。',
     '',
   ].join('\n');
@@ -154,6 +156,8 @@ export function renderAttributionMD(entry: Shader3DStyleEntry): string {
     `- Offline 3D runtime: \`three@${ThreeVersion}\` + curated ESM addons (MIT License) mounted from OnSet's shared runtime pool (\`assets/runtime/three/\`) into \`vendor/three/\`.`,
     '- Shader / Post / VFX runtime: OnSet `onset-fx` (`materials.js`, `post.js`, `vfx.js`, `stage-host.js`, MIT License) mounted into `vendor/onset-fx/`.',
     '- Offline GLSL snippet library: `assets/runtime/shader-lib/` (MIT License, curated & adapted from `gokayfem/shader-skills`).',
+    '- Clean-room optical mechanism study: `kajukabla/three-cinematic-dof` (copyright 2026 kajukabla, MIT; no upstream code bundled).',
+    '- Clean-room thermal mechanism study: `maxliebscher/FireyJS` (copyright 2026 Max Liebscher and contributors, MIT; no upstream code or textures bundled).',
     '',
   ].join('\n');
 }
