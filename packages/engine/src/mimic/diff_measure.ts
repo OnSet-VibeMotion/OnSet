@@ -1,7 +1,8 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { goRound } from '../gofmt';
-import { videoFPS } from '../mediaprobe';
+import { decodePngRgb, extractExactPngs, videoFPS } from '../mediaprobe';
 import type { RgbFrame } from '../mediaprobe/rgb_frames';
 import type { Toolchain } from '../mediaprobe/toolchain';
 import { detectCuts, type FrameMetric, scanVideo } from './cuts';
@@ -39,6 +40,32 @@ export interface ReferenceMeasurement {
   durationSec: number;
 }
 
+async function supplementShotPalettes(
+  t: Toolchain,
+  video: string,
+  shots: MimicShot[],
+  paletteFrames: RgbFrame[],
+  signal?: AbortSignal,
+): Promise<void> {
+  const missing = shots.filter((shot) => shot.paletteHex.length === 0);
+  if (missing.length === 0) return;
+  const requested = [...new Set(missing.map((shot) => shot.motion.peakFrame))].sort((a, b) => a - b);
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-mimic-diff-frames-'));
+  try {
+    const files = await extractExactPngs(t, video, requested, work, 480, signal);
+    const byFrame = new Map(requested.map((frame, index) => [frame, files[index]!]));
+    for (const shot of missing) {
+      const image = decodePngRgb(fs.readFileSync(byFrame.get(shot.motion.peakFrame)!));
+      const frame = { frame: shot.motion.peakFrame, width: image.width, height: image.height, rgb: image.rgb };
+      shot.paletteHex = shotPalette([frame]);
+      paletteFrames.push(frame);
+    }
+    paletteFrames.sort((a, b) => a.frame - b.frame);
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+
 export async function measureVideo(
   t: Toolchain,
   input: string,
@@ -73,7 +100,7 @@ export async function measureVideo(
       startSec: goRound((startFrame / fps) * 1e6) / 1e6,
       endSec: goRound((endFrame / fps) * 1e6) / 1e6,
       durationSec: goRound(((endFrame - startFrame) / fps) * 1e6) / 1e6,
-      paletteHex: frames.length > 0 ? shotPalette(frames) : globalPalette.swatches.slice(0, 3).map((s) => s.hex),
+      paletteHex: frames.length > 0 ? shotPalette(frames) : [],
       motionLevel: motion.level,
       motion,
       seamInType: index === 0 ? 'none' : cuts[index - 1]!.type,
@@ -82,6 +109,7 @@ export async function measureVideo(
       seamSheetPath: '',
     };
   });
+  await supplementShotPalettes(t, video, shots, scan.paletteFrames, signal);
   return {
     path: video,
     width: media.video.width_px,
@@ -137,7 +165,15 @@ export async function measureReference(
   }
   const dna = readStyleDNA(probeDir);
   const source = siblingSource(probeDir, dna);
-  const measured = source ? await measureVideo(t, source, signal, sensitivity) : undefined;
+  let measured: VideoMeasurement | undefined;
+  if (source) {
+    try {
+      measured = await measureVideo(t, source, signal, sensitivity);
+    } catch (error) {
+      if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
+      // A same-named sibling is optional RGB evidence; the validated probe remains authoritative.
+    }
+  }
   const video =
     measured &&
     measured.width === dna.source.width &&

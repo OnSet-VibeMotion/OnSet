@@ -69,6 +69,13 @@ export interface SeamCleanliness {
   checkedFrames: number;
 }
 
+export interface CloneDeliveryGates {
+  durationToleranceSec: number;
+  fpsTolerance: number;
+  referenceCanvas: { width: number; height: number; fps: number };
+  failures: Array<'duration_delta_exceeded' | 'canvas_mismatch' | 'fps_mismatch'>;
+}
+
 export interface MimicDiffReport {
   schemaVersion: 1;
   mode: MimicMode;
@@ -80,6 +87,7 @@ export interface MimicDiffReport {
   passed: boolean;
   durationDeltaSec?: number;
   durationScore?: number;
+  deliveryGates?: CloneDeliveryGates;
   cutAlignment?: CutAlignment;
   visualScore?: number;
   frameSimilarity?: FrameSimilarity;

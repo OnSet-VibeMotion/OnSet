@@ -169,6 +169,27 @@ function modeOf(value: string): mimic.MimicMode {
   return value;
 }
 
+function brandKitFrom(p: ParamValues): mimic.MimicBrandKit | undefined {
+  const kit = {
+    primary: str(p.brand_primary) || undefined,
+    accent: str(p.brand_accent) || undefined,
+    background: str(p.brand_bg) || undefined,
+    ink: str(p.brand_ink) || undefined,
+    brandName: str(p.brand_name) || undefined,
+    font: str(p.brand_font) || undefined,
+  };
+  return Object.values(kit).some((value) => value !== undefined) ? kit : undefined;
+}
+
+const brandParams = {
+  brand_primary: { type: 'string' as const, description: 'Brand Kit 主色 #rrggbb' },
+  brand_accent: { type: 'string' as const, description: 'Brand Kit 强调色 #rrggbb' },
+  brand_bg: { type: 'string' as const, description: 'Brand Kit 背景色 #rrggbb' },
+  brand_ink: { type: 'string' as const, description: 'Brand Kit 文字色 #rrggbb（低对比会自动修正）' },
+  brand_name: { type: 'string' as const, description: 'Brand Kit 品牌名' },
+  brand_font: { type: 'string' as const, description: 'Brand Kit 本地字体 token' },
+};
+
 const diffParams = {
   reference: {
     type: 'string' as const,
@@ -186,6 +207,7 @@ const diffParams = {
   min_score: { type: 'number' as const, description: '通过分数 0..100（clone 默认 75，remix 默认 70）' },
   out: { type: 'string' as const, description: '可选报告目录，写 mimic-diff.json 与可用时的对照条' },
   strict: { type: 'boolean' as const, description: '未通过门禁时以非零状态退出', default: false },
+  ...brandParams,
   sensitivity: probeParams.sensitivity,
 };
 
@@ -193,6 +215,7 @@ async function runDiff(p: ParamValues, { out, signal }: OpContext): Promise<OpRe
   const result = await mimic.mimicDiff(str(p.reference), str(p.candidate), {
     mode: modeOf(str(p.mode)),
     minScore: isParamProvided(p, 'min_score') ? num(p.min_score) : undefined,
+    brandKit: brandKitFrom(p),
     outDir: str(p.out) || undefined,
     sensitivity: sensitivity(num(p.sensitivity)),
     env: currentEnvironment(),
@@ -209,8 +232,9 @@ async function runDiff(p: ParamValues, { out, signal }: OpContext): Promise<OpRe
       .filter((shot) => shot.verdict !== 'pass')
       .map((shot) => `shot ${shot.index + 1}: ${shot.reasons.join(',')}`)
       .join('; ');
+    const gates = report.deliveryGates?.failures.join(',');
     throw new ParamError(
-      `mimic diff 未通过：得分 ${report.overallScore}，门槛 ${report.minScore}，或存在 repair 镜头${diagnostics ? `；${diagnostics}` : ''}`,
+      `mimic diff 未通过：得分 ${report.overallScore}，门槛 ${report.minScore}，或存在 repair 镜头/交付规格差异${gates ? `；gates: ${gates}` : ''}${diagnostics ? `；${diagnostics}` : ''}`,
     );
   }
   return { data: report };
@@ -224,7 +248,7 @@ defineOp({
     '从参考视频、probe 目录或 style-dna.json 生成 schema 校验的 clone-plan.json 与 CLONE.md。clone 保留镜头时间轴；remix 可把切点锚到 voice.srt cue/单词区间并应用安全 Brand Kit。只输出设计指令与 scene 元数据，不复制源帧、标识、人脸或媒体。',
   examples: [
     'mimic_clone({"input":"reference.mp4","mode":"clone","out":"clone-blueprint"})',
-    'mimic_clone({"input":"reference-mimic","mode":"remix","script_file":"script.md","srt":"voice.srt","brand_primary":"#246bfe","out":"remix-blueprint"})',
+    'mimic_clone({"input":"reference-mimic","mode":"remix","script":"script.md","srt":"voice.srt","brand_primary":"#246bfe","out":"remix-blueprint"})',
   ],
   scopes: ['cli'],
   params: {
@@ -232,30 +256,17 @@ defineOp({
     mode: { type: 'string', description: 'clone 或 remix', enum: ['clone', 'remix'], default: 'clone' },
     script: { type: 'string', description: 'remix 新文稿文件' },
     srt: { type: 'string', description: 'remix voice.srt；按 cue/单词锚定切点与强调' },
-    brand_primary: { type: 'string', description: 'Brand Kit 主色 #rrggbb' },
-    brand_accent: { type: 'string', description: 'Brand Kit 强调色 #rrggbb' },
-    brand_bg: { type: 'string', description: 'Brand Kit 背景色 #rrggbb' },
-    brand_ink: { type: 'string', description: 'Brand Kit 文字色 #rrggbb（低对比会自动修正）' },
-    brand_name: { type: 'string', description: 'Brand Kit 品牌名' },
-    brand_font: { type: 'string', description: 'Brand Kit 本地字体 token' },
+    ...brandParams,
     out: { type: 'string', description: '蓝图输出目录（默认 <input>.clone）' },
     max_shots: probeParams.max_shots,
     sensitivity: probeParams.sensitivity,
   },
   run: async (p, { out, signal }) => {
-    const brandKit = {
-      primary: str(p.brand_primary) || undefined,
-      accent: str(p.brand_accent) || undefined,
-      background: str(p.brand_bg) || undefined,
-      ink: str(p.brand_ink) || undefined,
-      brandName: str(p.brand_name) || undefined,
-      font: str(p.brand_font) || undefined,
-    };
     const result = await mimic.createClonePlan(str(p.input), {
       mode: modeOf(str(p.mode)),
       scriptFile: str(p.script) || undefined,
       srtPath: str(p.srt) || undefined,
-      brandKit: Object.values(brandKit).some((value) => value !== undefined) ? brandKit : undefined,
+      brandKit: brandKitFrom(p),
       outDir: str(p.out) || undefined,
       maxShots: maxShots(num(p.max_shots)),
       sensitivity: sensitivity(num(p.sensitivity)),

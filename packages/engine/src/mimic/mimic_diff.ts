@@ -63,6 +63,13 @@ function cloneGrade(reference: ReferenceMeasurement, candidate: VideoMeasurement
   const report = baseReport(reference, candidate, 'clone', minScore);
   const delta = Math.abs(candidate.durationSec - reference.durationSec);
   const durationScore = score(100 * (1 - delta / Math.max(0.25, reference.durationSec * 0.2)));
+  const source = reference.video ?? reference.dna!.source;
+  const durationToleranceSec = Math.max(0.05, 1 / Math.max(source.fps, candidate.fps));
+  const fpsTolerance = 0.000001;
+  const failures: NonNullable<MimicDiffReport['deliveryGates']>['failures'] = [];
+  if (delta > durationToleranceSec + 0.000001) failures.push('duration_delta_exceeded');
+  if (candidate.width !== source.width || candidate.height !== source.height) failures.push('canvas_mismatch');
+  if (Math.abs(candidate.fps - source.fps) > fpsTolerance) failures.push('fps_mismatch');
   const { alignment, matches } = alignCuts(reference.cuts, candidate.cuts);
   const matchByCut = new Map(matches.map((match) => [match.referenceIndex, match]));
   const missing = new Set(alignment.missingCuts);
@@ -115,6 +122,12 @@ function cloneGrade(reference: ReferenceMeasurement, candidate: VideoMeasurement
     ...report,
     durationDeltaSec: round6(delta),
     durationScore,
+    deliveryGates: {
+      durationToleranceSec,
+      fpsTolerance,
+      referenceCanvas: { width: source.width, height: source.height, fps: source.fps },
+      failures,
+    },
     cutAlignment: alignment,
     visualScore,
     frameSimilarity: {
@@ -126,7 +139,7 @@ function cloneGrade(reference: ReferenceMeasurement, candidate: VideoMeasurement
     cadenceScore: rhythm,
     shots,
     overallScore,
-    passed: overallScore >= minScore && shots.every((shot) => shot.verdict !== 'repair'),
+    passed: overallScore >= minScore && failures.length === 0 && shots.every((shot) => shot.verdict !== 'repair'),
   };
 }
 

@@ -16,6 +16,7 @@ export type { FrameMetric, VideoScan } from './cuts';
 export { cutScore, detectCuts, floor6, frameSeconds, scanVideo } from './cuts';
 export type {
   CadenceAdherence,
+  CloneDeliveryGates,
   CutAlignment,
   DiffShotDiagnostic,
   FrameSimilarity,

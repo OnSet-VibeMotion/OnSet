@@ -37,6 +37,17 @@ describe('mimic CLI-only registration and skill documentation', () => {
     expect(skill).toContain('onset review mimic-diff');
     expect(skill.trimEnd().split('\n').length).toBeLessThan(200);
   });
+
+  it('uses registered script and Brand Kit parameters in examples and both diff operations', () => {
+    const example = findOp('mimic_clone')?.examples?.[1] ?? '';
+    expect(example).toContain('"script":"script.md"');
+    expect(example).not.toContain('script_file');
+    for (const name of ['mimic_diff', 'review_mimic_diff']) {
+      expect(Object.keys(findOp(name)?.params ?? {})).toEqual(
+        expect.arrayContaining(['brand_primary', 'brand_accent', 'brand_bg', 'brand_ink', 'brand_name', 'brand_font']),
+      );
+    }
+  });
 });
 
 describe.skipIf(!hasFfmpeg)('mimic CLI real video workflow', () => {
@@ -121,6 +132,43 @@ describe.skipIf(!hasFfmpeg)('mimic CLI real video workflow', () => {
     expect(alias.body.op).toBe('review_mimic_diff');
     expect(alias.body.data.mode).toBe('remix');
     expect(alias.body.data.passed).toBe(true);
+
+    const withoutBrand = await runJson([
+      'mimic',
+      'diff',
+      video,
+      wrong,
+      '--mode',
+      'remix',
+      '--min-score',
+      '0',
+      '--strict',
+    ]);
+    expect(withoutBrand.code).toBe(1);
+    for (const command of [
+      ['mimic', 'diff'],
+      ['review', 'mimic-diff'],
+    ]) {
+      const branded = await runJson([
+        ...command,
+        video,
+        wrong,
+        '--mode',
+        'remix',
+        '--min-score',
+        '0',
+        '--brand-bg',
+        '#ffffff',
+        '--brand-primary',
+        '#ffffff',
+        '--brand-accent',
+        '#ffffff',
+        '--strict',
+      ]);
+      expect(branded.code, branded.err).toBe(0);
+      expect(branded.body.data.paletteAdherence.referenceMood).toBe('light');
+      expect(branded.body.data.passed).toBe(true);
+    }
   }, 90_000);
 
   it('keeps the default plugin output after direct-video temporary probing is cleaned up', async () => {

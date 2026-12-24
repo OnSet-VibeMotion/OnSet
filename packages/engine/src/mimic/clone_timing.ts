@@ -16,15 +16,14 @@ export interface TimedShot {
 function scriptLines(script: string): string[] {
   return script
     .split(/\r?\n/)
-    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .map((line) => line.replace(/[\t\n\f\r ]+/g, ' ').trim())
     .filter(Boolean);
 }
 
 function lineFor(lines: string[], index: number, count: number): string | undefined {
   if (lines.length === 0) return undefined;
-  if (lines.length === 1) return index === 0 ? lines[0] : undefined;
   const from = Math.floor((index * lines.length) / count);
-  const to = Math.max(from + 1, Math.floor(((index + 1) * lines.length) / count));
+  const to = Math.floor(((index + 1) * lines.length) / count);
   return lines.slice(from, to).join(' ') || undefined;
 }
 
@@ -34,6 +33,19 @@ function nearestAnchor(anchors: number[], target: number, from: number, to: numb
     if (Math.abs(anchors[index]! - target) < Math.abs(anchors[selected]! - target)) selected = index;
   }
   return selected;
+}
+
+function narrationFor(cues: SrtTimeline['cues'], startSec: number, endSec: number): string {
+  return cues
+    .map((cue) => {
+      if (startSec <= cue.startSec && endSec >= cue.endSec) return cue.text;
+      return cue.words
+        .filter((word) => word.startSec < endSec && word.endSec > startSec)
+        .map((word) => word.text)
+        .join(' ');
+    })
+    .filter(Boolean)
+    .join(' ');
 }
 
 function srtShots(dna: StyleDNA, timeline: SrtTimeline): TimedShot[] {
@@ -61,7 +73,8 @@ function srtShots(dna: StyleDNA, timeline: SrtTimeline): TimedShot[] {
       endSec,
       durationSec: floor6(endSec - startSec),
       source: reference[sourceIndex]!,
-      narrationText: cues.map((cue) => cue.text).join(' '),
+      narrationText:
+        overlapping.length > 0 ? narrationFor(overlapping, startSec, endSec) : cues.map((cue) => cue.text).join(' '),
       srtCueRange: [cues[0]!.index, cues.at(-1)!.index] as [number, number],
       anchorType: 'srt_cue' as const,
     };

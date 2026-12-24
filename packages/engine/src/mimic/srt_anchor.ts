@@ -2,11 +2,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { floor6 } from './cuts';
 
+export interface SrtWord {
+  text: string;
+  startSec: number;
+  endSec: number;
+}
+
 export interface SrtCue {
   index: number;
   startSec: number;
   endSec: number;
   text: string;
+  words: SrtWord[];
 }
 
 export interface SrtTimeline {
@@ -42,6 +49,34 @@ function words(text: string): string[] {
   return result.length > 0 ? result : ['…'];
 }
 
+function wordIntervals(startSec: number, endSec: number, text: string): SrtWord[] {
+  const tokens = words(text);
+  const weights = tokens.map((token) => Math.max(1, [...token].length));
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  let elapsed = 0;
+  return tokens.map((token, index) => {
+    const wordStart = index === 0 ? startSec : floor6(startSec + ((endSec - startSec) * elapsed) / total);
+    elapsed += weights[index]!;
+    const wordEnd = index === tokens.length - 1 ? endSec : floor6(startSec + ((endSec - startSec) * elapsed) / total);
+    return { text: token, startSec: wordStart, endSec: wordEnd };
+  });
+}
+
+/** Strip closed tags in one pass; an unmatched '<' remains ordinary subtitle text. */
+function stripTags(value: string): string {
+  let result = '';
+  let cursor = 0;
+  while (cursor < value.length) {
+    const open = value.indexOf('<', cursor);
+    if (open < 0) return result + value.slice(cursor);
+    result += value.slice(cursor, open);
+    const close = value.indexOf('>', open + 1);
+    if (close < 0) return result + value.slice(open);
+    cursor = close + 1;
+  }
+  return result;
+}
+
 export function parseSrt(text: string): SrtTimeline {
   if (Buffer.byteLength(text) > 1024 * 1024 || text.includes('\0'))
     throw new Error('SRT 必须为 ≤1 MiB 且无 NUL 的文本');
@@ -54,7 +89,7 @@ export function parseSrt(text: string): SrtTimeline {
     if (!/^\d+$/.test(lines[cursor]!.trim())) throw new Error(`SRT 第 ${cursor + 1} 行需要数字 cue 序号`);
     cursor++;
     const timing = lines[cursor]?.trim() ?? '';
-    const parts = timing.split(/\s+-->\s+/);
+    const parts = timing.split(/[\t\n\f\r ]+-->[\t\n\f\r ]+/);
     if (parts.length !== 2) throw new Error(`SRT 第 ${cursor + 1} 行需要开始 --> 结束时间`);
     const startSec = seconds(parts[0]!);
     const endSec = seconds(parts[1]!);
@@ -66,30 +101,21 @@ export function parseSrt(text: string): SrtTimeline {
       body.push(lines[cursor]!.trim());
       cursor++;
     }
-    const value = body
-      .join(' ')
-      .replace(/<[^>]*>/g, '')
-      .replace(/\s+/g, ' ')
+    const value = stripTags(body.join(' '))
+      .replace(/[\t\n\f\r ]+/g, ' ')
       .trim();
     if (!value) throw new Error(`SRT cue ${cues.length + 1} 缺少字幕文本`);
-    cues.push({ index: cues.length + 1, startSec, endSec, text: value });
+    cues.push({ index: cues.length + 1, startSec, endSec, text: value, words: wordIntervals(startSec, endSec, value) });
     cursor++;
     if (cues.length > 10000) throw new Error('SRT 最多允许 10000 个 cue');
   }
   if (cues.length === 0) throw new Error('SRT 没有可用 cue');
   const anchors = new Set<number>([0]);
   for (const cue of cues) {
-    const tokens = words(cue.text);
-    const weights = tokens.map((token) => Math.max(1, [...token].length));
-    const total = weights.reduce((sum, weight) => sum + weight, 0);
-    let elapsed = 0;
     anchors.add(cue.startSec);
-    for (let index = 1; index < tokens.length; index++) {
-      elapsed += weights[index - 1]!;
-      anchors.add(floor6(cue.startSec + ((cue.endSec - cue.startSec) * elapsed) / total));
-    }
+    for (const word of cue.words.slice(1)) anchors.add(word.startSec);
   }
-  const durationSec = cues.at(-1)!.endSec;
+  const durationSec = cues.reduce((latest, cue) => Math.max(latest, cue.endSec), 0);
   anchors.add(durationSec);
   return { cues, anchors: [...anchors].sort((a, b) => a - b), durationSec };
 }

@@ -22,9 +22,9 @@ export async function writeDiffStrip(
     Math.max(0, Math.min(candidate.frameCount - 1, Math.floor(((shot.startSec + shot.endSec) / 2) * candidate.fps))),
   );
   const filter =
-    `[0:v]${expression(referenceFrames)},scale=160:90:force_original_aspect_ratio=decrease,` +
+    `[0:v]${expression(referenceFrames)},settb=AVTB,setpts=N,scale=160:90:force_original_aspect_ratio=decrease,` +
     'pad=160:90:(ow-iw)/2:(oh-ih)/2:color=0x181818,setsar=1[r];' +
-    `[1:v]${expression(candidateFrames)},scale=160:90:force_original_aspect_ratio=decrease,` +
+    `[1:v]${expression(candidateFrames)},settb=AVTB,setpts=N,scale=160:90:force_original_aspect_ratio=decrease,` +
     'pad=160:90:(ow-iw)/2:(oh-ih)/2:color=0x181818,setsar=1[c];' +
     `[r][c]hstack=inputs=2,tile=1x${selected.length}:margin=8:padding=8:color=0x202020[out]`;
   signal?.throwIfAborted();

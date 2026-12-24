@@ -89,7 +89,7 @@ function validateShot(shotValue: unknown, index: number, previousEnd: number): n
   const start = num(shot.startSec, `shots[${index}].startSec`);
   const end = num(shot.endSec, `shots[${index}].endSec`);
   const duration = num(shot.durationSec, `shots[${index}].durationSec`, 0.000001);
-  if (start !== previousEnd || end <= start || duration !== floor6(end - start))
+  if (start !== previousEnd || end <= start || Math.abs(duration * 1e6 - floor6(end - start) * 1e6) > 1)
     throw new Error(`shots[${index}] 时间轴不连续`);
   if (shot.narrationText !== undefined) text(shot.narrationText, `shots[${index}].narrationText`);
   if (shot.srtCueRange !== undefined) {
@@ -121,11 +121,34 @@ function validateSkeletons(value: unknown, shots: unknown[]): void {
     const shot = object(shots[index], `shots[${index}]`);
     if (skeleton.id !== `mimic-${String(index + 1).padStart(3, '0')}` || skeleton.output !== 'out.mp4')
       throw new Error(`onsetSceneSkeletons[${index}] id/output 无效`);
-    if (skeleton.duration_seconds !== shot.durationSec || skeleton.start_seconds !== shot.startSec)
+    if (
+      skeleton.duration_seconds !== shot.durationSec ||
+      skeleton.start_seconds !== shot.startSec ||
+      skeleton.end_seconds !== shot.endSec
+    )
       throw new Error(`onsetSceneSkeletons[${index}] 与 shot 时间不一致`);
+    text(skeleton.text, `onsetSceneSkeletons[${index}].text`, true);
     text(skeleton.prompt, `onsetSceneSkeletons[${index}].prompt`);
-    object(skeleton.canvas, `onsetSceneSkeletons[${index}].canvas`);
-    object(skeleton.design, `onsetSceneSkeletons[${index}].design`);
+    const canvas = object(skeleton.canvas, `onsetSceneSkeletons[${index}].canvas`);
+    num(canvas.width_px, `onsetSceneSkeletons[${index}].canvas.width_px`, 1);
+    num(canvas.height, `onsetSceneSkeletons[${index}].canvas.height`, 1);
+    num(canvas.fps, `onsetSceneSkeletons[${index}].canvas.fps`, 0.000001);
+    const design = object(skeleton.design, `onsetSceneSkeletons[${index}].design`);
+    if (!Array.isArray(design.palette) || design.palette.length < 1 || design.palette.length > 32)
+      throw new Error(`onsetSceneSkeletons[${index}].design.palette 无效`);
+    design.palette.forEach((value, i) => hex(value, `onsetSceneSkeletons[${index}].design.palette[${i}]`));
+    choice(
+      design.motion_level,
+      ['static', 'gentle', 'kinetic', 'whip'] as const,
+      `onsetSceneSkeletons[${index}].design.motion_level`,
+    );
+    text(design.easing, `onsetSceneSkeletons[${index}].design.easing`);
+    choice(
+      design.transition_in,
+      ['none', 'hard_cut', 'soft_dissolve', 'flash_cut', 'whip_or_motion_cut'] as const,
+      `onsetSceneSkeletons[${index}].design.transition_in`,
+    );
+    text(design.layout_hint, `onsetSceneSkeletons[${index}].design.layout_hint`);
   });
 }
 
