@@ -236,12 +236,16 @@ describe('analyzeContinuity', () => {
           return {
             result: {
               value: {
-                t,
-                frame: Math.round(t * 30),
-                elements: [
-                  box('#hero', beat === 1 ? 200 : 900, 300, 300, 200, { kind: 'svg' }),
-                  box(`#text-${beat}`, 150, 100, 1100, 150, { kind: 'text' }),
-                ],
+                __onsetQaWrap: true,
+                value: {
+                  t,
+                  frame: Math.round(t * 30),
+                  elements: [
+                    box('#hero', beat === 1 ? 200 : 900, 300, 300, 200, { kind: 'svg' }),
+                    box(`#text-${beat}`, 150, 100, 1100, 150, { kind: 'text' }),
+                  ],
+                },
+                errors: [],
               },
             },
           };

@@ -27,6 +27,7 @@ describe('stations API', () => {
       ['lemo-styles', true],
       ['mg-styles', true],
       ['papercraft-styles', true],
+      ['pixel-worlds-styles', true],
       ['pixelcore-styles', true],
       ['publishing', true],
       ['shader3d-styles', true],

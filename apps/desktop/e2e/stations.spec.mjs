@@ -317,7 +317,7 @@ test('a plugin is added in settings without a project, every project gets it, an
   await expect(song.getByRole('button', { name: '去掉' })).toHaveCount(0);
   await builtin.scrollIntoViewIfNeeded();
   await page.screenshot({ path: test.info().outputPath('builtin-features.png') });
-  await expect(builtin.locator('li[data-builtin]')).toHaveCount(20);
+  await expect(builtin.locator('li[data-builtin]')).toHaveCount(21);
   await expect(builtin.locator('li[data-builtin="launch"]')).toContainText('产品发布');
   await expect(builtin.locator('li[data-builtin="lemo-styles"]')).toContainText('LemoLab 风格库');
   await expect(builtin.locator('li[data-builtin="anidoodle-styles"]')).toContainText('anidoodle 代码绘画');
@@ -325,6 +325,7 @@ test('a plugin is added in settings without a project, every project gets it, an
   await expect(builtin.locator('li[data-builtin="mg-styles"]')).toContainText('MG 动效风格库（MIT）');
   await expect(builtin.locator('li[data-builtin="papercraft-styles"]')).toContainText('Papercraft 折纸立体书（MIT）');
   await expect(builtin.locator('li[data-builtin="pixelcore-styles"]')).toContainText('Pixelcore 动态像素光影（MIT）');
+  await expect(builtin.locator('li[data-builtin="pixel-worlds-styles"]')).toContainText('像素微缩浮岛（MIT）');
   await expect(builtin.locator('li[data-builtin="shader3d-styles"]')).toContainText('Shader 3D 离线风格库（MIT）');
   await expect(builtin.locator('li[data-builtin="story-theater-styles"]')).toContainText('故事剧场风格库（MIT）');
   await expect(builtin.locator('li[data-builtin="stickman-styles"]')).toContainText('火柴人动画风格库（MIT）');

@@ -163,9 +163,15 @@ describe('legibility evaluator', () => {
           return {
             result: {
               value: {
-                t: idx * 0.2,
-                frame: idx * 6,
-                items: [makeItem('#webgl-title', '3D Title', 500, 300, 420, 60, { em_height_px: 42, source: 'hook' })],
+                __onsetQaWrap: true,
+                value: {
+                  t: idx * 0.2,
+                  frame: idx * 6,
+                  items: [
+                    makeItem('#webgl-title', '3D Title', 500, 300, 420, 60, { em_height_px: 42, source: 'hook' }),
+                  ],
+                },
+                errors: [],
               },
             },
           };
@@ -249,7 +255,11 @@ describe('legibility evaluator', () => {
               t >= 0.05 && t <= 0.45
                 ? [makeItem('#brief-tiny', 'Tiny Flash', 400, 300, 180, 20, { em_height_px: 16, aspect_squash: 1 })]
                 : [];
-            return { result: { value: { t, frame: Math.round(t * 30), items } } };
+            return {
+              result: {
+                value: { __onsetQaWrap: true, value: { t, frame: Math.round(t * 30), items }, errors: [] },
+              },
+            };
           }
           return {};
         },
