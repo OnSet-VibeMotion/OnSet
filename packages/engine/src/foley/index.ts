@@ -21,6 +21,32 @@ export {
   type VoiceoverSpan,
 } from './audio_bridge';
 export {
+  type AutoFoleyEvent,
+  type AutoFoleyEventsDocument,
+  type AutoFoleyInput,
+  type AutoFoleyRenderResult,
+  AutoFoleySchemaVersion,
+  analyzeAndDraftAutoFoley,
+  draftAutoFoleyEvents,
+  renderAutoFoley,
+  serializeAutoFoleyEvents,
+} from './auto_foley';
+export {
+  type AudioTransient,
+  type AVSyncMatch,
+  type AVSyncSummary,
+  DefaultAVSyncSearchAfterMs,
+  DefaultAVSyncSearchBeforeMs,
+  detectAudioTransients,
+  type MotionAudioSyncReport,
+  matchMotionTransients,
+  rmsEnvelope,
+  type SpectralBalanceBand,
+  summarizeSpectralBalance,
+  type VerifyMotionAudioSyncOptions,
+  verifyMotionAudioSync,
+} from './av_sync_verify';
+export {
   applyDuckEnvelopeInPlace,
   applyDucking,
   buildDuckEnvelope,
@@ -54,6 +80,15 @@ export {
   type SceneFoleyInput,
   synthesizeFoleyEvent,
 } from './mixer';
+export {
+  type AutoFoleyPaletteId,
+  AutoFoleyPaletteIds,
+  isAutoFoleyPalette,
+  midiToHz,
+  pentatonicMidiForIndex,
+  pentatonicNoteForIndex,
+  synthesizePentatonicHit,
+} from './pentatonic_synth';
 export { renderPaperPreset } from './presets_paper';
 export { type PresetRenderOptions, renderUiPreset, type StereoBuffer } from './presets_ui';
 export {

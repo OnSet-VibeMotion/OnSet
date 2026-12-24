@@ -10,6 +10,7 @@ import { formatFixed } from '@onset/engine/gofmt';
 import * as sfx from '@onset/engine/sfx';
 import { currentEnvironment } from './cli';
 import './foley_cmd';
+import './sfx_auto_cmd';
 import './sfx_manage_cmd';
 import { defineGroup } from './ops/cli';
 import { bool, num, projectRoot, str, strs } from './ops/common';
