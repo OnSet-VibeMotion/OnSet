@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { canReveal, revealInFinder } from '../../reveal';
 import type { Project, SeriesItem } from '../../types';
 import { Icon } from '../Icon';
+import { MimicEntry } from '../mimic/MimicEntry';
 import { type ProjectSummary, summaryText } from './helpers';
 
 export function HomeRail(props: {
@@ -162,6 +163,8 @@ export function HomeRail(props: {
           新手引导
         </button>
       )}
+
+      <MimicEntry />
 
       {props.onCreateSeries && (
         <>

@@ -1,0 +1,375 @@
+/* Video Mimic：放映室主题的参考视频拉片台；所有颜色都来自皮肤变量。 */
+.mimic-backdrop {
+  z-index: 80;
+  padding: 24px;
+  background: color-mix(in srgb, var(--well) 82%, transparent);
+}
+.mimic-panel {
+  width: min(1180px, 100%);
+  height: min(920px, 100%);
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: calc(var(--radius) + 6px);
+  background: var(--bg);
+  box-shadow: 0 28px 90px color-mix(in srgb, var(--well) 75%, transparent);
+}
+.mimic-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
+  padding: 24px 28px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.mimic-header > div {
+  flex: 1;
+}
+.mimic-header h1 {
+  margin: 5px 0 4px;
+  font: 600 25px / 1.25 var(--serif);
+  letter-spacing: 0.02em;
+}
+.mimic-header p {
+  margin: 0;
+  color: var(--muted);
+}
+.mimic-header .icon {
+  font-size: 22px;
+}
+.mimic-steps {
+  display: flex;
+  gap: 28px;
+  padding: 11px 28px;
+  border-bottom: 1px solid var(--line);
+  color: var(--faint);
+  font: 11px var(--mono);
+  letter-spacing: 0.04em;
+}
+.mimic-steps span.active {
+  color: var(--accent-text);
+}
+.mimic-steps span.done {
+  color: var(--ok);
+}
+.mimic-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 22px 28px 36px;
+}
+.mimic-content > * + * {
+  margin-top: 18px;
+}
+.mimic-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--raised);
+}
+.mimic-banner.error {
+  color: var(--bad);
+  border-color: color-mix(in srgb, var(--bad) 40%, var(--line));
+}
+.mimic-banner.success {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 40%, var(--line));
+}
+.mimic-dropzone {
+  min-height: 108px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 22px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+}
+.mimic-dropzone.dragging {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.mimic-dropzone.selected {
+  border-style: solid;
+  border-color: var(--accent-line);
+}
+.mimic-dropzone > svg {
+  color: var(--accent-text);
+}
+.mimic-dropzone > div {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mimic-dropzone strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mimic-dropzone span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.mimic-file-input {
+  display: none;
+}
+.mimic-source-actions,
+.mimic-extract-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 12px;
+}
+.mimic-source-actions > span,
+.mimic-extract-actions > span {
+  flex: 1;
+  color: var(--muted);
+  font-size: 12px;
+}
+.mimic-analysis-grid {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 18px;
+}
+.mimic-card {
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.mimic-card-head,
+.mimic-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.mimic-card-head h3,
+.mimic-section-head h2 {
+  margin: 3px 0 0;
+  font: 600 17px var(--serif);
+}
+.mimic-tag {
+  padding: 3px 8px;
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  font: 10px var(--mono);
+}
+.mimic-colors {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.mimic-color {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 25px 1fr;
+  align-items: center;
+  gap: 2px 7px;
+}
+.mimic-color-chip {
+  grid-row: 1 / 3;
+  width: 25px;
+  height: 25px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--mimic-swatch);
+}
+.mimic-color > span:not(.mimic-color-chip) {
+  color: var(--text-2);
+  font-size: 11px;
+}
+.mimic-color code {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+}
+.mimic-palette-meta {
+  margin-top: 18px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.mimic-palette-meta strong {
+  color: var(--text);
+  font-family: var(--mono);
+}
+.mimic-share-row {
+  display: flex;
+  height: 6px;
+  margin-top: 9px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--well);
+}
+.mimic-share-row span {
+  flex: var(--mimic-share) 1 0;
+  min-width: 3px;
+  background: var(--mimic-swatch);
+}
+.mimic-metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  margin: 0;
+}
+.mimic-metrics div {
+  padding: 11px;
+  border-radius: 8px;
+  background: var(--well);
+}
+.mimic-metrics dt {
+  color: var(--muted);
+  font-size: 11px;
+}
+.mimic-metrics dd {
+  margin: 3px 0 0;
+  color: var(--text);
+  font: 18px var(--mono);
+}
+.mimic-audio-hint {
+  min-height: 36px;
+  margin: 14px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+.mimic-shot-strip,
+.mimic-seam-strip {
+  display: flex;
+  gap: 14px;
+  overflow-x: auto;
+  padding-bottom: 10px;
+  scroll-snap-type: x proximity;
+}
+.mimic-shot {
+  flex: 0 0 min(460px, 76vw);
+  scroll-snap-align: start;
+}
+.mimic-shot-images {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.mimic-shot figure {
+  position: relative;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  border-radius: 7px;
+  background: var(--well);
+  aspect-ratio: 16 / 9;
+}
+.mimic-shot img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.mimic-shot figcaption {
+  position: absolute;
+  left: 7px;
+  bottom: 6px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--well) 80%, transparent);
+  color: var(--text-2);
+  font: 9px var(--mono);
+}
+.mimic-shot-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  color: var(--muted);
+  font: 10px var(--mono);
+}
+.mimic-shot-meta strong {
+  color: var(--accent-text);
+}
+.mimic-seams {
+  margin-top: 12px;
+  color: var(--muted);
+}
+.mimic-seams summary {
+  cursor: pointer;
+}
+.mimic-seam-strip {
+  margin-top: 12px;
+}
+.mimic-seam-strip img {
+  flex: 0 0 300px;
+  max-width: 70vw;
+  border-radius: 7px;
+  background: var(--well);
+}
+.mimic-video-md,
+.mimic-extract-section,
+.mimic-library {
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.mimic-video-md > summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  color: var(--text-2);
+}
+.mimic-video-md > summary span:last-child {
+  color: var(--muted);
+  font-size: 11px;
+}
+.mimic-video-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0 12px;
+}
+.mimic-video-md pre {
+  max-height: 420px;
+  overflow: auto;
+  padding: 16px;
+  border-radius: 8px;
+  background: var(--well);
+  color: var(--text-2);
+}
+.mimic-section-head > code {
+  max-width: 300px;
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 10px;
+  text-overflow: ellipsis;
+}
+.mimic-form-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.mimic-form-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.mimic-form-grid label.wide {
+  grid-column: 1 / -1;
+}
+.mimic-form-grid textarea {
+  resize: vertical;
+}
