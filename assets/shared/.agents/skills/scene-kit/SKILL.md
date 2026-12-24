@@ -177,3 +177,7 @@ subs.events({global: true}); // 导出全片帧，仅加一次 start_frame
 
 - **编排阶段按需参考（编排端适用）**：编排端需要参考现成离线镜头骨架时，可通过独立 CLI 运行 `onset patterns search "<意图>" --ratio 16:9` / `onset patterns show <id>` / `onset patterns list --categories`，或在桌面端编排 MCP 会话中经 `tool_search({"query": "patterns"})` + `tool_call` 调用 `patterns_search` / `patterns_show`，将选定模式与动效参数写进该镜头的 `prompt.md`。
 - **渲染阶段离线阅读（渲染器适用）**：渲染器沙箱不调用 `onset` CLI 或编排端 `tool_search`；渲染实现时直接按 `prompt.md` 中的模式规范落地，并查阅随项目下发的同级离线文档 `motion-kit/references/disney-12-principles.md`（微反馈 150–250ms、呈现 350–550ms、主转场 600–900ms、阅读停留 >= 800ms 及 12 项原则定量映射）与 `motion-kit/references/shot-patterns-guide.md`。
+
+## AAA 3D 镜头附加合同
+
+任何使用 Three.js 的写实、产品、电影感或 PBR 镜头，必须继续阅读本目录的 [3d-lookdev.md](3d-lookdev.md)，执行内置 Cinema Stage、四层场景构图与离线后期纪律；不得以裸 WebGLRenderer + AmbientLight 或无细节白模代替。完成后的硬门是 `onset review lookdev --aaa`。
