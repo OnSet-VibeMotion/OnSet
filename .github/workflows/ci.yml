@@ -13,7 +13,7 @@ concurrency:
 jobs:
   test:
     name: Typecheck and test the engine, CLI and desktop client
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
@@ -25,9 +25,14 @@ jobs:
           node-version: '>=22.19.0 <23'
           cache: npm
       # 引擎的集成测试要真实的 ffmpeg / ffprobe；缺了会跳过，覆盖就成了假的。
-      # 下客户端安装页同一份钉死的静态构建（核对 sha256），比 brew install 快 30 秒左右。
+      # 可执行文件只从临时目录进 PATH，不让空 HOME 的前置资源检查从 /usr/bin 误认已就绪。
       - name: Install media tools
-        run: node .github/scripts/install-ffmpeg.mjs "$RUNNER_TEMP/ffmpeg"
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          mkdir -p "$RUNNER_TEMP/ffmpeg"
+          cp /usr/bin/ffmpeg /usr/bin/ffprobe "$RUNNER_TEMP/ffmpeg/"
+          sudo apt-get remove -y ffmpeg
+          echo "$RUNNER_TEMP/ffmpeg" >> "$GITHUB_PATH"
       - run: npm ci --no-audit --no-fund
       - run: npm run lint
       - run: npm run format:check

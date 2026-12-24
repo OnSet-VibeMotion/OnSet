@@ -282,6 +282,8 @@ export async function runStationOp(
   if (env[StationHostModeEnv]) input.host_mode = env[StationHostModeEnv];
   if (op.trigger === 'user' && station.manifest.browser && !event && env[StationBrowserEnv])
     input.browser = JSON.parse(env[StationBrowserEnv]!);
+  // 插件进程不读 stdin 就退出时写入会 EPIPE，退出码下面统一处理。
+  child.stdin.on('error', () => {});
   child.stdin.end(JSON.stringify(input) + '\n');
   let stdout = '';
   let stderr = '';
