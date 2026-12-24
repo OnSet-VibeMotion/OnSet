@@ -25,6 +25,7 @@ import { learningAPI, learningFeatureAPI } from './learning';
 import { marketAPI } from './market';
 import { mediaGenAPI } from './mediagen';
 import { memoryActionAPI, memoryAPI, memoryApplicationsAPI, memoryExamAudioAPI, memoryRecallAPI } from './memory';
+import { mimicArtifactAPI, mimicExtractStyleAPI, mimicProbeAPI, mimicStylesAPI } from './mimic_api';
 import { motionEffectsAPI, motionPreviewAPI } from './motion';
 import { namingAPI } from './naming';
 import { polishAPI } from './polish';
@@ -127,6 +128,10 @@ export function buildRouteTable(s: Server, host: ProjectAPIHost, health: () => R
     ['/api/film-styles/', (r, rest) => filmStylePosterAPI(r, rest)],
     ['/api/motion-effects', (r) => motionEffectsAPI(r)],
     ['/preview/motion/', (r, rest) => motionPreviewAPI(r, rest)],
+    ['/api/mimic/styles', (r) => mimicStylesAPI(r)],
+    ['/api/mimic/probe', (r) => mimicProbeAPI(r)],
+    ['/api/mimic/extract-style', (r) => mimicExtractStyleAPI(r)],
+    ['/api/mimic/artifact/', (r, rest) => mimicArtifactAPI(r, rest)],
     ['/api/film-style', (r) => projectFilmStyleAPI(s, r)],
     ['/api/settings', (r) => settingsAPI(s, r)],
     ['/api/agent-services', (r) => agentServicesAPI(r)],

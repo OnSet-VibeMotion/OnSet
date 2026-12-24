@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react';
 import { useEffect, useState } from 'react';
 import { api, errorText } from '../../api';
 import type { FilmStyle, FilmStylesResponse } from '../../types';
+import { MimicStylesChangedEvent } from '../mimic/types';
 
 /** 风格的全局标识：来源/目录名。 */
 export function styleKey(style: { source: string; slug: string }): string {
@@ -44,10 +45,16 @@ export function useFilmStyles(active: boolean): {
         timer = window.setTimeout(() => void load(), Math.min(3000 * failures, 15000));
       }
     };
+    const refresh = () => {
+      window.clearTimeout(timer);
+      void load();
+    };
+    window.addEventListener(MimicStylesChangedEvent, refresh);
     void load();
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      window.removeEventListener(MimicStylesChangedEvent, refresh);
     };
   }, [active]);
   return { data, error, posterVersion };
