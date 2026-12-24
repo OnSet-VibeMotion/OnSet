@@ -256,7 +256,8 @@ describe('quantified IBL and material presets', () => {
       color: '#ffffff',
       roughness: 0,
     });
-    expect(clamped.roughness).toBe(0.04);
+    expect(clamped.roughness).toBe(1);
+    expect(clamped.userData.onsetPBR.baseRoughness).toBe(0.04);
     expect(Math.max(clamped.color.r, clamped.color.g, clamped.color.b)).toBeLessThanOrEqual(0.92);
     disposeMaterial(clamped);
   });

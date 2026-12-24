@@ -40,6 +40,7 @@ export const CINEMA_COMPOSITE_FRAGMENT = /* glsl */ `
   uniform float uVignette;
   uniform float uGrain;
   uniform float uFrame;
+  uniform float uSdrOutput;
   uniform vec2 uResolution;
   varying vec2 vUv;
 
@@ -60,6 +61,11 @@ export const CINEMA_COMPOSITE_FRAGMENT = /* glsl */ `
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
     float grain = (frameHash(vec3(gl_FragCoord.xy, uFrame)) - 0.5) * uGrain;
-    gl_FragColor.rgb = clamp(gl_FragColor.rgb + grain, 0.0, 1.0);
+    if (uSdrOutput > 0.5) {
+      gl_FragColor.rgb = clamp(gl_FragColor.rgb + grain, 0.0, 1.0);
+    } else {
+      // Ordinary render targets stay linear HDR: tone mapping is skipped by Three.js.
+      gl_FragColor.rgb = max(gl_FragColor.rgb + grain, vec3(0.0));
+    }
   }
 `;

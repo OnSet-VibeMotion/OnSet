@@ -60,11 +60,63 @@ function defineTelemetry(target, key, getter) {
 
 /** Create a complete offline stage. The renderer, scene and camera remain caller-owned. */
 export function createCinemaStage(options = {}) {
+  const cleanup = [];
+  const renderer = options.renderer;
+  const camera = options.camera;
+  const initial = renderer ? {
+    toneMapping: renderer.toneMapping,
+    exposure: renderer.toneMappingExposure,
+    outputColorSpace: renderer.outputColorSpace,
+    shadowEnabled: renderer.shadowMap?.enabled,
+    shadowType: renderer.shadowMap?.type,
+    pixelRatio: renderer.getPixelRatio?.(),
+    size: renderer.getSize
+      ? renderer.getSize(new THREE.Vector2())
+      : renderer.getDrawingBufferSize?.(new THREE.Vector2()),
+    aspect: camera?.aspect,
+  } : null;
+  try {
+    return buildCinemaStage(options, cleanup);
+  } catch (error) {
+    for (const release of [...cleanup].reverse()) {
+      try { release(); } catch { /* Best-effort rollback must preserve the original error. */ }
+    }
+    try {
+      if (initial) {
+        renderer.toneMapping = initial.toneMapping;
+        renderer.toneMappingExposure = initial.exposure;
+        renderer.outputColorSpace = initial.outputColorSpace;
+        if (renderer.shadowMap) {
+          renderer.shadowMap.enabled = initial.shadowEnabled;
+          renderer.shadowMap.type = initial.shadowType;
+        }
+        if (initial.pixelRatio !== undefined) renderer.setPixelRatio?.(initial.pixelRatio);
+        if (initial.size) renderer.setSize?.(initial.size.x, initial.size.y, false);
+        if (camera && initial.aspect !== undefined) {
+          camera.aspect = initial.aspect;
+          camera.updateProjectionMatrix?.();
+        }
+      }
+    } catch { /* Keep the original initialization error. */ }
+    throw error;
+  }
+}
+
+function buildCinemaStage(options, cleanup) {
+  const track = (resource) => {
+    cleanup.push(() => resource.dispose());
+    return resource;
+  };
   const { renderer, scene, camera } = options;
   if (!renderer || !scene || !camera) throw new Error('createCinemaStage 需要 renderer、scene 与 camera');
   const presetName = options.preset || 'studio-softbox';
   const preset = IBL_PRESETS[presetName];
   if (!preset) throw new Error(`未知 Cinema 灯光预设：${presetName}`);
+  const wantsDoF = Boolean(options.dof) && (typeof options.dof !== 'object' || options.dof.enabled !== false);
+  if (wantsDoF && !camera.isPerspectiveCamera) throw new Error('createCinematicDoF requires a PerspectiveCamera');
+  if (wantsDoF && (renderer.reversedDepthBuffer || renderer.capabilities?.reversedDepthBuffer)) {
+    throw new Error('createCinematicDoF does not support reversed depth buffers');
+  }
   const toneMapping = resolveToneMapping(options.toneMapping);
   renderer.toneMapping = toneMapping;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -82,16 +134,16 @@ export function createCinemaStage(options = {}) {
     camera.updateProjectionMatrix();
   }
 
-  const ibl = applyIBLStudio(renderer, scene, {
+  const ibl = track(applyIBLStudio(renderer, scene, {
     ...(options.ibl || {}),
     preset: presetName,
     exposure: options.exposure ?? options.ibl?.exposure ?? preset.exposure,
     fog: options.fog ?? options.ibl?.fog ?? true,
     pmremFactory: options.pmremFactory ?? options.ibl?.pmremFactory,
-  });
+  }));
   const samples = Math.round(clamp(finite(options.msaaSamples, 4), 0, CINEMA_BLOOM_LIMITS.maxSamples));
-  const depthTexture = new THREE.DepthTexture(width, height, THREE.UnsignedIntType);
-  const renderTarget = new THREE.WebGLRenderTarget(width, height, {
+  const depthTexture = track(new THREE.DepthTexture(width, height, THREE.UnsignedIntType));
+  const renderTarget = track(new THREE.WebGLRenderTarget(width, height, {
     type: THREE.HalfFloatType,
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
@@ -99,7 +151,7 @@ export function createCinemaStage(options = {}) {
     stencilBuffer: false,
     depthTexture,
     samples,
-  });
+  }));
   renderTarget.texture.name = 'Onset Cinema HDR MSAA';
   const bloomOptions = typeof options.bloom === 'object' ? options.bloom : {};
   const bloom = {
@@ -110,26 +162,27 @@ export function createCinemaStage(options = {}) {
   };
   const vignette = clamp(finite(options.vignette, 0.16), 0, 0.5);
   const grain = clamp(finite(options.grain, 0.012), 0, 0.05);
-  const bloomA = bloom.enabled ? halfTarget(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2))) : null;
-  const bloomB = bloom.enabled ? halfTarget(bloomA.width, bloomA.height) : null;
-  const extractMaterial = shaderMaterial(CINEMA_HDR_EXTRACT_FRAGMENT, {
+  const bloomA = bloom.enabled ? track(halfTarget(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2)))) : null;
+  const bloomB = bloom.enabled ? track(halfTarget(bloomA.width, bloomA.height)) : null;
+  const extractMaterial = track(shaderMaterial(CINEMA_HDR_EXTRACT_FRAGMENT, {
     tScene: { value: renderTarget.texture },
     uThreshold: { value: bloom.threshold },
-  });
-  const blurMaterial = shaderMaterial(CINEMA_GAUSSIAN_FRAGMENT, {
+  }));
+  const blurMaterial = track(shaderMaterial(CINEMA_GAUSSIAN_FRAGMENT, {
     tInput: { value: null },
     uDirection: { value: new THREE.Vector2() },
-  });
-  const compositeMaterial = shaderMaterial(CINEMA_COMPOSITE_FRAGMENT, {
+  }));
+  const compositeMaterial = track(shaderMaterial(CINEMA_COMPOSITE_FRAGMENT, {
     tScene: { value: renderTarget.texture },
     tBloom: { value: bloomA?.texture || renderTarget.texture },
     uBloomStrength: { value: bloom.enabled ? bloom.strength : 0 },
     uVignette: { value: vignette },
     uGrain: { value: grain },
     uFrame: { value: 0 },
+    uSdrOutput: { value: 1 },
     uResolution: { value: new THREE.Vector2(width, height) },
-  }, true);
-  const postGeometry = new THREE.PlaneGeometry(2, 2);
+  }, true));
+  const postGeometry = track(new THREE.PlaneGeometry(2, 2));
   const postQuad = new THREE.Mesh(postGeometry, compositeMaterial);
   postQuad.frustumCulled = false;
   const postScene = new THREE.Scene();
@@ -138,28 +191,29 @@ export function createCinemaStage(options = {}) {
 
   const dofOptions = typeof options.dof === 'object' ? options.dof : {};
   const dof = options.dof && dofOptions.enabled !== false
-    ? createCinematicDoF(renderer, scene, camera, dofOptions)
+    ? track(createCinematicDoF(renderer, scene, camera, dofOptions))
     : null;
   const contactOptions = typeof options.contactShadow === 'object' ? options.contactShadow : {};
   const contactShadow = options.contactShadow
-    ? createContactShadow(THREE, renderer, scene, camera, {
+    ? track(createContactShadow(THREE, renderer, scene, camera, {
       width: Math.max(1, Math.floor(width / 2)), height: Math.max(1, Math.floor(height / 2)), ...contactOptions,
-    })
+    }))
     : null;
   let ground = null;
   if (options.groundReflector) {
     const groundOptions = typeof options.groundReflector === 'object' ? options.groundReflector : {};
-    const material = createPBRMaterial('matte-ceramic', {
+    const material = track(createPBRMaterial('matte-ceramic', {
       color: groundOptions.color ?? '#a8a39a', roughness: 0.34, metalness: 0.12,
       clearcoat: 0.42, clearcoatRoughness: 0.28, envMapIntensity: 0.85,
-    });
-    ground = new THREE.Mesh(new THREE.PlaneGeometry(groundOptions.size || 40, groundOptions.size || 40), material);
+    }));
+    ground = new THREE.Mesh(track(new THREE.PlaneGeometry(groundOptions.size || 40, groundOptions.size || 40)), material);
     ground.name = 'Onset rough reflective cyclorama';
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = finite(groundOptions.y, -0.015);
     ground.receiveShadow = true;
     ground.userData.onsetSkipPBR = true;
     scene.add(ground);
+    cleanup.push(() => scene.remove(ground));
   }
 
   let disposed = false;
@@ -182,7 +236,9 @@ export function createCinemaStage(options = {}) {
     disposed,
   });
   const restoreSceneTelemetry = defineTelemetry(scene.userData, 'onsetCinemaStage', getTelemetry);
+  cleanup.push(() => restoreSceneTelemetry?.());
   const restoreGlobalTelemetry = defineTelemetry(typeof window !== 'undefined' ? globalThis : null, '__ONSET_CINEMA_STAGE__', getTelemetry);
+  cleanup.push(() => restoreGlobalTelemetry?.());
 
   const prepareScene = () => {
     if (disposed) throw new Error('Cinema stage 已释放');
@@ -204,6 +260,10 @@ export function createCinemaStage(options = {}) {
     const previousFace = renderer.getActiveCubeFace?.() ?? 0;
     const previousMip = renderer.getActiveMipmapLevel?.() ?? 0;
     const previousAutoClear = renderer.autoClear;
+    const previousViewport = previousTarget === null ? null : renderer.getCurrentViewport(new THREE.Vector4());
+    const gl = previousTarget === null ? null : renderer.getContext?.();
+    const previousScissor = gl ? new THREE.Vector4(...gl.getParameter(gl.SCISSOR_BOX)) : null;
+    const previousScissorTest = gl ? gl.isEnabled(gl.SCISSOR_TEST) : null;
     try {
       renderer.autoClear = true;
       if (dof) {
@@ -228,6 +288,7 @@ export function createCinemaStage(options = {}) {
         draw(bloomA, blurMaterial);
       }
       compositeMaterial.uniforms.uFrame.value = frame;
+      compositeMaterial.uniforms.uSdrOutput.value = outputTarget === null ? 1 : 0;
       draw(outputTarget, compositeMaterial);
       renderer.getContext?.().flush?.();
       lastFrame = frame;
@@ -235,6 +296,11 @@ export function createCinemaStage(options = {}) {
     } finally {
       renderer.autoClear = previousAutoClear;
       renderer.setRenderTarget(previousTarget, previousFace, previousMip);
+      if (previousTarget !== null) {
+        renderer.setViewport(previousViewport);
+        if (previousScissor) renderer.setScissor(previousScissor);
+        if (previousScissorTest !== null) renderer.setScissorTest(previousScissorTest);
+      }
     }
   };
   const resize = (nextWidth, nextHeight) => {
@@ -271,22 +337,7 @@ export function createCinemaStage(options = {}) {
   const dispose = () => {
     if (disposed) return;
     disposed = true;
-    contactShadow?.dispose();
-    dof?.dispose();
-    if (ground) {
-      scene.remove(ground);
-      ground.geometry.dispose();
-      ground.material.dispose();
-    }
-    ibl.dispose();
-    renderTarget.dispose();
-    depthTexture.dispose();
-    bloomA?.dispose();
-    bloomB?.dispose();
-    for (const material of [extractMaterial, blurMaterial, compositeMaterial]) material.dispose();
-    postGeometry.dispose();
-    restoreSceneTelemetry?.();
-    restoreGlobalTelemetry?.();
+    for (const release of [...cleanup].reverse()) release();
   };
   prepareScene();
   return {

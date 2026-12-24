@@ -110,9 +110,6 @@ export function generateSurfaceTextures(options = {}) {
   const ao = options.ao ? new Uint8Array(size * size * 4) : null;
   const baseRoughness = clamp(Number(options.roughness ?? 0.6), 0.04, 1);
   const variance = clamp(Number(options.roughnessVariance ?? 0.14), 0, 0.5);
-  const color = new THREE.Color(options.color ?? '#cccccc');
-  const hex = color.getHex();
-  const rgb = [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const index = y * size + x;
@@ -136,17 +133,16 @@ export function generateSurfaceTextures(options = {}) {
       const r = Math.round(clamp(baseRoughness + (heightfield[i] - 0.5) * variance, 0.04, 1) * 255);
       roughness[p] = roughness[p + 1] = roughness[p + 2] = r;
       roughness[p + 3] = 255;
-      if (albedo || ao) {
-        const shade = 0.9 + heightfield[i] * 0.18;
-        if (albedo) {
-          for (let c = 0; c < 3; c++) albedo[p + c] = Math.round(clamp(rgb[c] * shade, 0, 235));
-          albedo[p + 3] = 255;
-        }
-        if (ao) {
-          const value = Math.round(clamp(0.82 + heightfield[i] * 0.18) * 255);
-          ao[p] = ao[p + 1] = ao[p + 2] = value;
-          ao[p + 3] = 255;
-        }
+      if (albedo) {
+        // Neutral detail preserves the preset color as the single base-color multiplier.
+        const value = Math.round(clamp(0.94 + heightfield[i] * 0.06) * 255);
+        albedo[p] = albedo[p + 1] = albedo[p + 2] = value;
+        albedo[p + 3] = 255;
+      }
+      if (ao) {
+        const value = Math.round(clamp(0.82 + heightfield[i] * 0.18) * 255);
+        ao[p] = ao[p + 1] = ao[p + 2] = value;
+        ao[p + 3] = 255;
       }
     }
   }
@@ -164,7 +160,8 @@ const sharedCache = createProceduralTextureCache({ maxEntries: 128 });
 
 function cachedSurface(options, cache) {
   if (!cache) return generateSurfaceTextures(options);
-  const recipe = { ...options, color: new THREE.Color(options.color ?? '#cccccc').getHex() };
+  const recipe = { ...options };
+  delete recipe.color;
   let generated = null;
   const make = () => generated || (generated = generateSurfaceTextures(options));
   const get = (channel, key, enabled = true) => enabled
@@ -176,6 +173,12 @@ function cachedSurface(options, cache) {
     map: get('albedo', 'map', Boolean(options.albedo)),
     aoMap: get('ao', 'aoMap', Boolean(options.ao)),
   };
+}
+
+function surfaceRoughness(material) {
+  const stored = Number(material.userData?.onsetPBR?.baseRoughness);
+  const value = Number.isFinite(stored) ? stored : Number(material.roughness);
+  return clamp(Number.isFinite(value) ? value : 0.6, 0.04, 1);
 }
 
 function clampPhysical(material) {
@@ -207,15 +210,19 @@ export function createPBRMaterial(name, overrides = {}) {
   }
   const material = new THREE.MeshPhysicalMaterial({ ...physicalDefaults, ...physical });
   clampPhysical(material);
+  const baseRoughness = material.roughness;
   if (textures) {
     const uv = Array.isArray(repeat) ? repeat : [1, 1];
     const maps = cachedSurface({
-      seed, size: textureSize, pattern: recipe.pattern, color: material.color,
+      seed, size: textureSize, pattern: recipe.pattern,
       roughness: material.roughness, roughnessVariance, normalStrength, repeat: uv,
       albedo: proceduralAlbedo && !material.map, ao: microAO && !material.aoMap,
     }, cache);
     if (!material.normalMap && !material.bumpMap) material.normalMap = maps.normalMap;
-    if (!material.roughnessMap) material.roughnessMap = maps.roughnessMap;
+    if (!material.roughnessMap) {
+      material.roughnessMap = maps.roughnessMap;
+      material.roughness = 1;
+    }
     if (maps.map && !material.map) material.map = maps.map;
     if (maps.aoMap && !material.aoMap) material.aoMap = maps.aoMap;
     for (const texture of [material.normalMap, material.roughnessMap, material.map, material.aoMap]) {
@@ -228,14 +235,14 @@ export function createPBRMaterial(name, overrides = {}) {
     }
   }
   material.name = name;
-  material.userData.onsetPBR = { preset: name, seed, procedural: true };
+  material.userData.onsetPBR = { preset: name, seed, procedural: true, baseRoughness };
   material.needsUpdate = true;
   return material;
 }
 
 function bandFor(material) {
   if (material.metalness > 0.55) return 'brushed';
-  if (material.roughness > 0.78) return 'stone';
+  if (surfaceRoughness(material) > 0.78) return 'stone';
   return 'grain';
 }
 
@@ -270,16 +277,19 @@ export function enforceScenePBR(scene, options = {}) {
       const needsNormal = !material.normalMap && !material.bumpMap;
       const needsRoughness = !material.roughnessMap;
       if (needsNormal || needsRoughness) {
-        const rawRoughness = Number(material.roughness);
-        const roughness = clamp(Number.isFinite(rawRoughness) ? rawRoughness : 0.6, 0.04, 1);
+        const roughness = surfaceRoughness(material);
         const metalness = Number(material.metalness ?? 0);
         const maps = cachedSurface({
           seed: `${mesh.name}|${material.name}|${bandFor(material)}|${roughness.toFixed(3)}|${metalness.toFixed(3)}`,
-          size: options.textureSize || 64, pattern: bandFor(material), color: material.color,
+          size: options.textureSize || 64, pattern: bandFor(material),
           roughness, roughnessVariance: 0.1, normalStrength: 0.45,
         }, cache);
         if (needsNormal) material.normalMap = maps.normalMap;
-        if (needsRoughness) material.roughnessMap = maps.roughnessMap;
+        if (needsRoughness) {
+          material.roughnessMap = maps.roughnessMap;
+          material.roughness = 1;
+          material.userData.onsetPBR = { ...material.userData.onsetPBR, baseRoughness: roughness };
+        }
         if (needsNormal) material.normalScale = new THREE.Vector2(0.16, 0.16);
         material.needsUpdate = true;
         upgraded = true;

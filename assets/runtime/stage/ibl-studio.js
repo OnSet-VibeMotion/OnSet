@@ -3,6 +3,29 @@ import * as THREE from 'three';
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const look = (value) => Object.freeze(value);
+const sceneRigs = new WeakMap();
+const rendererRigs = new WeakMap();
+
+function registerState(registry, key, state, previous) {
+  const stack = registry.get(key) || [];
+  const record = { state, previous };
+  stack.push(record);
+  registry.set(key, stack);
+  return record;
+}
+
+function releaseState(registry, key, record) {
+  const stack = registry.get(key) || [];
+  const index = stack.indexOf(record);
+  if (index < 0) return null;
+  const wasCurrent = index === stack.length - 1;
+  const previous = index > 0 ? stack[index - 1].state : record.previous;
+  // Bypass a removed rig so later disposals never restore its disposed PMREM or fog.
+  if (index + 1 < stack.length) stack[index + 1].previous = previous;
+  stack.splice(index, 1);
+  if (stack.length === 0) registry.delete(key);
+  return { wasCurrent, next: stack.length ? stack[stack.length - 1].state : previous };
+}
 
 /** All colors are sRGB inputs; PMREM and MeshBasicMaterial preserve HDR panel radiance. */
 export const IBL_PRESETS = Object.freeze({
@@ -134,17 +157,13 @@ export function applyIBLStudio(renderer, scene, options = {}) {
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   }
-  const previous = {
+  const previousScene = {
     environment: scene.environment,
     environmentIntensity: scene.environmentIntensity,
     fog: scene.fog,
-    exposure: renderer.toneMappingExposure,
   };
-  scene.environment = envMap;
   const environmentIntensity = clamp(Number(opts.environmentIntensity ?? preset.environmentIntensity), 0, 4);
-  scene.environmentIntensity = environmentIntensity;
   const exposure = clamp(Number(opts.exposure ?? preset.exposure), 0.05, 4);
-  renderer.toneMappingExposure = exposure;
 
   const key = directional(preset.keyColor, opts.keyIntensity ?? preset.keyIntensity, lightPosition(preset.sunElevationDeg, preset.keyAzimuthDeg), 'key');
   key.castShadow = true;
@@ -164,7 +183,14 @@ export function applyIBLStudio(renderer, scene, options = {}) {
   const fog = opts.fog === false || preset.fogDensity <= 0
     ? null
     : new THREE.FogExp2(opts.fogColor ?? preset.fogColor, clamp(Number(opts.fogDensity ?? preset.fogDensity), 0, 0.2));
+  const sceneRecord = registerState(sceneRigs, scene, { environment: envMap, environmentIntensity, fog }, previousScene);
+  const rendererRecord = registerState(
+    rendererRigs, renderer, { exposure }, { exposure: renderer.toneMappingExposure },
+  );
+  scene.environment = envMap;
+  scene.environmentIntensity = environmentIntensity;
   scene.fog = fog;
+  renderer.toneMappingExposure = exposure;
   let disposed = false;
   return {
     preset, envMap, lights, fog, target,
@@ -176,10 +202,18 @@ export function applyIBLStudio(renderer, scene, options = {}) {
         light.dispose?.();
       }
       for (const light of [key, fill, rim]) scene.remove(light.target);
-      if (scene.environment === envMap) scene.environment = previous.environment;
-      if (scene.environmentIntensity === environmentIntensity) scene.environmentIntensity = previous.environmentIntensity;
-      if (scene.fog === fog) scene.fog = previous.fog;
-      if (renderer.toneMappingExposure === exposure) renderer.toneMappingExposure = previous.exposure;
+      const sceneRelease = releaseState(sceneRigs, scene, sceneRecord);
+      if (sceneRelease?.wasCurrent) {
+        if (scene.environment === envMap) scene.environment = sceneRelease.next.environment;
+        if (scene.environmentIntensity === environmentIntensity) {
+          scene.environmentIntensity = sceneRelease.next.environmentIntensity;
+        }
+        if (scene.fog === fog) scene.fog = sceneRelease.next.fog;
+      }
+      const rendererRelease = releaseState(rendererRigs, renderer, rendererRecord);
+      if (rendererRelease?.wasCurrent && renderer.toneMappingExposure === exposure) {
+        renderer.toneMappingExposure = rendererRelease.next.exposure;
+      }
       target.dispose();
       pmrem.dispose();
     },
