@@ -51,6 +51,55 @@ export interface LookdevRuntime {
   webgl_errors: string[];
 }
 
+export type LookdevAAADiagnosticCode =
+  | 'missing_ibl_environment'
+  | 'flat_tone_mapping'
+  | 'bare_plastic_materials'
+  | 'missing_contact_shadow'
+  | 'washed_out_or_crushed_exposure';
+
+export interface LookdevAAADiagnostic {
+  code: LookdevAAADiagnosticCode;
+  severity: 'error' | 'warn';
+  message: string;
+  repair: string;
+  meshes?: string[];
+}
+
+/** Camel-case names are part of the lookdev JSON contract and mirror the browser audit. */
+export interface LookdevAAAReport {
+  applicable: boolean;
+  ok: boolean;
+  hasEnvironmentIBL: boolean;
+  environmentIntensity: number | null;
+  toneMapping: string | null;
+  toneMappingExposure: number | null;
+  shadowMapEnabled: boolean;
+  cinemaStage: unknown | null;
+  pbrMeshCount: number;
+  pbrDetailCoverage: number;
+  barePlasticMeshes: string[];
+  contactShadowDetected: boolean;
+  diagnostics: LookdevAAADiagnostic[];
+}
+
+/** Optional fields keep old mock sessions and pre-AAA browser audits readable. */
+export interface LookdevAAABrowserTelemetry {
+  found?: boolean;
+  meshCount?: number;
+  hasEnvironmentIBL?: boolean;
+  environmentIntensity?: number | null;
+  toneMapping?: string | number | null;
+  toneMappingExposure?: number | null;
+  shadowMapEnabled?: boolean;
+  rendererShadows?: boolean;
+  cinemaStage?: unknown;
+  pbrMeshCount?: number;
+  pbrDetailCoverage?: number;
+  barePlasticMeshes?: string[];
+  contactShadowDetected?: boolean;
+}
+
 export interface LookdevContactSheet {
   path: string;
   width: number;
@@ -78,6 +127,7 @@ export interface LookdevReport {
   entry?: string;
   geometry: LookdevGeometry;
   luminance: LookdevLuminance;
+  aaaLookdev: LookdevAAAReport;
   runtime: LookdevRuntime;
   warnings: string[];
   contact_sheet?: LookdevContactSheet;
@@ -91,4 +141,6 @@ export interface ProbeLookdevOptions extends SceneSessionOptions {
   orbitAngles?: readonly number[];
   before?: string;
   paletteSize?: number;
+  /** Opt in to the AAA PBR/IBL/tone-mapping gate; telemetry is always collected. */
+  aaa?: boolean;
 }

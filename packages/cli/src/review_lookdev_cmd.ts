@@ -29,10 +29,12 @@ defineOp({
   description: `复用 OnSet 的无头 Chrome CDP，对 window.__ONSET_STAGE__ = {scene,camera,renderer,target?} 执行 3D 风格化与画面 QA。
 检测未配置 MeshBasicMaterial / 白色默认 MeshStandardMaterial、缺失光影参与，统计顶点/三角形/draw call 与运行时错误，
 并分析实际截图像素的 256 档 BT.709 亮度、压黑/高光溢出、p5–p95 对比与主色板。多角度联系表需要同一注册句柄；不做隐式相机改写。
+报告始终含 aaaLookdev 的 IBL / ToneMapping / PBR / 接触阴影遥测；--aaa 额外启用 AAA 硬门并给出逐项修复诊断。
 --before 可读 OnSet Lookdev JSON、MIT 参考 look JSON 或 PNG；PNG 额外输出全像素平均绝对差。`,
   examples: [
     'review_lookdev({"scene": "scenes/scene-001", "sheet_out": "review/lookdev-sheet.png"})',
     'review_lookdev({"scene": "scenes/scene-001", "before": "review/before.json", "out": "review/lookdev.json"})',
+    'review_lookdev({"scene": "scenes/scene-001", "aaa": true, "strict": true})',
   ],
   params: {
     scene: { type: 'string', description: 'HTML 3D 镜头目录', required: true, positional: 0 },
@@ -44,11 +46,13 @@ defineOp({
     width: { type: 'integer', description: '视口宽度（默认 1280）', default: 1280 },
     height: { type: 'integer', description: '视口高度（默认 720）', default: 720 },
     duration: { type: 'number', description: '确定性采样时刻（秒，默认 0.1）', default: 0.1 },
+    aaa: { type: 'boolean', description: '启用 AAA 3D PBR/IBL/ToneMapping/接触阴影硬门', default: false },
     strict: { type: 'boolean', description: '默认材质/场景句柄缺失或运行错误时退出失败', default: false },
     timeout: timeout('60s', '无头 3D Lookdev 质检'),
   },
   run: async (p, { out, signal }) => {
     const timeoutNs = positiveDuration(p.timeout, 'timeout');
+    const aaa = bool(p.aaa);
     const report = await sceneqa.probeLookdev({
       sceneDir: str(p.scene),
       entry: str(p.entry) || undefined,
@@ -58,6 +62,7 @@ defineOp({
       before: str(p.before) || undefined,
       contactSheetPath: str(p.sheet_out) || undefined,
       orbitAngles: orbitAngles(str(p.orbit_angles)),
+      aaa,
       env: currentEnvironment(),
       signal: withTimeoutSignal(signal, timeoutNs),
       timeoutMs: Math.max(2000, Math.ceil(timeoutNs / 1e6)),
@@ -76,6 +81,16 @@ defineOp({
     for (const mesh of report.geometry.unstylized_meshes.slice(0, 8)) {
       out.write(`  - ${mesh.name}: ${mesh.material} (${mesh.reason})\n`);
     }
+    if (aaa) {
+      const gate = report.aaaLookdev;
+      out.write(
+        `AAA Lookdev：${gate.ok ? '通过' : '未通过'}，IBL ${gate.hasEnvironmentIBL ? '已配置' : '缺失'}，` +
+          `ToneMapping ${gate.toneMapping ?? '未知'}，PBR 微表面 ${formatFixed(gate.pbrDetailCoverage * 100, 1)}%\n`,
+      );
+      for (const diagnostic of gate.diagnostics) {
+        out.write(`AAA ${diagnostic.code}：${diagnostic.message} 修复：${diagnostic.repair}\n`);
+      }
+    }
     out.write(
       `主色：${report.luminance.dominant_colors.map((c) => `${c.hex} ${formatFixed(c.ratio * 100, 1)}%`).join('，')}\n`,
     );
@@ -86,6 +101,7 @@ defineOp({
     if (report.before) out.write(`前后对比：${report.before.source}\n`);
     if (report.contact_sheet) out.write(`多角度联系表：${report.contact_sheet.path}\n`);
     if (reportPath) out.write(`报告：${reportPath}\n`);
+    if (aaa && !report.aaaLookdev.ok) throw new Error('AAA 3D Lookdev 质检未通过；请按上述诊断修复');
     if (bool(p.strict) && !report.ok) throw new Error('3D Lookdev 质检未通过');
     return { data: report };
   },

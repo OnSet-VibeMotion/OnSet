@@ -285,9 +285,15 @@ export function sceneKitPrompt(skillsDir: string, brief = false, v8 = false, v9 
       : `${SceneKitSkillName}/${SkillManifestFile}`;
     reference = `- 直接用 SceneKit.attach(timeline, render) 把按帧更新接到暂停时间线上。SceneKit.progress(frame, start, end) 返回 0–1，SceneKit.ease(name) 取得缓动函数。需要其他接口时查 ${location}。\n`;
   }
+  const lookdevGuide = skillsDir
+    ? path.join(skillsDir, SceneKitSkillName, '3d-lookdev.md')
+    : `${SceneKitSkillName}/3d-lookdev.md`;
   return (
     '镜头工具库（强制）：\n' +
     reference +
+    (v9
+      ? `- 任何 Three.js 写实、产品、电影感或 PBR 镜头必须阅读 ${lookdevGuide}，执行内置 Cinema Stage、四层构图与离线后期合同，完成后的硬门是 onset review lookdev --aaa。\n`
+      : '') +
     (brief ? '- 优先引用镜头目录里已准备好的 ' : '- 用到它时把技能目录里的 ') +
     sceneKitLibraryFile +
     (brief
