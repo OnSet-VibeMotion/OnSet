@@ -10,6 +10,7 @@ import { generateArtifacts } from './burst';
 import { detectCuts, floor6, frameSeconds, scanVideo } from './cuts';
 import { parseStyleDNA } from './dna';
 import { summarizeLayout, summarizeMotion, summarizeShotMotion } from './motion';
+import { prepareProbeOutput } from './output_guard';
 import { clusterPalette, shotPalette } from './palette';
 import type { Cadence, MimicShot, ProbeOptions, ProbeResult, StyleDNA } from './types';
 import { StyleDNASchemaVersion } from './types';
@@ -21,8 +22,8 @@ function aspectOf(width: number, height: number): string {
   return `${width / divisor}:${height / divisor}`;
 }
 
-function cadenceOf(
-  shots: readonly MimicShot[],
+export function cadenceOf(
+  shots: readonly Pick<MimicShot, 'durationSec'>[],
   audio?: { bpmHint?: number; energy: Cadence['audioEnergyProfile'] },
 ): Cadence {
   const durations = shots.map((shot) => shot.durationSec);
@@ -30,10 +31,17 @@ function cadenceOf(
   const average = durations.reduce((sum, n) => sum + n, 0) / Math.max(1, durations.length);
   const duration = durations.reduce((sum, n) => sum + n, 0);
   const cutsPerMinute = duration > 0 ? floor6((Math.max(0, shots.length - 1) * 60) / duration) : 0;
+  const middle = Math.floor(sorted.length / 2);
+  const median =
+    sorted.length === 0
+      ? 0
+      : sorted.length % 2 === 1
+        ? sorted[middle]!
+        : floor6((sorted[middle - 1]! + sorted[middle]!) / 2);
   return {
     shotCount: shots.length,
     avgShotSec: floor6(average),
-    medianShotSec: sorted.length === 0 ? 0 : sorted[Math.floor((sorted.length - 1) / 2)]!,
+    medianShotSec: median,
     minShotSec: sorted[0] ?? 0,
     maxShotSec: sorted.at(-1) ?? 0,
     cutsPerMinute,
@@ -52,28 +60,25 @@ function assertProbeOptions(options: ProbeOptions): { maxShots: number; sensitiv
   return { maxShots, sensitivity };
 }
 
-function safeOutDir(video: string, requested?: string): string {
-  const out = path.resolve(requested ?? `${video}.mimic`);
-  if (fs.existsSync(out)) {
-    if (fs.lstatSync(out).isSymbolicLink() || !fs.statSync(out).isDirectory())
-      throw new Error(`probe 输出目录不能是符号链接或文件：${out}`);
-  } else {
-    fs.mkdirSync(out, { recursive: true });
-  }
-  return fs.realpathSync(out);
+function safeSourceFilename(video: string): string {
+  const cleaned = path.basename(video).replace(/[\x00-\x1f\x7f]/g, '_');
+  const singleLine = [...cleaned].slice(0, 1024).join('').trim();
+  return singleLine || 'reference-video';
 }
 
 export async function probeVideo(videoPath: string, options: ProbeOptions = {}): Promise<ProbeResult> {
+  options.signal?.throwIfAborted();
   const { maxShots, sensitivity } = assertProbeOptions(options);
   const video = fs.realpathSync(path.resolve(videoPath));
   if (!fs.statSync(video).isFile()) throw new Error(`不是视频文件：${videoPath}`);
-  const outDir = safeOutDir(video, options.outDir);
+  const outDir = prepareProbeOutput(video, options.outDir);
   const t = newToolchain(options.env ?? envMap());
   const media = t.probe(video);
+  options.signal?.throwIfAborted();
   if (!media.video) throw new Error(`媒体文件不包含视频流：${video}`);
   const fps = videoFPS(media.video);
   if (!(fps > 0) || media.video.fps_num <= 0 || media.video.fps_den <= 0) throw new Error(`无法确定有效帧率：${video}`);
-  const frameCount = t.countFrames(video);
+  const frameCount = await t.countFramesAsync(video, options.signal);
   if (frameCount < 1) throw new Error(`视频没有帧：${video}`);
   const scan = await scanVideo(t, video, media.video.width_px, media.video.height_px, frameCount, {
     sensitivity,
@@ -86,6 +91,7 @@ export async function probeVideo(videoPath: string, options: ProbeOptions = {}):
   const shots: MimicShot[] = bounds.slice(0, -1).map((startFrame, index) => {
     const endFrame = bounds[index + 1]!;
     const motion = summarizeShotMotion(scan.metrics, startFrame, endFrame, fps);
+    const paletteFrames = scan.paletteFrames.filter((frame) => frame.frame >= startFrame && frame.frame < endFrame);
     return {
       index,
       startFrame,
@@ -93,9 +99,7 @@ export async function probeVideo(videoPath: string, options: ProbeOptions = {}):
       startSec: frameSeconds(startFrame, fps),
       endSec: frameSeconds(endFrame, fps),
       durationSec: frameSeconds(endFrame - startFrame, fps),
-      paletteHex: shotPalette(
-        scan.paletteFrames.filter((frame) => frame.frame >= startFrame && frame.frame < endFrame),
-      ),
+      paletteHex: paletteFrames.length > 0 ? shotPalette(paletteFrames) : [],
       motionLevel: motion.level,
       motion,
       seamInType: index === 0 ? 'none' : cuts[index - 1]!.type,
@@ -104,14 +108,16 @@ export async function probeVideo(videoPath: string, options: ProbeOptions = {}):
       seamSheetPath: '',
     };
   });
-  generateArtifacts(t, video, outDir, shots, cuts, maxShots);
+  await generateArtifacts(t, video, outDir, shots, cuts, maxShots, options.signal);
+  options.signal?.throwIfAborted();
   const audio = media.audio ? await analyzeAudio(t, video, frameCount / fps, options.signal) : undefined;
+  options.signal?.throwIfAborted();
   const layout = summarizeLayout(scan.metrics);
   const dna: StyleDNA = {
     schema_version: StyleDNASchemaVersion,
     source_assets_copied: false,
     source: {
-      filename: path.basename(video),
+      filename: safeSourceFilename(video),
       width: media.video.width_px,
       height: media.video.height_px,
       fps: goRound(fps * 1e6) / 1e6 + 0,
@@ -135,11 +141,12 @@ export async function probeVideo(videoPath: string, options: ProbeOptions = {}):
     layout: layout.layout,
     shots,
   };
+  const validated = parseStyleDNA(dna);
   const styleDNAPath = path.join(outDir, 'style-dna.json');
   const videoMDPath = path.join(outDir, 'VIDEO.md');
-  atomicWrite(styleDNAPath, marshalIndent(dna) + '\n', 0o644);
-  atomicWrite(videoMDPath, renderVideoMD(dna), 0o644);
-  return { dna, outDir, styleDNAPath, videoMDPath };
+  atomicWrite(styleDNAPath, marshalIndent(validated) + '\n', 0o644);
+  atomicWrite(videoMDPath, renderVideoMD(validated), 0o644);
+  return { dna: validated, outDir, styleDNAPath, videoMDPath };
 }
 
 export function readStyleDNA(probeDir: string): StyleDNA {

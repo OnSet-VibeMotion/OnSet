@@ -79,40 +79,66 @@ export async function decodeRgbFrames(
   if (index === 0) throw new Error(`视频没有可解码的帧：${video}`);
 }
 
-/** Exact zero-based frame extraction. Output files are frame-000001.png in sorted input order. */
-export function extractExactPngs(
+// Keep the select expression and the whole Windows command line comfortably bounded.
+const MaxExactFramesPerBatch = 256;
+
+/** Exact zero-based extraction into fresh per-batch subdirectories, in sorted input order. */
+export async function extractExactPngs(
   t: Toolchain,
   video: string,
   frames: readonly number[],
   workDir: string,
   width: number,
-): string[] {
+  signal?: AbortSignal,
+): Promise<string[]> {
   const unique = [...new Set(frames)].sort((a, b) => a - b);
   if (unique.length === 0) throw new Error('至少需要一个抽帧帧号');
   if (unique.some((frame) => !Number.isSafeInteger(frame) || frame < 0)) throw new Error('抽帧帧号必须是非负安全整数');
   if (!Number.isSafeInteger(width) || width < 1) throw new Error('抽帧宽度必须是正整数');
+  signal?.throwIfAborted();
   fs.mkdirSync(workDir, { recursive: true });
-  const expression = unique.map((n) => `eq(n\\,${n})`).join('+');
-  runFFmpeg(t, [
-    '-i',
-    video,
-    '-map',
-    '0:v:0',
-    '-vf',
-    `select=${expression},scale=${width}:-2:flags=lanczos`,
-    '-fps_mode',
-    'vfr',
-    '-pix_fmt',
-    'rgb24',
-    '-f',
-    'image2',
-    '-c:v',
-    'png',
-    path.join(workDir, 'frame-%06d.png'),
-  ]);
-  return unique.map((frame, index) => {
-    const file = path.join(workDir, `frame-${String(index + 1).padStart(6, '0')}.png`);
-    if (!fs.existsSync(file) || fs.statSync(file).size === 0) throw new Error(`精确抽帧缺少第 ${frame} 帧`);
-    return file;
-  });
+  const files: string[] = [];
+  for (let offset = 0; offset < unique.length; offset += MaxExactFramesPerBatch) {
+    signal?.throwIfAborted();
+    const batch = unique.slice(offset, offset + MaxExactFramesPerBatch);
+    const outputDir = fs.mkdtempSync(path.join(workDir, '.extract-'));
+    const expression = batch.map((n) => `eq(n\\,${n})`).join('+');
+    const ran = await t.runAsync(
+      t.ffmpegPath(),
+      [
+        '-v',
+        'error',
+        '-nostdin',
+        '-y',
+        '-i',
+        video,
+        '-map',
+        '0:v:0',
+        '-vf',
+        `select=${expression},scale=${width}:-2:flags=lanczos`,
+        '-fps_mode',
+        'vfr',
+        '-frames:v',
+        String(batch.length),
+        '-pix_fmt',
+        'rgb24',
+        '-f',
+        'image2',
+        '-c:v',
+        'png',
+        path.join(outputDir, 'frame-%06d.png'),
+      ],
+      { signal, captureStderr: true },
+    );
+    signal?.throwIfAborted();
+    if (ran.error) throw new Error(`精确抽帧失败（${firstLine(commandError(ran))}）`);
+    files.push(
+      ...batch.map((frame, index) => {
+        const file = path.join(outputDir, `frame-${String(index + 1).padStart(6, '0')}.png`);
+        if (!fs.existsSync(file) || fs.statSync(file).size === 0) throw new Error(`精确抽帧缺少第 ${frame} 帧`);
+        return file;
+      }),
+    );
+  }
+  return files;
 }

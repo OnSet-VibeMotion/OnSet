@@ -3,6 +3,7 @@ export { generateArtifacts } from './burst';
 export type { FrameMetric, VideoScan } from './cuts';
 export { cutScore, detectCuts, floor6, frameSeconds, scanVideo } from './cuts';
 export { motionLevel, summarizeLayout, summarizeMotion, summarizeShotMotion } from './motion';
+export { prepareProbeOutput } from './output_guard';
 export { clusterPalette, contrastRatio, hexOf, relativeLuminance, rgbOfHex, rgbToOklab, shotPalette } from './palette';
 export { probeVideo, readStyleDNA } from './probe';
 export type { CompileStyleOptions, CompileStyleResult, MimicStyleListItem } from './style_compiler';

@@ -79,14 +79,22 @@ describe.skipIf(!hasFfmpeg)('mimic CLI real video workflow', () => {
     expect(fs.existsSync(path.join(root, 'escape'))).toBe(false);
   }, 90_000);
 
-  it('accepts a video directly for one-command probing and compilation', async () => {
+  it('keeps the default plugin output after direct-video temporary probing is cleaned up', async () => {
     const root = tempDir();
     const video = path.join(root, 'direct.mp4');
-    const plugin = path.join(root, 'direct-plugin');
+    const plugin = path.join(`${video}.mimic`, 'compiled', 'mimic-direct-style');
     makeClip(video, 'color=c=0xe0e0e0:size=96x64:rate=6:duration=1');
-    const result = await runJson(['mimic', 'extract-style', video, '--name', 'direct-style', '--out', plugin]);
+    const result = await runJson(['mimic', 'extract-style', video, '--name', 'direct-style']);
     expect(result.code, result.err).toBe(0);
     expect(result.body.data.styleKey).toBe('x-mimic-direct-style/direct-style');
+    expect(result.body.data.pluginDir).toBe(plugin);
+    expect(fs.existsSync(path.join(plugin, 'onset-station.json'))).toBe(true);
     expect(fs.existsSync(path.join(plugin, 'styles/direct-style/style-dna.json'))).toBe(true);
+
+    const probed = await runJson(['mimic', 'probe', video, '--max-shots', '4']);
+    expect(probed.code, probed.err).toBe(0);
+    expect(probed.body.data.outDir).toBe(`${video}.mimic`);
+    expect(probed.body.data.dna.source.frameCount).toBe(6);
+    expect(fs.existsSync(path.join(plugin, 'onset-station.json'))).toBe(true);
   }, 60_000);
 });

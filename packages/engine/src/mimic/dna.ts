@@ -1,3 +1,4 @@
+import { goRound } from '../gofmt';
 import { type StyleDNA, StyleDNASchemaVersion } from './types';
 
 type ObjectValue = Record<string, unknown>;
@@ -161,8 +162,8 @@ function parseLayout(value: unknown): StyleDNA['layout'] {
 function parseShot(value: unknown, index: number): Shot {
   const where = `shots[${index}]`;
   const v = object(value, where);
-  if (!Array.isArray(v.paletteHex) || v.paletteHex.length > 32)
-    throw new Error(`${where}.paletteHex 必须是最多 32 项的数组`);
+  if (!Array.isArray(v.paletteHex) || v.paletteHex.length < 1 || v.paletteHex.length > 32)
+    throw new Error(`${where}.paletteHex 必须包含 1..32 项`);
   return {
     index: integer(v.index, `${where}.index`),
     startFrame: integer(v.startFrame, `${where}.startFrame`),
@@ -193,6 +194,19 @@ function parseCut(value: unknown, index: number): Cut {
 }
 
 function checkTimeline(dna: StyleDNA): void {
+  const equal = (actual: number, expected: number, where: string): void => {
+    if (actual !== expected) throw new Error(`${where} 与帧时间轴不一致（应为 ${expected}）`);
+  };
+  const [numText, denText] = dna.source.fpsRational.split('/');
+  const num = Number(numText);
+  const den = Number(denText);
+  if (!Number.isSafeInteger(num) || !Number.isSafeInteger(den)) throw new Error('source.fpsRational 超出安全整数范围');
+  const fps = num / den;
+  if (!Number.isFinite(fps) || fps <= 0) throw new Error('source.fpsRational 无法换算为有效帧率');
+  const floor6 = (value: number): number => Math.floor((value + 1e-10) * 1e6) / 1e6 + 0;
+  const seconds = (frame: number): number => floor6(frame / fps);
+  equal(dna.source.fps, goRound(fps * 1e6) / 1e6 + 0, 'source.fps');
+  equal(dna.source.durationSec, seconds(dna.source.frameCount), 'source.durationSec');
   if (dna.cadence.shotCount !== dna.shots.length) throw new Error('cadence.shotCount 与 shots 数量不一致');
   dna.shots.forEach((shot, index) => {
     if (
@@ -202,9 +216,13 @@ function checkTimeline(dna: StyleDNA): void {
     ) {
       throw new Error(`shots[${index}] 的帧区间不连续`);
     }
+    equal(shot.startSec, seconds(shot.startFrame), `shots[${index}].startSec`);
+    equal(shot.endSec, seconds(shot.endFrame), `shots[${index}].endSec`);
+    equal(shot.durationSec, seconds(shot.endFrame - shot.startFrame), `shots[${index}].durationSec`);
     const cut = index === 0 ? undefined : dna.transitions.cuts[index - 1];
     if (shot.seamInType !== (cut?.type ?? 'none') || (index > 0 && cut?.atFrame !== shot.startFrame))
       throw new Error(`shots[${index}] 与切点不一致`);
+    if (cut) equal(cut.atSec, seconds(cut.atFrame), `transitions.cuts[${index - 1}].atSec`);
   });
   if (
     dna.shots.at(-1)?.endFrame !== dna.source.frameCount ||
@@ -216,6 +234,23 @@ function checkTimeline(dna: StyleDNA): void {
     if (dna.transitions[type] !== dna.transitions.cuts.filter((cut) => cut.type === type).length)
       throw new Error(`transitions.${type} 计数不一致`);
   }
+  const durations = dna.shots.map((shot) => shot.durationSec);
+  const sorted = [...durations].sort((a, b) => a - b);
+  const average = durations.reduce((sum, value) => sum + value, 0) / durations.length;
+  const total = durations.reduce((sum, value) => sum + value, 0);
+  const middle = Math.floor(sorted.length / 2);
+  const median = sorted.length % 2 === 1 ? sorted[middle]! : floor6((sorted[middle - 1]! + sorted[middle]!) / 2);
+  equal(dna.cadence.avgShotSec, floor6(average), 'cadence.avgShotSec');
+  equal(dna.cadence.medianShotSec, median, 'cadence.medianShotSec');
+  equal(dna.cadence.minShotSec, sorted[0]!, 'cadence.minShotSec');
+  equal(dna.cadence.maxShotSec, sorted.at(-1)!, 'cadence.maxShotSec');
+  equal(
+    dna.cadence.cutsPerMinute,
+    total > 0 ? floor6((Math.max(0, dna.shots.length - 1) * 60) / total) : 0,
+    'cadence.cutsPerMinute',
+  );
+  const pacing = average < 1.6 ? 'fast' : average < 4 ? 'medium' : 'measured';
+  if (dna.cadence.pacing !== pacing) throw new Error(`cadence.pacing 与镜头时长不一致（应为 ${pacing}）`);
 }
 
 /** Validate untrusted JSON and rebuild the schema, dropping every unknown field. */

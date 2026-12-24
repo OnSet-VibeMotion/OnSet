@@ -30,7 +30,7 @@ export function summarizeShotMotion(
   const level = motionLevel(energy);
   const peak =
     frames.length === 0 ? startFrame : frames.reduce((best, m) => (m.mad > best.mad ? m : best), frames[0]!).frame;
-  const ceiling = Math.max(0.008, ...energies);
+  const ceiling = energies.reduce((maximum, energy) => Math.max(maximum, energy), 0.008);
   const active = frames.filter((m) => m.mad >= ceiling * 0.35);
   const first = active[0]?.frame ?? startFrame;
   const last = active.at(-1)?.frame ?? startFrame;

@@ -3,9 +3,11 @@ import path from 'node:path';
 import { envMap } from '../envutil';
 import { DirectorySource, type Style } from '../filmstyle';
 import { checkFiles, readManifest, StationsDirEnv, stationsDir } from '../flow/fetch';
-import { recordInstalled, roleOf } from '../flow/installed';
+import { InstalledFile, recordInstalled, roleOf } from '../flow/installed';
 import { loadStations } from '../flow/load';
 import { pluginStyleSource } from '../flow/styles';
+import { atomicWrite } from '../fsutil';
+import { type DirectorySwap, swapDirectories } from './directory_swap';
 import { readStyleDNA } from './probe';
 import { writeStyleFiles } from './style_files';
 import type { StyleDNA } from './types';
@@ -52,20 +54,27 @@ function cleanTitle(title: string | undefined, slug: string): string {
   return value;
 }
 
-function prepareTarget(target: string, allowExistingMimic: boolean): string {
+function prepareTarget(target: string, pluginId: string, slug: string): string {
   const resolved = path.resolve(target);
-  if (fs.existsSync(resolved)) {
-    if (fs.lstatSync(resolved).isSymbolicLink() || !fs.statSync(resolved).isDirectory())
-      throw new Error(`风格输出目录不能是符号链接或文件：${resolved}`);
-    if (!allowExistingMimic) throw new Error(`输出目录已经存在：${resolved}`);
-    const marker = path.join(resolved, 'plugin.json');
-    if (!fs.existsSync(marker)) throw new Error(`拒绝覆盖不是 onset mimic 生成的目录：${resolved}`);
-    const raw = JSON.parse(fs.readFileSync(marker, 'utf8')) as { kind?: unknown };
-    if (raw.kind !== 'onset-mimic-style') throw new Error(`拒绝覆盖不是 onset mimic 生成的目录：${resolved}`);
-  } else {
-    fs.mkdirSync(resolved, { recursive: true });
+  fs.mkdirSync(path.dirname(resolved), { recursive: true });
+  const parent = fs.realpathSync(path.dirname(resolved));
+  const realTarget = path.join(parent, path.basename(resolved));
+  if (!fs.existsSync(realTarget)) return realTarget;
+  if (fs.lstatSync(realTarget).isSymbolicLink() || !fs.statSync(realTarget).isDirectory())
+    throw new Error(`风格输出目录不能是符号链接或文件：${realTarget}`);
+  const raw = JSON.parse(fs.readFileSync(path.join(realTarget, 'plugin.json'), 'utf8')) as {
+    kind?: unknown;
+    slug?: unknown;
+  };
+  const manifest = readManifest(realTarget);
+  if (raw.kind !== 'onset-mimic-style' || raw.slug !== slug || manifest.id !== pluginId) {
+    throw new Error(`拒绝覆盖身份不匹配的 onset mimic 插件目录：${realTarget}`);
   }
-  return fs.realpathSync(resolved);
+  for (const dir of [path.join(realTarget, 'styles'), path.join(realTarget, 'styles', slug)]) {
+    const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
+    if (stat && (stat.isSymbolicLink() || !stat.isDirectory())) throw new Error(`风格目录不能是符号链接或文件：${dir}`);
+  }
+  return realTarget;
 }
 
 function containedPluginTarget(root: string, pluginId: string): string {
@@ -118,46 +127,78 @@ export function compileStyle(options: CompileStyleOptions): CompileStyleResult {
   const env = options.env ?? envMap();
   const store = path.resolve(options.pluginsDir ?? stationsDir(env));
   if (options.install) fs.mkdirSync(store, { recursive: true });
+  const realStore = options.install ? fs.realpathSync(store) : store;
   let target: string;
   if (options.outDir) target = path.resolve(options.outDir);
-  else if (options.install) target = containedPluginTarget(store, pluginId);
+  else if (options.install) target = containedPluginTarget(realStore, pluginId);
   else target = path.join(path.resolve(options.probeDir), 'compiled', pluginId);
-  if (options.install && !options.outDir) target = containedPluginTarget(store, pluginId);
-  const pluginDir = prepareTarget(target, true);
-  if (options.install) {
-    const realStore = fs.realpathSync(store);
+  const pluginDir = prepareTarget(target, pluginId, slug);
+  if (options.install && !options.outDir) {
     const relative = path.relative(realStore, pluginDir);
-    if (!options.outDir && (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)))
+    if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative))
       throw new Error('插件安装路径越界');
   }
-  writeStyleFiles({ pluginDir, slug, pluginId, title, notes: options.notes?.trim() ?? '', dna });
-  let style = validateCompiledPlugin(pluginDir, pluginId, slug);
-  if (options.install) {
-    const manifest = readManifest(pluginDir);
-    recordInstalled(store, {
-      id: pluginId,
-      version: manifest.version,
-      source: `link:${pluginDir}`,
-      commit: '',
-      digest: '',
-      role: roleOf(manifest),
-    });
-    const loadEnv = { ...env, [StationsDirEnv]: store };
-    const loaded = loadStations(loadEnv);
-    const station = loaded.stations.find((item) => !item.builtin && item.manifest.id === pluginId);
-    if (!station) throw new Error(`安装后 OnSet 插件注册表未加载 ${pluginId}`);
-    style = pluginStyleSource(station)
-      .catalog()
-      .find((item) => item.slug === slug)!;
+
+  const registryFile = path.join(realStore, InstalledFile);
+  const previousRegistry = options.install && fs.existsSync(registryFile) ? fs.readFileSync(registryFile) : null;
+  const staging = fs.mkdtempSync(path.join(path.dirname(pluginDir), `.${path.basename(pluginDir)}.mimic-stage-`));
+  let swap: DirectorySwap | undefined;
+  let installAttempted = false;
+  let preserveRollbackBackup = false;
+  try {
+    writeStyleFiles({ pluginDir: staging, slug, pluginId, title, notes: options.notes?.trim() ?? '', dna });
+    let style = validateCompiledPlugin(staging, pluginId, slug);
+    swap = swapDirectories([{ staging, target: pluginDir }]);
+    if (options.install) {
+      installAttempted = true;
+      const manifest = readManifest(pluginDir);
+      recordInstalled(realStore, {
+        id: pluginId,
+        version: manifest.version,
+        source: `link:${pluginDir}`,
+        commit: '',
+        digest: '',
+        role: roleOf(manifest),
+      });
+      const loadEnv = { ...env, [StationsDirEnv]: realStore };
+      const loaded = loadStations(loadEnv);
+      const station = loaded.stations.find((item) => !item.builtin && item.manifest.id === pluginId);
+      if (!station) throw new Error(`安装后 OnSet 插件注册表未加载 ${pluginId}`);
+      style = pluginStyleSource(station)
+        .catalog()
+        .find((item) => item.slug === slug)!;
+    }
+    return {
+      pluginDir,
+      pluginId,
+      styleKey: `${style.source}/${style.slug}`,
+      installed: options.install === true,
+      style,
+      dna,
+    };
+  } catch (error) {
+    let failure = error;
+    if (swap) {
+      try {
+        swap.rollback();
+      } catch (rollbackError) {
+        preserveRollbackBackup = true;
+        failure = new Error(`插件目录回滚失败：${String(rollbackError)}`, { cause: error });
+      }
+    }
+    if (installAttempted) {
+      try {
+        if (previousRegistry === null) fs.rmSync(registryFile, { force: true });
+        else atomicWrite(registryFile, previousRegistry, 0o644);
+      } catch (registryError) {
+        failure = new Error(`插件注册表回滚失败：${String(registryError)}`, { cause: failure });
+      }
+    }
+    throw failure;
+  } finally {
+    if (!preserveRollbackBackup) swap?.cleanup();
+    fs.rmSync(staging, { recursive: true, force: true });
   }
-  return {
-    pluginDir,
-    pluginId,
-    styleKey: `${style.source}/${style.slug}`,
-    installed: options.install === true,
-    style,
-    dna,
-  };
 }
 
 export function listMimicStyles(

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as filmstyle from '../filmstyle';
 import { loadStations, StationsDirEnv } from '../flow';
 import { probeVideo } from './probe';
@@ -24,6 +24,14 @@ function allFiles(root: string): string[] {
   };
   walk(root);
   return out;
+}
+
+function snapshot(root: string): Record<string, string> {
+  return Object.fromEntries(
+    allFiles(root)
+      .sort()
+      .map((file) => [path.relative(root, file), fs.readFileSync(file).toString('base64')]),
+  );
 }
 
 describe('mimic style slug security', () => {
@@ -107,6 +115,110 @@ describe.skipIf(!hasFfmpeg)('mimic clean-room compiler with real OnSet registry'
         expect(() => compileStyle({ probeDir: probe.outDir, name: bad, outDir: path.join(root, 'bad') })).toThrow();
       }
       expect(fs.existsSync(path.join(root, 'bad'))).toBe(false);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }, 90_000);
+
+  it('rejects cross-identity overwrites and rolls back staged and registration failures', async () => {
+    const root = tempDir();
+    const video = path.join(root, 'reference.mp4');
+    multiShotVideo(video, ['#101820'], 6);
+    try {
+      const probe = await probeVideo(video, { outDir: path.join(root, 'probe') });
+      const store = path.join(root, 'stations');
+      const installed = compileStyle({
+        probeDir: probe.outDir,
+        name: 'one',
+        title: 'Original',
+        install: true,
+        pluginsDir: store,
+      });
+      const registryFile = path.join(fs.realpathSync(store), 'installed.json');
+      const originalFiles = snapshot(installed.pluginDir);
+      const originalRegistry = fs.readFileSync(registryFile);
+
+      expect(() =>
+        compileStyle({
+          probeDir: probe.outDir,
+          name: 'two',
+          outDir: installed.pluginDir,
+          install: true,
+          pluginsDir: store,
+        }),
+      ).toThrow('身份不匹配');
+      expect(snapshot(installed.pluginDir)).toEqual(originalFiles);
+      expect(fs.readFileSync(registryFile).equals(originalRegistry)).toBe(true);
+
+      compileStyle({
+        probeDir: probe.outDir,
+        name: 'one',
+        title: 'Updated',
+        outDir: installed.pluginDir,
+        install: true,
+        pluginsDir: store,
+      });
+      const beforeFailure = snapshot(installed.pluginDir);
+      const registryBeforeFailure = fs.readFileSync(registryFile);
+      const rename = fs.renameSync.bind(fs);
+      let tokensFailure = true;
+      const stagedWrite = vi.spyOn(fs, 'renameSync').mockImplementation((source, destination) => {
+        if (tokensFailure && String(source).includes('.mimic-stage-') && String(destination).endsWith('tokens.css')) {
+          tokensFailure = false;
+          throw new Error('injected staged write failure');
+        }
+        rename(source, destination);
+      });
+      try {
+        expect(() =>
+          compileStyle({
+            probeDir: probe.outDir,
+            name: 'one',
+            title: 'Partial',
+            outDir: installed.pluginDir,
+            install: true,
+            pluginsDir: store,
+          }),
+        ).toThrow('injected staged write failure');
+      } finally {
+        stagedWrite.mockRestore();
+      }
+      expect(snapshot(installed.pluginDir)).toEqual(beforeFailure);
+      expect(fs.readFileSync(registryFile).equals(registryBeforeFailure)).toBe(true);
+
+      let registryFailure = true;
+      const registration = vi.spyOn(fs, 'renameSync').mockImplementation((source, destination) => {
+        if (
+          registryFailure &&
+          String(source).includes('.onset-tmp-') &&
+          path.resolve(String(destination)) === registryFile
+        ) {
+          registryFailure = false;
+          throw new Error('injected registry failure');
+        }
+        rename(source, destination);
+      });
+      try {
+        expect(() =>
+          compileStyle({
+            probeDir: probe.outDir,
+            name: 'one',
+            title: 'Broken registration',
+            outDir: installed.pluginDir,
+            install: true,
+            pluginsDir: store,
+          }),
+        ).toThrow('injected registry failure');
+      } finally {
+        registration.mockRestore();
+      }
+      expect(registryFailure).toBe(false);
+      expect(snapshot(installed.pluginDir)).toEqual(beforeFailure);
+      expect(fs.readFileSync(registryFile).equals(registryBeforeFailure)).toBe(true);
+      expect(loadStations({ ...process.env, [StationsDirEnv]: store }).problems).toEqual([]);
+      expect(
+        fs.readdirSync(store).filter((name) => name.includes('mimic-stage') || name.includes('directory-swap')),
+      ).toEqual([]);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

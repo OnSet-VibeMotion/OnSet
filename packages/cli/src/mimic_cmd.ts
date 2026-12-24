@@ -94,7 +94,7 @@ defineOp({
     const input = fs.realpathSync(path.resolve(str(p.input)));
     const install = bool(p.install);
     const common = {
-      name: str(p.name),
+      name: mimic.validateStyleSlug(str(p.name)),
       title: str(p.title) || undefined,
       notes: notesFrom(p),
       outDir: str(p.out) || undefined,
@@ -116,7 +116,13 @@ defineOp({
         env: currentEnvironment(),
         signal,
       });
-      const result = mimic.compileStyle({ probeDir: probe.outDir, ...common });
+      let outDir = common.outDir;
+      if (!outDir && !install) {
+        const outputRoot = `${input}.mimic`;
+        mimic.prepareProbeOutput(input, outputRoot);
+        outDir = path.join(outputRoot, 'compiled', `mimic-${common.name}`);
+      }
+      const result = mimic.compileStyle({ probeDir: probe.outDir, ...common, outDir });
       out.write(`已逆向并编译风格 ${result.styleKey}：${result.pluginDir}${install ? '（已安装）' : ''}\n`);
       return { data: result };
     } finally {
