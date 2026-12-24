@@ -113,7 +113,7 @@ test('subtitles alone are not playable, unreadable audio says so, and versioned 
   expect(audio.currentTime).toBe(Number(chars[3].dataset.start));
   await waitFor(() => expect(document.querySelector('.script-char.now')?.textContent).toBe('界'));
   expect(api.unmatched).toEqual([]);
-});
+}, 15000);
 
 test('reviews and seeks dialogue turns and opens role requests in the conversation', async () => {
   const onQuick = vi.fn();

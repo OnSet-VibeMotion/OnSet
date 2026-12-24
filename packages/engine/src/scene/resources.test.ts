@@ -159,6 +159,8 @@ describe('scene resource integration', () => {
     expect(paths).toContain('vendor/onset-fx/post.js');
     expect(paths).toContain('vendor/onset-fx/vfx.js');
     expect(paths).toContain('vendor/onset-fx/stage-host.js');
+    expect(paths).toContain('vendor/onset-fx/cinematic-dof.js');
+    expect(paths).toContain('vendor/onset-fx/fire-fx.js');
     expect(paths).toContain('custom/three/three.module.js');
     expect(paths).toContain('custom/three/addons/postprocessing/EffectComposer.js');
 
@@ -169,11 +171,16 @@ describe('scene resource integration', () => {
     // 挂载后 describeMountedLibraries 使用实际挂载路径，按来源排除自定义挂载点的 three 文件，保留 vendor/onset-fx 摘要。
     prepareResources(f.s, f.resolved);
     const prompt = buildPrompt(f.s, f.resolved, true, undefined);
-    expect(prompt).toContain('vendor/onset-fx/materials.js');
+    // readyFiles 与库摘要分别有 12/8 项上限；完整 paths 仍覆盖被截断的 materials.js。
+    expect(prompt).toContain('vendor/onset-fx/cinematic-dof.js');
     const summary = describeMountedLibraries(f.dir, paths, files);
     expect(
-      summary.some((line) => line.includes('vendor/onset-fx/materials.js') && line.includes('createCelMaterial')),
+      summary.some((line) => line.includes('vendor/onset-fx/cinematic-dof.js') && line.includes('createCinematicDoF')),
     ).toBe(true);
+    expect(summary.some((line) => line.includes('vendor/onset-fx/fire-fx.js') && line.includes('createFireFx'))).toBe(
+      true,
+    );
+    expect(summary).toHaveLength(8);
     expect(summary.some((line) => line.includes('custom/three/'))).toBe(false);
   });
 });

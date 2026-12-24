@@ -131,14 +131,18 @@ describe('publish inbox API (projectless standalone upload center)', () => {
   it('executes existing upload station ops, reads files, and serves station UI/media scoped to inbox with ZERO open project', async () => {
     setEnv('ONSET_PUBLISH_INBOX_DIR', tempDir());
     setEnv('ONSET_STATIONS_DIR', tempDir());
-    installStation(`link:${fake}`);
+    const stationDir = path.join(tempDir(), 'fake-publisher');
+    fs.cpSync(fake, stationDir, { recursive: true });
+    fs.writeFileSync(path.join(stationDir, 'ui', 'app.js'), 'window.uploadCenterReady = true;\n');
+    fs.writeFileSync(path.join(stationDir, 'ui', 'style.css'), '.accounts { display: flex; }\n');
+    installStation(`link:${stationDir}`);
 
     const s = startStudio({ configPath: path.join(tempDir(), 'projects.json') });
     const bin = tempDir();
     const log = path.join(bin, 'op.log');
     s.config.executable = writeShellFixture(
       path.join(bin, 'onset'),
-      `#!/bin/sh\nprintf '%s\\n' "$@" > '${log}'\nmkdir -p production/publish\nprintf '{"ok":true}' > production/publish/receipts.json\nprintf '上传完成\\n\\000am-result {"ok":true,"exit_code":0,"data":{"message":"已上传到抖音"}}\\n'\n`,
+      `#!/bin/sh\nprintf '%s\\n' "$@" > '${log}'\nmkdir -p production/publish\nprintf '{"ok":true}' > production/publish/receipts.json\ncase "$*" in *'"op":"accounts"'*) printf '\\000am-result {"ok":true,"exit_code":0,"data":{"accounts":[{"id":"creator-1","name":"小号"}]}}\\n' ;; *) printf '上传完成\\n\\000am-result {"ok":true,"exit_code":0,"data":{"message":"已上传到抖音"}}\\n' ;; esac\n`,
     );
 
     const src = tempDir();
@@ -160,11 +164,33 @@ describe('publish inbox API (projectless standalone upload center)', () => {
     expect(fp).toBeDefined();
     expect(fp.slots.some((sl: { at: string }) => sl.at === 'publish')).toBe(true);
 
-    // 2. 插件页面 UI 与 SDK 可通过 ?inbox=<id> 在无项目时加载
+    // 2. HTML 入口仍要项目或有效 inbox；它引用的静态资源不带 ?inbox=，也只从插件页面目录读取。
     const uiRes = await send(s, 'GET', `/station-ui/fake-publisher/ui/slot.html?inbox=${inboxId}`);
     expect(uiRes.status).toBe(200);
-    // 没传 ?inbox= 且没打开项目时保持原有 404 边界
-    expect((await send(s, 'GET', '/station-ui/fake-publisher/ui/slot.html')).status).toBe(404);
+    for (const html of ['slot.html', 'index.html']) {
+      expect((await send(s, 'GET', `/station-ui/fake-publisher/ui/${html}`)).status).toBe(404);
+    }
+    for (const [file, type, body] of [
+      ['app.js', 'text/javascript; charset=utf-8', 'window.uploadCenterReady = true;\n'],
+      ['style.css', 'text/css; charset=utf-8', '.accounts { display: flex; }\n'],
+    ]) {
+      const asset = await send(s, 'GET', `/station-ui/fake-publisher/ui/${file}`);
+      expect(asset.status, file).toBe(200);
+      expect(asset.headers.get('Content-Type')).toBe(type);
+      expect(asset.headers.get('Content-Security-Policy')).toBe(uiRes.headers.get('Content-Security-Policy'));
+      expect(asset.headers.get('X-Content-Type-Options')).toBe('nosniff');
+      expect(await asset.text()).toBe(body);
+    }
+    for (const bad of [
+      '/station-ui/fake-publisher/ui/../bin/publish.cjs',
+      '/station-ui/fake-publisher/ui/%2E%2E%2Fbin%2Fpublish.cjs',
+      '/station-ui/fake-publisher/onset-station.json',
+      '/station-ui/fake-publisher/bin/publish.cjs',
+      '/station-ui/fake-publisher/ui/.secret.js',
+      '/station-ui/nope/ui/app.js',
+    ]) {
+      expect((await send(s, 'GET', bad)).status, bad).toBe(404);
+    }
 
     // 3. 插件页面按声明范围读取收件箱内的 publish.md
     const readRes = await studioRequest(
@@ -174,6 +200,7 @@ describe('publish inbox API (projectless standalone upload center)', () => {
     );
     expect(readRes.status).toBe(200);
     expect(readRes.body.text).toContain('无项目直接上传测试');
+    expect((await studioRequest(s, 'GET', '/api/stations/fake-publisher/read?path=publish.md')).status).toBe(404);
     // 拒绝越权路径
     expect(
       (await studioRequest(s, 'GET', `/api/publish-inbox/${inboxId}/stations/fake-publisher/read?path=../etc/passwd`))
@@ -190,6 +217,7 @@ describe('publish inbox API (projectless standalone upload center)', () => {
     );
     expect(mediaRes.status).toBe(200);
     expect(await mediaRes.text()).toBe('PNG-BYTES');
+    expect((await send(s, 'GET', '/station-media/fake-publisher/production/publish/thumb.png')).status).toBe(404);
 
     // 5. 在无项目打开时执行现有上传插件操作（project_root 为 inboxRoot）
     const started = await studioRequest(
@@ -212,6 +240,26 @@ describe('publish inbox API (projectless standalone upload center)', () => {
       .find((x: { id: string }) => x.id === 'fake-publisher')
       .ops.find((o: { name: string }) => o.name === 'send');
     expect(sendOp.last_run).toMatchObject({ ok: true });
+
+    // 7. onset.list('accounts') 走的 inbox 列表操作也把用户级 last_run 回读给无项目页面。
+    const accountsStarted = await studioRequest(
+      s,
+      'POST',
+      `/api/publish-inbox/${inboxId}/stations/fake-publisher/ops/accounts`,
+      '{"params":{}}',
+    );
+    expect(accountsStarted.status).toBe(202);
+    const accountsTask = await waitStudioTask(s, accountsStarted.body.task_id);
+    expect(accountsTask).toMatchObject({ status: 'succeeded' });
+    expect(accountsTask.result).toBeUndefined();
+    const withAccounts = await studioRequest(s, 'GET', `/api/publish-inbox/${inboxId}/stations`);
+    const accountsOp = withAccounts.body.stations
+      .find((x: { id: string }) => x.id === 'fake-publisher')
+      .ops.find((o: { name: string }) => o.name === 'accounts');
+    expect(accountsOp.last_run).toMatchObject({
+      ok: true,
+      data: { accounts: [{ id: 'creator-1', name: '小号' }] },
+    });
     s.shutdown();
   });
 
