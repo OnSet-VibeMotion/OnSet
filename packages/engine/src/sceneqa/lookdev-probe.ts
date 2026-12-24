@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { type ContactSheetTileInput, meanAbsoluteDifference, writeLabeledContactSheet } from '../mediaprobe';
 import { browserSeekHelperJS, type SceneSession, withSceneSession } from './cdp_session';
+import { analyzeLookdevAAA } from './lookdev-aaa-rules';
 import {
   analyzeLookdevPixels,
   compareLookdevReports,
@@ -9,29 +10,33 @@ import {
   parseLookdevBeforeJSON,
 } from './lookdev-probe-analysis';
 import { lookdevBrowserAuditScript } from './lookdev-probe-browser';
-import type { LookdevBeforeDelta, LookdevGeometry, LookdevReport, ProbeLookdevOptions } from './lookdev-probe-types';
+import type {
+  LookdevAAABrowserTelemetry,
+  LookdevBeforeDelta,
+  LookdevGeometry,
+  LookdevReport,
+  ProbeLookdevOptions,
+} from './lookdev-probe-types';
 import { LookdevProbeSchemaVersion } from './lookdev-probe-types';
 import { decodePngFrame } from './png_stats';
 
 type Diagnostic<T> = { value: T; errors: { message?: string }[] };
 
+export * from './lookdev-aaa-rules';
 export * from './lookdev-probe-analysis';
 export * from './lookdev-probe-browser';
 export * from './lookdev-probe-types';
 
-interface RawAudit {
-  found?: boolean;
+interface RawAudit extends LookdevAAABrowserTelemetry {
   meshes?: LookdevGeometry['unstylized_meshes'];
   vertexCount?: number;
   triangleCount?: number;
   drawCalls?: number;
-  meshCount?: number;
   materialCount?: number;
   shadowCasterCount?: number;
   shadowReceiverCount?: number;
   lights?: number;
   shadowLights?: number;
-  rendererShadows?: boolean;
   webglError?: string;
 }
 
@@ -174,6 +179,7 @@ export async function probeLookdevSession(options: ProbeLookdevOptions, session:
   const raw = collect(await session.evaluate<RawAudit>(lookdevBrowserAuditScript(), { collectErrors: true }));
   const geometry = auditGeometry(raw);
   const luminance = analyzeLookdevPixels(frame, options.paletteSize);
+  const aaaLookdev = analyzeLookdevAAA(raw, luminance, options.aaa === true);
   const webglErrors = raw.webglError ? [raw.webglError] : [];
   const warnings: string[] = [];
   if (!geometry.found) warnings.push('未发现 window.__ONSET_STAGE__ 注册的 Three.js Scene；仅执行像素检查。');
@@ -228,11 +234,13 @@ export async function probeLookdevSession(options: ProbeLookdevOptions, session:
       geometry.unstylized_count === 0 &&
       errors.length === 0 &&
       webglErrors.length === 0 &&
-      orbitAvailable,
+      orbitAvailable &&
+      (!options.aaa || aaaLookdev.ok),
     scene: options.sceneDir,
     entry: session.entry,
     geometry,
     luminance,
+    aaaLookdev,
     runtime: { errors, webgl_errors: webglErrors },
     warnings,
     ...(contact_sheet ? { contact_sheet } : {}),

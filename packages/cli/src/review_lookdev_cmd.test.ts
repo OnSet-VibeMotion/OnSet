@@ -38,6 +38,7 @@ function report(ok = true): sceneqa.LookdevReport {
       blown_highlight_ratio: 0,
       dominant_colors: [{ rgb: [80, 80, 80], hex: '#505050', ratio: 1 }],
     },
+    aaaLookdev: sceneqa.emptyLookdevAAA(),
     runtime: { errors: [], webgl_errors: [] },
     warnings: ok ? [] : ['mock failure'],
     attribution: sceneqa.LookdevAttribution,
@@ -119,5 +120,42 @@ describe('review_lookdev CLI registration and execution', () => {
     expect(nonStrictOut.text).toContain('WebGL 错误：WebGL error 0x502');
     expect(nonStrictOut.text).toContain('质检：未通过');
     expect(await run(['review', 'lookdev', root, '--orbit-angles', '0'], new Buffer(), err)).toBe(1);
+  });
+
+  it('keeps AAA diagnostics advisory by default and enforces them with --aaa', async () => {
+    const root = tempDir();
+    const aaaLookdev = sceneqa.analyzeLookdevAAA(
+      {
+        found: true,
+        meshCount: 1,
+        hasEnvironmentIBL: false,
+        toneMapping: 0,
+        pbrMeshCount: 1,
+        pbrDetailCoverage: 0,
+        barePlasticMeshes: ['hero'],
+      },
+      { contrast_spread: 120, crushed_black_ratio: 0, blown_highlight_ratio: 0 },
+      true,
+    );
+    const spy = vi.spyOn(sceneqa, 'probeLookdev').mockImplementation(async (options) => ({
+      ...report(true),
+      ok: options.aaa ? false : true,
+      aaaLookdev,
+    }));
+    const err = new Buffer();
+    const advisoryOut = new Buffer();
+    expect(await run(['review', 'lookdev', root], advisoryOut, err)).toBe(0);
+    expect(advisoryOut.text).not.toContain('AAA missing_ibl_environment');
+    expect(spy.mock.calls[0]?.[0].aaa).toBe(false);
+
+    const gateOut = new Buffer();
+    expect(await run(['review', 'lookdev', root, '--aaa'], gateOut, err)).toBe(1);
+    expect(spy.mock.calls[1]?.[0].aaa).toBe(true);
+    expect(gateOut.text).toContain('AAA missing_ibl_environment');
+    expect(gateOut.text).toContain('AAA flat_tone_mapping');
+    expect(gateOut.text).toContain('AAA bare_plastic_materials');
+    expect(gateOut.text).toContain('createPBRMaterial');
+    expect(err.text).toContain('AAA 3D Lookdev 质检未通过');
+    expect(await run(['review', 'lookdev', root, '--aaa', '--strict'], new Buffer(), err)).toBe(1);
   });
 });

@@ -161,6 +161,8 @@ describe('headless probe orchestration', () => {
     );
     expect(report.geometry.unstylized_count).toBe(1);
     expect(report.geometry.unstylized_ratio).toBe(1);
+    expect(report.aaaLookdev).toMatchObject({ applicable: true, pbrDetailCoverage: 0, shadowMapEnabled: false });
+    expect(report.aaaLookdev.diagnostics.map((item) => item.code)).toContain('missing_contact_shadow');
     expect(report.runtime.errors).toEqual(['shader compile warning']);
     expect(report.before?.mean_absolute_pixel_difference).toBeGreaterThan(0);
     expect(report.before).not.toHaveProperty('vertex_count');
