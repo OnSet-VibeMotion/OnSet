@@ -2,8 +2,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { encodePngRgb } from '../mediaprobe';
 import { type StaticSceneServer, startSceneStaticServer } from './cdp_client';
 import { withSceneSession } from './cdp_session';
+import { probeLookdevSession } from './lookdev-probe';
 import type { CDPTransport } from './types';
 
 vi.hoisted(() => vi.resetModules());
@@ -28,10 +30,15 @@ function makeSceneDir(): string {
 function makeMockTransport(opts: {
   readyValue?: Record<string, unknown>;
   sampleValue?: unknown;
+  screenshot?: Buffer;
   emitExceptionOnNavigate?: boolean;
+  emitExceptionOnCapture?: boolean;
+  emitConsoleOnNavigate?: boolean;
+  emitConsoleErrorOnNavigate?: boolean;
 }) {
   const listeners = new Set<(m: string, p: Record<string, unknown>, s?: string) => void>();
   const closeSpy = vi.fn(async () => {});
+  const evaluateExpressions: string[] = [];
   const transport: CDPTransport = {
     async send(method, params, sessionId) {
       if (method === 'Target.createTarget') return { targetId: 't1' };
@@ -47,16 +54,36 @@ function makeMockTransport(opts: {
               );
             }
           }
+          if (opts.emitConsoleOnNavigate || opts.emitConsoleErrorOnNavigate) {
+            const type = opts.emitConsoleErrorOnNavigate ? 'error' : 'warning';
+            const message = opts.emitConsoleErrorOnNavigate ? 'navigation failed' : 'shader warning';
+            for (const fn of listeners) {
+              fn('Runtime.consoleAPICalled', { type, args: [{ value: message }] }, sessionId);
+            }
+          }
           for (const fn of listeners) fn('Page.loadEventFired', {}, sessionId);
         }, 2);
         return { frameId: 'f1' };
       }
       if (method === 'Runtime.evaluate') {
         const expr = String(params?.expression ?? '');
+        evaluateExpressions.push(expr);
         if (expr.includes('buildReady')) {
           return { result: { value: opts.readyValue ?? { ok: true, timedOut: false, errors: [] } } };
         }
         return { result: { value: opts.sampleValue ?? { __onsetQaWrap: true, value: { ok: true }, errors: [] } } };
+      }
+      if (method === 'Page.captureScreenshot') {
+        if (opts.emitExceptionOnCapture) {
+          for (const fn of listeners) {
+            fn(
+              'Runtime.exceptionThrown',
+              { exceptionDetails: { text: 'Uncaught Error: late orbit failure' } },
+              sessionId,
+            );
+          }
+        }
+        return { data: (opts.screenshot ?? Buffer.from('mock-png')).toString('base64') };
       }
       return {};
     },
@@ -66,7 +93,7 @@ function makeMockTransport(opts: {
     },
     close: closeSpy,
   };
-  return { transport, closeSpy };
+  return { transport, closeSpy, evaluateExpressions };
 }
 
 describe('withSceneSession cleanup and page error checks', () => {
@@ -157,6 +184,68 @@ describe('withSceneSession cleanup and page error checks', () => {
     await expect(
       withSceneSession({ sceneDir: dir, connect: async () => cdpErrTransport }, async (s) => s.evaluate('1')),
     ).rejects.toThrow(/brokenInit/);
+  });
+
+  it('collects console diagnostics only on request and captures screenshots on the same session', async () => {
+    const dir = makeSceneDir();
+    const { transport } = makeMockTransport({
+      emitConsoleOnNavigate: true,
+      sampleValue: {
+        __onsetQaWrap: true,
+        value: { ok: true },
+        errors: [{ kind: 'warning', message: 'page warning', source: 'page' }],
+      },
+    });
+    const collected = await withSceneSession({ sceneDir: dir, connect: async () => transport }, async (s) => {
+      const result = await s.evaluate<{ ok: boolean }>('({ok:true})', { collectErrors: true });
+      expect((await s.captureScreenshot!()).toString()).toBe('mock-png');
+      return result;
+    });
+    expect(collected.value).toEqual({ ok: true });
+    expect(collected.errors.map((error) => error.message)).toEqual(['shader warning', 'page warning']);
+
+    const { transport: legacyTransport } = makeMockTransport({ emitConsoleOnNavigate: true });
+    const legacy = await withSceneSession({ sceneDir: dir, connect: async () => legacyTransport }, async (s) =>
+      s.evaluate<{ ok: boolean }>('({ok:true})'),
+    );
+    expect(legacy.ok).toBe(true);
+  });
+
+  it('preserves Lookdev navigation and late orbit errors while restoring the camera', async () => {
+    const dir = makeSceneDir();
+    const screenshot = encodePngRgb({
+      width: 2,
+      height: 2,
+      rgb: new Uint8Array([128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128]),
+    });
+    const { transport, evaluateExpressions } = makeMockTransport({
+      emitConsoleErrorOnNavigate: true,
+      emitExceptionOnCapture: true,
+      screenshot,
+      sampleValue: {
+        __onsetQaWrap: true,
+        value: { found: true, meshes: [], meshCount: 0, materialCount: 0 },
+        errors: [],
+      },
+    });
+    const report = await withSceneSession({ sceneDir: dir, connect: async () => transport }, async (session) =>
+      probeLookdevSession({ sceneDir: dir, contactSheetPath: path.join(dir, 'sheet.png'), orbitAngles: [0] }, session),
+    );
+    expect(report.runtime.errors).toEqual(
+      expect.arrayContaining(['navigation failed', 'Uncaught Error: late orbit failure']),
+    );
+    expect(report.contact_sheet?.angles).toEqual([0]);
+    expect(evaluateExpressions.at(-1)).toContain('delete h.__lookdevOrbit');
+  });
+
+  it('rejects unwrapped or unserializable CDP evaluate results with a protocol error', async () => {
+    const dir = makeSceneDir();
+    const { transport } = makeMockTransport({ sampleValue: { unexpected: true } });
+    await expect(
+      withSceneSession({ sceneDir: dir, connect: async () => transport }, async (s) =>
+        s.evaluate('({value:"cannot serialize"})', { collectErrors: true }),
+      ),
+    ).rejects.toThrow('无法序列化为 CDP 结果');
   });
 
   it('passes cleanly for a normal empty page with zero errors', async () => {
