@@ -223,4 +223,51 @@ describe.skipIf(!hasFfmpeg)('mimic clean-room compiler with real OnSet registry'
       fs.rmSync(root, { recursive: true, force: true });
     }
   }, 90_000);
+
+  it('downgrades cleanup failures to warnings without hiding success or the original error', async () => {
+    const root = tempDir();
+    const video = path.join(root, 'reference.mp4');
+    multiShotVideo(video, ['#101820'], 6);
+    try {
+      const probe = await probeVideo(video, { outDir: path.join(root, 'probe') });
+      const pluginDir = path.join(root, 'plugin');
+      compileStyle({ probeDir: probe.outDir, name: 'one', title: 'Original', outDir: pluginDir });
+      const rm = fs.rmSync.bind(fs);
+      const cleanup = vi.spyOn(fs, 'rmSync').mockImplementation((target, options) => {
+        const name = path.basename(String(target));
+        if (name.startsWith('.onset-directory-swap-') || name.startsWith('.plugin.mimic-stage-')) {
+          throw new Error(`injected cleanup failure: ${name}`);
+        }
+        rm(target, options);
+      });
+      const warning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {});
+      const rename = fs.renameSync.bind(fs);
+      let stagedFailure = false;
+      const stagedWrite = vi.spyOn(fs, 'renameSync').mockImplementation((source, destination) => {
+        if (stagedFailure && String(source).includes('.mimic-stage-') && String(destination).endsWith('tokens.css')) {
+          stagedFailure = false;
+          throw new Error('injected original failure');
+        }
+        rename(source, destination);
+      });
+      try {
+        const result = compileStyle({ probeDir: probe.outDir, name: 'one', title: 'Updated', outDir: pluginDir });
+        expect(result.pluginDir).toBe(fs.realpathSync(pluginDir));
+        expect(fs.existsSync(path.join(pluginDir, 'onset-station.json'))).toBe(true);
+        stagedFailure = true;
+        expect(() =>
+          compileStyle({ probeDir: probe.outDir, name: 'one', title: 'Partial', outDir: pluginDir }),
+        ).toThrow('injected original failure');
+        expect(stagedFailure).toBe(false);
+        expect(warning).toHaveBeenCalledTimes(3);
+        expect(fs.readdirSync(root).some((name) => name.startsWith('.onset-directory-swap-'))).toBe(true);
+      } finally {
+        stagedWrite.mockRestore();
+        warning.mockRestore();
+        cleanup.mockRestore();
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }, 90_000);
 });

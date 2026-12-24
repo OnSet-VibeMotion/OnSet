@@ -6,7 +6,7 @@ import { goRound } from '../gofmt';
 import { marshalIndent } from '../gojson';
 import { newToolchain, videoFPS } from '../mediaprobe';
 import { analyzeAudio } from './audio';
-import { generateArtifacts } from './burst';
+import { commitStagedArtifacts, discardStagedArtifacts, stageArtifacts } from './burst';
 import { detectCuts, floor6, frameSeconds, scanVideo } from './cuts';
 import { parseStyleDNA } from './dna';
 import { summarizeLayout, summarizeMotion, summarizeShotMotion } from './motion';
@@ -108,45 +108,56 @@ export async function probeVideo(videoPath: string, options: ProbeOptions = {}):
       seamSheetPath: '',
     };
   });
-  await generateArtifacts(t, video, outDir, shots, cuts, maxShots, options.signal);
-  options.signal?.throwIfAborted();
-  const audio = media.audio ? await analyzeAudio(t, video, frameCount / fps, options.signal) : undefined;
-  options.signal?.throwIfAborted();
-  const layout = summarizeLayout(scan.metrics);
-  const dna: StyleDNA = {
-    schema_version: StyleDNASchemaVersion,
-    source_assets_copied: false,
-    source: {
-      filename: safeSourceFilename(video),
-      width: media.video.width_px,
-      height: media.video.height_px,
-      fps: goRound(fps * 1e6) / 1e6 + 0,
-      fpsRational: `${media.video.fps_num}/${media.video.fps_den}`,
-      durationSec: frameSeconds(frameCount, fps),
-      frameCount,
-      aspect: aspectOf(media.video.width_px, media.video.height_px),
-      hasAudio: media.audio !== null,
-    },
-    palette: clusterPalette(scan.paletteFrames),
-    cadence: cadenceOf(shots, audio),
-    motion: summarizeMotion(shots.map((shot) => shot.motion)),
-    transitions: {
-      hard_cut: cuts.filter((cut) => cut.type === 'hard_cut').length,
-      soft_dissolve: cuts.filter((cut) => cut.type === 'soft_dissolve').length,
-      flash_cut: cuts.filter((cut) => cut.type === 'flash_cut').length,
-      whip_or_motion_cut: cuts.filter((cut) => cut.type === 'whip_or_motion_cut').length,
-      cuts,
-    },
-    typography: layout.typography,
-    layout: layout.layout,
-    shots,
-  };
-  const validated = parseStyleDNA(dna);
+  const staged = await stageArtifacts(t, video, outDir, shots, cuts, maxShots, options.signal);
   const styleDNAPath = path.join(outDir, 'style-dna.json');
   const videoMDPath = path.join(outDir, 'VIDEO.md');
-  atomicWrite(styleDNAPath, marshalIndent(validated) + '\n', 0o644);
-  atomicWrite(videoMDPath, renderVideoMD(validated), 0o644);
-  return { dna: validated, outDir, styleDNAPath, videoMDPath };
+  try {
+    options.signal?.throwIfAborted();
+    const audio = media.audio ? await analyzeAudio(t, video, frameCount / fps, options.signal) : undefined;
+    options.signal?.throwIfAborted();
+    const layout = summarizeLayout(scan.metrics);
+    const dna: StyleDNA = {
+      schema_version: StyleDNASchemaVersion,
+      source_assets_copied: false,
+      source: {
+        filename: safeSourceFilename(video),
+        width: media.video.width_px,
+        height: media.video.height_px,
+        fps: goRound(fps * 1e6) / 1e6 + 0,
+        fpsRational: `${media.video.fps_num}/${media.video.fps_den}`,
+        durationSec: frameSeconds(frameCount, fps),
+        frameCount,
+        aspect: aspectOf(media.video.width_px, media.video.height_px),
+        hasAudio: media.audio !== null,
+      },
+      palette: clusterPalette(scan.paletteFrames),
+      cadence: cadenceOf(shots, audio),
+      motion: summarizeMotion(shots.map((shot) => shot.motion)),
+      transitions: {
+        hard_cut: cuts.filter((cut) => cut.type === 'hard_cut').length,
+        soft_dissolve: cuts.filter((cut) => cut.type === 'soft_dissolve').length,
+        flash_cut: cuts.filter((cut) => cut.type === 'flash_cut').length,
+        whip_or_motion_cut: cuts.filter((cut) => cut.type === 'whip_or_motion_cut').length,
+        cuts,
+      },
+      typography: layout.typography,
+      layout: layout.layout,
+      shots,
+    };
+    const validated = parseStyleDNA(dna);
+    const stagedDNAPath = path.join(staged.workDir, 'style-dna.json');
+    const stagedVideoMDPath = path.join(staged.workDir, 'VIDEO.md');
+    atomicWrite(stagedDNAPath, marshalIndent(validated) + '\n', 0o644);
+    atomicWrite(stagedVideoMDPath, renderVideoMD(validated), 0o644);
+    options.signal?.throwIfAborted();
+    commitStagedArtifacts(staged, [
+      { staging: stagedDNAPath, target: styleDNAPath },
+      { staging: stagedVideoMDPath, target: videoMDPath },
+    ]);
+    return { dna: validated, outDir, styleDNAPath, videoMDPath };
+  } finally {
+    discardStagedArtifacts(staged);
+  }
 }
 
 export function readStyleDNA(probeDir: string): StyleDNA {

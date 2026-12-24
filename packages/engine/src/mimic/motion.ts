@@ -39,8 +39,8 @@ export function summarizeShotMotion(
   return {
     level,
     energy: round6(energy),
-    entranceWindowSec: round6(Math.max(0, first - startFrame) / fps),
-    exitWindowSec: round6(Math.max(0, endFrame - 1 - last) / fps),
+    entranceWindowSec: active.length === 0 ? 0 : round6(Math.max(0, first - startFrame) / fps),
+    exitWindowSec: active.length === 0 ? 0 : round6(Math.max(0, endFrame - 1 - last) / fps),
     dominantDirection: directionOf(driftX, driftY),
     centerOfMassDrift: [round6(driftX), round6(driftY)],
     easing: easingFor(level),

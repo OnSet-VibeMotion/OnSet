@@ -121,6 +121,31 @@ describe('mimic artifact batching and ownership', () => {
     expect(fs.readFileSync(userFile, 'utf8')).toBe('keep');
   });
 
+  it('keeps committed artifacts and only warns when backup and staging cleanup fail', async () => {
+    const rm = fs.rmSync.bind(fs);
+    const cleanup = vi.spyOn(fs, 'rmSync').mockImplementation((target, options) => {
+      const name = path.basename(String(target));
+      if (name.startsWith('.onset-directory-swap-') || name.startsWith('.artifact-work-')) {
+        throw new Error(`injected cleanup failure: ${name}`);
+      }
+      rm(target, options);
+    });
+    const warning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {});
+    try {
+      await expect(generateArtifacts(toolchain, video, outDir, [shot(0)], [], 24)).resolves.toBeUndefined();
+      expect(fs.existsSync(path.join(outDir, 'keyframes', 'shot-001.png'))).toBe(true);
+      expect(warning).toHaveBeenCalledTimes(2);
+      expect(String(warning.mock.calls[0]![0])).toContain('旧产物备份清理未完成');
+      expect(String(warning.mock.calls[1]![0])).toContain('暂存目录清理未完成');
+      const retained = fs.readdirSync(outDir);
+      expect(retained.some((name) => name.startsWith('.onset-directory-swap-'))).toBe(true);
+      expect(retained.some((name) => name.startsWith('.artifact-work-'))).toBe(true);
+    } finally {
+      cleanup.mockRestore();
+      warning.mockRestore();
+    }
+  });
+
   it('stops after cancellation before the second decode or artifact writes', async () => {
     const controller = new AbortController();
     extractMock.mockImplementation(async (_t, _video, frames, workDir, _width, signal) => {

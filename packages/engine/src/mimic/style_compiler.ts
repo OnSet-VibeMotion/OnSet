@@ -7,7 +7,7 @@ import { InstalledFile, recordInstalled, roleOf } from '../flow/installed';
 import { loadStations } from '../flow/load';
 import { pluginStyleSource } from '../flow/styles';
 import { atomicWrite } from '../fsutil';
-import { type DirectorySwap, swapDirectories } from './directory_swap';
+import { cleanupWithWarning, type PathSwap, swapPaths } from './directory_swap';
 import { readStyleDNA } from './probe';
 import { writeStyleFiles } from './style_files';
 import type { StyleDNA } from './types';
@@ -142,13 +142,13 @@ export function compileStyle(options: CompileStyleOptions): CompileStyleResult {
   const registryFile = path.join(realStore, InstalledFile);
   const previousRegistry = options.install && fs.existsSync(registryFile) ? fs.readFileSync(registryFile) : null;
   const staging = fs.mkdtempSync(path.join(path.dirname(pluginDir), `.${path.basename(pluginDir)}.mimic-stage-`));
-  let swap: DirectorySwap | undefined;
+  let swap: PathSwap | undefined;
   let installAttempted = false;
   let preserveRollbackBackup = false;
   try {
     writeStyleFiles({ pluginDir: staging, slug, pluginId, title, notes: options.notes?.trim() ?? '', dna });
     let style = validateCompiledPlugin(staging, pluginId, slug);
-    swap = swapDirectories([{ staging, target: pluginDir }]);
+    swap = swapPaths([{ staging, target: pluginDir }]);
     if (options.install) {
       installAttempted = true;
       const manifest = readManifest(pluginDir);
@@ -196,8 +196,11 @@ export function compileStyle(options: CompileStyleOptions): CompileStyleResult {
     }
     throw failure;
   } finally {
-    if (!preserveRollbackBackup) swap?.cleanup();
-    fs.rmSync(staging, { recursive: true, force: true });
+    if (!preserveRollbackBackup && swap) {
+      const handle = swap;
+      cleanupWithWarning('插件旧目录备份清理未完成', () => handle.cleanup());
+    }
+    cleanupWithWarning('插件暂存目录清理未完成', () => fs.rmSync(staging, { recursive: true, force: true }));
   }
 }
 

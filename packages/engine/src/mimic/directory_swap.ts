@@ -1,24 +1,39 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export interface DirectorySwapEntry {
+export interface PathSwapEntry {
   staging: string;
   target: string;
 }
 
-export interface DirectorySwap {
+export interface PathSwap {
   rollback(): void;
   cleanup(): void;
 }
 
-function assertRealDirectory(dir: string, label: string): void {
-  const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
-  if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) throw new Error(`${label} 必须是真实目录：${dir}`);
+type PathKind = 'file' | 'directory';
+
+function pathKind(file: string, label: string): PathKind | undefined {
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return undefined;
+  if (stat.isSymbolicLink()) throw new Error(`${label} 不能是符号链接：${file}`);
+  if (stat.isFile()) return 'file';
+  if (stat.isDirectory()) return 'directory';
+  throw new Error(`${label} 必须是常规文件或目录：${file}`);
 }
 
-/** Commit same-parent directory swaps together, retaining every old directory until cleanup. */
-export function swapDirectories(entries: readonly DirectorySwapEntry[]): DirectorySwap {
-  if (entries.length === 0) throw new Error('至少需要一个目录换位项');
+/** Cleanup is best-effort after commit or rollback; retained files are never hidden behind a result/error. */
+export function cleanupWithWarning(label: string, cleanup: () => void): void {
+  try {
+    cleanup();
+  } catch (error) {
+    process.emitWarning(`${label}：${String(error)}；相关备份或暂存目录已保留`, { code: 'ONSET_MIMIC_CLEANUP' });
+  }
+}
+
+/** Commit same-parent file/directory swaps together, retaining every old path until cleanup. */
+export function swapPaths(entries: readonly PathSwapEntry[]): PathSwap {
+  if (entries.length === 0) throw new Error('至少需要一个换位项');
   const parent = path.dirname(entries[0]!.target);
   const backup = fs.mkdtempSync(path.join(parent, '.onset-directory-swap-'));
   const oldMoved = entries.map(() => false);
@@ -42,16 +57,16 @@ export function swapDirectories(entries: readonly DirectorySwapEntry[]): Directo
         errors.push(error);
       }
     }
-    if (errors.length > 0) throw new Error(`目录换位回滚失败：${errors.map(String).join('; ')}`, { cause: errors[0] });
+    if (errors.length > 0) throw new Error(`路径换位回滚失败：${errors.map(String).join('; ')}`, { cause: errors[0] });
   };
   try {
     for (const [index, entry] of entries.entries()) {
-      if (path.dirname(entry.target) !== parent) throw new Error('批量目录换位必须位于同一父目录');
-      assertRealDirectory(entry.staging, '暂存目录');
-      const target = fs.lstatSync(entry.target, { throwIfNoEntry: false });
+      if (path.dirname(entry.target) !== parent) throw new Error('批量换位必须位于同一父目录');
+      const stagingKind = pathKind(entry.staging, '暂存路径');
+      if (!stagingKind) throw new Error(`暂存路径不存在：${entry.staging}`);
+      const target = pathKind(entry.target, '换位目标');
       if (target) {
-        if (target.isSymbolicLink() || !target.isDirectory())
-          throw new Error(`换位目标必须是真实目录：${entry.target}`);
+        if (target !== stagingKind) throw new Error(`换位目标与暂存路径类型不一致：${entry.target}`);
         fs.renameSync(entry.target, path.join(backup, `previous-${index}`));
         oldMoved[index] = true;
       }
@@ -63,10 +78,10 @@ export function swapDirectories(entries: readonly DirectorySwapEntry[]): Directo
   } catch (error) {
     try {
       restore();
-      fs.rmSync(backup, { recursive: true, force: true });
     } catch (rollbackError) {
-      throw new Error(`目录换位失败且无法完整回滚：${String(rollbackError)}`, { cause: error });
+      throw new Error(`路径换位失败且无法完整回滚：${String(rollbackError)}`, { cause: error });
     }
+    cleanupWithWarning('失败换位的备份清理未完成', () => fs.rmSync(backup, { recursive: true, force: true }));
     throw error;
   }
   let active = true;

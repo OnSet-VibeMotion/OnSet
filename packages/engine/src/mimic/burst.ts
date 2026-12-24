@@ -7,7 +7,7 @@ import { writeLabeledContactSheet } from '../mediaprobe/contact_sheet';
 import { decodePngRgb, encodePngRgb, type RgbImage } from '../mediaprobe/png_codec';
 import { extractExactPngs } from '../mediaprobe/rgb_frames';
 import type { Toolchain } from '../mediaprobe/toolchain';
-import { swapDirectories } from './directory_swap';
+import { cleanupWithWarning, type PathSwapEntry, swapPaths } from './directory_swap';
 import { assertOwnedProbeOutput } from './output_guard';
 import { shotPalette } from './palette';
 import type { MimicShot, MimicTransition } from './types';
@@ -68,8 +68,14 @@ function writeArtifactMarkers(next: string): void {
   }
 }
 
-/** Build keyframes, temporal motion trails, and ±3-frame cut strips with two batched decodes. */
-export async function generateArtifacts(
+export interface StagedArtifacts {
+  workDir: string;
+  outDir: string;
+  entries: PathSwapEntry[];
+}
+
+/** Stage keyframes, temporal motion trails, and ±3-frame cut strips without changing the visible output. */
+export async function stageArtifacts(
   t: Toolchain,
   video: string,
   outDir: string,
@@ -77,7 +83,7 @@ export async function generateArtifacts(
   transitions: MimicTransition[],
   maxShots: number,
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<StagedArtifacts> {
   assertOwnedProbeOutput(outDir, video);
   validateExistingTargets(outDir);
   signal?.throwIfAborted();
@@ -156,11 +162,41 @@ export async function generateArtifacts(
     writeArtifactMarkers(next);
     signal?.throwIfAborted();
     validateExistingTargets(outDir);
-    const swap = swapDirectories(
-      artifactDirs.map((name) => ({ staging: path.join(next, name), target: path.join(outDir, name) })),
-    );
-    swap.cleanup();
+    return {
+      workDir: work,
+      outDir,
+      entries: artifactDirs.map((name) => ({ staging: path.join(next, name), target: path.join(outDir, name) })),
+    };
+  } catch (error) {
+    cleanupWithWarning('图像暂存目录清理未完成', () => fs.rmSync(work, { recursive: true, force: true }));
+    throw error;
+  }
+}
+
+export function commitStagedArtifacts(staged: StagedArtifacts, reports: readonly PathSwapEntry[] = []): void {
+  validateExistingTargets(staged.outDir);
+  const swap = swapPaths([...staged.entries, ...reports]);
+  cleanupWithWarning('probe 旧产物备份清理未完成', () => swap.cleanup());
+}
+
+export function discardStagedArtifacts(staged: StagedArtifacts): void {
+  cleanupWithWarning('probe 暂存目录清理未完成', () => fs.rmSync(staged.workDir, { recursive: true, force: true }));
+}
+
+/** Build and commit artifact images for callers that do not need to include reports in the transaction. */
+export async function generateArtifacts(
+  t: Toolchain,
+  video: string,
+  outDir: string,
+  shots: MimicShot[],
+  transitions: MimicTransition[],
+  maxShots: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  const staged = await stageArtifacts(t, video, outDir, shots, transitions, maxShots, signal);
+  try {
+    commitStagedArtifacts(staged);
   } finally {
-    fs.rmSync(work, { recursive: true, force: true });
+    discardStagedArtifacts(staged);
   }
 }

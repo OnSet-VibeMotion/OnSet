@@ -7,6 +7,19 @@ import { parseStyleDNA } from './dna';
 import { cadenceOf, probeVideo, readStyleDNA } from './probe';
 import { hasFfmpeg, movingVideo, multiShotVideo, tempDir } from './testutil';
 
+function snapshot(root: string): Record<string, string> {
+  const files: Record<string, string> = {};
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const file = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(file);
+      else files[path.relative(root, file)] = fs.readFileSync(file).toString('base64');
+    }
+  };
+  walk(root);
+  return Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)));
+}
+
 describe('mimic probe invariants', () => {
   it('averages the two middle durations for an even shot count', () => {
     expect(cadenceOf([{ durationSec: 1 }, { durationSec: 5 }]).medianShotSec).toBe(3);
@@ -80,6 +93,75 @@ describe.skipIf(!hasFfmpeg)('mimic real FFmpeg probe', () => {
       fs.rmSync(root, { recursive: true, force: true });
     }
   }, 60_000);
+
+  it('rolls back images and both reports when report staging or the final swap fails', async () => {
+    const root = tempDir();
+    const originalVideo = path.join(root, 'original.mp4');
+    const replacementVideo = path.join(root, 'replacement.mp4');
+    multiShotVideo(originalVideo, ['#e63946'], 6);
+    multiShotVideo(replacementVideo, ['#101820'], 12);
+    const outDir = path.join(root, 'probe');
+    const rename = fs.renameSync.bind(fs);
+    try {
+      const original = await probeVideo(originalVideo, { outDir });
+      const before = snapshot(outDir);
+      let stagedFailure = true;
+      const stagedWrite = vi.spyOn(fs, 'renameSync').mockImplementation((source, destination) => {
+        if (
+          stagedFailure &&
+          String(source).includes('.onset-tmp-') &&
+          String(destination).includes('.artifact-work-') &&
+          String(destination).endsWith('VIDEO.md')
+        ) {
+          stagedFailure = false;
+          throw new Error('injected staged report failure');
+        }
+        rename(source, destination);
+      });
+      try {
+        await expect(probeVideo(replacementVideo, { outDir })).rejects.toThrow('injected staged report failure');
+      } finally {
+        stagedWrite.mockRestore();
+      }
+      expect(stagedFailure).toBe(false);
+      expect(snapshot(outDir)).toEqual(before);
+      expect(readStyleDNA(outDir)).toEqual(original.dna);
+
+      let commitFailure = true;
+      const commit = vi.spyOn(fs, 'renameSync').mockImplementation((source, destination) => {
+        if (
+          commitFailure &&
+          String(source).includes('.artifact-work-') &&
+          String(source).endsWith('VIDEO.md') &&
+          path.resolve(String(destination)) === path.resolve(original.videoMDPath)
+        ) {
+          commitFailure = false;
+          throw new Error('injected report commit failure');
+        }
+        rename(source, destination);
+      });
+      try {
+        await expect(probeVideo(replacementVideo, { outDir })).rejects.toThrow('injected report commit failure');
+      } finally {
+        commit.mockRestore();
+      }
+      expect(commitFailure).toBe(false);
+      expect(snapshot(outDir)).toEqual(before);
+      expect(readStyleDNA(outDir)).toEqual(original.dna);
+      expect(
+        fs
+          .readdirSync(outDir)
+          .filter((name) => name.startsWith('.artifact-work-') || name.startsWith('.onset-directory-swap-')),
+      ).toEqual([]);
+
+      const upgraded = await probeVideo(replacementVideo, { outDir });
+      expect(upgraded.dna.source.filename).toBe('replacement.mp4');
+      expect(readStyleDNA(outDir)).toEqual(upgraded.dna);
+      for (const shot of upgraded.dna.shots) expect(fs.existsSync(path.join(outDir, shot.keyframePath))).toBe(true);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }, 120_000);
 
   it('detects exact multi-shot frames and emits deterministic DNA, VIDEO.md, and PNG artifacts', async () => {
     const root = tempDir();
