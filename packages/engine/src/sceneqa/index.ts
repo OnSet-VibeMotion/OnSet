@@ -32,12 +32,14 @@ import type {
 } from './types';
 
 export * from './anti-slideshow';
+export * from './camera-math-probe';
 export { launchCDPBrowser, PipeCDPTransport, resolveServedFile, startSceneStaticServer } from './cdp_client';
 export * from './cdp_session';
 export * from './continuity';
 export * from './deliver-gate';
 export * from './evaluate';
 export * from './film_qa_types';
+export * from './foot-skate-probe';
 export * from './legibility';
 export * from './lookdev-probe';
 export { type DecodedPngFrame, decodePngFrame, decodePngGrayStats } from './png_stats';

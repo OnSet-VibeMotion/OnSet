@@ -49,6 +49,7 @@ import './review_cmd';
 import './review_film_cmd';
 import './review_gates_cmd';
 import './review_lookdev_cmd';
+import './review_math_cmd';
 import './review_seams_cmd';
 import './reviewcomments_cmd';
 import './scene_cmd';
