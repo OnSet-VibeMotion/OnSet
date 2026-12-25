@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hi-bit Low-poly Prop</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#c8d7c1;color:#314b45;font-family:monospace}#root{position:relative;width:__W__px;height:__H__px}canvas{display:block;width:100%;height:100%}.caption{position:absolute;left:5%;bottom:8%;pointer-events:none}.kicker{font-size:11px;letter-spacing:.25em;color:#c95f50}h1{font-size:42px;line-height:1;margin:12px 0}.caption p{font-size:13px}.badge{position:absolute;right:5%;top:6%;border:1px solid #314b45;padding:8px 12px;font-size:11px;letter-spacing:.12em}
+</style><script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/","onset-fx/":"./vendor/onset-fx/"}}</script></head>
+<body><div id="root" data-composition-id="main" data-start="0" data-duration="__DUR__" data-width="__W__" data-height="__H__" data-no-timeline><canvas id="c"></canvas><div class="caption"><div class="kicker">FACETED OBJECT / 03</div><h1>SMALL WORLD.<br>BIG CHARACTER.</h1><p>修改这句道具故事文案</p></div><div class="badge">LOW POLY / HIGH CHARM</div></div>
+<script src="./onset-scene.js"></script><script src="./scene-kit.js"></script>
+<script type="module">
+import * as THREE from 'three';
+import { createStageHost, playStage } from 'onset-fx/stage-host.js';
+import { createHibitStyle } from './motion.mjs';
+playStage(() => {
+  const stage = createStageHost({ canvas: document.getElementById('c'), background: '#c8d7c1', cameraPosition: [7, 4, 8], cameraTarget: [0, 0.4, 0], orthoSize: 5.0, cameraType: 'orthographic', shadows: true });
+  const ambient = new THREE.HemisphereLight('#fff8ec', '#536273', 1.35);
+  const key = new THREE.DirectionalLight('#fff3df', 2.8);
+  key.position.set(4, 8, 6);
+  key.castShadow = true;
+  const fill = new THREE.DirectionalLight('#bfd3e8', 1.1);
+  fill.position.set(-5, 3, -4);
+  stage.scene.add(ambient, key, fill);
+  const actor = createHibitStyle(THREE, stage.scene, 'hibit-lowpoly-prop');
+  stage.registerHero('hibit-lowpoly-prop', actor.root);
+  stage.onSeek((time) => { actor.tick(time); });
+  return stage;
+});
+</script></body></html>

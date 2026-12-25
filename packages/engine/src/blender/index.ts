@@ -22,6 +22,15 @@ export {
 export { type EncodeFramesOptions, encodeBlenderFrames, type RenderedFrame } from './encode';
 export { type BlenderEnv, defaultExecFile, type ExecFileFn, type ExecFileOptions, type ExecFileResult } from './exec';
 export {
+  analyzeFlickerFrames,
+  FilmFlickerAccumulator,
+  type FilmScanOptions,
+  type FilmScanReport,
+  type FlickerAnalysis,
+  type FlickerFrame,
+  scanFilmFlicker,
+} from './film-scan';
+export {
   parseFrames,
   parseResolution,
   parseSafeArea,
@@ -29,6 +38,14 @@ export {
   safeAreaArgument,
 } from './paths';
 export { type BuiltinBlenderTool, BuiltinBlenderTools, isBuiltinBlenderTool } from './py_tools';
+export {
+  auditBlenderRig,
+  RigAuditChecklist,
+  type RigAuditOptions,
+  type RigAuditReport,
+  type RigAuditUnavailable,
+  rigAuditPythonSource,
+} from './rig-audit';
 export {
   BlenderJsonSentinel,
   BlenderProcessError,

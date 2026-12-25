@@ -47,6 +47,7 @@ describe('builtin plugins', () => {
       'beat',
       'blender-3d-styles',
       'cast',
+      'dotta-hibit-styles',
       'huashu-styles',
       'launch',
       'lemo-styles',

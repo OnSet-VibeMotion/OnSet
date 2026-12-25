@@ -7,7 +7,14 @@ import { hasFfmpeg, Buffer as OutBuffer, run, setenv, tempDir, writeExecutable }
 import { describeToolCatalog, describeTools } from './toolsmcp';
 import { CompactCoreOps } from './toolsmcp_policy';
 
-const opNames = ['blender_check', 'blender_run', 'blender_export_glb', 'blender_render'];
+const opNames = [
+  'blender_check',
+  'blender_run',
+  'blender_export_glb',
+  'blender_render',
+  'blender_rig_audit',
+  'media_film_scan',
+];
 
 async function runJson(args: string[]): Promise<{ code: number; body: any; out: string; err: string }> {
   const out = new OutBuffer();
@@ -33,6 +40,11 @@ const separator = args.indexOf('--');
 const toolArgs = separator >= 0 ? args.slice(separator + 1) : [];
 const toolIndex = toolArgs.indexOf('--tool');
 const tool = toolIndex >= 0 ? toolArgs[toolIndex + 1] : 'script';
+const pythonIndex = args.indexOf('--python');
+if (pythonIndex >= 0 && fs.readFileSync(args[pythonIndex + 1], 'utf8').includes('rig_audit.py')) {
+  console.log('ONSET_BLENDER_JSON:' + JSON.stringify({ok:true,kind:'rig_audit',read_only:true,armatures:[{name:'HeroRig',issues:['non_finite_probe_matrix:Hand'],restored:true,deformation:[{mesh:'Body',missing_bones:['CTRL'],unweighted_vertices:2}]}]}));
+  process.exit(0);
+}
 const value = (flag) => { const i = toolArgs.indexOf(flag); return i >= 0 ? toolArgs[i + 1] : ''; };
 if (tool === 'export_glb_qa') fs.writeFileSync(value('--out'), 'glb');
 if (tool === 'render_batch') {
@@ -128,6 +140,62 @@ describe.skipIf(process.platform === 'win32')('blender CLI with deterministic mo
     expect(fs.existsSync(capture)).toBe(false);
   });
 
+  it('audits a rig without saving the source blend', async () => {
+    const root = tempDir();
+    const input = path.join(root, 'character.blend');
+    fs.writeFileSync(input, 'original-blend');
+    setenv('BLENDER_EXE', fakeBlender(root));
+    const result = await runJson(['blender', 'rig-audit', '--blend', input]);
+    expect(result.code, result.err).toBe(0);
+    expect(result.body.data).toMatchObject({ ok: true, available: true, read_ledger: { blend_saves: 0 } });
+    expect(fs.readFileSync(input, 'utf8')).toBe('original-blend');
+  });
+
+  it('fails a launched audit process with raw exit code 2 after version detection succeeds', async () => {
+    const root = tempDir();
+    const input = path.join(root, 'character.blend');
+    fs.writeFileSync(input, 'original-blend');
+    setenv('BLENDER_EXE', fakeBlender(root));
+    setenv('FAKE_BLENDER_CODE', '2');
+    const result = await runJson(['blender', 'rig-audit', '--blend', input]);
+    expect(result.code).toBe(2);
+    expect(result.body).toMatchObject({ ok: false, code: 2 });
+    expect(result.body.error).toContain('Blender 执行失败');
+    expect(result.out).not.toContain('只读检查清单');
+    expect(fs.readFileSync(input, 'utf8')).toBe('original-blend');
+  });
+
+  it('prints audit issues and restoration results without --json', async () => {
+    const root = tempDir();
+    const input = path.join(root, 'character.blend');
+    fs.writeFileSync(input, 'original-blend');
+    setenv('BLENDER_EXE', fakeBlender(root));
+    const out = new OutBuffer();
+    const err = new OutBuffer();
+    const code = await run(['blender', 'rig-audit', '--blend', input], out, err);
+    expect(code, err.text).toBe(0);
+    expect(out.text).toContain('HeroRig');
+    expect(out.text).toContain('non_finite_probe_matrix:Hand');
+    expect(out.text).toContain('Body 缺少骨骼：CTRL');
+    expect(out.text).toContain('Body 未加权顶点：2');
+    expect(out.text).toContain('姿态恢复：成功');
+  });
+
+  it('prints the actual fallback checklist without --json', async () => {
+    const root = tempDir();
+    const input = path.join(root, 'character.blend');
+    fs.writeFileSync(input, 'original-blend');
+    setenv('BLENDER_EXE', path.join(root, 'missing-blender'));
+    setenv('PATH', '');
+    const out = new OutBuffer();
+    const code = await run(['blender', 'rig-audit', '--blend', input], out, out);
+    expect(code, out.text).toBe(0);
+    expect(out.text).toContain('Blender 不可用');
+    expect(out.text).toContain('- armatures_and_bones');
+    expect(out.text).toContain('- deformation_weights');
+    expect(out.text).toContain('- pose_restoration');
+  });
+
   it('exports GLB and generates the manifest and Three.js snippet through the CLI', async () => {
     const root = tempDir();
     const blend = path.join(root, 'input.blend');
@@ -150,6 +218,22 @@ describe.skipIf(process.platform === 'win32')('blender CLI with deterministic mo
     expect(fs.existsSync(path.join(root, 'asset-manifest.json'))).toBe(true);
     expect(fs.readFileSync(path.join(root, 'three-stage-snippet.js'), 'utf8')).toContain('createCinemaStage');
   });
+});
+
+describe.skipIf(!hasFfmpeg)('film scan CLI with real FFmpeg', () => {
+  it('scans a video and emits structured suspicious frames', async () => {
+    const root = tempDir();
+    const video = path.join(root, 'film.mp4');
+    const made = spawnSync(
+      'ffmpeg',
+      ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=black:s=32x32:r=5:d=1', '-pix_fmt', 'yuv420p', video],
+      { encoding: 'utf8' },
+    );
+    expect(made.status, made.stderr).toBe(0);
+    const result = await runJson(['media', 'film-scan', video, '--width', '16', '--height', '16']);
+    expect(result.code, result.err).toBe(0);
+    expect(result.body.data).toMatchObject({ ok: true, frame_count: 5, input_kind: 'video', suspicious_frames: [] });
+  }, 30_000);
 });
 
 describe.skipIf(process.platform === 'win32' || !hasFfmpeg)(
