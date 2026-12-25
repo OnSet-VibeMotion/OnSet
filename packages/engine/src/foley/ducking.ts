@@ -1,10 +1,8 @@
 /**
- * 事件驱动精准侧链 BGM 闪避包络引擎（@onset/engine/foley，纯 Node 确定性 48kHz 立体声 DSP）。
- *
- * 按时间轴结构化事件（hit / vo / whoosh / riser）生成逐采样无拉链噪声（zero-zipper）增益包络：
- * - 分类型默认包络参数（hit 快起 20ms / -9 dB，vo 平滑 80ms / -12 dB，whoosh / riser 柔和衔接）；
- * - dB 域升余弦过渡（线性幅值呈指数平滑），默认前瞻起音（lookahead）使重击瞬态落点瞬间完成闪避；
- * - 多事件重叠区间按 min(gain) 自动合并，并施加 1ms 零相位对称微平滑消除交点斜率拐角与咔哒声。
+ * 事件驱动精准侧链 BGM 闪避包络引擎（纯 Node 确定性 48kHz 立体声 DSP）。
+ * 分类型参数、dB 域升余弦起音/释放、min(gain) 重叠合并与 1ms 零相位微平滑。
+ * lookaheadMs 为洁净室新增，灵感来源 nocodehack/film-director（Apache-2.0）：
+ * https://github.com/nocodehack/film-director — 未复制上游源码。
  */
 import fs from 'node:fs';
 import { formatFixed, goPathError, goRound } from '../gofmt';
@@ -45,6 +43,8 @@ export interface DuckEnvelopeOptions {
   releaseMs?: number;
   /** 是否在 tSec 之前提前一个 attackMs 开始压低，使瞬态冲击精确落在最低谷（默认 true）。 */
   lookahead?: boolean;
+  /** 额外可配置的起音前起点（ms）；0 保持旧行为，150 表示最迟在 onset 前 150ms 开始衰减。 */
+  lookaheadMs?: number;
   /** 消除重叠 min(gain) 交点斜率拐角的零相位微平滑窗宽（ms，默认 1.0，设 0 关闭）。 */
   smoothMs?: number;
 }
@@ -287,6 +287,10 @@ export function buildDuckEnvelope(
     throw new Error(`defaultDuckDb 必须在 [-36, 0] 范围内，收到 ${String(options.defaultDuckDb)}`);
   }
 
+  const lookaheadMs = options.lookaheadMs ?? 0;
+  if (!Number.isFinite(lookaheadMs) || lookaheadMs < 0 || lookaheadMs > 5000) {
+    throw new Error(`lookaheadMs 必须在 [0, 5000] 范围内，收到 ${String(lookaheadMs)}`);
+  }
   const envDb = new Float64Array(totalSamples);
   const lookahead = options.lookahead ?? true;
   let activeEvents = 0;
@@ -301,8 +305,10 @@ export function buildDuckEnvelope(
     const holdSec = Math.max(0, (ev.holdMs ?? options.holdMs ?? profile.holdMs) / 1000);
     const releaseSec = Math.max(0, (ev.releaseMs ?? options.releaseMs ?? profile.releaseMs) / 1000);
 
-    const t0 = Math.max(0, ev.tSec - (lookahead ? attackSec : 0));
-    const t1 = lookahead ? Math.max(t0, ev.tSec) : t0 + attackSec;
+    const anticipationSec = Math.max(lookahead ? attackSec : 0, lookaheadMs / 1000);
+    const anticipates = lookahead || lookaheadMs > 0;
+    const t0 = Math.max(0, ev.tSec - anticipationSec);
+    const t1 = anticipates ? Math.max(t0, ev.tSec) : t0 + attackSec;
     const t2 = Math.max(t1, ev.tSec + Math.max(0, ev.durationSec) + holdSec);
     const t3 = t2 + releaseSec;
 
