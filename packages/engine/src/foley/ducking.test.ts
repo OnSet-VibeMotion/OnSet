@@ -199,4 +199,28 @@ describe('event-driven sidechain BGM ducking', () => {
     expect(undisturbedDb - lateRiserDb).toBeGreaterThan(8.5);
     expect(Math.abs(recoveredDb - undisturbedDb)).toBeLessThan(0.1);
   });
+
+  it('adds opt-in 150ms voice look-ahead while preserving the legacy default sample-for-sample', () => {
+    const events: DuckEvent[] = [{ tSec: 1, durationSec: 0.2, kind: 'vo', duckDb: -12 }];
+    const legacy = buildDuckEnvelope(2 * SR, SR, events, { smoothMs: 0 });
+    const explicitZero = buildDuckEnvelope(2 * SR, SR, events, { smoothMs: 0, lookaheadMs: 0 });
+    expect(explicitZero).toEqual(legacy);
+
+    const ahead = buildDuckEnvelope(2 * SR, SR, events, { smoothMs: 0, lookaheadMs: 150 });
+    const at = (env: Float64Array, sec: number) => env[Math.round(sec * SR)]!;
+    expect(at(legacy, 0.9)).toBe(1); // Legacy 80ms VO attack has not started yet.
+    expect(at(ahead, 0.84)).toBe(1);
+    expect(at(ahead, 0.9)).toBeLessThan(1);
+    expect(at(ahead, 0.9)).toBeGreaterThan(10 ** (-12 / 20));
+    expect(at(ahead, 1)).toBeCloseTo(10 ** (-12 / 20), 12);
+
+    const withoutLegacyLookahead = buildDuckEnvelope(2 * SR, SR, events, {
+      smoothMs: 0,
+      lookahead: false,
+      lookaheadMs: 150,
+    });
+    expect(at(withoutLegacyLookahead, 0.9)).toBeLessThan(1);
+    expect(() => buildDuckEnvelope(SR, SR, events, { lookaheadMs: -1 })).toThrow(/lookaheadMs/);
+    expect(() => buildDuckEnvelope(SR, SR, events, { lookaheadMs: Number.NaN })).toThrow(/lookaheadMs/);
+  });
 });
