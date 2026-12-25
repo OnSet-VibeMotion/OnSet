@@ -1,7 +1,7 @@
 /**
  * Papercraft 折纸立体书（MIT）的目录数据、路径解析与运行文件清单。
  *
- * 源自 MIT 许可项目 xikhar/papercraft（v0.7.0）与 three@0.187.0，全部运行时库与光照预设
+ * 源自 MIT 许可项目 xikhar/papercraft（v0.8.1）与 three@0.187.0，全部运行时库与光照预设
  * 随客户端内置资产下发（assets/plugins/papercraft-styles/），零 CDN、不联网、开箱即用。
  */
 import path from 'node:path';
@@ -13,11 +13,11 @@ export const SourceID = 'papercraft';
 export const SourceName = 'Papercraft 折纸立体书（MIT）';
 export const PluginID = 'papercraft-styles';
 export const UpstreamRepo = 'xikhar/papercraft';
-export const UpstreamVersion = '0.7.0';
-export const PinnedCommit = '30e9aaff8aa244e2237f3ea8921952dcd2e8cda8';
+export const UpstreamVersion = '0.8.1';
+export const PinnedCommit = '0419b9c66057f4aa0a2a6e32846393755433b123';
 export const ThreeVersion = '0.187.0';
 export const LicenseName = 'MIT';
-export const PinnedVersion = 'papercraft@0.7.0';
+export const PinnedVersion = 'papercraft@0.8.1';
 export const PinnedStyleCount = 2;
 
 export type PapercraftMode = '2d' | '3d';
@@ -78,6 +78,8 @@ export const RuntimeFiles2D: readonly string[] = [
   'papercraft/lights.json',
   'papercraft/paperkit-2d.js',
   'papercraft/paper-motion.js',
+  'papercraft/paper-transitions.js',
+  'papercraft/paper-review.js',
   'papercraft/onset-papercraft-2d.js',
   'papercraft/template-2d.html',
 ];
@@ -87,6 +89,8 @@ export const RuntimeFiles3D: readonly string[] = [
   'papercraft/lights.json',
   'papercraft/paperkit-2d.js',
   'papercraft/paper-motion.js',
+  'papercraft/paper-transitions.js',
+  'papercraft/paper-review.js',
   'papercraft/paperkit-3d.js',
   'papercraft/paper-life.js',
   'papercraft/onset-papercraft-3d.js',

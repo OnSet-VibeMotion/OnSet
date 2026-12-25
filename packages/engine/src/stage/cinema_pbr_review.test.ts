@@ -20,6 +20,7 @@ beforeAll(async () => {
   const files = [
     'stage/contact-shadow.js',
     'stage/ibl-studio.js',
+    'stage/studio-config.js',
     'stage/pbr-materials.js',
     'stage/cinema-renderer.js',
     'stage/cinema-shaders.js',

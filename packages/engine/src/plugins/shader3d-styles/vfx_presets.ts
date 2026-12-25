@@ -26,6 +26,8 @@ export interface VfxPresetSpec {
   scale?: number;
   position?: [number, number, number];
   count?: number;
+  /** Optional offline mix cue; rendering never plays audio itself. */
+  soundCue?: string;
 }
 
 export interface VfxPrimitiveCatalogEntry {
@@ -143,6 +145,12 @@ export function validateVfxSpec(raw: unknown): VfxPresetSpec {
       throw new Error('VfxPresetSpec.count 必须是 4–256 之间的整数');
     }
     result.count = count;
+  }
+  if (obj.soundCue !== undefined) {
+    if (typeof obj.soundCue !== 'string' || !obj.soundCue.trim()) {
+      throw new Error('VfxPresetSpec.soundCue 必须是非空字符串');
+    }
+    result.soundCue = obj.soundCue.trim();
   }
   return result;
 }

@@ -1,9 +1,9 @@
 # Third-party mechanism-study notices
 
-The Wave 12 modules are original clean-room OnSet implementations. They reuse no
+The onset-fx modules are original clean-room OnSet implementations. They reuse no
 upstream source files, textures, models, shaders, or bundled Three.js copies.
-The following MIT projects were inspected read-only to understand high-level
-optical and procedural-thermal mechanisms.
+The following upstream projects and licenses are acknowledged for the read-only
+mechanism studies; no upstream source is bundled.
 
 ## kajukabla/three-cinematic-dof
 
@@ -30,6 +30,7 @@ THE SOFTWARE.
 
 ## maxliebscher/FireyJS
 
+PR #3: deterministic long-stack chimney/ship/factory/locomotive plume behavior.
 Copyright (c) 2026 Max Liebscher and FireyJS contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -49,3 +50,10 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+## SunneV/Eteru-ThreeJS-VFX
+
+Release `v2026.12.24` (2026-12-24), Apache-2.0.
+Upstream: https://github.com/SunneV/Eteru-ThreeJS-VFX
+Studied declarative `soundCue` metadata and the conservative `> 0.98` full-frame
+near-white-flash review guard. No upstream source, shaders or textures are bundled.

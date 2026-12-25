@@ -77,7 +77,7 @@ function snapshot(rig: FireRig): unknown {
 describe('procedural fire, ember, lava and thermal plume primitives', () => {
   it('is deterministic for every variant under out-of-order frames and seed changes', async () => {
     const mod = (await import(runtimeURL())) as FireModule;
-    expect(mod.FIRE_FX_VARIANTS).toEqual(['fire', 'embers', 'exhaust', 'lava']);
+    expect(mod.FIRE_FX_VARIANTS).toEqual(['fire', 'embers', 'exhaust', 'lava', 'coal', 'oil', 'steam']);
     const order = [90, 0, 45, 90, 12];
 
     for (const variant of mod.FIRE_FX_VARIANTS) {
@@ -104,7 +104,7 @@ describe('procedural fire, ember, lava and thermal plume primitives', () => {
       rig.reset();
       expect(snapshot(rig)).toEqual(expected.get(0));
       expect(rig.group.children.length).toBeGreaterThan(0);
-      if (variant === 'lava') expect(rig.points).toBeNull();
+      if (['lava', 'coal', 'oil', 'steam'].includes(variant)) expect(rig.points).toBeNull();
       else expect(rig.points).not.toBeNull();
       rig.dispose();
       sameSeed.dispose();

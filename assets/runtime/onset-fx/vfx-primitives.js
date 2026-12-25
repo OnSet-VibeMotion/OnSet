@@ -1,7 +1,7 @@
 /**
  * onset-fx/vfx-primitives.js — 声明式确定性 3D 程序化特效原语库（纯离线 Three.js ESM）。
  *
- * 设计参考：受 Apache-2.0 许可项目 SunneV/Eteru-ThreeJS-VFX 的声明式 VFX 原语架构启发，
+ * 设计参考：受 Apache-2.0 许可项目 SunneV/Eteru-ThreeJS-VFX v2026.12.24 的声明式 VFX 原语架构启发，
  * 专为片场 3D 场景与讲故事/科普赛道干净自研；所有几何、粒子与着色器状态均为 (t, seed) 闭式函数，
  * 乱序 seek 逐浮点位一致，零 Math.random()、零墙上时钟、零重复 shader-lib 拷贝。
  *
@@ -19,13 +19,15 @@ import {
   mulberry32,
   normalizedPhase,
   normalizeVfxSpec,
+  FULL_FRAME_WHITE_FLASH_LIMIT,
+  guardFullFrameWhiteFlash,
   SHOCKWAVE_GROUND_FRAG,
   smoothstep,
   VFX_PRIMITIVE_KINDS,
   VOLUMETRIC_MIST_FRAG,
 } from './vfx-shaders.js';
 
-export { DEFAULT_VFX_PALETTES, normalizeVfxSpec, VFX_PRIMITIVE_KINDS };
+export { DEFAULT_VFX_PALETTES, FULL_FRAME_WHITE_FLASH_LIMIT, guardFullFrameWhiteFlash, normalizeVfxSpec, VFX_PRIMITIVE_KINDS };
 
 function buildEnergyRing(spec) {
   const group = new THREE.Group();
@@ -364,10 +366,11 @@ export function createVfxPrimitive(rawSpec = {}) {
           : spec.kind === 'volumetric-mist'
             ? buildVolumetricMist(spec)
             : buildEnergyRing(spec);
+  built.group.userData.soundCue = spec.soundCue;
   built.group.position.set(spec.position[0], spec.position[1], spec.position[2]);
   built.group.scale.setScalar(spec.scale);
   built.seek(0);
-  return { group: built.group, kind: spec.kind, spec, seek: built.seek, update: built.seek, reset: () => built.seek(0), dispose: built.dispose };
+  return { group: built.group, kind: spec.kind, spec, soundCue: spec.soundCue, seek: built.seek, update: built.seek, reset: () => built.seek(0), dispose: built.dispose };
 }
 
 /** 将多条声明式 VfxPresetSpec 组合为统一确定性 3D 特效组。 */

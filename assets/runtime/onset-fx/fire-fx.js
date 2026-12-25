@@ -14,13 +14,16 @@ import {
 } from './fire-shaders.js';
 import { mulberry32 } from './vfx-shaders.js';
 
-export const FIRE_FX_VARIANTS = Object.freeze(['fire', 'embers', 'exhaust', 'lava']);
+export const FIRE_FX_VARIANTS = Object.freeze(['fire', 'embers', 'exhaust', 'lava', 'coal', 'oil', 'steam']);
 
 const PALETTES = Object.freeze({
   fire: ['#a8230a', '#ff6b18', '#fff1b8'],
   embers: ['#7c1808', '#ff7b1c', '#fff3c4'],
   exhaust: ['#163d9f', '#71c7ff', '#fff3d4'],
   lava: ['#9f1607', '#ff5b0b', '#fff0a0'],
+  coal: ['#171a1d', '#3c4247', '#3c4247'],
+  oil: ['#202126', '#515159', '#515159'],
+  steam: ['#827f78', '#c6c0b4', '#c6c0b4'],
 });
 
 const finite = (value, fallback) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
@@ -36,7 +39,9 @@ function thermalUniforms(variant, palette, intensity) {
     uTime: { value: 0 },
     uSeed: { value: 0 },
     uIntensity: { value: intensity },
-    uKind: { value: variant === 'exhaust' ? 1 : 0 },
+    uKind: { value: ['coal', 'oil', 'steam'].includes(variant) ? 2 : variant === 'exhaust' ? 1 : 0 },
+    uWind: { value: new THREE.Vector2(0.55, 0.08) },
+    uSteam: { value: variant === 'steam' ? 1 : 0 },
     uEdge: { value: new THREE.Color(palette[0]) },
     uBody: { value: new THREE.Color(palette[1] || palette[0]) },
     uCore: { value: new THREE.Color(palette[2] || '#fff3cf') },
@@ -188,13 +193,13 @@ export function createFireFx(options = {}) {
   const variant = FIRE_FX_VARIANTS.includes(options.variant) ? options.variant : 'fire';
   const seed = Math.floor(finite(options.seed, 1337)) >>> 0;
   const intensity = clamp(finite(options.intensity, 1), 0, 4);
-  const size = vector3(options.size, variant === 'exhaust' ? [1.4, 4.8, 1.4] : [2.2, 3.6, 2.2]).map(
-    (value) => clamp(Math.abs(value), 0.05, 100),
-  );
+  const isStack = ['coal', 'oil', 'steam'].includes(variant);
+  const fallbackSize = variant === 'exhaust' ? [1.4, 4.8, 1.4] : isStack ? [7.5, 120, 6] : [2.2, 3.6, 2.2];
+  const size = vector3(options.size, fallbackSize).map((value) => clamp(Math.abs(value), 0.05, 1000));
   const position = vector3(options.position, [0, 0, 0]);
   const palette = Array.isArray(options.palette) && options.palette.length >= 2 ? options.palette : PALETTES[variant];
-  const defaultCount = variant === 'embers' ? 96 : variant === 'lava' ? 0 : variant === 'exhaust' ? 56 : 36;
-  const emberCount = Math.round(clamp(finite(options.emberCount, defaultCount), 0, 256));
+  const defaultCount = variant === 'embers' ? 96 : variant === 'lava' || isStack ? 0 : variant === 'exhaust' ? 56 : 36;
+  const emberCount = isStack ? 0 : Math.round(clamp(finite(options.emberCount, defaultCount), 0, 256));
   const group = new THREE.Group();
   group.name = `onset_fire_fx_${variant}`;
   group.position.set(position[0], position[1], position[2]);
@@ -204,6 +209,10 @@ export function createFireFx(options = {}) {
     ? buildLava(size, palette, intensity)
     : buildVolume(variant, size, palette, intensity * (variant === 'embers' ? 0.24 : 1));
   group.add(main.mesh);
+  if (isStack) {
+    const wind = vector3(options.wind, [11, 0, 1]);
+    main.material.uniforms.uWind.value.set(wind[0] * 0.035, wind[2] * 0.035);
+  }
   const embers = buildEmbers(emberCount, size, palette, intensity, seed);
   if (embers) group.add(embers.points);
   const materials = embers ? [main.material, embers.material] : [main.material];
@@ -217,7 +226,13 @@ export function createFireFx(options = {}) {
     }
     return getState();
   };
-  const getState = () => ({ variant, seed, timeSeconds, intensity, emberCount });
+  const getState = () => ({
+    variant,
+    seed,
+    timeSeconds,
+    intensity: isStack ? main.material.uniforms.uIntensity.value : intensity,
+    emberCount,
+  });
   const reset = () => seek(0);
   const dispose = () => {
     main.geometry.dispose();
