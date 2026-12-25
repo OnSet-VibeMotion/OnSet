@@ -16,6 +16,7 @@ import './audition_cmd';
 import './audio';
 import './audio_mix';
 import './blink_map_cmd';
+import './blender_cmd';
 import './brand_bumper_cmd';
 import './brandkit_cmd';
 import './collect_cmd';
