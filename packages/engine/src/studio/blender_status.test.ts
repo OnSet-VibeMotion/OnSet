@@ -8,6 +8,23 @@ import { startStudio, studioRequest, tempDir } from './testsupport';
 const checkedAt = () => new Date('2026-12-24T00:00:00.000Z');
 const launchError = (code: string) => Object.assign(new Error(code), { code });
 
+function pathCandidate() {
+  const directory = tempDir();
+  const platform = process.platform;
+  const executable = path.join(directory, platform === 'win32' ? 'blender.exe' : 'blender');
+  fs.writeFileSync(executable, '', { mode: 0o755 });
+  return { directory, executable, platform };
+}
+
+function standardCandidate(platform: NodeJS.Platform): { file: string; env: NodeJS.ProcessEnv } {
+  if (platform === 'darwin') return { file: '/Applications/Blender.app/Contents/MacOS/Blender', env: {} };
+  if (platform === 'win32') {
+    const root = 'C:\\Users\\test\\AppData\\Local';
+    return { file: path.win32.join(root, 'Blender Foundation', 'Blender', 'blender.exe'), env: { LOCALAPPDATA: root } };
+  }
+  return { file: '/usr/bin/blender', env: {} };
+}
+
 afterEach(() => setBlenderStatusProbeForTesting());
 
 describe('standalone Blender probe', () => {
@@ -32,6 +49,20 @@ describe('standalone Blender probe', () => {
       checked_at: '2026-12-24T00:00:00.000Z',
       fallback: 'threejs-cinema-pbr',
     });
+  });
+
+  it('resolves PATH candidates with the selected environment', async () => {
+    const { directory, executable, platform } = pathCandidate();
+    const run = vi.fn().mockResolvedValue('Blender 4.5.1');
+    const status = await probeBlender({
+      env: { PATH: directory },
+      platform,
+      exists: () => false,
+      run,
+    });
+
+    expect(run).toHaveBeenCalledExactlyOnceWith(executable);
+    expect(status).toMatchObject({ state: 'installed', source: 'path', executable, version: '4.5.1' });
   });
 
   it.each([
@@ -77,6 +108,26 @@ describe('standalone Blender probe', () => {
     expect(status).toMatchObject({ state: 'installed', source: 'standard', executable: app, version: '4.2.3' });
   });
 
+  it('continues past an unsupported PATH install to a supported standard install', async () => {
+    const { directory, executable: pathExecutable, platform } = pathCandidate();
+    const standard = standardCandidate(platform);
+    const app = standard.file;
+    const run = vi.fn(async (file: string) => {
+      if (file === pathExecutable) return 'Blender 3.6.0';
+      if (file === app) return 'Blender 4.5.0';
+      throw launchError('ENOENT');
+    });
+    const status = await probeBlender({
+      env: { PATH: directory, ...standard.env },
+      platform,
+      exists: (file) => file === app,
+      run,
+    });
+
+    expect(run.mock.calls.map(([file]) => file)).toEqual([pathExecutable, app]);
+    expect(status).toMatchObject({ state: 'installed', source: 'standard', executable: app, version: '4.5.0' });
+  });
+
   it('discovers versioned Windows installation directories, newest first', async () => {
     const foundation = 'C:\\Program Files\\Blender Foundation';
     const executable = path.win32.join(foundation, 'Blender 4.10', 'blender.exe');
@@ -102,9 +153,10 @@ describe('standalone Blender probe', () => {
     });
     expect(missing).toMatchObject({ state: 'missing', installed: false, executable: null });
 
+    const { directory, platform } = pathCandidate();
     const denied = await probeBlender({
-      env: {},
-      platform: 'linux',
+      env: { PATH: directory },
+      platform,
       exists: () => false,
       run: async () => {
         throw launchError('EACCES');
@@ -113,10 +165,11 @@ describe('standalone Blender probe', () => {
     expect(denied).toMatchObject({ state: 'unsupported', installed: false });
     expect(denied.message).toContain('EACCES');
 
-    const app = '/Applications/Blender.app/Contents/MacOS/Blender';
+    const standard = standardCandidate(platform);
+    const app = standard.file;
     const recovered = await probeBlender({
-      env: {},
-      platform: 'darwin',
+      env: { PATH: directory, ...standard.env },
+      platform,
       exists: (file) => file === app,
       run: async (file) => {
         if (file !== app) throw launchError('EACCES');
@@ -125,6 +178,20 @@ describe('standalone Blender probe', () => {
     });
     expect(recovered).toMatchObject({ state: 'installed', executable: app, version: '4.5.0' });
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'preserves timeout diagnostics when SIGTERM terminates the child',
+    async () => {
+      const executable = path.join(tempDir(), 'sigterm-blender');
+      fs.writeFileSync(executable, '#!/usr/bin/env node\nsetInterval(() => {}, 1000);\n', { mode: 0o755 });
+
+      const started = Date.now();
+      const status = await probeBlender({ env: { BLENDER_EXE: executable }, timeoutMs: 2_000, killGraceMs: 100 });
+      expect(Date.now() - started).toBeLessThan(6_000);
+      expect(status).toMatchObject({ state: 'unsupported', installed: false });
+      expect(status.message).toContain('已终止探测');
+    },
+  );
 
   it.skipIf(process.platform === 'win32')(
     'bounds a SIGTERM-ignoring real child and preserves normal execution',

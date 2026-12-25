@@ -19,11 +19,12 @@ Use `blender` when it is on `PATH`; otherwise invoke the installed executable di
 The built-in integration uses Blender's own command line; no OnSet-specific adapter is required. The optional upstream full package also exposes its `run_in_blender.py` runner. In either workflow, inspect output as well as process status, use a new process for each invocation, and open the newly saved file in the next step.
 
 ```bash
-blender --background --factory-startup --python scene.py
-blender --background input.blend --python edit.py
+blender --background --factory-startup --python-exit-code 1 --python scene.py
+blender --background input.blend --python-exit-code 1 --python edit.py
 ```
 
 - `--background` runs without opening Blender's UI; EEVEE still needs a working headless graphics context.
+- `--python-exit-code 1` must precede `--python` so a Python exception exits nonzero instead of looking like a successful render.
 - `--factory-startup` bypasses customized startup state. Have `scene.py` clear default objects when the scene must start empty.
 - `input.blend` opens an existing scene; never overwrite the only source copy.
 - Each Python script must save its own output with `bpy.ops.wm.save_as_mainfile(filepath=...)`. Later commands must open that saved file because prior process memory is gone.

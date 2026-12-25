@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { lookPath, MissingToolError } from '../envutil';
 import { methodNotAllowed, writeError, writeJSON } from './http';
 
 export const MinimumBlenderVersion = '4.2.0';
@@ -66,6 +67,7 @@ function versionAtLeast(version: string, minimum = MinimumBlenderVersion): boole
 function runVersion(executable: string, timeoutMs = 8_000, killGraceMs = 1_000): Promise<string> {
   return new Promise((resolve, reject) => {
     let settled = false;
+    let timedOut = false;
     let terminateTimer: NodeJS.Timeout | undefined;
     let killTimer: NodeJS.Timeout | undefined;
     const finish = (error: Error | null, output = '') => {
@@ -81,7 +83,11 @@ function runVersion(executable: string, timeoutMs = 8_000, killGraceMs = 1_000):
       ['--version'],
       { windowsHide: true, maxBuffer: 64 * 1024 },
       (error, out, err) => {
-        finish(error, `${out}\n${err}`);
+        const timeout =
+          timedOut && error
+            ? Object.assign(new Error(`Blender --version exceeded ${timeoutMs}ms`), { code: 'ETIMEDOUT' })
+            : null;
+        finish(timeout ?? error, `${out}\n${err}`);
       },
     );
     const kill = (signal: NodeJS.Signals) => {
@@ -92,6 +98,7 @@ function runVersion(executable: string, timeoutMs = 8_000, killGraceMs = 1_000):
       }
     };
     terminateTimer = setTimeout(() => {
+      timedOut = true;
       kill('SIGTERM');
       killTimer = setTimeout(() => {
         kill('SIGKILL');
@@ -162,14 +169,26 @@ function baseStatus(options: BlenderProbeOptions): BlenderStatus {
 /** Probe --version only: fast, headless and safe without a project or graphics context. */
 export async function probeBlender(options: BlenderProbeOptions = {}): Promise<BlenderStatus> {
   const status = baseStatus(options);
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
   const run = options.run ?? ((file: string) => runVersion(file, options.timeoutMs, options.killGraceMs));
   const exists = options.exists ?? fs.existsSync;
   let launchFailure: string | null = null;
+  let unsupported: BlenderStatus | null = null;
   for (const candidate of candidates(options)) {
     if (candidate.source === 'standard' && !exists(candidate.file)) continue;
+    let executable = candidate.file;
+    if (candidate.source === 'path') {
+      try {
+        executable = lookPath(candidate.file, env.PATH ?? '', platform, env.PATHEXT ?? '');
+      } catch (cause) {
+        if (cause instanceof MissingToolError) continue;
+        throw cause;
+      }
+    }
     let output = '';
     try {
-      output = await run(candidate.file);
+      output = await run(executable);
     } catch (cause) {
       const code = (cause as NodeJS.ErrnoException | undefined)?.code;
       if (code !== 'ENOENT') launchFailure ??= code ?? 'UNKNOWN';
@@ -177,12 +196,15 @@ export async function probeBlender(options: BlenderProbeOptions = {}): Promise<B
     }
     const match = /Blender\s+(\d+\.\d+(?:\.\d+)?)/i.exec(output);
     status.installed = true;
-    status.executable = candidate.file;
+    status.supported = false;
+    status.version = null;
+    status.executable = executable;
     status.source = candidate.source;
     if (!match) {
       status.state = 'unsupported';
       status.message = '找到了 Blender，但无法识别版本。请安装 4.2 或更新版本，或用 BLENDER_EXE 指定程序。';
-      return status;
+      unsupported ??= { ...status };
+      continue;
     }
     status.version = match[1]!;
     status.supported = versionAtLeast(status.version);
@@ -190,8 +212,10 @@ export async function probeBlender(options: BlenderProbeOptions = {}): Promise<B
     status.message = status.supported
       ? `Blender ${status.version} 已就绪；它是可选项，不影响其他制作功能。`
       : `Blender ${status.version} 低于支持的 ${MinimumBlenderVersion}；请升级，或继续使用 Three.js 回退。`;
-    return status;
+    if (status.supported) return status;
+    unsupported ??= { ...status };
   }
+  if (unsupported) return unsupported;
   if (launchFailure) {
     status.state = 'unsupported';
     status.message =

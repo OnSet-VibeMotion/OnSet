@@ -117,6 +117,7 @@ describe('blender-3d-styles curated MIT catalog and offline packaging', () => {
     }
     expect(core).toContain('blender --version');
     expect(core).toContain('blender --background');
+    expect(core.match(/--python-exit-code 1 --python/g)).toHaveLength(2);
     expect(lookdev).toContain('blender --version');
     expect(generated).toContain('blender --version');
   });
