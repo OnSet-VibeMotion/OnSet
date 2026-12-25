@@ -15,11 +15,14 @@ description: 本片的整片风格「{{.Style.CN}} {{.Style.EN}}」，来自 lem
 {{- if .Style.ThreeJS}}
 | `node_modules/three/` | demo 用到的 three.js（随风格库锁定的版本） |
 {{- end}}
-| `ATTRIBUTION.md`、`LICENSE` | 来源与许可 |
+| `ATTRIBUTION.md`、`LICENSE`、`LICENSES/`、`REUSE.toml` | 来源、各类内容的许可与完整许可文本 |
 
 ## 给制作的说明（定方案、备素材时读）
 
 - 先写 `treatment.md`，再看 `DEMO.md` 与 `demo/`：demo 只用来学技法（引擎、笔触、rig、shader），不借它的故事、结构、镜头、道具和时间线。以真实素材为本的风格（剪辑与纪实、实证影像）例外：先按 STYLE.md 收集并登记素材，再写 treatment。
+{{- if .Style.NeedsImage}}
+- **这种风格需要图像生成工具，或用户提供的等效图片。** 定方案时先确认用哪种；两者都没有就明确说明这种风格无法开工，不要用代码画人物或插画替身。先问用户是否有自己的角色、产品或品牌素材；需要生成时，生成前说明数量与内容，按本片题材制作并登记到影片 CREDITS，不能复用 demo 的生成图片。
+{{- end}}
 - STYLE.md 点名的字体不随风格库下发，按制作提示词「整片风格」一节的办法从 Google Fonts 取。`core/fonts/` 里的中文展示字体只有约 200 个字，不能用于中文正文。
 - STYLE.md 的 Sound palette 只作为选曲方向的参考；风格库自带的配乐工具没有接入。
 

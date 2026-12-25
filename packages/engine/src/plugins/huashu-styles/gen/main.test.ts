@@ -5,8 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { marshalIndent } from '../../../gojson';
-import { buildCatalog, defaultCatalogPath, generateCatalog } from './main';
+import { buildCatalog, catalogJSON, defaultCatalogPath, generateCatalog } from './main';
 
 const hasGit = spawnSync('sh', ['-c', 'command -v git']).status === 0;
 const src = process.env.ONSET_HUASHU_SRC ?? '';
@@ -18,7 +17,14 @@ describe('generateCatalog', () => {
 
   it.skipIf(!hasGit)('rejects a checkout that is not at the pinned commit', () => {
     const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-huashu-gen-'));
-    const env = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_GLOBAL: '/dev/null' };
+    const env = {
+      ...process.env,
+      GIT_AUTHOR_NAME: 't',
+      GIT_AUTHOR_EMAIL: 't@t',
+      GIT_COMMITTER_NAME: 't',
+      GIT_COMMITTER_EMAIL: 't@t',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+    };
     execFileSync('git', ['init', '-q'], { cwd: repo, env });
     execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'x'], { cwd: repo, env });
     const out = path.join(repo, 'catalog.json');
@@ -29,6 +35,6 @@ describe('generateCatalog', () => {
 
   it.skipIf(src === '')('matches the pinned checkout byte-for-byte', () => {
     if (process.env.ONSET_UPDATE_GOLDEN === '1') generateCatalog(src);
-    expect(fs.readFileSync(defaultCatalogPath(), 'utf8')).toBe(marshalIndent(buildCatalog(src)) + '\n');
+    expect(fs.readFileSync(defaultCatalogPath(), 'utf8')).toBe(catalogJSON(buildCatalog(src)));
   });
 });

@@ -1,6 +1,9 @@
 # 来源
 
 - 风格：{{.Style.CN}} · {{.Style.EN}}（`{{.Style.Slug}}`）
+{{- if .Style.By}}
+- 风格署名：{{.Style.EN}} by [{{.Style.By.Name}}]({{.Style.By.URL}}), in Lemo-Opuscar by Lemomo (LemoLab)
+{{- end}}
 - 风格库：lemo-opuscar，作者 LemoLab，{{.Repo}}
 - commit：`{{.Commit}}`
 - 安装方式：`onset film-style use {{.Style.Slug}}`，从固定 commit 拷贝，不跟随上游 main
@@ -9,6 +12,7 @@
 
 - `styles/{{.Style.Slug}}/` 下的 `STYLE.md`、`style.json`、`DEMO.md`、`poster.jpg` 与 `demo/` 源码，原样拷贝
 - 风格库的 `core/lib.js`、`core/three/`、`core/post/`、`core/fonts/`，原样拷贝
+- 根目录的 `LICENSE`、`LICENSES/` 与 `REUSE.toml`：许可规则、完整许可文本与逐文件许可信息
 {{- if .Style.ThreeJS}}
 - 风格库 `node_modules/three/` 的 `build/` 与 `examples/jsm/`（three.js，MIT）
 {{- end}}
@@ -25,7 +29,8 @@
 
 ## 许可
 
-- 代码与文档：MIT（见 `LICENSE`）
-- demo 片及其画面：CC BY 4.0，复用时署名 LemoLab 并链接上游仓库，说明改动
-- demo 里的第三方素材：各自的许可，见 `demo/CREDITS`
-- 用这套风格做出的片子归制作者所有，不需要署名
+- 代码及随代码的数据、配置与小素材：MIT（完整文本见 `LICENSES/MIT.txt`）
+- Markdown 文档与图像生成提示词：CC BY-NC 4.0（完整文本见 `LICENSES/CC-BY-NC-4.0.txt`）。上游另授予为制作自己的商业或客户影片而阅读、遵循、复制与改编文档，并把原文或改编版纳入该影片交付项目文件的许可；其他商业传播按 `LICENSE` 办理
+- demo 成片、海报与截图中由上游授权的部分：CC BY 4.0（完整文本见 `LICENSES/CC-BY-4.0.txt`）。复用时署名 LemoLab{{if .Style.By}}与 {{.Style.By.Name}}{{end}}、链接上游仓库与许可并说明改动
+- demo 里的第三方素材、字体、模型与数据：各自保留原许可与署名要求，见 `demo/CREDITS`、`REUSE.toml` 和相邻许可文件；Clawd、第三方商标与部分配音不在上游许可范围内
+- 用这套风格做出的片子（包括商业片）归制作者所有，不需要署名；片中所用第三方素材仍按各自许可办理
