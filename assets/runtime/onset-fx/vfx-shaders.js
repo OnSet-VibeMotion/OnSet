@@ -180,12 +180,15 @@ export function guardFullFrameWhiteFlash(frame, { limit = FULL_FRAME_WHITE_FLASH
     coverage = clamp01(frame);
   } else if (frame && Number.isFinite(frame.length) && frame.length >= 4) {
     let white = 0;
+    let visible = 0;
     const pixels = Math.floor(frame.length / 4);
     for (let i = 0; i < pixels; i++) {
       const at = i * 4;
-      if (frame[at + 3] > 0 && frame[at] >= whiteLevel && frame[at + 1] >= whiteLevel && frame[at + 2] >= whiteLevel) white++;
+      if (frame[at + 3] === 0) continue;
+      visible++;
+      if (frame[at] >= whiteLevel && frame[at + 1] >= whiteLevel && frame[at + 2] >= whiteLevel) white++;
     }
-    coverage = pixels ? white / pixels : 0;
+    coverage = visible ? white / visible : 0;
   }
   const blocked = coverage > limit;
   return { ok: !blocked, blocked, whiteCoverage: coverage, intensityScale: blocked ? 0 : 1 };

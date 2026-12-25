@@ -94,6 +94,26 @@ describe('FireyJS PR #3 deterministic long-stack plumes', () => {
     expect(shader).toContain('if (uKind < 1.5) color = mix(color, uCore');
   });
 
+  it('preserves black tints, intensity clamps, and public rig state through updates', () => {
+    for (const tint of [0, '#000000']) {
+      const plume = plumeModule.createStackPlume({ tint });
+      expect(plume.materials[0].uniforms.uEdge.value.getHex()).toBe(0);
+      plume.set({ density: 0.6 });
+      expect(plume.materials[0].uniforms.uIntensity.value).toBe(0.6);
+      expect(plume.rigs[0].getState().intensity).toBe(0.6);
+      expect(plume.rigs[0].seek(2).intensity).toBe(0.6);
+      plume.dispose();
+    }
+    const clamped = plumeModule.createStackPlume({ density: 2, stacks: [{ strength: 3 }] });
+    expect(clamped.materials[0].uniforms.uIntensity.value).toBe(4);
+    clamped.set({});
+    expect(clamped.materials[0].uniforms.uIntensity.value).toBe(4);
+    clamped.set({ wind: [2, 0, 3] });
+    expect(clamped.materials[0].uniforms.uIntensity.value).toBe(4);
+    expect(clamped.rigs[0].getState().intensity).toBe(4);
+    clamped.dispose();
+  });
+
   it('uses a Three camera only for deterministic back-to-front stack ordering', () => {
     const plume = plumeModule.createStackPlume({
       stacks: [{ position: [0, 0, 0] }, { position: [0, 0, -10] }],
@@ -135,5 +155,9 @@ describe('Eteru v2026.12.24 sound cues and full-frame flash guard', () => {
     pixels.set([0, 0, 0], 98 * 4);
     expect(vfx.guardFullFrameWhiteFlash(pixels).whiteCoverage).toBe(0.98);
     expect(vfx.guardFullFrameWhiteFlash(pixels).blocked).toBe(false);
+    const transparent = new Uint8Array(100 * 4);
+    for (let i = 0; i < 97; i++) transparent.set([255, 255, 255, 255], i * 4);
+    expect(vfx.guardFullFrameWhiteFlash(transparent)).toMatchObject({ whiteCoverage: 1, blocked: true });
+    expect(vfx.guardFullFrameWhiteFlash(new Uint8Array(16))).toMatchObject({ whiteCoverage: 0, blocked: false });
   });
 });

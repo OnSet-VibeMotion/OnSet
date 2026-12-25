@@ -20,7 +20,8 @@ export function deriveSidecarUrl(modelUrl) {
   const value = modelUrl.trim();
   if (/^(?:blob|data):/i.test(value)) return null;
   const clean = value.split('#')[0].split('?')[0];
-  const match = clean.match(/\.(?:glb|gltf|js|mjs)$/i);
+  const authority = clean.match(/^(?:[a-z][a-z\d+.-]*:)?\/\/[^/]*/i)?.[0] || '';
+  const match = clean.slice(authority.length).match(/\.(?:glb|gltf|js|mjs)$/i);
   if (!match) return null;
   const stem = clean.slice(0, -match[0].length);
   if (!stem || /(?:^|\/)$/.test(stem) || /(?:^|\/)\.?$/i.test(stem)) return null;

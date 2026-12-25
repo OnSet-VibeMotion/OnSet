@@ -9,13 +9,22 @@ function rootOf(object) {
   return root;
 }
 
-function isVisible(object, camera) {
-  for (let node = object; node; node = node.parent) {
-    if (node.visible === false) return false;
-    if (node.layers && camera.layers && !node.layers.test(camera.layers)) return false;
+function visibleMaterialGroups(mesh) {
+  if (!Array.isArray(mesh.material)) {
+    return mesh.material && mesh.material.visible !== false
+      ? [{ start: 0, count: Infinity, material: mesh.material }]
+      : [];
   }
-  const materials = Array.isArray(object?.material) ? object.material : [object?.material];
-  return materials.every((material) => !material || material.visible !== false);
+  return (mesh.geometry?.groups || []).flatMap((group) => {
+    const material = mesh.material[group.materialIndex];
+    return material && material.visible !== false ? [{ ...group, material }] : [];
+  });
+}
+
+function isVisible(object, camera) {
+  for (let node = object; node; node = node.parent) if (node.visible === false) return false;
+  if (object?.layers && camera.layers && !object.layers.test(camera.layers)) return false;
+  return !object?.material || visibleMaterialGroups(object).length > 0;
 }
 
 function named(object) {
@@ -42,13 +51,55 @@ function segmentHitsBox(start, end, box) {
   return hi >= 0 && lo <= 1;
 }
 
+function segmentHitsTriangle(start, end, a, b, c, material) {
+  const dx = end.x - start.x, dy = end.y - start.y, dz = end.z - start.z;
+  const e1x = b[0] - a[0], e1y = b[1] - a[1], e1z = b[2] - a[2];
+  const e2x = c[0] - a[0], e2y = c[1] - a[1], e2z = c[2] - a[2];
+  const px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x;
+  const det = e1x * px + e1y * py + e1z * pz;
+  const side = material.side ?? 0;
+  if (Math.abs(det) < 1e-10 || (side === 0 && det < 0) || (side === 1 && det > 0)) return false;
+  const tx = start.x - a[0], ty = start.y - a[1], tz = start.z - a[2];
+  const u = (tx * px + ty * py + tz * pz) / det;
+  if (u < 0 || u > 1) return false;
+  const qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x;
+  const v = (dx * qx + dy * qy + dz * qz) / det;
+  if (v < 0 || u + v > 1) return false;
+  const distance = (e2x * qx + e2y * qy + e2z * qz) / det;
+  return distance >= 0 && distance <= 1;
+}
+
+function segmentHitsGeometry(mesh, start, end) {
+  const geometry = mesh.geometry;
+  const position = geometry.attributes?.position;
+  if (!position) return false;
+  const index = geometry.index;
+  const draw = geometry.drawRange || { start: 0, count: Infinity };
+  const vertex = (offset) => {
+    const at = index ? index.getX(offset) : offset;
+    return [position.getX(at), position.getY(at), position.getZ(at)];
+  };
+  for (const group of visibleMaterialGroups(mesh)) {
+    const from = Math.max(0, group.start, draw.start);
+    const to = Math.min(index ? index.count : position.count, group.start + group.count, draw.start + draw.count);
+    for (let offset = from; offset + 2 < to; offset += 3) {
+      if (segmentHitsTriangle(start, end, vertex(offset), vertex(offset + 1), vertex(offset + 2), group.material)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function blockerBetween(mesh, start, end) {
   if (!mesh?.isMesh || !mesh.geometry) return false;
   const geometry = mesh.geometry;
   if (!geometry.boundingBox && geometry.computeBoundingBox) geometry.computeBoundingBox();
   if (!geometry.boundingBox) return false;
   const inverse = mesh.matrixWorld.clone().invert();
-  return segmentHitsBox(start.clone().applyMatrix4(inverse), end.clone().applyMatrix4(inverse), geometry.boundingBox);
+  const localStart = start.clone().applyMatrix4(inverse);
+  const localEnd = end.clone().applyMatrix4(inverse);
+  return segmentHitsBox(localStart, localEnd, geometry.boundingBox) && segmentHitsGeometry(mesh, localStart, localEnd);
 }
 
 /**
@@ -96,7 +147,6 @@ export function checkSightlines(camera, targets = {}, occluders = []) {
     }
     let blockedBy = null;
     for (const root of occluders) {
-      if (!isVisible(root, camera)) continue;
       root.traverse((mesh) => {
         if (!blockedBy && mesh.isMesh && isVisible(mesh, camera) && blockerBetween(mesh, start, point)) blockedBy = mesh;
       });
@@ -109,20 +159,35 @@ export function checkSightlines(camera, targets = {}, occluders = []) {
 
 /** Compare the loop boundary without confusing an intentional in-shot cut with a bad seam. */
 export function checkLoopSeam(evalFn, { duration = 10, positionTolerance = 0.02, angleTolerance = 0.02 } = {}) {
-  const first = evalFn(0) || {};
+  const initial = evalFn(0) || {};
+  const first = {
+    ...initial,
+    pos: Array.isArray(initial.pos) ? [...initial.pos] : initial.pos ? { ...initial.pos } : initial.pos,
+  };
   const last = evalFn(duration) || {};
   const issues = [];
-  const position = (state) => state.pos || (state.x != null ? state : null);
+  const position = (state) => state.pos || (state.x != null || state.y != null || state.z != null ? state : null);
+  const components = (value) => Array.isArray(value)
+    ? [value[0] ?? 0, value[1] ?? 0, value[2] ?? 0]
+    : [value.x ?? 0, value.y ?? 0, value.z ?? 0];
   const a = position(first);
   const b = position(last);
   if (a && b) {
-    const av = Array.isArray(a) ? a : [a.x || 0, a.y || 0, a.z || 0];
-    const bv = Array.isArray(b) ? b : [b.x || 0, b.y || 0, b.z || 0];
-    const delta = Math.hypot(...av.map((value, index) => bv[index] - value));
-    if (delta > positionTolerance) issues.push({ kind: 'pos', delta, seam: true });
+    const av = components(a);
+    const bv = components(b);
+    if (![...av, ...bv].every(finite)) {
+      issues.push({ kind: 'pos', delta: Infinity, seam: true });
+    } else {
+      const delta = Math.hypot(...av.map((value, index) => bv[index] - value));
+      if (delta > positionTolerance) issues.push({ kind: 'pos', delta, seam: true });
+    }
   }
   for (const field of ['yaw', 'azim', 'pitchDeg', 'dist']) {
     if (first[field] == null || last[field] == null) continue;
+    if (!finite(first[field]) || !finite(last[field])) {
+      issues.push({ kind: field, delta: Infinity, seam: true });
+      continue;
+    }
     const raw = Math.abs(last[field] - first[field]);
     const delta = field === 'yaw' || field === 'azim' ? Math.abs(Math.atan2(Math.sin(raw), Math.cos(raw))) : raw;
     if (delta > angleTolerance) issues.push({ kind: field, delta, seam: true });

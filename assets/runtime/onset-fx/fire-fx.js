@@ -226,7 +226,13 @@ export function createFireFx(options = {}) {
     }
     return getState();
   };
-  const getState = () => ({ variant, seed, timeSeconds, intensity, emberCount });
+  const getState = () => ({
+    variant,
+    seed,
+    timeSeconds,
+    intensity: isStack ? main.material.uniforms.uIntensity.value : intensity,
+    emberCount,
+  });
   const reset = () => seek(0);
   const dispose = () => {
     main.geometry.dispose();

@@ -47,11 +47,11 @@ export function resolveWebShadowDefaults(viewer = {}, { includeHeavy = true } = 
   return result;
 }
 
-export function applyWebShadowDefaults(renderer, viewer = {}, options = {}) {
+export function applyWebShadowDefaults(renderer, viewer = {}, options = {}, light = null) {
   const settings = resolveWebShadowDefaults(viewer, options);
-  if (settings.shadowIntensity !== undefined && renderer?.shadowMap) {
-    renderer.shadowMap.enabled = settings.shadowMaps !== 'off' && settings.shadowIntensity > 0;
-    renderer.shadowMap.intensity = settings.shadowIntensity;
+  if (settings.shadowIntensity !== undefined) {
+    if (renderer?.shadowMap) renderer.shadowMap.enabled = settings.shadowMaps !== 'off' && settings.shadowIntensity > 0;
+    if (light?.shadow) light.shadow.intensity = settings.shadowIntensity;
   }
   if (settings.shadowMaps === 'off' && renderer?.shadowMap) renderer.shadowMap.enabled = false;
   return settings;

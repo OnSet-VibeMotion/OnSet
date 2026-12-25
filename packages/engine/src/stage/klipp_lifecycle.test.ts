@@ -52,8 +52,9 @@ function sequence(
     { camera: 'a', hold: 1 },
     { camera: 'b', hold: 9 },
   ],
+  name = 'sequence',
 ) {
-  const result = new wrapped.SequencerCamera('sequence', { instructions, defaultBlend: cut() });
+  const result = new wrapped.SequencerCamera(name, { instructions, defaultBlend: cut() });
   result.children.add(fixed('a', 1));
   result.children.add(fixed('b', 2));
   return result;
@@ -119,6 +120,34 @@ describe('Klipp PR #236 nested-group replay', () => {
     expect(inner.children.activeCameraName).toBe('a');
     expect(inner.sequence.held).toBe(0);
   });
+
+  it('restarts every positively weighted sequence when a mix reactivates', () => {
+    const klipp = new raw.Klipp({ defaultBlend: cut() });
+    const first = sequence(undefined, 'first');
+    const second = sequence(undefined, 'second');
+    const outer = new wrapped.MixingCamera('outer', {
+      weights: { first: 0.6, second: 0.4 },
+      standbyUpdate: 'always',
+    });
+    outer.children.add(first);
+    outer.children.add(second);
+    klipp.add(fixed('game', 9));
+    klipp.add(outer);
+    klipp.update(0);
+    klipp.update(1);
+    klipp.update(1);
+    expect(first.children.activeCameraName).toBe('b');
+    expect(second.children.activeCameraName).toBe('b');
+
+    outer.active = false;
+    klipp.update(0);
+    outer.active = true;
+    klipp.update(0);
+    expect(first.children.activeCameraName).toBe('a');
+    expect(second.children.activeCameraName).toBe('a');
+    expect(first.sequence).toEqual({ index: 0, held: 0 });
+    expect(second.sequence).toEqual({ index: 0, held: 0 });
+  });
 });
 
 describe('Klipp PR #235 ClearShot blend lock', () => {
@@ -168,5 +197,36 @@ describe('Klipp PR #235 ClearShot blend lock', () => {
     recovery.a.camera.active = false;
     recovery.klipp.update(0.25);
     expect(recovery.group.children.activeCameraName).toBe('b');
+  });
+
+  it('lets legacy holdSeconds occlusion recovery bypass only the ancestor blend lock', () => {
+    const klipp = new raw.Klipp({ defaultBlend: linear() });
+    klipp.add(fixed('game', 0));
+    let occluded = false;
+    const group = new wrapped.HoldAwareClearShot('coverage', {
+      priority: 10,
+      active: false,
+      defaultBlend: cut(),
+      holdSeconds: 3,
+      minDuration: 3,
+      isOccluded: () => occluded,
+    });
+    const a = rated('a', 1);
+    const b = rated('b', 2, { value: 0.5 });
+    group.children.add(a.camera);
+    group.children.add(b.camera);
+    klipp.add(group);
+    klipp.update(0);
+    group.active = true;
+    klipp.update(0.25);
+    expect(group.children.activeCameraName).toBe('a');
+
+    a.quality.value = 0.2;
+    klipp.update(0.25);
+    occluded = true;
+    klipp.update(0.25);
+    expect(group.isGroupBlending()).toBe(true);
+    expect(group.children.activeCameraName).toBe('b');
+    expect(group.minDuration).toBe(3);
   });
 });

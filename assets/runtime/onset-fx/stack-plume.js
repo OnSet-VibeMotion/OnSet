@@ -50,7 +50,7 @@ export function createStackPlume(options = {}) {
       position: vector(stack.position, [0, 0, 0]),
       wind: currentWind,
       emberCount: 0,
-      palette: options.tint ? [options.tint, options.tint, options.tint] : undefined,
+      palette: options.tint != null ? [options.tint, options.tint, options.tint] : undefined,
     });
     rig.group.rotation.y = finite(stack.heading, 0);
     rig.group.userData.stack = { width, depth, height, strength, index };
@@ -93,7 +93,7 @@ export function createStackPlume(options = {}) {
     if (next.density != null) currentDensity = clamp(finite(next.density, currentDensity), 0, 4);
     for (const rig of rigs) {
       const strength = rig.group.userData.stack.strength;
-      rig.materials[0].uniforms.uIntensity.value = currentDensity * strength;
+      rig.materials[0].uniforms.uIntensity.value = clamp(currentDensity * strength, 0, 4);
       rig.materials[0].uniforms.uWind.value.set(currentWind[0] * 0.035, currentWind[2] * 0.035);
       if (next.tint != null) {
         const tint = new THREE.Color(next.tint);

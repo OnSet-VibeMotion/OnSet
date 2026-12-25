@@ -82,3 +82,122 @@ describe('papercraft v0.8.1 sightline review', () => {
     blocker.material.dispose();
   });
 });
+
+describe('papercraft review regressions', () => {
+  it('snapshots reused state and compares partial or non-finite endpoints safely', async () => {
+    const { checkLoopSeam } = await load('paper-review.js');
+    for (const objectPosition of [false, true]) {
+      const state = { pos: objectPosition ? { x: 0, y: 0, z: 0 } : [0, 0, 0] };
+      const result = checkLoopSeam(
+        (t: number) => {
+          if (Array.isArray(state.pos)) state.pos[0] = t;
+          else state.pos.x = t;
+          return state;
+        },
+        { duration: 1 },
+      );
+      expect(result.ok).toBe(false);
+      expect(result.issues[0].kind).toBe('pos');
+    }
+    for (const field of ['y', 'z']) {
+      expect(checkLoopSeam((t: number) => ({ [field]: t }), { duration: 1 }).ok).toBe(false);
+    }
+    for (const endpoint of [
+      { pos: [Number.NaN, 0, 0] },
+      { pos: { x: Number.NaN, y: 0, z: 0 } },
+      { yaw: Number.NaN },
+      { dist: Number.POSITIVE_INFINITY },
+    ]) {
+      const result = checkLoopSeam((t: number) => (t ? endpoint : { pos: [0, 0, 0], yaw: 0, dist: 1 }), {
+        duration: 1,
+      });
+      expect(result.ok).toBe(false);
+      expect(result.issues[0].delta).toBe(Number.POSITIVE_INFINITY);
+    }
+  });
+
+  it('checks layers only on the target or mesh itself, never on a parent Group', async () => {
+    const THREE = await import(threeURL);
+    const { checkSightlines } = await load('paper-review.js');
+    const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+    camera.position.set(0, 0, 5);
+    camera.lookAt(0, 0, 0);
+    camera.layers.set(1);
+    const target = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
+    target.layers.set(1);
+    const targetParent = new THREE.Group();
+    targetParent.add(target);
+    expect(checkSightlines(camera, { hero: target }).ok).toBe(true);
+
+    const blocker = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 1), new THREE.MeshBasicMaterial());
+    blocker.name = 'layer-one-card';
+    blocker.position.z = 2;
+    blocker.layers.set(1);
+    const blockerParent = new THREE.Group();
+    blockerParent.add(blocker);
+    expect(checkSightlines(camera, { hero: target }, [blockerParent]).issues).toEqual([
+      { name: 'hero', kind: 'blocked', by: 'layer-one-card' },
+    ]);
+  });
+
+  it('keeps visible material groups and ignores hidden groups during occlusion', async () => {
+    const THREE = await import(threeURL);
+    const { checkSightlines } = await load('paper-review.js');
+    const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+    camera.position.set(0, 0, 5);
+    camera.lookAt(0, 0, 0);
+    const targetMaterials = Array.from({ length: 6 }, () => new THREE.MeshBasicMaterial());
+    targetMaterials[0].visible = false;
+    const target = new THREE.Mesh(new THREE.BoxGeometry(), targetMaterials);
+    expect(checkSightlines(camera, { hero: target }).ok).toBe(true);
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 0, 1, 0, 9, -1, 0, 11, -1, 0, 10, 1, 0], 3),
+    );
+    geometry.addGroup(0, 3, 0);
+    geometry.addGroup(3, 3, 1);
+    const materials = [
+      new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }),
+      new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }),
+    ];
+    const blocker = new THREE.Mesh(geometry, materials);
+    blocker.position.z = 2;
+    materials[1].visible = false;
+    expect(checkSightlines(camera, { hero: new THREE.Vector3() }, [blocker]).issues[0].kind).toBe('blocked');
+    materials[0].visible = false;
+    materials[1].visible = true;
+    expect(checkSightlines(camera, { hero: new THREE.Vector3() }, [blocker]).ok).toBe(true);
+  });
+
+  it('uses actual triangle geometry after bounds culling so holes stay visible', async () => {
+    const THREE = await import(threeURL);
+    const { checkSightlines } = await load('paper-review.js');
+    const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
+    camera.position.set(0, 0, 5);
+    camera.lookAt(0, 0, 0);
+    const shape = new THREE.Shape();
+    shape.moveTo(-2, -2);
+    shape.lineTo(2, -2);
+    shape.lineTo(2, 2);
+    shape.lineTo(-2, 2);
+    shape.closePath();
+    const hole = new THREE.Path();
+    hole.moveTo(-0.5, -0.5);
+    hole.lineTo(0.5, -0.5);
+    hole.lineTo(0.5, 0.5);
+    hole.lineTo(-0.5, 0.5);
+    hole.closePath();
+    shape.holes.push(hole);
+    const blocker = new THREE.Mesh(
+      new THREE.ShapeGeometry(shape),
+      new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }),
+    );
+    blocker.name = 'die-cut-card';
+    blocker.position.z = 2;
+    expect(checkSightlines(camera, { hero: new THREE.Vector3() }, [blocker]).ok).toBe(true);
+    const solid = checkSightlines(camera, { hero: new THREE.Vector3(1, 0, 0) }, [blocker]);
+    expect(solid.issues).toEqual([{ name: 'hero', kind: 'blocked', by: 'die-cut-card' }]);
+  });
+});

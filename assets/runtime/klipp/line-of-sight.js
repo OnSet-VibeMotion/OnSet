@@ -181,8 +181,7 @@ export function normalizeLineOfSightConfig(options = {}) {
   };
 }
 
-// PR #235/#236/#237 compatibility for the pinned bundle. Symbols are recovered from
-// real prototypes because the minified module does not export its internal lifecycle keys.
+// PR #235/#236/#237 compatibility: recover internal lifecycle keys from the pinned bundle's real prototypes.
 const replay = Symbol('replay');
 const sampleGroup = new KlippClearShot('__onset_internal_symbols');
 function internalSymbol(object, description) {
@@ -223,7 +222,8 @@ function watchActivation(group) {
 
 function replayActiveChildren(group) {
   for (const camera of group.children[members]) {
-    if (group.children.isActive(camera.name)) camera[replay]?.();
+    const active = group instanceof KlippMixingCamera ? group.contributes(camera) : group.children.isActive(camera.name);
+    if (active) camera[replay]?.();
   }
 }
 
@@ -263,7 +263,7 @@ export class ClearShot extends KlippClearShot {
   cutsMidBlend(from, to) {
     if (from === null || to === null || from === to) return false;
     const definition = blend.resolveDefinition(this.customBlends, from, to, this.defaultBlend);
-    return isCut(definition) && this.isGroupBlending();
+    return isCut(definition) && this.isGroupBlending() && !this._occlusionRecovery;
   }
 
   chooseCamera(dt) {
@@ -345,11 +345,13 @@ export class HoldAwareClearShot extends ClearShot {
     const prevMin = this.minDuration;
     if (this.holdSeconds > 0 && current && this._isOccluded?.(current)) {
       this.minDuration = 0;
+      this._occlusionRecovery = true;
     }
     try {
       return super.chooseCamera(dt);
     } finally {
       this.minDuration = prevMin;
+      this._occlusionRecovery = false;
     }
   }
 }

@@ -46,7 +46,12 @@ describe('Three-Live studio sidecar PR #475', () => {
       'https://example.test/a.scene.studio.json',
     );
     expect(sidecar.deriveSidecarUrl('./stage.mjs')).toBe('./stage.studio.json');
+    expect(sidecar.deriveSidecarUrl('https://arena.glb/models/hero.glb')).toBe(
+      'https://arena.glb/models/hero.studio.json',
+    );
     for (const value of [
+      'https://arena.glb',
+      '//arena.glb',
       '/models/',
       '/models/arena',
       'blob:https://example.test/id',
@@ -113,11 +118,17 @@ describe('Three-Live daylight and Web defaults PRs #476/#477/#478', () => {
     expect(config.resolveWebShadowDefaults({}, { includeHeavy: false })).toEqual({});
     expect(config.resolveWebShadowDefaults({ shadowIntensity: 0 })).toEqual({ shadowIntensity: 0 });
     expect(config.resolveWebShadowDefaults({ shadowMaps: 'off' })).toEqual({ shadowMaps: 'off' });
-    const renderer = { shadowMap: { enabled: true, intensity: 1 } };
-    expect(config.applyWebShadowDefaults(renderer, {})).toEqual({ shadowIntensity: 0.82 });
-    expect(renderer.shadowMap).toEqual({ enabled: true, intensity: 0.82 });
-    config.applyWebShadowDefaults(renderer, { shadowIntensity: 0 });
+    const renderer = { shadowMap: { enabled: true } };
+    const light = new THREE.DirectionalLight();
+    expect(config.applyWebShadowDefaults(renderer, {}, {}, light)).toEqual({ shadowIntensity: 0.82 });
+    expect(renderer.shadowMap).toEqual({ enabled: true });
+    expect(light.shadow.intensity).toBe(0.82);
+    config.applyWebShadowDefaults(renderer, { shadowIntensity: 0.3 }, {}, light);
+    expect(light.shadow.intensity).toBe(0.3);
+    expect(renderer.shadowMap.enabled).toBe(true);
+    config.applyWebShadowDefaults(renderer, { shadowIntensity: 0 }, {}, light);
     expect(renderer.shadowMap.enabled).toBe(false);
+    expect(light.shadow.intensity).toBe(0);
   });
 
   it('skips glass attenuation for opaque metal without changing its environment intensity', () => {
@@ -134,6 +145,39 @@ describe('Three-Live daylight and Web defaults PRs #476/#477/#478', () => {
     expect(adjusted.skipped).toBe(false);
     expect(glass.envMapIntensity).toBeCloseTo(0.47, 10);
     expect(materials.daylightMetalEnvironmentIntensity(2, 1)).toBe(2);
+  });
+
+  it('restores the live rig shadow switch in either disposal order', () => {
+    for (const options of [{ shadowMaps: 'off' }, { shadowIntensity: 0 }]) {
+      for (const innerFirst of [true, false]) {
+        const scene = new THREE.Scene();
+        const renderer = { shadowMap: { enabled: true }, toneMappingExposure: 1 };
+        const textures: Any[] = [];
+        const make = (rigOptions = {}) => {
+          const target = { texture: new THREE.Texture(), dispose() {} };
+          textures.push(target.texture);
+          return ibl.applyIBLStudio(renderer, scene, {
+            ...rigOptions,
+            pmremFactory: () => ({ fromScene: () => target, dispose() {} }),
+          });
+        };
+        const outer = make();
+        const inner = make(options);
+        expect(renderer.shadowMap.enabled).toBe(false);
+        if (innerFirst) {
+          inner.dispose();
+          expect(renderer.shadowMap.enabled).toBe(true);
+          outer.dispose();
+          expect(renderer.shadowMap.enabled).toBe(true);
+        } else {
+          outer.dispose();
+          expect(renderer.shadowMap.enabled).toBe(false);
+          inner.dispose();
+          expect(renderer.shadowMap.enabled).toBe(true);
+        }
+        for (const texture of textures) texture.dispose();
+      }
+    }
   });
 
   it('connects the deferred default to the actual IBL key light', () => {
