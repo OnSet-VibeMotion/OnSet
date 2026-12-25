@@ -1,13 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { renderTemplate } from '../../filmstyle/template';
 import { goExt } from '../../gofmt';
 import { missing } from '../../prereq';
 import attributionTemplate from './attribution.md.tmpl';
-import { RepoURL, entryLabel, type Entry } from './lemo';
-import skillTemplate from './skill.md.tmpl';
-import { demoUsesCoreAssets, exists, skipInDemo, sortedEntries, type Library } from './library';
+import { type Entry, entryLabel, RepoURL } from './lemo';
+import { demoUsesCoreAssets, exists, type Library, skipInDemo, sortedEntries } from './library';
 import { referencedAssets, sourceTexts, threeClosure } from './select';
-import { renderTemplate } from '../../filmstyle/template';
+import skillTemplate from './skill.md.tmpl';
 
 /**
  * 把 entry 这种风格写进 dir（空的临时目录）：STYLE.md、demo 源码、core/ 工具、
@@ -25,6 +25,8 @@ export function fill(dir: string, entry: Entry, lib: Library): void {
     { from: path.join(source, 'DEMO.md'), to: 'DEMO.md' },
     { from: path.join(source, 'poster.jpg'), to: 'poster.jpg' },
     { from: path.join(lib.dir, 'LICENSE'), to: 'LICENSE' },
+    { from: path.join(lib.dir, 'LICENSES'), to: 'LICENSES' },
+    { from: path.join(lib.dir, 'REUSE.toml'), to: 'REUSE.toml' },
     { from: path.join(source, 'demo'), to: 'demo' },
     { from: path.join(lib.dir, 'core', 'lib.js'), to: 'core/lib.js' },
     { from: path.join(lib.dir, 'core', 'three'), to: 'core/three' },
@@ -50,7 +52,8 @@ export function fill(dir: string, entry: Entry, lib: Library): void {
   }
   if (entry.three_js) {
     const three = path.join(lib.dir, 'node_modules', 'three');
-    if (!exists(path.join(three, 'build', 'three.module.js'))) throw missing('风格库的 three.js 依赖', entryLabel(entry) + ' 要用');
+    if (!exists(path.join(three, 'build', 'three.module.js')))
+      throw missing('风格库的 three.js 依赖', entryLabel(entry) + ' 要用');
     const picked = threeClosure(three, sources);
     for (const rel of ['LICENSE', 'package.json', ...picked]) {
       const from = path.join(three, rel);
@@ -146,6 +149,8 @@ export function renderSkill(dir: string, style: Entry, commit: string): void {
       Uses: style.uses,
       DemoSeconds: style.demo_seconds,
       ThreeJS: style.three_js,
+      NeedsImage: style.needs?.includes('image-generation') ?? false,
+      By: style.by ? { Name: style.by.name, URL: style.by.url } : null,
     },
     Commit: commit,
     Short: short,

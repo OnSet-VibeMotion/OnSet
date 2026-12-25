@@ -12,8 +12,9 @@
 // 只收实做过、与别的来源不重复、不点名具体作品形象的风格（gen/zh.ts）：上游的研究配方（38–55 号）、
 // 质量一星的伦勃朗、与 lemo-opuscar / anidoodle 重复的（水墨、8-bit、橡皮管、皮影、当代扁平），以及吉卜力、
 // 新海诚、Kirby、Rick & Morty、南方公园、皮克斯都不接。解说动画语法、口播整片、长卷、配乐与花叔的角色帧也不接。
-import catalogData from './catalog.json';
+
 import type { Style } from '../../filmstyle';
+import catalogData from './catalog.json';
 
 /** 这个来源的标识。 */
 export const SourceID = 'huashu';
@@ -22,7 +23,8 @@ export const SourceID = 'huashu';
 export const RepoURL = 'https://github.com/alchaincyf/huashu-art-motion.git';
 
 /** 上游的全风格总览图（35 段样片各取一帧）。 */
-export const Gallery = 'https://github.com/alchaincyf/huashu-art-motion/blob/main/assets/%E5%85%A8%E9%A3%8E%E6%A0%BC%E6%80%BB%E8%A7%88.jpg';
+export const Gallery =
+  'https://github.com/alchaincyf/huashu-art-motion/blob/main/assets/%E5%85%A8%E9%A3%8E%E6%A0%BC%E6%80%BB%E8%A7%88.jpg';
 
 /**
  * onset 安装的上游版本。
@@ -31,7 +33,7 @@ export const Gallery = 'https://github.com/alchaincyf/huashu-art-motion/blob/mai
  * （gen/main.ts 的 generateCatalog），核对 gen/zh.ts 的中文表与总览图格子，并对比新旧 engine.js 的
  * 「预览 UI」段与 lib/fonts.js 的写法（build.ts 的 patchEngine、fontsScript 依赖它们）。
  */
-export const PinnedCommit = '1468196505a51728686db118d52561aa27a25124';
+export const PinnedCommit = 'c781d1ab5357ff3e9031151f000c1cf9099262e1';
 
 /** 该 commit 上 onset 接入的风格数。 */
 export const PinnedStyleCount = 26;

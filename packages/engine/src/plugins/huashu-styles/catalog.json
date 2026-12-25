@@ -1,5 +1,5 @@
 {
-  "commit": "1468196505a51728686db118d52561aa27a25124",
+  "commit": "c781d1ab5357ff3e9031151f000c1cf9099262e1",
   "sheet": {
     "path": "assets/全风格总览.jpg",
     "sha256": "99512979c3ffd709ace498647cca95b4a31e45ebe435c0ce77f9522470f93f7e",
@@ -30,11 +30,7 @@
     "lib/media.js",
     "lib/toon.js"
   ],
-  "references": [
-    "references/04-纯代码绘制.md",
-    "references/07-正面经验.md",
-    "references/15-跨场景风格提炼.md"
-  ],
+  "references": ["references/04-纯代码绘制.md", "references/07-正面经验.md", "references/15-跨场景风格提炼.md"],
   "styles": [
     {
       "slug": "cave-painting",
@@ -44,11 +40,7 @@
       "cn": "洞穴岩画",
       "category_cn": "古代",
       "category_en": "Ancient",
-      "uses": [
-        "人类起源",
-        "远古与考古",
-        "狩猎与自然"
-      ],
+      "uses": ["人类起源", "远古与考古", "狩猎与自然"],
       "layer": "时代标本",
       "quality": "★★★",
       "weakness": "人形太卡通，不够原始",
@@ -77,11 +69,7 @@
       "cn": "古埃及墓室壁画",
       "category_cn": "古代",
       "category_en": "Ancient",
-      "uses": [
-        "古埃及与古文明",
-        "农业与手工业起源",
-        "神话与信仰"
-      ],
+      "uses": ["古埃及与古文明", "农业与手工业起源", "神话与信仰"],
       "layer": "时代标本",
       "quality": "★★★",
       "weakness": "端杯肘偏僵",
@@ -106,11 +94,7 @@
       "cn": "古希腊黑绘陶",
       "category_cn": "古代",
       "category_en": "Ancient",
-      "uses": [
-        "古希腊与西方源头",
-        "神话与史诗",
-        "哲学与体育"
-      ],
+      "uses": ["古希腊与西方源头", "神话与史诗", "哲学与体育"],
       "layer": "时代标本",
       "quality": "★★★",
       "weakness": "裙摆偏厚",
@@ -135,11 +119,7 @@
       "cn": "庞贝马赛克",
       "category_cn": "古代",
       "category_en": "Ancient",
-      "uses": [
-        "罗马与地中海",
-        "城市与建筑史",
-        "考古"
-      ],
+      "uses": ["罗马与地中海", "城市与建筑史", "考古"],
       "layer": "材料层",
       "quality": "★★★",
       "weakness": "小尺度下脸部细节少",
@@ -164,11 +144,7 @@
       "cn": "敦煌壁画",
       "category_cn": "古代",
       "category_en": "Ancient",
-      "uses": [
-        "丝绸之路",
-        "佛教与传统文化",
-        "中国艺术史"
-      ],
+      "uses": ["丝绸之路", "佛教与传统文化", "中国艺术史"],
       "layer": "时代标本",
       "quality": "★★",
       "weakness": "飞天造型粗",
@@ -193,11 +169,7 @@
       "cn": "哥特泥金手抄本",
       "category_cn": "中世纪与文艺复兴",
       "category_en": "Medieval and Renaissance",
-      "uses": [
-        "中世纪",
-        "书籍与知识史",
-        "宗教与传说"
-      ],
+      "uses": ["中世纪", "书籍与知识史", "宗教与传说"],
       "layer": "时代标本",
       "quality": "★★★",
       "weakness": "金发像兜帽",
@@ -226,11 +198,7 @@
       "cn": "文艺复兴晕涂",
       "category_cn": "中世纪与文艺复兴",
       "category_en": "Medieval and Renaissance",
-      "uses": [
-        "文艺复兴",
-        "发明与科学史",
-        "人物传记"
-      ],
+      "uses": ["文艺复兴", "发明与科学史", "人物传记"],
       "layer": "时代标本",
       "quality": "★★",
       "weakness": "猫偏卡通；整体偏静",
@@ -255,11 +223,7 @@
       "cn": "印象派外光",
       "category_cn": "印象派与后印象派",
       "category_en": "Impressionism",
-      "uses": [
-        "城市与生活",
-        "光与色彩",
-        "抒情"
-      ],
+      "uses": ["城市与生活", "光与色彩", "抒情"],
       "layer": "材料层",
       "quality": "★★",
       "weakness": "脸和手被笔触打碎",
@@ -284,11 +248,7 @@
       "cn": "修拉点彩",
       "category_cn": "印象派与后印象派",
       "category_en": "Impressionism",
-      "uses": [
-        "色彩与视觉科学",
-        "公园与日常",
-        "安静叙事"
-      ],
+      "uses": ["色彩与视觉科学", "公园与日常", "安静叙事"],
       "layer": "材料层",
       "quality": "★★",
       "weakness": "偏静；网格规整",
@@ -313,11 +273,7 @@
       "cn": "梵高旋涡笔触",
       "category_cn": "印象派与后印象派",
       "category_en": "Impressionism",
-      "uses": [
-        "夜空与天文",
-        "艺术家传记",
-        "情绪与内心"
-      ],
+      "uses": ["夜空与天文", "艺术家传记", "情绪与内心"],
       "layer": "材料层",
       "quality": "★★★（标杆）",
       "weakness": "每帧 120ms 最重",
@@ -342,11 +298,7 @@
       "cn": "蒙克表现主义",
       "category_cn": "现代艺术",
       "category_en": "Modern art",
-      "uses": [
-        "焦虑与心理",
-        "社会情绪",
-        "压迫感叙事"
-      ],
+      "uses": ["焦虑与心理", "社会情绪", "压迫感叙事"],
       "layer": "时代标本",
       "quality": "★★",
       "weakness": "墙面曾被读成梵高",
@@ -375,11 +327,7 @@
       "cn": "慕夏新艺术海报",
       "category_cn": "现代艺术",
       "category_en": "Modern art",
-      "uses": [
-        "广告与品牌史",
-        "自然与装饰",
-        "优雅叙事"
-      ],
+      "uses": ["广告与品牌史", "自然与装饰", "优雅叙事"],
       "layer": "时代标本",
       "quality": "★★★",
       "weakness": "猫姿势僵",
@@ -408,11 +356,7 @@
       "cn": "莫奈睡莲",
       "category_cn": "印象派与后印象派",
       "category_en": "Impressionism",
-      "uses": [
-        "自然与园林",
-        "季节与时间",
-        "抒情"
-      ],
+      "uses": ["自然与园林", "季节与时间", "抒情"],
       "layer": "时代标本",
       "quality": "★★",
       "weakness": "墙是池水、地是木头的空间别扭",
@@ -437,11 +381,7 @@
       "cn": "毕加索蓝色时期",
       "category_cn": "现代艺术",
       "category_en": "Modern art",
-      "uses": [
-        "孤独与贫困",
-        "人物命运",
-        "忧郁叙事"
-      ],
+      "uses": ["孤独与贫困", "人物命运", "忧郁叙事"],
       "layer": "时代标本",
       "quality": "★★",
       "weakness": "造型不够忧郁",
@@ -466,11 +406,7 @@
       "cn": "克里姆特金箔",
       "category_cn": "现代艺术",
       "category_en": "Modern art",
-      "uses": [
-        "爱情与人物",
-        "奢华与装饰",
-        "维也纳与世纪末"
-      ],
+      "uses": ["爱情与人物", "奢华与装饰", "维也纳与世纪末"],
       "layer": "时代标本",
       "quality": "★★★",
       "weakness": "桌上的手没接袖子",
@@ -499,11 +435,7 @@
       "cn": "分析立体主义",
       "category_cn": "现代艺术",
       "category_en": "Modern art",
-      "uses": [
-        "多视角与认知",
-        "城市与咖啡馆",
-        "现代艺术史"
-      ],
+      "uses": ["多视角与认知", "城市与咖啡馆", "现代艺术史"],
       "layer": "材料层",
       "quality": "★★",
       "weakness": "偏亮，深褐大面不够",
@@ -536,11 +468,7 @@
       "cn": "包豪斯构成",
       "category_cn": "现代艺术",
       "category_en": "Modern art",
-      "uses": [
-        "设计史",
-        "工业与产品",
-        "几何与秩序"
-      ],
+      "uses": ["设计史", "工业与产品", "几何与秩序"],
       "layer": "材料层",
       "quality": "★★★",
       "weakness": "猫头偏离骨架位",
@@ -573,11 +501,7 @@
       "cn": "俄国构成主义",
       "category_cn": "现代艺术",
       "category_en": "Modern art",
-      "uses": [
-        "宣传与口号",
-        "工业与革命",
-        "强节奏标语"
-      ],
+      "uses": ["宣传与口号", "工业与革命", "强节奏标语"],
       "layer": "材料层",
       "quality": "★★★",
       "weakness": "缺喇叭形文字锥",
@@ -602,11 +526,7 @@
       "cn": "达利超现实",
       "category_cn": "现代艺术",
       "category_en": "Modern art",
-      "uses": [
-        "时间与记忆",
-        "梦境与心理",
-        "荒诞"
-      ],
+      "uses": ["时间与记忆", "梦境与心理", "荒诞"],
       "layer": "时代标本",
       "quality": "★★",
       "weakness": "人物偏矢量插画",
@@ -631,11 +551,7 @@
       "cn": "霍珀光影",
       "category_cn": "现代艺术",
       "category_en": "Modern art",
-      "uses": [
-        "都市孤独",
-        "城市与日常",
-        "安静叙事"
-      ],
+      "uses": ["都市孤独", "城市与日常", "安静叙事"],
       "layer": "时代标本",
       "quality": "★★★",
       "weakness": "猫全程在阴影里",
@@ -660,11 +576,7 @@
       "cn": "马蒂斯剪纸",
       "category_cn": "现代艺术",
       "category_en": "Modern art",
-      "uses": [
-        "海洋与自然",
-        "轻快艺术",
-        "儿童与创造力"
-      ],
+      "uses": ["海洋与自然", "轻快艺术", "儿童与创造力"],
       "layer": "材料层",
       "quality": "★★★",
       "weakness": "水粉刷痕偏重",
@@ -682,18 +594,14 @@
       "cell": 24
     },
     {
-      "slug": "pop-art",
+      "slug": "lichtenstein-pop-art",
       "id": "13_pop",
       "num": "22",
       "en": "Lichtenstein pop art",
       "cn": "利希滕斯坦波普",
       "category_cn": "现代艺术",
       "category_en": "Modern art",
-      "uses": [
-        "消费与广告",
-        "流行文化",
-        "戏剧化转折"
-      ],
+      "uses": ["消费与广告", "流行文化", "戏剧化转折"],
       "layer": "材料层",
       "quality": "★★★",
       "weakness": "",
@@ -722,11 +630,7 @@
       "cn": "草间弥生波点",
       "category_cn": "现代艺术",
       "category_en": "Modern art",
-      "uses": [
-        "重复与无限",
-        "心理与执念",
-        "当代艺术"
-      ],
+      "uses": ["重复与无限", "心理与执念", "当代艺术"],
       "layer": "时代标本",
       "quality": "★★★",
       "weakness": "人物与墙同色靠轮廓撑",
@@ -755,11 +659,7 @@
       "cn": "凯斯·哈林街头涂鸦",
       "category_cn": "现代艺术",
       "category_en": "Modern art",
-      "uses": [
-        "街头与音乐",
-        "社会议题",
-        "节奏感讲解"
-      ],
+      "uses": ["街头与音乐", "社会议题", "节奏感讲解"],
       "layer": "时代标本",
       "quality": "★★★",
       "weakness": "少女不够哈林",
@@ -784,11 +684,7 @@
       "cn": "早期光追CGI",
       "category_cn": "数字",
       "category_en": "Digital",
-      "uses": [
-        "计算机图形史",
-        "科技怀旧",
-        "90 年代"
-      ],
+      "uses": ["计算机图形史", "科技怀旧", "90 年代"],
       "layer": "材料层",
       "quality": "★★",
       "weakness": "猫腿直柱、脸像面具",
@@ -813,11 +709,7 @@
       "cn": "蒸汽波霓虹",
       "category_cn": "数字",
       "category_en": "Digital",
-      "uses": [
-        "互联网怀旧",
-        "消费与都市",
-        "赛博与霓虹"
-      ],
+      "uses": ["互联网怀旧", "消费与都市", "赛博与霓虹"],
       "layer": "材料层",
       "quality": "★★★",
       "weakness": "部件交界也发光",

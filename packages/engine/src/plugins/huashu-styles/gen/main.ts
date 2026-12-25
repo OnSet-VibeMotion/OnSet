@@ -11,7 +11,17 @@ import { lookPath } from '../../../envutil';
 import { atomicWrite } from '../../../fsutil';
 import { compareBytes, marshalIndent } from '../../../gojson';
 import { repoRoot } from '../../../preset/gen/gen';
-import { EngineDir, EngineFiles, FontsDir, PinnedCommit, RecipesDir, type Catalog, type Entry, type Font, type Sheet } from '../huashu';
+import {
+  type Catalog,
+  EngineDir,
+  EngineFiles,
+  type Entry,
+  type Font,
+  FontsDir,
+  PinnedCommit,
+  RecipesDir,
+  type Sheet,
+} from '../huashu';
 import { zhTable } from './zh';
 
 /** 默认输出：仓库里 huashu-styles 插件目录下的 catalog.json。 */
@@ -20,7 +30,15 @@ export function defaultCatalogPath(): string {
 }
 
 /** 总览图的几何：6 列，格子 480×270，横向每 488、纵向每 312 像素一格（上面一行是标题），从 (8, 102) 开始。 */
-const sheetGeometry: Omit<Sheet, 'path' | 'sha256'> = { cols: 6, x0: 8, y0: 102, pitch_x: 488, pitch_y: 312, w: 480, h: 270 };
+const sheetGeometry: Omit<Sheet, 'path' | 'sha256'> = {
+  cols: 6,
+  x0: 8,
+  y0: 102,
+  pitch_x: 488,
+  pitch_y: 312,
+  w: 480,
+  h: 270,
+};
 
 const sheetPath = 'assets/全风格总览.jpg';
 
@@ -35,7 +53,10 @@ const skippedLibs = new Set(['lib/fonts.js', 'lib/three.min.js', 'lib/rig_huashu
 
 function headOf(src: string): string {
   const git = lookPath('git', process.env.PATH ?? '');
-  const result = spawnSync(git, ['-C', src, 'rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const result = spawnSync(git, ['-C', src, 'rev-parse', 'HEAD'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`exit status ${result.status}`);
   return result.stdout.trim();
@@ -44,7 +65,8 @@ function headOf(src: string): string {
 /** index.html 里按顺序加载的库脚本（相对 EngineDir），去掉 skippedLibs。 */
 export function libScripts(indexHTML: string): string[] {
   const out: string[] = [];
-  for (const m of indexHTML.matchAll(/<script src="(lib\/[^"]+\.js)"><\/script>/g)) if (!skippedLibs.has(m[1]!)) out.push(m[1]!);
+  for (const m of indexHTML.matchAll(/<script src="(lib\/[^"]+\.js)"><\/script>/g))
+    if (!skippedLibs.has(m[1]!)) out.push(m[1]!);
   if (out.length === 0) throw new Error('index.html 里没有找到 lib/ 下的脚本：上游页面结构已变');
   return out;
 }
@@ -76,11 +98,20 @@ export function indexRows(md: string): Map<string, IndexRow> {
       continue;
     }
     if (layer === '' || !line.startsWith('| ')) continue;
-    const cells = line.split('|').slice(1, -1).map((c) => c.trim());
+    const cells = line
+      .split('|')
+      .slice(1, -1)
+      .map((c) => c.trim());
     if (cells.length !== 7) continue;
     const id = cells[0]!.replace(/^\[([^\]]+)\]\([^)]*\)$/, '$1');
     if (!/^\d\d_[a-z0-9_]+$/.test(id)) continue;
-    out.set(id, { layer, technique: cells[2]!, motifs: cells[3]!, quality: cells[5]!, weakness: cells[6] === '—' ? '' : cells[6]! });
+    out.set(id, {
+      layer,
+      technique: cells[2]!,
+      motifs: cells[3]!,
+      quality: cells[5]!,
+      weakness: cells[6] === '—' ? '' : cells[6]!,
+    });
   }
   return out;
 }
@@ -101,8 +132,22 @@ export function generateCatalog(src: string, out = defaultCatalogPath()): number
   }
   if (head !== PinnedCommit) throw new Error(`${src} 的 HEAD 是 ${head}，与 huashu.PinnedCommit ${PinnedCommit} 不符`);
   const catalog = buildCatalog(src);
-  atomicWrite(out, marshalIndent(catalog) + '\n', 0o644);
+  atomicWrite(out, catalogJSON(catalog), 0o644);
   return catalog.styles.length;
+}
+
+/** Go JSON 保持字段与转义规则，再用仓库已有的 Biome 固定排版；生成物同时满足金样与 format:check。 */
+export function catalogJSON(catalog: unknown): string {
+  const root = repoRoot();
+  const biome = path.join(root, 'node_modules', '@biomejs', 'biome', 'bin', 'biome');
+  const result = spawnSync(process.execPath, [biome, 'format', '--stdin-file-path=catalog.json'], {
+    cwd: root,
+    input: marshalIndent(catalog) + '\n',
+    encoding: 'utf8',
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`Biome 格式化 catalog.json 失败：${result.stderr}`);
+  return result.stdout;
 }
 
 function read(src: string, rel: string): string {
@@ -117,16 +162,19 @@ function read(src: string, rel: string): string {
 export function buildCatalog(src: string): Catalog {
   const engine = (rel: string) => `${EngineDir}/${rel}`;
   const libs = libScripts(read(src, engine('index.html')));
-  for (const rel of [...libs, ...EngineFiles]) if (!fs.existsSync(path.join(src, engine(rel)))) throw new Error(`上游没有 ${engine(rel)}`);
+  for (const rel of [...libs, ...EngineFiles])
+    if (!fs.existsSync(path.join(src, engine(rel)))) throw new Error(`上游没有 ${engine(rel)}`);
   const faces = fontFaces(read(src, engine('lib/fonts.js')));
   const index = indexRows(read(src, `${RecipesDir}/INDEX.md`));
   const cells = new Set<number>();
   const slugs = new Set<string>();
   const ordered = Object.entries(zhTable).sort((a, b) => a[1].cell - b[1].cell);
   const styles: Entry[] = ordered.map(([id, zh], i) => {
-    if (cells.has(zh.cell) || zh.cell < 0 || zh.cell >= 36) throw new Error(`gen/zh.ts 里 ${id} 的总览图格子 ${zh.cell} 重复或越界`);
+    if (cells.has(zh.cell) || zh.cell < 0 || zh.cell >= 36)
+      throw new Error(`gen/zh.ts 里 ${id} 的总览图格子 ${zh.cell} 重复或越界`);
     cells.add(zh.cell);
-    if (slugs.has(zh.slug) || !/^[a-z0-9][a-z0-9-]*$/.test(zh.slug)) throw new Error(`gen/zh.ts 里 ${id} 的目录名 ${zh.slug} 重复或不合规`);
+    if (slugs.has(zh.slug) || !/^[a-z0-9][a-z0-9-]*$/.test(zh.slug))
+      throw new Error(`gen/zh.ts 里 ${id} 的目录名 ${zh.slug} 重复或不合规`);
     slugs.add(zh.slug);
     const scene = engine(`scenes/${id}.js`);
     const card = `${RecipesDir}/${id}.md`;
@@ -139,7 +187,8 @@ export function buildCatalog(src: string): Catalog {
     const fonts: Font[] = [...families].sort(compareBytes).map((family) => {
       const file = faces.get(family);
       if (!file) throw new Error(`${id} 要用的字体 ${family} 不在 lib/fonts.js 里`);
-      if (!fs.existsSync(path.join(src, engine(`${FontsDir}/${file}`)))) throw new Error(`上游没有字体文件 ${engine(`${FontsDir}/${file}`)}`);
+      if (!fs.existsSync(path.join(src, engine(`${FontsDir}/${file}`))))
+        throw new Error(`上游没有字体文件 ${engine(`${FontsDir}/${file}`)}`);
       return { family, file };
     });
     return {
@@ -164,7 +213,10 @@ export function buildCatalog(src: string): Catalog {
     };
   });
   for (const ref of references) read(src, ref);
-  const sha256 = crypto.createHash('sha256').update(fs.readFileSync(path.join(src, sheetPath))).digest('hex');
+  const sha256 = crypto
+    .createHash('sha256')
+    .update(fs.readFileSync(path.join(src, sheetPath)))
+    .digest('hex');
   return {
     commit: PinnedCommit,
     sheet: { path: sheetPath, sha256, ...sheetGeometry },
