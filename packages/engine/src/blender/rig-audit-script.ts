@@ -1,0 +1,160 @@
+/** Deterministic, in-memory-only Blender inspection. No add-on or network is required. */
+export const RigAuditChecklist = [
+  'armatures_and_bones',
+  'constraints_and_drivers',
+  'deformation_weights',
+  'shape_keys_and_actions',
+  'deterministic_pose_probes',
+  'pose_restoration',
+] as const;
+
+export function rigAuditPythonSource(): string {
+  return String.raw`import json
+import math
+import bpy
+
+SENTINEL = "ONSET_BLENDER_JSON:"
+
+
+def finite_matrix(matrix):
+    return all(math.isfinite(value) for row in matrix for value in row)
+
+
+def matrix_delta(a, b):
+    return max(abs(a[i][j] - b[i][j]) for i in range(4) for j in range(4))
+
+
+def round_vec(values):
+    return [round(float(value), 6) for value in values]
+
+
+armatures = sorted((obj for obj in bpy.context.scene.objects if obj.type == "ARMATURE"), key=lambda obj: obj.name)
+report = []
+for obj in armatures:
+    bones = []
+    for bone in sorted(obj.data.bones, key=lambda item: item.name):
+        bones.append({
+            "name": bone.name,
+            "parent": bone.parent.name if bone.parent else None,
+            "head": round_vec(bone.head_local),
+            "tail": round_vec(bone.tail_local),
+            "deform": bool(bone.use_deform),
+            "connected": bool(bone.use_connect),
+        })
+    constraints = []
+    for pose_bone in sorted(obj.pose.bones, key=lambda item: item.name):
+        for constraint in sorted(pose_bone.constraints, key=lambda item: item.name):
+            constraints.append({
+                "bone": pose_bone.name,
+                "name": constraint.name,
+                "type": constraint.type,
+                "enabled": not constraint.mute,
+                "influence": round(float(constraint.influence), 6),
+            })
+    drivers = []
+    animation = obj.animation_data
+    if animation:
+        for curve in sorted(animation.drivers, key=lambda item: (item.data_path, item.array_index)):
+            drivers.append({
+                "path": curve.data_path,
+                "index": curve.array_index,
+                "valid": bool(curve.driver.is_valid),
+                "expression": curve.driver.expression,
+                "variables": sorted(variable.name for variable in curve.driver.variables),
+            })
+    meshes = sorted(
+        (child for child in bpy.context.scene.objects
+         if child.type == "MESH" and any(mod.type == "ARMATURE" and mod.object == obj for mod in child.modifiers)),
+        key=lambda child: child.name,
+    )
+    deformation = []
+    known = {bone.name for bone in obj.data.bones}
+    for mesh in meshes:
+        used = {group.index for vertex in mesh.data.vertices for group in vertex.groups if group.weight > 0.000001}
+        missing = sorted({group.name for group in mesh.vertex_groups if group.index in used and group.name not in known})
+        unweighted = sum(1 for vertex in mesh.data.vertices if sum(group.weight for group in vertex.groups) < 0.000001)
+        deformation.append({
+            "mesh": mesh.name,
+            "vertices": len(mesh.data.vertices),
+            "groups": len(mesh.vertex_groups),
+            "missing_bones": missing,
+            "unweighted_vertices": unweighted,
+        })
+    shape_keys = []
+    actions = []
+    for mesh in meshes:
+        if mesh.data.shape_keys:
+            shape_keys.append({
+                "mesh": mesh.name,
+                "keys": sorted(key.name for key in mesh.data.shape_keys.key_blocks),
+            })
+    for action in bpy.data.actions:
+        users = []
+        for candidate in [obj, *meshes]:
+            if candidate.animation_data and candidate.animation_data.action == action:
+                users.append(candidate.name)
+        if users:
+            actions.append({"name": action.name, "users": sorted(users), "frame_range": round_vec(action.frame_range)})
+
+    probes = []
+    original_frame = bpy.context.scene.frame_current
+    saved = {}
+    issues = []
+    try:
+        for pose_bone in obj.pose.bones:
+            saved[pose_bone.name] = (
+                pose_bone.location.copy(), pose_bone.rotation_euler.copy(),
+                pose_bone.rotation_quaternion.copy(), pose_bone.scale.copy(),
+                pose_bone.rotation_mode, pose_bone.matrix_basis.copy(),
+            )
+        for pose_bone in sorted(obj.pose.bones, key=lambda item: item.name):
+            before = pose_bone.matrix.copy()
+            if not finite_matrix(before):
+                issues.append("non_finite_rest_matrix:" + pose_bone.name)
+                continue
+            pose_bone.rotation_mode = "XYZ"
+            pose_bone.rotation_euler.x += 0.01
+            bpy.context.view_layer.update()
+            after = pose_bone.matrix.copy()
+            delta = matrix_delta(before, after)
+            probes.append({"bone": pose_bone.name, "matrix_delta": round(delta, 8), "finite": finite_matrix(after)})
+            if not finite_matrix(after):
+                issues.append("non_finite_probe_matrix:" + pose_bone.name)
+            pose_bone.matrix_basis = saved[pose_bone.name][5]
+            bpy.context.view_layer.update()
+        bpy.context.scene.frame_set(original_frame)
+        bpy.context.view_layer.update()
+    finally:
+        for pose_bone in obj.pose.bones:
+            location, euler, quaternion, scale, mode, basis = saved[pose_bone.name]
+            pose_bone.location = location
+            pose_bone.rotation_euler = euler
+            pose_bone.rotation_quaternion = quaternion
+            pose_bone.scale = scale
+            pose_bone.rotation_mode = mode
+            pose_bone.matrix_basis = basis
+        bpy.context.scene.frame_set(original_frame)
+        bpy.context.view_layer.update()
+    report.append({
+        "name": obj.name,
+        "bones": bones,
+        "constraints": constraints,
+        "drivers": drivers,
+        "deformation": deformation,
+        "shape_keys": shape_keys,
+        "actions": actions,
+        "probes": probes,
+        "issues": issues,
+        "restored": all(matrix_delta(pose.matrix_basis, saved[pose.name][5]) < 0.000001 for pose in obj.pose.bones),
+    })
+
+print(SENTINEL + json.dumps({
+    "ok": True,
+    "kind": "rig_audit",
+    "blend": bpy.data.filepath,
+    "armatures": report,
+    "read_only": True,
+    "saved": False,
+}, sort_keys=True, separators=(",", ":")), flush=True)
+`;
+}

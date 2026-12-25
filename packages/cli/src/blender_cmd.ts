@@ -96,6 +96,70 @@ defineOp({
 });
 
 defineOp({
+  name: 'blender_rig_audit',
+  cli: ['blender', 'rig-audit'],
+  summary: '只读检查 Blender 骨架、约束、驱动、权重、动作与确定性姿态探针',
+  description:
+    '通过安全无头 runner 读取 .blend；仅在内存中做 0.01 弧度姿态探针并在 finally 中恢复，不保存或改写源文件。未安装 Blender 时正常返回静态检查清单。',
+  examples: ['blender_rig_audit({"blend":"./character.blend","timeout":120})'],
+  scopes: ['cli'],
+  params: {
+    blend: { type: 'string', description: '要审计的输入 .blend 文件', required: true },
+    timeout: { type: 'integer', description: '最长执行秒数（1..3600）', default: 120 },
+  },
+  run: async (p, { out, signal }) => {
+    try {
+      const result = await blender.auditBlenderRig(str(p.blend), {
+        env: environment(),
+        projectDir: process.cwd(),
+        timeoutMs: timeoutMs(num(p.timeout)),
+        signal,
+      });
+      out.write(
+        result.available
+          ? `绑定审计完成：${str(p.blend)}\n`
+          : `Blender 不可用：${result.reason}\n已返回只读检查清单。\n`,
+      );
+      return { data: result };
+    } catch (err) {
+      rethrowProcess(err);
+    }
+  },
+});
+
+defineOp({
+  name: 'media_film_scan',
+  cli: ['media', 'film-scan'],
+  summary: '纯 Node + FFmpeg 扫描成片 RGB 帧差与亮度二阶突变',
+  description:
+    '输入视频或 PNG 序列目录，流式计算相邻帧 RGB MAD（阈值 mad_mult × 中位数 + 4）与 Rec.709 平均亮度二阶导数；可选输出 tile 联系表。PNG 序列通过确定性临时硬链接或副本读取。',
+  examples: ['media_film_scan({"input":"./out.mp4","contact_sheet":"./flicker-contact.png"})'],
+  scopes: ['cli'],
+  params: {
+    input: { type: 'string', description: '视频文件或 PNG 序列目录', required: true, positional: 0 },
+    width: { type: 'integer', description: '分析宽度', default: 160 },
+    height: { type: 'integer', description: '分析高度', default: 90 },
+    mad_mult: { type: 'number', description: 'RGB MAD 中位数倍率', default: 4 },
+    luma_threshold: { type: 'number', description: '亮度二阶导数阈值', default: 12 },
+    contact_sheet: { type: 'string', description: '可选 PNG 联系表输出路径' },
+  },
+  run: async (p, { out, signal }) => {
+    const result = await blender.scanFilmFlicker(str(p.input), {
+      env: environment(),
+      width: num(p.width),
+      height: num(p.height),
+      madMult: num(p.mad_mult),
+      lumaThreshold: num(p.luma_threshold),
+      contactSheet: str(p.contact_sheet) || undefined,
+      signal,
+    });
+    out.write(`扫描 ${result.frame_count} 帧；可疑帧：${result.suspicious_frames.join(', ') || '无'}\n`);
+    if (result.contact_sheet) out.write(`联系表：${result.contact_sheet}\n`);
+    return { data: result };
+  },
+});
+
+defineOp({
   name: 'blender_export_glb',
   cli: ['blender', 'export-glb'],
   summary: '导出并重新导入验证 GLB，生成 Cinema PBR 资产清单与挂载片段',

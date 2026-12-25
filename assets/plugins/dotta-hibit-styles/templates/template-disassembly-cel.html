@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hi-bit Disassembly Cel</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#f3dfb5;color:#26354a;font-family:Arial,sans-serif}#root{position:relative;width:__W__px;height:__H__px}canvas{display:block;width:100%;height:100%}.caption{position:absolute;right:5%;top:7%;width:28%;pointer-events:none}.kicker{font:11px monospace;letter-spacing:.22em;color:#ee7965}h1{font-size:40px;line-height:.95;margin:14px 0}.caption p{font-size:14px;line-height:1.5}.meta{position:absolute;left:4%;bottom:4%;font:11px monospace;letter-spacing:.12em}
+</style><script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/","onset-fx/":"./vendor/onset-fx/"}}</script></head>
+<body><div id="root" data-composition-id="main" data-start="0" data-duration="__DUR__" data-width="__W__" data-height="__H__" data-no-timeline><canvas id="c"></canvas><div class="caption"><div class="kicker">EXPLODED VIEW / 02</div><h1>EVERY<br>PART<br>MATTERS.</h1><p>修改标题，用拆解节奏解释产品结构。</p></div><div class="meta">CEL PALETTE · REVERSIBLE ASSEMBLY</div></div>
+<script src="./onset-scene.js"></script><script src="./scene-kit.js"></script>
+<script type="module">
+import * as THREE from 'three';
+import { createStageHost, playStage } from 'onset-fx/stage-host.js';
+import { createHibitStyle } from '../motion.mjs';
+playStage(() => {
+  const stage = createStageHost({ canvas: document.getElementById('c'), background: '#f3dfb5', cameraPosition: [7, 5, 9], cameraTarget: [0, 0.5, 0], orthoSize: 5.5, cameraType: 'orthographic', shadows: true });
+  const actor = createHibitStyle(THREE, stage.scene, 'hibit-disassembly-cel');
+  stage.registerHero('hibit-disassembly-cel', actor.root);
+  stage.onSeek((time) => { actor.tick(time); });
+  return stage;
+});
+</script></body></html>

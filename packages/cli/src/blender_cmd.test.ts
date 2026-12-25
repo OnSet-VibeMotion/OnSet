@@ -7,7 +7,14 @@ import { hasFfmpeg, Buffer as OutBuffer, run, setenv, tempDir, writeExecutable }
 import { describeToolCatalog, describeTools } from './toolsmcp';
 import { CompactCoreOps } from './toolsmcp_policy';
 
-const opNames = ['blender_check', 'blender_run', 'blender_export_glb', 'blender_render'];
+const opNames = [
+  'blender_check',
+  'blender_run',
+  'blender_export_glb',
+  'blender_render',
+  'blender_rig_audit',
+  'media_film_scan',
+];
 
 async function runJson(args: string[]): Promise<{ code: number; body: any; out: string; err: string }> {
   const out = new OutBuffer();
@@ -128,6 +135,17 @@ describe.skipIf(process.platform === 'win32')('blender CLI with deterministic mo
     expect(fs.existsSync(capture)).toBe(false);
   });
 
+  it('audits a rig without saving the source blend', async () => {
+    const root = tempDir();
+    const input = path.join(root, 'character.blend');
+    fs.writeFileSync(input, 'original-blend');
+    setenv('BLENDER_EXE', fakeBlender(root));
+    const result = await runJson(['blender', 'rig-audit', '--blend', input]);
+    expect(result.code, result.err).toBe(0);
+    expect(result.body.data).toMatchObject({ ok: true, available: true, read_ledger: { blend_saves: 0 } });
+    expect(fs.readFileSync(input, 'utf8')).toBe('original-blend');
+  });
+
   it('exports GLB and generates the manifest and Three.js snippet through the CLI', async () => {
     const root = tempDir();
     const blend = path.join(root, 'input.blend');
@@ -150,6 +168,22 @@ describe.skipIf(process.platform === 'win32')('blender CLI with deterministic mo
     expect(fs.existsSync(path.join(root, 'asset-manifest.json'))).toBe(true);
     expect(fs.readFileSync(path.join(root, 'three-stage-snippet.js'), 'utf8')).toContain('createCinemaStage');
   });
+});
+
+describe.skipIf(!hasFfmpeg)('film scan CLI with real FFmpeg', () => {
+  it('scans a video and emits structured suspicious frames', async () => {
+    const root = tempDir();
+    const video = path.join(root, 'film.mp4');
+    const made = spawnSync(
+      'ffmpeg',
+      ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=black:s=32x32:r=5:d=1', '-pix_fmt', 'yuv420p', video],
+      { encoding: 'utf8' },
+    );
+    expect(made.status, made.stderr).toBe(0);
+    const result = await runJson(['media', 'film-scan', video, '--width', '16', '--height', '16']);
+    expect(result.code, result.err).toBe(0);
+    expect(result.body.data).toMatchObject({ ok: true, frame_count: 5, input_kind: 'video', suspicious_frames: [] });
+  }, 30_000);
 });
 
 describe.skipIf(process.platform === 'win32' || !hasFfmpeg)(

@@ -1,0 +1,150 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { assetsBase } from '../assets';
+
+const file = path.join(assetsBase(), 'assets', 'runtime', 'world-taste.js');
+const source = fs.readFileSync(file, 'utf8');
+
+async function runtime() {
+  return import(pathToFileURL(file).href);
+}
+
+class Vector3 {
+  constructor(
+    public x = 0,
+    public y = 0,
+    public z = 0,
+  ) {}
+  copy(other: Vector3) {
+    this.x = other.x;
+    this.y = other.y;
+    this.z = other.z;
+    return this;
+  }
+  set(x: number, y: number, z: number) {
+    this.x = x;
+    this.y = y;
+    this.z = z;
+    return this;
+  }
+}
+class DirectionalLight {
+  position = new Vector3();
+  constructor(
+    public color: string,
+    public intensity: number,
+  ) {}
+}
+const THREE = {
+  Vector3,
+  DirectionalLight,
+  Color: class {
+    constructor(public value: string) {}
+  },
+  FogExp2: class {
+    constructor(
+      public color: string,
+      public density: number,
+    ) {}
+  },
+};
+
+describe('offline world-taste runtime', () => {
+  it('ships twenty unique validated presets using only Wave 14 IBL ids', async () => {
+    const mod = await runtime();
+    const presets = mod.listWorldTastePresets();
+    const ibl = new Set([
+      'studio-softbox',
+      'golden-hour',
+      'blue-hour',
+      'overcast-diffused',
+      'dramatic-rim',
+      'museum-gallery',
+      'neon-noir',
+    ]);
+    expect(presets).toHaveLength(20);
+    expect(new Set(presets.map((item: { id: string }) => item.id)).size).toBe(20);
+    for (const item of presets) {
+      expect(ibl.has(item.ibl)).toBe(true);
+      expect(item.camera.position).toHaveLength(3);
+      expect(item.key[1]).toBeGreaterThan(0);
+      expect(mod.worldTasteReferenceFrame(item.id).preset).toBe(item.id);
+    }
+    expect(() => mod.getWorldTastePreset('missing')).toThrow('未知');
+  });
+
+  it('has no imports, remote URLs, random source, or bundled Three.js', () => {
+    expect(source).not.toMatch(/^\s*import\s/m);
+    expect(source).not.toContain('https://');
+    expect(source).not.toContain('Math.random');
+    expect(source).not.toContain('fetch(');
+    expect(source.length).toBeLessThan(30_000);
+  });
+
+  it('applies deterministic lights through injected THREE and restores scene state', async () => {
+    const { applyWorldTaste } = await runtime();
+    const children: unknown[] = [];
+    const scene = {
+      background: 'old',
+      fog: 'old-fog',
+      environmentIntensity: 1,
+      add(item: unknown) {
+        children.push(item);
+      },
+      remove(item: unknown) {
+        children.splice(children.indexOf(item), 1);
+      },
+    };
+    const renderer = { toneMappingExposure: 1 };
+    let iblDisposed = false;
+    const camera = {
+      position: new Vector3(),
+      fov: 50,
+      lookAt: (..._args: number[]) => {},
+      updateProjectionMatrix: () => {},
+    };
+    const first = applyWorldTaste({
+      THREE,
+      scene,
+      camera,
+      renderer,
+      preset: 'neon-rain-alley',
+      hooks: {
+        applyIBL: () => ({
+          dispose: () => {
+            iblDisposed = true;
+          },
+        }),
+      },
+    });
+    expect(children).toHaveLength(3);
+    expect(renderer.toneMappingExposure).toBe(0.84);
+    expect(camera.position.x).toBe(4);
+    first.dispose();
+    first.dispose();
+    expect(children).toHaveLength(0);
+    expect(scene.background).toBe('old');
+    expect(scene.fog).toBe('old-fog');
+    expect(renderer.toneMappingExposure).toBe(1);
+    expect(iblDisposed).toBe(true);
+  });
+
+  it('supports dependency-free host hooks and serializable references', async () => {
+    const { applyWorldTaste } = await runtime();
+    let received = '';
+    const handle = applyWorldTaste({
+      scene: {},
+      preset: 'paper-archive',
+      hooks: {
+        apply: ({ reference }: { reference: { ibl: string } }) => {
+          received = reference.ibl;
+          return { dispose: () => {} };
+        },
+      },
+    });
+    expect(received).toBe('museum-gallery');
+    expect(handle).toHaveProperty('dispose');
+  });
+});
