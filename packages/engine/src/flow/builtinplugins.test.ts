@@ -45,6 +45,7 @@ describe('builtin plugins', () => {
       'analog-fx-styles',
       'anidoodle-styles',
       'beat',
+      'blender-3d-styles',
       'cast',
       'huashu-styles',
       'launch',

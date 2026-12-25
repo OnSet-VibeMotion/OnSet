@@ -21,6 +21,7 @@ describe('stations API', () => {
       ['analog-fx-styles', true],
       ['anidoodle-styles', true],
       ['beat', true],
+      ['blender-3d-styles', true],
       ['cast', true],
       ['huashu-styles', true],
       ['launch', true],

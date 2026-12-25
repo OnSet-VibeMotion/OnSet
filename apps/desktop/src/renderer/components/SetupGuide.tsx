@@ -2,6 +2,7 @@ import { type CSSProperties, useCallback, useEffect, useState } from 'react';
 import { api, errorText, forUser, post } from '../api';
 import '../setup.css';
 import type { SetupStatus } from '../types';
+import { BlenderSetupCard } from './setup-guide/BlenderSetupCard';
 import { CrewCard, laterIcons, NowPlaying, Percent, Projector } from './setup-guide/CrewCards';
 import {
   coreCrews,
@@ -131,6 +132,7 @@ export function SetupGuide(props: { setup: SetupHandle; compact?: boolean }) {
           <p className="setup-title">摄制组已全部就位</p>
           <RenderCheck />
         </div>
+        <BlenderSetupCard />
       </div>
     );
   }
@@ -250,6 +252,7 @@ export function SetupGuide(props: { setup: SetupHandle; compact?: boolean }) {
 
       {setup.startError && <p className="setup-error">{setup.startError}</p>}
       <SetupExportNotice diag={diag} />
+      <BlenderSetupCard />
 
       <footer className="setup-foot">
         <span className="setup-later">
