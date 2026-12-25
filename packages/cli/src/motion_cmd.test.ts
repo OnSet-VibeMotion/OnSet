@@ -2,9 +2,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import * as flow from '@onset/engine/flow';
+import { parseBVH, parseMotionClip } from '@onset/engine/motion';
 import { afterEach, describe, expect, it } from 'vitest';
 import { execute } from './cli';
 import { describeToolCatalog, describeTools } from './toolsmcp';
+import { CompactCoreOps } from './toolsmcp_policy';
 
 const temps: string[] = [];
 const savedStationsDir = process.env[flow.StationsDirEnv];
@@ -111,5 +113,91 @@ describe('motion_effect_* operations', () => {
     expect(exact.code, exact.stderr).toBe(0);
     expect(exact.stdout).toContain('配套渲染技能：other-motion/card-kit');
     expect(exact.stdout).toContain('Start at scale 0.95');
+  });
+});
+
+describe('procedural humanoid motion CLI and compact MCP budget', () => {
+  it('keeps all three motion operations outside the eager compact core', () => {
+    const catalog = describeToolCatalog('orchestrator');
+    for (const name of ['motion_presets', 'motion_generate', 'motion_export_bvh']) {
+      expect(CompactCoreOps.has(name)).toBe(false);
+      expect(catalog.exposed.some((tool) => tool.name === name)).toBe(false);
+      expect(catalog.all.some((tool) => tool.name === name)).toBe(true);
+    }
+  });
+
+  it('lists presets and generates deterministic JSON with clean global --json output', async () => {
+    const listed = await runCLI(['motion', 'presets', '--json']);
+    expect(listed.code, listed.stderr).toBe(0);
+    const listPayload = JSON.parse(listed.stdout);
+    expect(listPayload.ok).toBe(true);
+    expect(listPayload.data.count).toBe(18);
+
+    const dir = makeTempDir('onset-humanoid-motion-');
+    const first = path.join(dir, 'walk.json');
+    const second = path.join(dir, 'walk-copy.json');
+    for (const target of [first, second]) {
+      const generated = await runCLI([
+        'motion',
+        'generate',
+        '--preset',
+        'walk',
+        '--duration',
+        '1',
+        '--fps',
+        '20',
+        '--stride',
+        '1.5',
+        '--seed',
+        '9',
+        '--out',
+        target,
+        '--json',
+      ]);
+      expect(generated.code, generated.stderr).toBe(0);
+      const payload = JSON.parse(generated.stdout);
+      expect(payload.data.frame_count).toBe(21);
+      expect(payload.data.bone_count).toBe(21);
+      expect(payload.data.clip.preset).toBe('walk');
+      expect(parseMotionClip(fs.readFileSync(target, 'utf8')).frames).toHaveLength(21);
+    }
+    expect(fs.readFileSync(first, 'utf8')).toBe(fs.readFileSync(second, 'utf8'));
+  });
+
+  it('exports parseable BVH and validates output extensions', async () => {
+    const dir = makeTempDir('onset-humanoid-bvh-');
+    const target = path.join(dir, 'wave.bvh');
+    const exported = await runCLI([
+      'motion',
+      'export-bvh',
+      '--preset',
+      'wave-hello',
+      '--duration',
+      '0.5',
+      '--fps',
+      '12',
+      '--out',
+      target,
+      '--json',
+    ]);
+    expect(exported.code, exported.stderr).toBe(0);
+    expect(JSON.parse(exported.stdout).data.out_path).toBe(target);
+    const clip = parseBVH(fs.readFileSync(target, 'utf8'));
+    expect(clip.frames).toHaveLength(7);
+    expect(clip.bones).toHaveLength(21);
+
+    const invalid = await runCLI([
+      'motion',
+      'export-bvh',
+      '--preset',
+      'walk',
+      '--duration',
+      '1',
+      '--out',
+      path.join(dir, 'walk.txt'),
+      '--json',
+    ]);
+    expect(invalid.code).toBe(1);
+    expect(JSON.parse(invalid.stdout).error).toContain('.bvh');
   });
 });

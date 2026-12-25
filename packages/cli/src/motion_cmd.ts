@@ -3,11 +3,15 @@
  * 让编排工具在编写分镜与镜头 prompt.md 时直接检索内置 Motion Prompt（96 条动态图形/运镜/转场）
  * 与已安装第三方插件提供的动效目录，并获取精确参数规范。
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import * as flow from '@onset/engine/flow';
+import { atomicWrite } from '@onset/engine/fsutil';
 import { encodeLine } from '@onset/engine/gojson';
+import { generateMotionClip, listMotionPresets, serializeBVH, serializeMotionClip } from '@onset/engine/motion';
 import { currentEnvironment } from './cli';
 import { defineGroup } from './ops/cli';
-import { bool, str } from './ops/common';
+import { bool, num, str } from './ops/common';
 import { defineOp } from './ops/op';
 
 defineGroup({
@@ -125,5 +129,129 @@ defineOp({
       for (const line of hit.effect.spec) out.write(`- ${line}\n`);
     }
     return { data };
+  },
+});
+
+/**
+ * Clean-room procedural humanoid motion inspired by Ajian-Motion/ajian-motion (MIT).
+ * These operations are intentionally outside CompactCoreOps (+0 B eager MCP schema).
+ */
+defineGroup({
+  path: ['motion'],
+  summary: '程序人形动作：18 种确定性预设、JSON 片段与标准 BVH 导出',
+  description: '离线生成 21 骨骼人形动作；支持 Three.js Skeleton、Mixamo / Rigify / VRM 命名，不联网。',
+});
+
+function motionOutputPath(raw: string, extension: '.json' | '.bvh', required: boolean): string {
+  const value = raw.trim();
+  if (!value) {
+    if (required) throw new Error(`必须用 --out 指定 ${extension} 输出路径`);
+    return '';
+  }
+  if (value.includes('\0')) throw new Error('输出路径不能包含 NUL 字符');
+  const resolved = path.resolve(value);
+  if (path.extname(resolved).toLowerCase() !== extension) throw new Error(`输出路径必须使用 ${extension} 扩展名`);
+  if (fs.existsSync(resolved) && fs.statSync(resolved).isDirectory()) throw new Error('输出路径不能是目录');
+  return resolved;
+}
+
+const motionGenerateParams = {
+  preset: { type: 'string' as const, description: '动作预设名称', required: true },
+  duration: { type: 'number' as const, description: '动作时长（秒）', required: true },
+  fps: { type: 'integer' as const, description: '采样帧率（1..240）', default: 30 },
+  stride: { type: 'number' as const, description: '每个位移周期前进的世界单位', default: 1 },
+  cadence: { type: 'number' as const, description: '步频（周期/秒）；0 使用预设缺省值', default: 0 },
+  seed: { type: 'integer' as const, description: '确定性相位种子', default: 0 },
+};
+
+defineOp({
+  name: 'motion_presets',
+  cli: ['motion', 'presets'],
+  summary: '列出 18 种确定性程序人形动作预设',
+  description: '列出预设标识、说明、缺省步频与是否包含根骨骼位移。纯本地数学计算。',
+  examples: ['motion_presets()'],
+  params: {},
+  run: (_p, { out }) => {
+    const presets = listMotionPresets();
+    for (const preset of presets) {
+      out.write(
+        `- ${preset.name} | ${preset.summary} | cadence=${preset.defaultCadence} | locomotion=${preset.locomotion}\n`,
+      );
+    }
+    return { data: { count: presets.length, presets } };
+  },
+});
+
+defineOp({
+  name: 'motion_generate',
+  cli: ['motion', 'generate'],
+  summary: '生成确定性 21 骨骼人形动作 JSON 片段',
+  description: '按预设、时长、帧率、步幅、步频与种子生成帧采样。旋转在 JSON 中使用弧度；可用 --out 原子写入文件。',
+  examples: ['motion_generate({"preset": "walk", "duration": 2, "fps": 30, "out": "walk.json"})'],
+  params: {
+    ...motionGenerateParams,
+    out: { type: 'string', description: '可选 .json 输出路径' },
+  },
+  run: (p, { out }) => {
+    const clip = generateMotionClip({
+      preset: str(p.preset),
+      durationSec: num(p.duration),
+      fps: num(p.fps),
+      stride: num(p.stride),
+      cadence: num(p.cadence),
+      seed: num(p.seed),
+    });
+    const target = motionOutputPath(str(p.out), '.json', false);
+    if (target) atomicWrite(target, serializeMotionClip(clip));
+    out.write(`动作片段：${clip.preset} | ${clip.frames.length} 帧 | ${clip.bones.length} 骨骼 | ${clip.fps} fps\n`);
+    if (target) out.write(`JSON：${target}\n`);
+    return {
+      data: {
+        preset: clip.preset,
+        duration_sec: clip.duration_sec,
+        fps: clip.fps,
+        frame_count: clip.frames.length,
+        bone_count: clip.bones.length,
+        ...(target ? { out_path: target } : {}),
+        clip,
+      },
+    };
+  },
+});
+
+defineOp({
+  name: 'motion_export_bvh',
+  cli: ['motion', 'export-bvh'],
+  summary: '生成程序人形动作并导出标准 HIERARCHY + MOTION BVH',
+  description: '使用与 motion_generate 相同的确定性采样，将弧度转换为 BVH 标准角度并原子写入 .bvh 文件。',
+  examples: ['motion_export_bvh({"preset": "wave-hello", "duration": 2, "out": "wave.bvh"})'],
+  params: {
+    ...motionGenerateParams,
+    out: { type: 'string', description: '必填 .bvh 输出路径', required: true },
+  },
+  run: (p, { out }) => {
+    const clip = generateMotionClip({
+      preset: str(p.preset),
+      durationSec: num(p.duration),
+      fps: num(p.fps),
+      stride: num(p.stride),
+      cadence: num(p.cadence),
+      seed: num(p.seed),
+    });
+    const target = motionOutputPath(str(p.out), '.bvh', true);
+    atomicWrite(target, serializeBVH(clip));
+    out.write(
+      `BVH：${target}\n${clip.frames.length} 帧，${clip.bones.length} 骨骼，Frame Time ${clip.frames[1]?.time_sec ?? 1 / clip.fps}s\n`,
+    );
+    return {
+      data: {
+        preset: clip.preset,
+        duration_sec: clip.duration_sec,
+        fps: clip.fps,
+        frame_count: clip.frames.length,
+        bone_count: clip.bones.length,
+        out_path: target,
+      },
+    };
   },
 });
