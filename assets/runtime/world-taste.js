@@ -6,7 +6,7 @@
 
 const freeze = (value) => Object.freeze(value);
 const preset = (id, ibl, background, fog, key, fill, rim, exposure, camera) => freeze({
-  id, ibl, background, fog, key, fill, rim, exposure,
+  id, ibl, background, fog: freeze(fog), key: freeze(key), fill: freeze(fill), rim: freeze(rim), exposure,
   camera: freeze({ position: freeze(camera.slice(0, 3)), target: freeze(camera.slice(3, 6)), fov: camera[6] }),
 });
 
@@ -35,6 +35,30 @@ export const WORLD_TASTE_PRESETS = freeze([
 ]);
 
 const byId = new Map(WORLD_TASTE_PRESETS.map((item) => [item.id, item]));
+const sceneStates = new WeakMap();
+const rendererStates = new WeakMap();
+const cameraStates = new WeakMap();
+
+function registerState(registry, key, state, previous) {
+  const stack = registry.get(key) || [];
+  const record = { state, previous };
+  stack.push(record);
+  registry.set(key, stack);
+  return record;
+}
+
+function releaseState(registry, key, record) {
+  const stack = registry.get(key) || [];
+  const index = stack.indexOf(record);
+  if (index < 0) return null;
+  const wasCurrent = index === stack.length - 1;
+  const previous = index > 0 ? stack[index - 1].state : record.previous;
+  if (index + 1 < stack.length) stack[index + 1].previous = previous;
+  stack.splice(index, 1);
+  if (stack.length === 0) registry.delete(key);
+  return { wasCurrent, next: stack.length ? stack[stack.length - 1].state : previous };
+}
+
 export function listWorldTastePresets() { return WORLD_TASTE_PRESETS.slice(); }
 export function getWorldTastePreset(id) {
   const value = byId.get(id);
@@ -93,6 +117,7 @@ export function applyWorldTaste(options) {
   };
   const added = [];
   let ibl;
+  let current;
   const restore = () => {
     for (const light of added) scene.remove(light);
     scene.background = previous.background;
@@ -117,18 +142,38 @@ export function applyWorldTaste(options) {
       if ('fov' in camera) { camera.fov = value.camera.fov; camera.updateProjectionMatrix?.(); }
     }
     ibl = hooks.applyIBL?.(renderer, scene, { preset: value.ibl, exposure: value.exposure });
+    current = {
+      background: scene.background,
+      fog: scene.fog,
+      exposure: renderer?.toneMappingExposure,
+      camera: cameraSnapshot(camera),
+    };
   } catch (error) {
     try { restore(); } catch { /* Rollback must not replace the initialization error. */ }
     throw error;
   }
+  const sceneRecord = registerState(sceneStates, scene, current, previous);
+  const rendererRecord = renderer ? registerState(rendererStates, renderer, current, previous) : null;
+  const cameraRecord = camera ? registerState(cameraStates, camera, current.camera, previous.camera) : null;
+  const release = () => {
+    for (const light of added) scene.remove(light);
+    const sceneRelease = releaseState(sceneStates, scene, sceneRecord);
+    if (sceneRelease?.wasCurrent) {
+      scene.background = sceneRelease.next.background;
+      scene.fog = sceneRelease.next.fog;
+    }
+    const rendererRelease = renderer ? releaseState(rendererStates, renderer, rendererRecord) : null;
+    if (rendererRelease?.wasCurrent) renderer.toneMappingExposure = rendererRelease.next.exposure;
+    const cameraRelease = camera ? releaseState(cameraStates, camera, cameraRecord) : null;
+    if (cameraRelease?.wasCurrent) restoreCamera(camera, cameraRelease.next);
+  };
   let disposed = false;
   return {
     preset: value,
     dispose() {
       if (disposed) return;
       disposed = true;
-      ibl?.dispose?.();
-      restore();
+      try { ibl?.dispose?.(); } finally { release(); }
     },
   };
 }

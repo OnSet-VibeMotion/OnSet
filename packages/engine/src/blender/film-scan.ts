@@ -48,11 +48,12 @@ function linkedSequence(files: string[], input: string, parent: string): string 
   const dir = path.join(parent, 'frames');
   fs.mkdirSync(dir);
   files.forEach((name, index) => {
+    const source = fs.realpathSync(path.join(input, name));
     const target = path.join(dir, `${String(index + 1).padStart(6, '0')}.png`);
     try {
-      fs.linkSync(path.join(input, name), target);
+      fs.linkSync(source, target);
     } catch {
-      fs.copyFileSync(path.join(input, name), target);
+      fs.copyFileSync(source, target);
     }
   });
   return path.join(dir, '%06d.png');
@@ -132,6 +133,8 @@ export async function scanFilmFlicker(inputPath: string, opts: FilmScanOptions =
           '1',
           '-f',
           'image2',
+          '-update',
+          '1',
           '-c:v',
           'png',
           contactSheet,

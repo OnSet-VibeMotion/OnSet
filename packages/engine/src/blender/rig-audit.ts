@@ -59,7 +59,8 @@ export async function auditBlenderRig(
       timeoutMs: opts.timeoutMs,
       signal: opts.signal,
     });
-    if (result.code === 2) {
+    // Detection failures carry installHint; a launched Blender process may itself exit 2.
+    if (result.code === 2 && result.installHint !== undefined) {
       return {
         ok: true,
         available: false,

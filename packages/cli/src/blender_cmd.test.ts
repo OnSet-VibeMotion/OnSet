@@ -151,6 +151,20 @@ describe.skipIf(process.platform === 'win32')('blender CLI with deterministic mo
     expect(fs.readFileSync(input, 'utf8')).toBe('original-blend');
   });
 
+  it('fails a launched audit process with raw exit code 2 after version detection succeeds', async () => {
+    const root = tempDir();
+    const input = path.join(root, 'character.blend');
+    fs.writeFileSync(input, 'original-blend');
+    setenv('BLENDER_EXE', fakeBlender(root));
+    setenv('FAKE_BLENDER_CODE', '2');
+    const result = await runJson(['blender', 'rig-audit', '--blend', input]);
+    expect(result.code).toBe(2);
+    expect(result.body).toMatchObject({ ok: false, code: 2 });
+    expect(result.body.error).toContain('Blender 执行失败');
+    expect(result.out).not.toContain('只读检查清单');
+    expect(fs.readFileSync(input, 'utf8')).toBe('original-blend');
+  });
+
   it('prints audit issues and restoration results without --json', async () => {
     const root = tempDir();
     const input = path.join(root, 'character.blend');

@@ -68,6 +68,19 @@ describe('film scan input safety and cancellation', () => {
     return value;
   }
 
+  function fakeToolchain(dir: string): { value: Toolchain; capture: string } {
+    const executable = path.join(dir, 'fake-ffmpeg.cjs');
+    const capture = path.join(dir, 'ffmpeg-args.json');
+    fs.writeFileSync(
+      executable,
+      `#!${process.execPath}\nconst fs = require('node:fs');\nconst args = process.argv.slice(2);\nif (args.includes('rawvideo')) {\n  const source = args[args.indexOf('-i') + 1].replace('%06d', '000001');\n  fs.readFileSync(source);\n  process.stdout.write(Buffer.alloc(12), () => process.exit(0));\n} else {\n  fs.writeFileSync(process.env.FAKE_CAPTURE, JSON.stringify(args));\n  const output = args[args.length - 1];\n  fs.writeFileSync(args.includes('-update') ? output : output.replace('%06d', '000001'), 'contact');\n}\n`,
+      { mode: 0o755 },
+    );
+    const value = new Toolchain('/unused', '', { FAKE_CAPTURE: capture });
+    value.ffmpegPath = () => executable;
+    return { value, capture };
+  }
+
   it('orders PNG frames by UTF-8 bytes rather than locale', () => {
     const dir = temp();
     for (const name of ['a.png', 'ä.png', 'z.png']) fs.writeFileSync(path.join(dir, name), 'frame');
@@ -95,6 +108,52 @@ describe('film scan input safety and cancellation', () => {
     ).rejects.toThrow('contactSheet 不能覆盖输入源帧');
     expect(fs.readFileSync(source, 'utf8')).toBe('source-frame');
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'reads symbolic-link sources through readable temporary hard links',
+    async () => {
+      const dir = temp();
+      const frames = path.join(dir, 'frames');
+      fs.mkdirSync(frames);
+      const actual = path.join(dir, 'actual.png');
+      fs.writeFileSync(actual, 'source-frame');
+      fs.symlinkSync('../actual.png', path.join(frames, 'frame_001.png'));
+      const { value } = fakeToolchain(dir);
+      const result = await scanFilmFlicker(frames, {
+        toolchain: value,
+        width: 2,
+        height: 2,
+        tempRoot: dir,
+      });
+      expect(result).toMatchObject({ ok: true, input_kind: 'png_sequence', frame_count: 1 });
+    },
+  );
+
+  it.skipIf(process.platform === 'win32')(
+    'uses literal single-image output for percent-pattern contact sheets',
+    async () => {
+      const dir = temp();
+      const frames = path.join(dir, 'frames');
+      fs.mkdirSync(frames);
+      const source = path.join(frames, '000001.png');
+      fs.writeFileSync(source, 'source-frame');
+      fs.writeFileSync(path.join(frames, '000002.png'), 'second-frame');
+      const contactSheet = path.join(frames, '%06d.png');
+      const { value, capture } = fakeToolchain(dir);
+      const result = await scanFilmFlicker(frames, {
+        toolchain: value,
+        width: 2,
+        height: 2,
+        contactSheet,
+        tempRoot: dir,
+      });
+      const args = JSON.parse(fs.readFileSync(capture, 'utf8')) as string[];
+      expect(args.slice(args.indexOf('image2') + 1, args.indexOf('image2') + 4)).toEqual(['-update', '1', '-c:v']);
+      expect(result.contact_sheet).toBe(contactSheet);
+      expect(fs.readFileSync(source, 'utf8')).toBe('source-frame');
+      expect(fs.readFileSync(contactSheet, 'utf8')).toBe('contact');
+    },
+  );
 
   it.skipIf(process.platform === 'win32')('passes cancellation to asynchronous contact-sheet generation', async () => {
     const dir = temp();
@@ -156,6 +215,55 @@ describe('real FFmpeg film scan', () => {
       expect(result).toMatchObject({ ok: true, input_kind: 'png_sequence', frame_count: 5 });
       expect(result.suspicious_frames.length).toBeGreaterThan(0);
       expect(fs.statSync(out).size).toBeGreaterThan(100);
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform === 'win32' || !hasFfmpeg)(
+    'resolves symbolic-link source frames before creating temporary links',
+    async () => {
+      const dir = temp();
+      const frames = path.join(dir, 'frames');
+      fs.mkdirSync(frames);
+      const actual = path.join(dir, 'actual.png');
+      fs.writeFileSync(actual, encodePngRgb({ width: 16, height: 16, rgb: new Uint8Array(16 * 16 * 3).fill(40) }));
+      for (const name of ['frame_001.png', 'frame_002.png']) fs.symlinkSync('../actual.png', path.join(frames, name));
+      const result = await scanFilmFlicker(frames, {
+        toolchain: toolchain(),
+        width: 16,
+        height: 16,
+        tempRoot: dir,
+      });
+      expect(result).toMatchObject({ ok: true, input_kind: 'png_sequence', frame_count: 2 });
+    },
+    30_000,
+  );
+
+  it.skipIf(!hasFfmpeg)(
+    'writes a percent-pattern contact sheet literally without overwriting a source frame',
+    async () => {
+      const dir = temp();
+      const frames = path.join(dir, 'frames');
+      fs.mkdirSync(frames);
+      for (const [index, value] of [20, 40].entries()) {
+        fs.writeFileSync(
+          path.join(frames, `${String(index + 1).padStart(6, '0')}.png`),
+          encodePngRgb({ width: 16, height: 16, rgb: new Uint8Array(16 * 16 * 3).fill(value) }),
+        );
+      }
+      const source = path.join(frames, '000001.png');
+      const before = fs.readFileSync(source);
+      const contactSheet = path.join(frames, '%06d.png');
+      const result = await scanFilmFlicker(frames, {
+        toolchain: toolchain(),
+        width: 16,
+        height: 16,
+        contactSheet,
+        tempRoot: dir,
+      });
+      expect(result).toMatchObject({ ok: true, frame_count: 2, contact_sheet: contactSheet });
+      expect(fs.readFileSync(source)).toEqual(before);
+      expect(fs.statSync(contactSheet).size).toBeGreaterThan(100);
     },
     30_000,
   );

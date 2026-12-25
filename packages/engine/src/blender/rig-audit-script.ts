@@ -12,6 +12,7 @@ export function rigAuditPythonSource(): string {
   return String.raw`import json
 import math
 import bpy
+from mathutils import Quaternion
 
 SENTINEL = "ONSET_BLENDER_JSON:"
 
@@ -32,6 +33,45 @@ def round_float(value, digits):
 
 def round_vec(values):
     return [round_float(value, 6) for value in values]
+
+
+POSE_CHANNELS = ("location", "rotation_euler", "rotation_quaternion", "rotation_axis_angle", "scale")
+
+
+def save_pose_channels(pose_bone):
+    saved = {name: getattr(pose_bone, name).copy() for name in POSE_CHANNELS}
+    saved["rotation_mode"] = pose_bone.rotation_mode
+    saved["matrix_basis"] = pose_bone.matrix_basis.copy()
+    return saved
+
+
+def restore_pose_channels(pose_bone, saved):
+    pose_bone.rotation_mode = saved["rotation_mode"]
+    for name in POSE_CHANNELS:
+        setattr(pose_bone, name, saved[name])
+
+
+def pose_restored(pose_bone, saved):
+    channels_match = all(
+        abs(current - original) < 0.000001
+        for name in POSE_CHANNELS
+        for current, original in zip(getattr(pose_bone, name), saved[name])
+    )
+    return (
+        pose_bone.rotation_mode == saved["rotation_mode"] and channels_match
+        and matrix_delta(pose_bone.matrix_basis, saved["matrix_basis"]) < 0.000001
+    )
+
+
+def probe_rotation(pose_bone):
+    if pose_bone.rotation_mode == "QUATERNION":
+        pose_bone.rotation_quaternion = Quaternion((1, 0, 0), 0.01) @ pose_bone.rotation_quaternion
+    elif pose_bone.rotation_mode == "AXIS_ANGLE":
+        axis_angle = pose_bone.rotation_axis_angle.copy()
+        axis_angle[0] += 0.01
+        pose_bone.rotation_axis_angle = axis_angle
+    else:
+        pose_bone.rotation_euler.x += 0.01
 
 
 armatures = sorted((obj for obj in bpy.context.scene.objects if obj.type == "ARMATURE"), key=lambda obj: obj.name)
@@ -114,37 +154,26 @@ for obj in armatures:
     issues = []
     try:
         for pose_bone in obj.pose.bones:
-            saved[pose_bone.name] = (
-                pose_bone.location.copy(), pose_bone.rotation_euler.copy(),
-                pose_bone.rotation_quaternion.copy(), pose_bone.scale.copy(),
-                pose_bone.rotation_mode, pose_bone.matrix_basis.copy(),
-            )
+            saved[pose_bone.name] = save_pose_channels(pose_bone)
         for pose_bone in sorted(obj.pose.bones, key=lambda item: item.name):
             before = pose_bone.matrix.copy()
             if not finite_matrix(before):
                 issues.append("non_finite_rest_matrix:" + pose_bone.name)
                 continue
-            pose_bone.rotation_mode = "XYZ"
-            pose_bone.rotation_euler.x += 0.01
+            probe_rotation(pose_bone)
             bpy.context.view_layer.update()
             after = pose_bone.matrix.copy()
             delta = matrix_delta(before, after)
             probes.append({"bone": pose_bone.name, "matrix_delta": round_float(delta, 8), "finite": finite_matrix(after)})
             if not finite_matrix(after):
                 issues.append("non_finite_probe_matrix:" + pose_bone.name)
-            pose_bone.matrix_basis = saved[pose_bone.name][5]
+            restore_pose_channels(pose_bone, saved[pose_bone.name])
             bpy.context.view_layer.update()
         bpy.context.scene.frame_set(original_frame, subframe=original_subframe)
         bpy.context.view_layer.update()
     finally:
         for pose_bone in obj.pose.bones:
-            location, euler, quaternion, scale, mode, basis = saved[pose_bone.name]
-            pose_bone.location = location
-            pose_bone.rotation_euler = euler
-            pose_bone.rotation_quaternion = quaternion
-            pose_bone.scale = scale
-            pose_bone.rotation_mode = mode
-            pose_bone.matrix_basis = basis
+            restore_pose_channels(pose_bone, saved[pose_bone.name])
         bpy.context.scene.frame_set(original_frame, subframe=original_subframe)
         bpy.context.view_layer.update()
     report.append({
@@ -157,7 +186,7 @@ for obj in armatures:
         "actions": actions,
         "probes": probes,
         "issues": issues,
-        "restored": all(matrix_delta(pose.matrix_basis, saved[pose.name][5]) < 0.000001 for pose in obj.pose.bones),
+        "restored": all(pose_restored(pose, saved[pose.name]) for pose in obj.pose.bones),
     })
 
 print(SENTINEL + json.dumps({

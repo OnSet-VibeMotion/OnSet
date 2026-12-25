@@ -69,6 +69,32 @@ const THREE = {
   },
 };
 
+function sceneFixture() {
+  const original = { name: 'original-child' };
+  const children: unknown[] = [original];
+  const scene = {
+    background: 'old',
+    fog: 'old-fog',
+    add(item: unknown) {
+      children.push(item);
+    },
+    remove(item: unknown) {
+      children.splice(children.indexOf(item), 1);
+    },
+  };
+  const renderer = { toneMappingExposure: 1 };
+  const camera = {
+    position: new Vector3(1, 2, 3),
+    quaternion: new Quaternion(1, 2, 3, 4),
+    fov: 50,
+    lookAt(..._args: number[]) {
+      this.quaternion.set(9, 9, 9, 9);
+    },
+    updateProjectionMatrix: () => {},
+  };
+  return { original, children, scene, renderer, camera };
+}
+
 describe('offline world-taste runtime', () => {
   it('ships twenty unique validated presets using only Wave 14 IBL ids', async () => {
     const mod = await runtime();
@@ -150,6 +176,96 @@ describe('offline world-taste runtime', () => {
     expect(scene.fog).toBe('old-fog');
     expect(renderer.toneMappingExposure).toBe(1);
     expect(iblDisposed).toBe(true);
+    expect(camera.position).toMatchObject({ x: 1, y: 2, z: 3 });
+    expect(camera.quaternion.toArray()).toEqual([1, 2, 3, 4]);
+    expect(camera.fov).toBe(50);
+  });
+
+  it('freezes nested light and fog arrays across preset and hook access', async () => {
+    const mod = await runtime();
+    const preset = mod.getWorldTastePreset('paper-archive');
+    const names = ['fog', 'key', 'fill', 'rim'];
+    const original = Object.fromEntries(names.map((name) => [name, [...preset[name]]]));
+    for (const name of names) expect(Object.isFrozen(preset[name])).toBe(true);
+    expect(() => {
+      preset.key[1] = 0;
+    }).toThrow(TypeError);
+    let applied: any;
+    mod.applyWorldTaste({
+      scene: {},
+      preset: 'paper-archive',
+      hooks: {
+        apply: ({ preset: value }: { preset: unknown }) => {
+          applied = value;
+          return { dispose: () => {} };
+        },
+      },
+    });
+    for (const name of names) expect(applied[name]).toEqual(original[name]);
+  });
+
+  it('keeps the active preset when old handles dispose and restores in either order', async () => {
+    const { applyWorldTaste } = await runtime();
+    for (const order of [
+      ['first', 'second'],
+      ['second', 'first'],
+    ] as const) {
+      const { original, children, scene, renderer, camera } = sceneFixture();
+      const first = applyWorldTaste({ THREE, scene, renderer, camera, preset: 'neon-rain-alley' });
+      const second = applyWorldTaste({ THREE, scene, renderer, camera, preset: 'soft-cell-animation' });
+      const activeBackground = scene.background;
+      const activeFog = scene.fog;
+      expect(renderer.toneMappingExposure).toBe(1.05);
+      expect(children).toHaveLength(7);
+      if (order[0] === 'first') {
+        first.dispose();
+        expect(renderer.toneMappingExposure).toBe(1.05);
+        expect(scene.background).toBe(activeBackground);
+        expect(scene.fog).toBe(activeFog);
+        expect(camera.position.x).toBe(6);
+        expect(children).toHaveLength(4);
+        second.dispose();
+      } else {
+        second.dispose();
+        expect(renderer.toneMappingExposure).toBe(0.84);
+        expect(camera.position.x).toBe(4);
+        expect(children).toHaveLength(4);
+        first.dispose();
+      }
+      expect(children).toEqual([original]);
+      expect(scene.background).toBe('old');
+      expect(scene.fog).toBe('old-fog');
+      expect(renderer.toneMappingExposure).toBe(1);
+      expect(camera.position).toMatchObject({ x: 1, y: 2, z: 3 });
+      expect(camera.quaternion.toArray()).toEqual([1, 2, 3, 4]);
+      expect(camera.fov).toBe(50);
+    }
+  });
+
+  it('restores local state and rethrows when IBL disposal fails', async () => {
+    const { applyWorldTaste } = await runtime();
+    const { original, children, scene, renderer, camera } = sceneFixture();
+    const failure = new Error('IBL disposal failed');
+    const handle = applyWorldTaste({
+      THREE,
+      scene,
+      renderer,
+      camera,
+      preset: 'neon-rain-alley',
+      hooks: {
+        applyIBL: () => ({
+          dispose: () => {
+            throw failure;
+          },
+        }),
+      },
+    });
+    expect(() => handle.dispose()).toThrow(failure);
+    expect(() => handle.dispose()).not.toThrow();
+    expect(children).toEqual([original]);
+    expect(scene.background).toBe('old');
+    expect(scene.fog).toBe('old-fog');
+    expect(renderer.toneMappingExposure).toBe(1);
     expect(camera.position).toMatchObject({ x: 1, y: 2, z: 3 });
     expect(camera.quaternion.toArray()).toEqual([1, 2, 3, 4]);
     expect(camera.fov).toBe(50);
