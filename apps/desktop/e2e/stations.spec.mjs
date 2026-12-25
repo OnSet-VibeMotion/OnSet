@@ -317,7 +317,7 @@ test('a plugin is added in settings without a project, every project gets it, an
   await expect(song.getByRole('button', { name: '去掉' })).toHaveCount(0);
   await builtin.scrollIntoViewIfNeeded();
   await page.screenshot({ path: test.info().outputPath('builtin-features.png') });
-  await expect(builtin.locator('li[data-builtin]')).toHaveCount(22);
+  await expect(builtin.locator('li[data-builtin]')).toHaveCount(23);
   await expect(builtin.locator('li[data-builtin="launch"]')).toContainText('产品发布');
   await expect(builtin.locator('li[data-builtin="lemo-styles"]')).toContainText('LemoLab 风格库');
   await expect(builtin.locator('li[data-builtin="anidoodle-styles"]')).toContainText('anidoodle 代码绘画');

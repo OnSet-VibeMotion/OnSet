@@ -1,0 +1,6 @@
+{
+  "id": "dotta-hibit-styles",
+  "version": "1",
+  "name": "Dotta hi-bit 机械风格库（MIT clean-room）",
+  "description": "三套原创离线 Three.js hi-bit 风格：12fps 阶跃机械像素角色、赛璐璐拆解产品、低多边形道具。复用片场共享 Three.js 与 IBL，不下载模型或纹理、不请求 CDN、不含上游代码，提供确定性逐帧运动与完整 MIT/上游来源声明。"
+}

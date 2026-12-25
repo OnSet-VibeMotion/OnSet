@@ -23,6 +23,7 @@ describe('stations API', () => {
       ['beat', true],
       ['blender-3d-styles', true],
       ['cast', true],
+      ['dotta-hibit-styles', true],
       ['huashu-styles', true],
       ['launch', true],
       ['lemo-styles', true],
