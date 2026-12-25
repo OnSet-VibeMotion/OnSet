@@ -22,6 +22,7 @@ import {
   pluginAssetsDir,
   renderAttributionMD,
   renderSkillMD,
+  renderStyleMD,
   SharedRuntimes,
   SourceID,
   ThreeVersion,
@@ -97,6 +98,27 @@ describe('blender-3d-styles curated MIT catalog and offline packaging', () => {
     expect(notices).toContain('28 skills and 45 headless tools');
     expect(GuideFiles).toHaveLength(4);
     for (const rel of GuideFiles) expect(fs.statSync(path.join(pluginAssetsDir(), rel)).size).toBeGreaterThan(500);
+  });
+
+  it('documents installed fallback paths and only currently available Blender commands', () => {
+    const core = fs.readFileSync(path.join(pluginAssetsDir(), 'guides', 'core-workflow.md'), 'utf8');
+    const exportGuide = fs.readFileSync(path.join(pluginAssetsDir(), 'guides', 'render-export-qa.md'), 'utf8');
+    const lookdev = fs.readFileSync(
+      path.join(assetsBase(), 'assets', 'shared', '.agents', 'skills', 'scene-kit', '3d-lookdev.md'),
+      'utf8',
+    );
+    const generated = catalog()
+      .flatMap((entry) => [renderStyleMD(entry), renderSkillMD(entry)])
+      .join('\n');
+    for (const text of [core, exportGuide, lookdev, generated]) expect(text).not.toContain('onset blender');
+    for (const text of [core, exportGuide]) {
+      expect(text).toContain('blender-3d/template-fallback.html');
+      expect(text).not.toContain('templates/template-fallback.html');
+    }
+    expect(core).toContain('blender --version');
+    expect(core).toContain('blender --background');
+    expect(lookdev).toContain('blender --version');
+    expect(generated).toContain('blender --version');
   });
 
   it('keeps exactly one Three.js bundle and adds no MCP core operations', () => {

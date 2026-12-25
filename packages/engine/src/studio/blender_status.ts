@@ -40,6 +40,8 @@ export interface BlenderProbeOptions {
   exists?: (file: string) => boolean;
   list?: (directory: string) => string[];
   run?: (executable: string) => Promise<string>;
+  timeoutMs?: number;
+  killGraceMs?: number;
 }
 
 type Probe = () => Promise<BlenderStatus>;
@@ -61,17 +63,43 @@ function versionAtLeast(version: string, minimum = MinimumBlenderVersion): boole
   return true;
 }
 
-function runVersion(executable: string): Promise<string> {
+function runVersion(executable: string, timeoutMs = 8_000, killGraceMs = 1_000): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(
+    let settled = false;
+    let terminateTimer: NodeJS.Timeout | undefined;
+    let killTimer: NodeJS.Timeout | undefined;
+    const finish = (error: Error | null, output = '') => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(terminateTimer);
+      clearTimeout(killTimer);
+      if (error) reject(error);
+      else resolve(output);
+    };
+    const child = execFile(
       executable,
       ['--version'],
-      { timeout: 8_000, windowsHide: true, maxBuffer: 64 * 1024 },
-      (error, stdout, stderr) => {
-        if (error) reject(error);
-        else resolve(`${stdout}\n${stderr}`);
+      { windowsHide: true, maxBuffer: 64 * 1024 },
+      (error, out, err) => {
+        finish(error, `${out}\n${err}`);
       },
     );
+    const kill = (signal: NodeJS.Signals) => {
+      try {
+        child.kill(signal);
+      } catch {
+        // The bounded rejection below still runs if the child exited between checks.
+      }
+    };
+    terminateTimer = setTimeout(() => {
+      kill('SIGTERM');
+      killTimer = setTimeout(() => {
+        kill('SIGKILL');
+        finish(
+          Object.assign(new Error(`Blender --version exceeded ${timeoutMs + killGraceMs}ms`), { code: 'ETIMEDOUT' }),
+        );
+      }, killGraceMs);
+    }, timeoutMs);
   });
 }
 
@@ -134,16 +162,17 @@ function baseStatus(options: BlenderProbeOptions): BlenderStatus {
 /** Probe --version only: fast, headless and safe without a project or graphics context. */
 export async function probeBlender(options: BlenderProbeOptions = {}): Promise<BlenderStatus> {
   const status = baseStatus(options);
-  const run = options.run ?? runVersion;
+  const run = options.run ?? ((file: string) => runVersion(file, options.timeoutMs, options.killGraceMs));
   const exists = options.exists ?? fs.existsSync;
-  let launchFailure = false;
+  let launchFailure: string | null = null;
   for (const candidate of candidates(options)) {
     if (candidate.source === 'standard' && !exists(candidate.file)) continue;
     let output = '';
     try {
       output = await run(candidate.file);
-    } catch {
-      launchFailure = launchFailure || candidate.source !== 'path';
+    } catch (cause) {
+      const code = (cause as NodeJS.ErrnoException | undefined)?.code;
+      if (code !== 'ENOENT') launchFailure ??= code ?? 'UNKNOWN';
       continue;
     }
     const match = /Blender\s+(\d+\.\d+(?:\.\d+)?)/i.exec(output);
@@ -165,7 +194,10 @@ export async function probeBlender(options: BlenderProbeOptions = {}): Promise<B
   }
   if (launchFailure) {
     status.state = 'unsupported';
-    status.message = 'Blender 程序存在但无法启动。请检查安装或 BLENDER_EXE；Three.js 回退仍可使用。';
+    status.message =
+      launchFailure === 'ETIMEDOUT'
+        ? 'Blender 版本检查超时，已终止探测。请检查安装或 BLENDER_EXE；Three.js 回退仍可使用。'
+        : `Blender 候选程序无法启动${launchFailure === 'UNKNOWN' ? '' : `（${launchFailure}）`}。请检查安装或 BLENDER_EXE；Three.js 回退仍可使用。`;
   }
   return status;
 }

@@ -1,10 +1,12 @@
 import './testsupport';
+import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MinimumBlenderVersion, probeBlender, setBlenderStatusProbeForTesting } from './blender_status';
 import { startStudio, studioRequest, tempDir } from './testsupport';
 
 const checkedAt = () => new Date('2026-12-24T00:00:00.000Z');
+const launchError = (code: string) => Object.assign(new Error(code), { code });
 
 afterEach(() => setBlenderStatusProbeForTesting());
 
@@ -53,7 +55,7 @@ describe('standalone Blender probe', () => {
       platform: 'linux',
       exists: () => false,
       run: async () => {
-        throw new Error('ENOENT');
+        throw launchError('ENOENT');
       },
     });
     expect(status).toMatchObject({ state: 'missing', installed: false, supported: false, executable: null });
@@ -68,7 +70,7 @@ describe('standalone Blender probe', () => {
       platform: 'darwin',
       exists: (file) => file === app,
       run: async (file) => {
-        if (file !== app) throw new Error('ENOENT');
+        if (file !== app) throw launchError('ENOENT');
         return 'Blender 4.2.3';
       },
     });
@@ -84,12 +86,67 @@ describe('standalone Blender probe', () => {
       list: (directory) => (directory === foundation ? ['Blender 4.2', 'Blender 4.10'] : []),
       exists: (file) => file === executable,
       run: async (file) => {
-        if (file !== executable) throw new Error('ENOENT');
+        if (file !== executable) throw launchError('ENOENT');
         return 'Blender 4.10.0';
       },
     });
     expect(status).toMatchObject({ state: 'installed', source: 'standard', executable, version: '4.10.0' });
   });
+
+  it('classifies launch errors by code and still recovers with a later candidate', async () => {
+    const missing = await probeBlender({
+      env: { BLENDER_EXE: '/missing/blender' },
+      run: async () => {
+        throw launchError('ENOENT');
+      },
+    });
+    expect(missing).toMatchObject({ state: 'missing', installed: false, executable: null });
+
+    const denied = await probeBlender({
+      env: {},
+      platform: 'linux',
+      exists: () => false,
+      run: async () => {
+        throw launchError('EACCES');
+      },
+    });
+    expect(denied).toMatchObject({ state: 'unsupported', installed: false });
+    expect(denied.message).toContain('EACCES');
+
+    const app = '/Applications/Blender.app/Contents/MacOS/Blender';
+    const recovered = await probeBlender({
+      env: {},
+      platform: 'darwin',
+      exists: (file) => file === app,
+      run: async (file) => {
+        if (file !== app) throw launchError('EACCES');
+        return 'Blender 4.5.0';
+      },
+    });
+    expect(recovered).toMatchObject({ state: 'installed', executable: app, version: '4.5.0' });
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'bounds a SIGTERM-ignoring real child and preserves normal execution',
+    async () => {
+      const dir = tempDir();
+      const working = path.join(dir, 'working-blender');
+      const stuck = path.join(dir, 'stuck-blender');
+      fs.writeFileSync(working, '#!/usr/bin/env node\nconsole.log("Blender 4.5.1");\n', { mode: 0o755 });
+      fs.writeFileSync(stuck, '#!/usr/bin/env node\nprocess.on("SIGTERM", () => {});\nsetInterval(() => {}, 1000);\n', {
+        mode: 0o755,
+      });
+
+      const installed = await probeBlender({ env: { BLENDER_EXE: working }, timeoutMs: 5_000, killGraceMs: 20 });
+      expect(installed).toMatchObject({ state: 'installed', version: '4.5.1' });
+
+      const started = Date.now();
+      const timedOut = await probeBlender({ env: { BLENDER_EXE: stuck }, timeoutMs: 2_000, killGraceMs: 100 });
+      expect(Date.now() - started).toBeLessThan(6_000);
+      expect(timedOut).toMatchObject({ state: 'unsupported', installed: false });
+      expect(timedOut.message).toContain('已终止探测');
+    },
+  );
 
   it('distinguishes an unusable explicit binary and an unrecognized version', async () => {
     const failed = await probeBlender({
@@ -117,7 +174,7 @@ describe('GET /api/setup/blender', () => {
       platform: 'linux',
       exists: () => false,
       run: async () => {
-        throw new Error('ENOENT');
+        throw launchError('ENOENT');
       },
     });
     const unsupported = await probeBlender({ env: { BLENDER_EXE: 'b' }, run: async () => 'Blender 3.6.0' });

@@ -4,10 +4,10 @@
 
 ## 0. Blender ↔ Three.js 3D 后端路由
 
-Blender 是可选后端。选择路线前先运行 `onset blender check --json` 并读取实际版本与可执行文件状态；不要因为用户提到 3D 就默认机器已装 Blender。
+Blender 是可选后端。选择路线前直接用 `blender --version`（不在 PATH 时用安装目录中的可执行文件）确认实际版本与程序可用性；不要因为用户提到 3D 就默认机器已装 Blender。
 
 - **Mode A · Blender → GLB → Three.js Cinema PBR**：复杂倒角工业产品、雕塑道具、Geometry Nodes 地形或绑定角色，需要快速 Three.js 动画、可编辑 HTML 字体与离线浏览器渲染时使用。Blender 负责建模/导出，重导入核对三角形、UV、变换、材质与动画，再由本合同的 Cinema Stage 负责镜头。
-- **Mode B · Blender Cycles/EEVEE → HyperFrames Scene**：确需路径追踪反射/折射、全局光照、布料/流体模拟或 Grease Pencil NPR 时使用。始终先渲染低成本代表帧 proof，读取 `sec_per_image` 并按帧数估算全片耗时，再启动完整序列；HyperFrames 只按 `hf-seek` 映射已渲染帧，不实时播放视频。
+- **Mode B · Blender Cycles/EEVEE → HyperFrames Scene**：确需路径追踪反射/折射、全局光照、布料/流体模拟或 Grease Pencil NPR 时使用。始终先渲染低成本代表帧 proof，记录实际单帧耗时（runner 提供时读取 `sec_per_image`）并按帧数估算全片耗时，再启动完整序列；HyperFrames 只按 `hf-seek` 映射已渲染帧，不实时播放视频。
 - **无 Blender · 零依赖回退**：直接使用共享 Three.js 与本合同 `createCinemaStage`，保留四层构图、PBR/AgX/IBL 与 HTML 排版；`blender-3d-styles` 另附现成 `template-fallback.html`。不得仅因 Blender 未安装而使用户视频失败，也不得下载第二份 Three.js。
 
 直接 Blender 帧包装不满足 Three.js 引擎契约时，必须在入口前 50 行显式写 `// onset-engine-deviation: threejs -> blender-cycles | reason: <理由>`（EEVEE/NPR 用 `blender-eevee`）；Mode A 与无 Blender 回退不需要偏离声明。

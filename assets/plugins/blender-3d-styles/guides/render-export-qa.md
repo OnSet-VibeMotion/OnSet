@@ -6,7 +6,7 @@ Always prove the cheapest representative frames before a full sequence. This app
 
 Render first/middle/last plus the visually most expensive frame at the delivery aspect ratio. Use reduced resolution and samples for layout, then at least one final-size proof for noise, fine contours, and material review.
 
-Read the render result's `engine`, `device`, `res`, `view`, `files`, and `sec_per_image`. Before launching the full range:
+Record the engine, device, resolution, view transform, output files, and measured seconds per image. If the optional upstream runner returns fields such as `engine`, `device`, `res`, `view`, `files`, or `sec_per_image`, read those values from its result JSON. Before launching the full range:
 
 ```text
 estimated_seconds = sec_per_image × number_of_frames
@@ -56,4 +56,4 @@ Use `blender-eevee` as the replacement for EEVEE/NPR instead. This records why t
 - Check `scene_lint`, engine contract, media probe, frame count, dimensions, FPS, and silence.
 - Save the preview proof, `sec_per_image` estimate, export/re-import QA, and final render settings next to the working artifacts so another operator can reproduce the decision.
 
-If Blender is unavailable at any point, switch to `templates/template-fallback.html`; never fail the user's film solely because the optional backend is absent.
+If Blender is unavailable at any point, switch to `blender-3d/template-fallback.html` relative to the installed style root; never fail the user's film solely because the optional backend is absent.

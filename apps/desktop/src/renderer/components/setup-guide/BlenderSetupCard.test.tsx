@@ -2,7 +2,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
-import { type MockRequest, mockApi } from '../../testing';
+import { type MockRequest, mockApi, reply } from '../../testing';
 import type { BlenderStatus, SetupStatus } from '../../types';
 import { SetupGuide, type SetupHandle } from '../SetupGuide';
 import { BlenderSetupCard } from './BlenderSetupCard';
@@ -107,6 +107,42 @@ test('unsupported state refreshes into an installed state without an install com
   expect(screen.queryByRole('button', { name: '复制安装命令' })).toBeNull();
   expect(checks).toBe(2);
   expect(backend.calls[1]?.query.get('refresh')).toBe('1');
+});
+
+test('unsupported launch and unknown-version states are unavailable rather than an upgrade request', async () => {
+  window.onset = { desktop: true, platform: 'darwin' };
+  mockApi({
+    '/api/setup/blender': status({
+      state: 'unsupported',
+      message: 'Blender 候选程序无法启动（EACCES）。请检查安装或 BLENDER_EXE；Three.js 回退仍可使用。',
+    }),
+  });
+  render(<BlenderSetupCard />);
+
+  expect(await screen.findByText('不可用')).toBeTruthy();
+  expect(screen.queryByText('需升级')).toBeNull();
+});
+
+test('a successful copy retry clears only clipboard errors and preserves probe errors', async () => {
+  window.onset = { desktop: true, platform: 'darwin' };
+  mockApi({
+    '/api/setup/blender': (request: MockRequest) =>
+      request.query.get('refresh') === '1' ? reply(500, { message: 'probe still unavailable' }) : status(),
+  });
+  const writeText = vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValueOnce(undefined);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  render(<BlenderSetupCard />);
+
+  expect(await screen.findByText('未安装')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '复制安装命令' }));
+  expect(await screen.findByText('剪贴板不可用，请选中命令手动复制。')).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: '重新检查' }));
+  expect(await screen.findByText('probe still unavailable')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '复制安装命令' }));
+  await waitFor(() => expect(screen.queryByText('剪贴板不可用，请选中命令手动复制。')).toBeNull());
+  expect(screen.getByText('probe still unavailable')).toBeTruthy();
+  expect(screen.getByRole('button', { name: '已复制' })).toBeTruthy();
 });
 
 test('the optional card also appears on the all-ready setup screen and stays outside required status', async () => {

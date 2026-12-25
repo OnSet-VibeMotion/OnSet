@@ -19,6 +19,7 @@ export function BlenderSetupCard() {
   const [status, setStatus] = useState<BlenderStatus | null>(null);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState('');
+  const [copyError, setCopyError] = useState('');
   const [copied, setCopied] = useState<CopyTarget>(null);
   const desktop = window.onset?.desktop === true;
 
@@ -47,10 +48,11 @@ export function BlenderSetupCard() {
   const copy = async (target: Exclude<CopyTarget, null>, command: string) => {
     try {
       await navigator.clipboard.writeText(command);
+      setCopyError('');
       setCopied(target);
       window.setTimeout(() => setCopied((current) => (current === target ? null : current)), 1400);
     } catch {
-      setError('剪贴板不可用，请选中命令手动复制。');
+      setCopyError('剪贴板不可用，请选中命令手动复制。');
     }
   };
   const platform = window.onset?.platform ?? '';
@@ -64,7 +66,9 @@ export function BlenderSetupCard() {
         : state === 'installed'
           ? '已就绪'
           : state === 'unsupported'
-            ? '需升级'
+            ? status?.version
+              ? '需升级'
+              : '不可用'
             : '未安装';
 
   return (
@@ -132,6 +136,11 @@ export function BlenderSetupCard() {
       {error && (
         <p className="blender-setup-error" role="status">
           {error}
+        </p>
+      )}
+      {copyError && (
+        <p className="blender-setup-error" role="status">
+          {copyError}
         </p>
       )}
       <span className="blender-copy-live" aria-live="polite">
