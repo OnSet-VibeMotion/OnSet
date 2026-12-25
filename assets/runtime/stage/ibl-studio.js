@@ -1,5 +1,6 @@
 /** Procedural HDR look-development environments, baked locally through PMREMGenerator. */
 import * as THREE from 'three';
+import { resolveWebShadowDefaults } from './studio-config.js';
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const look = (value) => Object.freeze(value);
@@ -153,8 +154,9 @@ export function applyIBLStudio(renderer, scene, options = {}) {
   }
   const envMap = target.texture;
   envMap.name = `Onset ${opts.preset || 'studio-softbox'} PMREM`;
+  const shadowSettings = resolveWebShadowDefaults(opts);
   if (renderer.shadowMap) {
-    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.enabled = shadowSettings.shadowMaps !== 'off' && (shadowSettings.shadowIntensity ?? 0) > 0;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   }
   const previousScene = {
@@ -166,7 +168,8 @@ export function applyIBLStudio(renderer, scene, options = {}) {
   const exposure = clamp(Number(opts.exposure ?? preset.exposure), 0.05, 4);
 
   const key = directional(preset.keyColor, opts.keyIntensity ?? preset.keyIntensity, lightPosition(preset.sunElevationDeg, preset.keyAzimuthDeg), 'key');
-  key.castShadow = true;
+  key.castShadow = shadowSettings.shadowMaps !== 'off' && (shadowSettings.shadowIntensity ?? 0) > 0;
+  key.shadow.intensity = shadowSettings.shadowIntensity ?? 0;
   const shadowSize = Math.round(clamp(Number(opts.shadowMapSize ?? 2048), 256, 4096));
   key.shadow.mapSize.set(shadowSize, shadowSize);
   key.shadow.bias = Number(opts.shadowBias ?? -0.00015);

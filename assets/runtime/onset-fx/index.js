@@ -6,6 +6,7 @@ export {
   CINEMATIC_DOF_VERT,
 } from './cinematic-dof-shader.js';
 export { createFireFx, createThermalPlume, FIRE_FX_VARIANTS } from './fire-fx.js';
+export { createStackPlume, stackKinds } from './stack-plume.js';
 export {
   EMBER_FRAG,
   EMBER_VERT,

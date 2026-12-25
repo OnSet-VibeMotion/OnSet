@@ -1,7 +1,7 @@
 /**
  * Pixelcore 动态像素光影（MIT）的目录数据、路径解析与离线运行文件清单。
  *
- * 源自 MIT 许可项目 xikhar/pixelcore（v0.2.0），纯 WebGL2 延迟二维光照 + Canvas2D 确定性降级，
+ * 源自 MIT 许可项目 xikhar/pixelcore（v0.3.0），纯 WebGL2 延迟二维光照 + Canvas2D 确定性降级，
  * 不依赖 Three.js，全部运行时与起步模板随内置插件下发（assets/plugins/pixelcore-styles/），
  * 零 CDN、不联网、静音无音轨、开箱即用。
  */
@@ -14,10 +14,10 @@ export const SourceID = 'pixelcore';
 export const SourceName = 'Pixelcore 动态像素光影（MIT）';
 export const PluginID = 'pixelcore-styles';
 export const UpstreamRepo = 'xikhar/pixelcore';
-export const UpstreamVersion = '0.2.0';
-export const PinnedCommit = 'd6ed15e496217985402e6ef0f6c37bb6d35d7b42';
+export const UpstreamVersion = '0.3.0';
+export const PinnedCommit = '8c77ab403d5a7bcc9e23e34b65d0e24f82d043ac';
 export const LicenseName = 'MIT';
-export const PinnedVersion = 'pixelcore@0.2.0';
+export const PinnedVersion = 'pixelcore@0.3.0';
 export const PinnedStyleCount = 2;
 
 export interface PixelcorePalette {
@@ -71,7 +71,12 @@ interface CatalogDocument {
 const doc = rawCatalog as CatalogDocument;
 
 /** 所有 pixelcore 风格共用的零依赖离线核心运行库（不含 audio，不含 three.js）。 */
-export const CoreRuntimeFiles: readonly string[] = ['pixelcore/pixelcore-engine.js', 'pixelcore/onset-pixelcore.js'];
+export const CoreRuntimeFiles: readonly string[] = [
+  'pixelcore/pixelcore-engine.js',
+  'pixelcore/onset-pixelcore.js',
+  'pixelcore/canvas2d-fallback.js',
+  'pixelcore/pixelcore-compat.js',
+];
 
 export function runtimeFilesFor(entry: Pick<PixelcoreStyleEntry, 'template'>): readonly string[] {
   return [...CoreRuntimeFiles, `pixelcore/${entry.template}`];

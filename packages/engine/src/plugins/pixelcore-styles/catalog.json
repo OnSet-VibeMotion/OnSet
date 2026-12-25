@@ -2,8 +2,8 @@
   "source": "pixelcore",
   "license": "MIT",
   "upstream": "xikhar/pixelcore",
-  "version": "pixelcore@0.2.0",
-  "commit": "d6ed15e496217985402e6ef0f6c37bb6d35d7b42",
+  "version": "pixelcore@0.3.0",
+  "commit": "8c77ab403d5a7bcc9e23e34b65d0e24f82d043ac",
   "styles": [
     {
       "slug": "lit-diorama",

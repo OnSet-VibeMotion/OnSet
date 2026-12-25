@@ -26,6 +26,8 @@ export const FIRE_VOLUME_FRAG = /* glsl */ `
   uniform float uSeed;
   uniform float uIntensity;
   uniform float uKind;
+  uniform vec2 uWind;
+  uniform float uSteam;
   uniform vec3 uEdge;
   uniform vec3 uBody;
   uniform vec3 uCore;
@@ -52,6 +54,18 @@ export const FIRE_VOLUME_FRAG = /* glsl */ `
 
   vec2 onsetThermalDensity(vec3 p) {
     float y = clamp(p.y * 0.5 + 0.5, 0.0, 1.0);
+    if (uKind > 1.5) {
+      vec2 xz = p.xz - uWind * y * y;
+      vec3 drift = vec3(xz.x * 2.1, p.y * 1.8 - uTime * 0.38, xz.y * 2.1);
+      drift += vec3(uSeed * 0.017, uSeed * 0.011, uSeed * 0.023);
+      float field = onsetThermalField(drift);
+      float width = mix(0.1, 0.92, pow(y, 0.62));
+      float radial = length(xz) + field * (0.025 + y * 0.1);
+      float billow = 1.0 - smoothstep(width * 0.36, width, radial);
+      float fade = uSteam > 0.5 ? 1.0 - smoothstep(0.38, 1.0, y) : 1.0 - smoothstep(0.7, 1.0, y);
+      float density = billow * smoothstep(0.0, 0.025, y) * fade * clamp(0.72 + field * 0.3, 0.12, 1.0);
+      return vec2(density, 0.2 + field * 0.12);
+    }
     vec3 advected = vec3(p.x * 1.35, p.y * 1.1 - uTime * 1.75, p.z * 1.35);
     advected += vec3(uSeed * 0.017, uSeed * 0.011, uSeed * 0.023);
     float field = onsetThermalField(advected);
@@ -98,7 +112,7 @@ export const FIRE_VOLUME_FRAG = /* glsl */ `
       vec2 sampleValue = onsetThermalDensity(origin + ray * t);
       float alpha = 1.0 - exp(-sampleValue.x * uIntensity * stepLength * 3.4);
       vec3 color = mix(uEdge, uBody, smoothstep(0.04, 0.58, sampleValue.y));
-      color = mix(color, uCore, pow(smoothstep(0.38, 1.0, sampleValue.y), 2.0));
+      if (uKind < 1.5) color = mix(color, uCore, pow(smoothstep(0.38, 1.0, sampleValue.y), 2.0));
       radiance += transmission * color * alpha * (1.0 + sampleValue.y * 0.8);
       transmission *= 1.0 - alpha;
       if (transmission < 0.02) break;

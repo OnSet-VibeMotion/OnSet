@@ -23,6 +23,7 @@ const runtimeFiles = [
   'fire-shaders.js',
   'vfx-shaders.js',
   'fire-fx.js',
+  'stack-plume.js',
   'index.js',
 ];
 
@@ -77,6 +78,7 @@ interface RuntimeModule {
   dofPullCurve: (progress: number, options?: Record<string, number>) => DofState;
   createFireFx: unknown;
   createThermalPlume: unknown;
+  createStackPlume: unknown;
   CINEMATIC_DOF_FRAG: string;
 }
 
@@ -86,6 +88,7 @@ describe('cinematic optical DoF and DoF Pull', () => {
     expect(typeof mod.createCinematicDoF).toBe('function');
     expect(typeof mod.createFireFx).toBe('function');
     expect(typeof mod.createThermalPlume).toBe('function');
+    expect(typeof mod.createStackPlume).toBe('function');
     expect(mod.CINEMATIC_DOF_FRAG).toContain('onsetDofApertureRadius');
     expect(mod.CINEMATIC_DOF_FRAG).toContain('uPixelRatio');
 

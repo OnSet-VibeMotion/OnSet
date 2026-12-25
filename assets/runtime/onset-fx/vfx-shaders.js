@@ -162,10 +162,31 @@ export function normalizeVfxSpec(raw = {}) {
       ? [Number(raw.position[0]) || 0, Number(raw.position[1]) || 0, Number(raw.position[2]) || 0]
       : [0, 0, 0];
   const count = Number.isFinite(Number(raw.count)) ? Math.max(4, Math.min(256, Math.round(Number(raw.count)))) : 0;
-  return { kind, seed, palette, intensity, duration, loop, scale, position, count };
+  const soundCue = typeof raw.soundCue === 'string' && raw.soundCue.trim() ? raw.soundCue.trim() : undefined;
+  return { kind, seed, palette, intensity, duration, loop, scale, position, count, ...(soundCue ? { soundCue } : {}) };
 }
 
 export function normalizedPhase(timeSeconds, duration, loop) {
   const t = Math.max(0, Number(timeSeconds) || 0);
   return loop ? (t % duration) / duration : clamp01(t / duration);
+}
+
+export const FULL_FRAME_WHITE_FLASH_LIMIT = 0.98;
+
+/** QA guard: reject only when MORE than 98% of visible pixels are near-white. */
+export function guardFullFrameWhiteFlash(frame, { limit = FULL_FRAME_WHITE_FLASH_LIMIT, whiteLevel = 250 } = {}) {
+  let coverage = 0;
+  if (typeof frame === 'number') {
+    coverage = clamp01(frame);
+  } else if (frame && Number.isFinite(frame.length) && frame.length >= 4) {
+    let white = 0;
+    const pixels = Math.floor(frame.length / 4);
+    for (let i = 0; i < pixels; i++) {
+      const at = i * 4;
+      if (frame[at + 3] > 0 && frame[at] >= whiteLevel && frame[at + 1] >= whiteLevel && frame[at + 2] >= whiteLevel) white++;
+    }
+    coverage = pixels ? white / pixels : 0;
+  }
+  const blocked = coverage > limit;
+  return { ok: !blocked, blocked, whiteCoverage: coverage, intensityScale: blocked ? 0 : 1 };
 }

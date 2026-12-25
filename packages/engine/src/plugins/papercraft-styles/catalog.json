@@ -2,8 +2,8 @@
   "source": "papercraft",
   "license": "MIT",
   "upstream": "xikhar/papercraft",
-  "version": "papercraft@0.7.0",
-  "commit": "30e9aaff8aa244e2237f3ea8921952dcd2e8cda8",
+  "version": "papercraft@0.8.1",
+  "commit": "0419b9c66057f4aa0a2a6e32846393755433b123",
   "three_version": "0.187.0",
   "styles": [
     {

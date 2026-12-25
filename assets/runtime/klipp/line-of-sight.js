@@ -4,10 +4,16 @@
  */
 import * as THREE from 'three';
 import {
-  ClearShot,
+  blend,
+  BlendCurves,
+  clearShot,
+  ClearShot as KlippClearShot,
   DecolliderExtension,
   DeoccluderExtension,
   MeshObstaclesThree,
+  MixingCamera as KlippMixingCamera,
+  sequencer,
+  SequencerCamera as KlippSequencerCamera,
   ShotQualityEvaluatorExtension,
 } from './klipp-three.module.js';
 
@@ -173,6 +179,152 @@ export function normalizeLineOfSightConfig(options = {}) {
       maxQualityBoost: 0.2,
     }),
   };
+}
+
+// PR #235/#236/#237 compatibility for the pinned bundle. Symbols are recovered from
+// real prototypes because the minified module does not export its internal lifecycle keys.
+const replay = Symbol('replay');
+const sampleGroup = new KlippClearShot('__onset_internal_symbols');
+function internalSymbol(object, description) {
+  for (let proto = object; proto; proto = Object.getPrototypeOf(proto)) {
+    const found = Object.getOwnPropertySymbols(proto).find((key) => key.description === description);
+    if (found) return found;
+  }
+  throw new Error(`Klipp internal symbol unavailable: ${description}`);
+}
+const parent = internalSymbol(KlippClearShot.prototype, 'parent');
+const owner = internalSymbol(sampleGroup.children, 'owner');
+const members = internalSymbol(sampleGroup.children, 'members');
+const started = internalSymbol(KlippClearShot.prototype, 'started');
+const cutIn = Object.freeze({ curve: BlendCurves.cut, time: 0 });
+
+function isCut(definition) {
+  return definition?.damping === undefined && !(definition?.time > 0);
+}
+
+function isMidBlend(mixer) {
+  const { activeName, customBlendFromName, blend: state } = mixer.state;
+  if (activeName === null || activeName === blend.targetName(state)) return state.transition.active;
+  if (!state.hasEverActivated) return false;
+  const next = blend.resolveDefinition(mixer.customBlends, customBlendFromName, activeName, mixer.defaultBlend);
+  return !isCut(next);
+}
+
+function groupIsBlending(group) {
+  for (let mixer = group[parent]; mixer; mixer = mixer[owner]?.()?.[parent] ?? null) {
+    if (isMidBlend(mixer)) return true;
+  }
+  return false;
+}
+
+function watchActivation(group) {
+  group.addEventListener('activated', () => group[replay]());
+}
+
+function replayActiveChildren(group) {
+  for (const camera of group.children[members]) {
+    if (group.children.isActive(camera.name)) camera[replay]?.();
+  }
+}
+
+function chooseShot(state, params, current, best, dt, waits) {
+  state.activeTime += dt;
+  if (best === null || best === current) {
+    state.pending = null;
+    return current ?? best;
+  }
+  if (current !== null) {
+    if (state.pending === best) state.pendingTime += dt;
+    else {
+      state.pending = best;
+      state.pendingTime = 0;
+    }
+    if (waits || state.pendingTime < params.activateAfter || state.activeTime < params.minDuration) return current;
+  }
+  state.activeTime = 0;
+  state.pending = null;
+  return best;
+}
+
+/** ClearShot with ancestor-blend cut locking and recursive nested-group replay. */
+export class ClearShot extends KlippClearShot {
+  constructor(name, options) {
+    super(name, options);
+    watchActivation(this);
+  }
+
+  [replay]() {
+    this.restarted = true;
+    replayActiveChildren(this);
+  }
+
+  isGroupBlending() { return groupIsBlending(this); }
+
+  cutsMidBlend(from, to) {
+    if (from === null || to === null || from === to) return false;
+    const definition = blend.resolveDefinition(this.customBlends, from, to, this.defaultBlend);
+    return isCut(definition) && this.isGroupBlending();
+  }
+
+  chooseCamera(dt) {
+    const restarted = this.restarted;
+    this.restarted = false;
+    this.children.defaultBlend = restarted ? cutIn : this.defaultBlend;
+    this.children.customBlends = restarted ? [] : this.customBlends;
+    if (restarted) clearShot.reset(this.choice);
+    const current = this.children.activeCameraName;
+    const best = clearShot.best(this.children[members], current, (camera) => camera.active && camera[started]);
+    const from = restarted ? null : current;
+    return chooseShot(this.choice, this, from, best, dt, this.cutsMidBlend(from, best));
+  }
+}
+
+/** Sequencer with deterministic first-shot holds and recursive restart propagation. */
+export class SequencerCamera extends KlippSequencerCamera {
+  constructor(name, options) {
+    super(name, options);
+    watchActivation(this);
+  }
+
+  [replay]() {
+    sequencer.restart(this.sequence);
+    this.restarted = true;
+    replayActiveChildren(this);
+  }
+
+  startOver() {
+    this[replay]();
+  }
+
+  restart() {
+    if (this.sequence.index >= 0) this[replay]();
+    this.klipp?.requestFrame();
+  }
+
+  isGroupBlending() { return groupIsBlending(this); }
+
+  chooseCamera(dt) {
+    const shownFor = this.restarted ? 0 : dt;
+    const blending = this.children.isBlending || this.isGroupBlending();
+    const instruction = sequencer.update(this.sequence, this, shownFor, blending);
+    if (!instruction) return null;
+    this.children.defaultBlend = this.restarted ? cutIn : sequencer.blendInto(this, instruction);
+    this.restarted = false;
+    return instruction.camera;
+  }
+}
+
+export class MixingCamera extends KlippMixingCamera {
+  constructor(name, options) {
+    super(name, options);
+    watchActivation(this);
+  }
+
+  [replay]() {
+    replayActiveChildren(this);
+  }
+
+  isGroupBlending() { return groupIsBlending(this); }
 }
 
 /**
