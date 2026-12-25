@@ -30,6 +30,24 @@ class Vector3 {
     return this;
   }
 }
+class Quaternion {
+  constructor(
+    public x = 0,
+    public y = 0,
+    public z = 0,
+    public w = 1,
+  ) {}
+  set(x: number, y: number, z: number, w: number) {
+    this.x = x;
+    this.y = y;
+    this.z = z;
+    this.w = w;
+    return this;
+  }
+  toArray() {
+    return [this.x, this.y, this.z, this.w];
+  }
+}
 class DirectionalLight {
   position = new Vector3();
   constructor(
@@ -100,9 +118,12 @@ describe('offline world-taste runtime', () => {
     const renderer = { toneMappingExposure: 1 };
     let iblDisposed = false;
     const camera = {
-      position: new Vector3(),
+      position: new Vector3(1, 2, 3),
+      quaternion: new Quaternion(1, 2, 3, 4),
       fov: 50,
-      lookAt: (..._args: number[]) => {},
+      lookAt(..._args: number[]) {
+        this.quaternion.set(9, 9, 9, 9);
+      },
       updateProjectionMatrix: () => {},
     };
     const first = applyWorldTaste({
@@ -129,6 +150,75 @@ describe('offline world-taste runtime', () => {
     expect(scene.fog).toBe('old-fog');
     expect(renderer.toneMappingExposure).toBe(1);
     expect(iblDisposed).toBe(true);
+    expect(camera.position).toMatchObject({ x: 1, y: 2, z: 3 });
+    expect(camera.quaternion.toArray()).toEqual([1, 2, 3, 4]);
+    expect(camera.fov).toBe(50);
+  });
+
+  it('rolls back every mutation when IBL fails and permits a clean retry', async () => {
+    const { applyWorldTaste } = await runtime();
+    const original = { name: 'original-child' };
+    const children: unknown[] = [original];
+    const scene = {
+      background: 'old',
+      fog: 'old-fog',
+      add(item: unknown) {
+        children.push(item);
+      },
+      remove(item: unknown) {
+        children.splice(children.indexOf(item), 1);
+      },
+    };
+    const renderer = { toneMappingExposure: 1 };
+    const camera = {
+      position: new Vector3(1, 2, 3),
+      quaternion: new Quaternion(1, 2, 3, 4),
+      fov: 50,
+      lookAt(..._args: number[]) {
+        this.quaternion.set(9, 9, 9, 9);
+      },
+      updateProjectionMatrix: () => {},
+    };
+    const failure = new Error('PMREM failed');
+    let caught: unknown;
+    try {
+      applyWorldTaste({
+        THREE,
+        scene,
+        camera,
+        renderer,
+        preset: 'neon-rain-alley',
+        hooks: {
+          applyIBL: () => {
+            throw failure;
+          },
+        },
+      });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBe(failure);
+    expect(children).toEqual([original]);
+    expect(scene.background).toBe('old');
+    expect(scene.fog).toBe('old-fog');
+    expect(renderer.toneMappingExposure).toBe(1);
+    expect(camera.position).toMatchObject({ x: 1, y: 2, z: 3 });
+    expect(camera.quaternion.toArray()).toEqual([1, 2, 3, 4]);
+    expect(camera.fov).toBe(50);
+
+    const retry = applyWorldTaste({
+      THREE,
+      scene,
+      camera,
+      renderer,
+      preset: 'neon-rain-alley',
+      hooks: { applyIBL: () => ({ dispose: () => {} }) },
+    });
+    expect(children).toHaveLength(4);
+    retry.dispose();
+    expect(children).toEqual([original]);
+    expect(scene.background).toBe('old');
+    expect(camera.position).toMatchObject({ x: 1, y: 2, z: 3 });
   });
 
   it('supports dependency-free host hooks and serializable references', async () => {

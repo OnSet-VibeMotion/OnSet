@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { envMap } from '../envutil';
-import { decodeRgbFrames, runFFmpeg } from '../mediaprobe/rgb_frames';
+import { compareBytes } from '../gojson';
+import { decodeRgbFrames } from '../mediaprobe/rgb_frames';
+import { commandError, firstLine } from '../mediaprobe/run';
 import { newToolchain, type Toolchain } from '../mediaprobe/toolchain';
 import { FilmFlickerAccumulator, type FlickerAnalysis } from './film-scan-core';
 import { absolutePath } from './paths';
@@ -32,12 +34,12 @@ export interface FilmScanReport extends FlickerAnalysis {
   contact_sheet?: string;
 }
 
-function pngDirectory(input: string): string[] | null {
+export function pngDirectory(input: string): string[] | null {
   if (!fs.statSync(input).isDirectory()) return null;
   const files = fs
     .readdirSync(input)
     .filter((name) => name.toLowerCase().endsWith('.png'))
-    .sort((a, b) => a.localeCompare(b));
+    .sort(compareBytes);
   if (files.length === 0) throw new Error('PNG 序列目录为空');
   return files;
 }
@@ -54,6 +56,24 @@ function linkedSequence(files: string[], input: string, parent: string): string 
     }
   });
   return path.join(dir, '%06d.png');
+}
+
+function rejectSourceAlias(output: string, input: string, pngs: string[] | null): void {
+  const sources = pngs ? pngs.map((name) => path.join(input, name)) : [input];
+  const outputExists = fs.existsSync(output);
+  const outputStat = outputExists ? fs.statSync(output) : null;
+  const outputReal = outputExists ? fs.realpathSync(output) : null;
+  for (const source of sources) {
+    const sourceStat = outputStat ? fs.statSync(source) : null;
+    const sameInode =
+      outputStat &&
+      sourceStat &&
+      sourceStat.ino !== 0 &&
+      outputStat.dev === sourceStat.dev &&
+      outputStat.ino === sourceStat.ino;
+    if (source === output || sameInode || (outputReal && fs.realpathSync(source) === outputReal))
+      throw new Error(`contactSheet 不能覆盖输入源帧：${source}`);
+  }
 }
 
 /** Decode through mediaprobe only. PNG inputs use deterministic temporary hard links (or copies). */
@@ -73,6 +93,13 @@ export async function scanFilmFlicker(inputPath: string, opts: FilmScanOptions =
   const temporary = fs.mkdtempSync(path.join(opts.tempRoot ?? os.tmpdir(), 'onset-film-scan-'));
   try {
     const pngs = pngDirectory(input);
+    let contactSheet: string | undefined;
+    if (opts.contactSheet) {
+      contactSheet = absolutePath(opts.contactSheet, 'contactSheet');
+      if (path.extname(contactSheet).toLowerCase() !== '.png') throw new Error('contactSheet 必须是 .png');
+      rejectSourceAlias(contactSheet, input, pngs);
+      fs.mkdirSync(path.dirname(contactSheet), { recursive: true });
+    }
     const source = pngs ? linkedSequence(pngs, input, temporary) : input;
     const accumulator = new FilmFlickerAccumulator(opts.madMult, opts.lumaThreshold);
     let count = 0;
@@ -88,27 +115,34 @@ export async function scanFilmFlicker(inputPath: string, opts: FilmScanOptions =
       opts.signal,
     );
     const analysis = accumulator.finish();
-    let contactSheet: string | undefined;
-    if (opts.contactSheet) {
-      contactSheet = absolutePath(opts.contactSheet, 'contactSheet');
-      if (path.extname(contactSheet).toLowerCase() !== '.png') throw new Error('contactSheet 必须是 .png');
-      fs.mkdirSync(path.dirname(contactSheet), { recursive: true });
-      runFFmpeg(toolchain, [
-        ...(pngs ? ['-framerate', '30'] : []),
-        '-i',
-        source,
-        '-vf',
-        `scale=${width}:${height}:flags=area,tpad=stop_mode=clone:stop_duration=1,tile=4x4:padding=4:margin=4`,
-        '-frames:v',
-        '1',
-        '-f',
-        'image2',
-        '-c:v',
-        'png',
-        contactSheet,
-      ]);
+    if (contactSheet) {
+      const ran = await toolchain.runAsync(
+        toolchain.ffmpegPath(),
+        [
+          '-v',
+          'error',
+          '-nostdin',
+          '-y',
+          ...(pngs ? ['-framerate', '30'] : []),
+          '-i',
+          source,
+          '-vf',
+          `scale=${width}:${height}:flags=area,tpad=stop_mode=clone:stop_duration=1,tile=4x4:padding=4:margin=4`,
+          '-frames:v',
+          '1',
+          '-f',
+          'image2',
+          '-c:v',
+          'png',
+          contactSheet,
+        ],
+        { signal: opts.signal, captureStderr: true },
+      );
+      opts.signal?.throwIfAborted();
+      if (ran.error) throw new Error(`FFmpeg 处理失败（${firstLine(commandError(ran))}）`);
       if (!fs.existsSync(contactSheet) || fs.statSync(contactSheet).size === 0) throw new Error('联系表没有产出内容');
     }
+    opts.signal?.throwIfAborted();
     return {
       ok: true,
       input,

@@ -23,11 +23,34 @@ describe('read-only Blender rig audit', () => {
     expect(source).toContain('pose_bone.rotation_euler.x += 0.01');
     expect(source).toContain('finally:');
     expect(source).toContain('matrix_basis = basis');
-    expect(source).toContain('bpy.context.scene.frame_set(original_frame)');
+    expect(source).toContain('original_subframe = bpy.context.scene.frame_subframe');
+    expect(source.split('bpy.context.scene.frame_set(original_frame, subframe=original_subframe)')).toHaveLength(3);
     expect(source).not.toContain('save_as_mainfile');
     expect(source).not.toContain('bpy.ops.wm.save');
     expect(source).not.toContain('urllib');
     expect(source).not.toContain('requests');
+  });
+
+  it('counts only enabled deform-bone weights for unweighted vertices', () => {
+    const source = rigAuditPythonSource();
+    expect(source).toContain('deform_bones = {bone.name for bone in obj.data.bones if bone.use_deform}');
+    expect(source).toContain(
+      'deform_groups = {group.index for group in mesh.vertex_groups if group.name in deform_bones}',
+    );
+    expect(source).toContain(
+      'if sum(group.weight for group in vertex.groups if group.index in deform_groups) < 0.000001',
+    );
+  });
+
+  it('encodes every non-finite float as null while preserving probe issues', () => {
+    const source = rigAuditPythonSource();
+    expect(source).toContain('return round(number, digits) if math.isfinite(number) else None');
+    expect(source).toContain('return max(deltas) if all(math.isfinite(value) for value in deltas) else math.nan');
+    expect(source).toContain('"matrix_delta": round_float(delta, 8)');
+    expect(source).toContain('"influence": round_float(constraint.influence, 6)');
+    expect(source).toContain('return [round_float(value, 6) for value in values]');
+    expect(source).toContain('issues.append("non_finite_probe_matrix:" + pose_bone.name)');
+    expect(source).toContain('allow_nan=False');
   });
 
   it('returns a useful cold-read checklist when Blender is unavailable', async () => {

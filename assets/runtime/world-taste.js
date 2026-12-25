@@ -54,6 +54,25 @@ function position(THREE, azimuth, elevation, radius = 12) {
   return new THREE.Vector3(Math.cos(e) * Math.cos(a) * radius, Math.sin(e) * radius, Math.cos(e) * Math.sin(a) * radius);
 }
 
+function cameraSnapshot(camera) {
+  if (!camera) return null;
+  return {
+    position: camera.position.toArray?.() ?? [camera.position.x, camera.position.y, camera.position.z],
+    quaternion: camera.quaternion?.toArray?.() ?? null,
+    fov: 'fov' in camera ? camera.fov : undefined,
+  };
+}
+
+function restoreCamera(camera, previous) {
+  if (!previous) return;
+  camera.position.set(...previous.position);
+  if (previous.quaternion) camera.quaternion?.set(...previous.quaternion);
+  if (previous.fov !== undefined) {
+    camera.fov = previous.fov;
+    camera.updateProjectionMatrix?.();
+  }
+}
+
 /**
  * Apply through opts.THREE or opts.hooks. hooks.applyIBL can install Wave 14 PMREM;
  * default lighting only constructs objects from the caller's existing THREE namespace.
@@ -66,24 +85,42 @@ export function applyWorldTaste(options) {
   const hooks = options.hooks || {};
   if (!THREE && !hooks.apply) throw new Error('请注入 opts.THREE 或 opts.hooks.apply');
   if (hooks.apply) return hooks.apply({ preset: value, scene, camera, renderer, reference: worldTasteReferenceFrame(value.id) });
-  const previous = { background: scene.background, fog: scene.fog, exposure: renderer?.toneMappingExposure };
+  const previous = {
+    background: scene.background,
+    fog: scene.fog,
+    exposure: renderer?.toneMappingExposure,
+    camera: cameraSnapshot(camera),
+  };
   const added = [];
-  scene.background = new THREE.Color(value.background);
-  scene.fog = new THREE.FogExp2(value.fog[0], value.fog[1]);
-  if (renderer) renderer.toneMappingExposure = value.exposure;
-  for (const [name, config] of [['key', value.key], ['fill', value.fill], ['rim', value.rim]]) {
-    const light = new THREE.DirectionalLight(config[0], config[1]);
-    light.name = `world-taste ${name}`;
-    light.position.copy(position(THREE, config[2], config[3]));
-    scene.add(light);
-    added.push(light);
+  let ibl;
+  const restore = () => {
+    for (const light of added) scene.remove(light);
+    scene.background = previous.background;
+    scene.fog = previous.fog;
+    if (renderer) renderer.toneMappingExposure = previous.exposure;
+    restoreCamera(camera, previous.camera);
+  };
+  try {
+    scene.background = new THREE.Color(value.background);
+    scene.fog = new THREE.FogExp2(value.fog[0], value.fog[1]);
+    if (renderer) renderer.toneMappingExposure = value.exposure;
+    for (const [name, config] of [['key', value.key], ['fill', value.fill], ['rim', value.rim]]) {
+      const light = new THREE.DirectionalLight(config[0], config[1]);
+      light.name = `world-taste ${name}`;
+      light.position.copy(position(THREE, config[2], config[3]));
+      scene.add(light);
+      added.push(light);
+    }
+    if (camera) {
+      camera.position.set(...value.camera.position);
+      camera.lookAt(...value.camera.target);
+      if ('fov' in camera) { camera.fov = value.camera.fov; camera.updateProjectionMatrix?.(); }
+    }
+    ibl = hooks.applyIBL?.(renderer, scene, { preset: value.ibl, exposure: value.exposure });
+  } catch (error) {
+    try { restore(); } catch { /* Rollback must not replace the initialization error. */ }
+    throw error;
   }
-  if (camera) {
-    camera.position.set(...value.camera.position);
-    camera.lookAt(...value.camera.target);
-    if ('fov' in camera) { camera.fov = value.camera.fov; camera.updateProjectionMatrix?.(); }
-  }
-  const ibl = hooks.applyIBL?.(renderer, scene, { preset: value.ibl, exposure: value.exposure });
   let disposed = false;
   return {
     preset: value,
@@ -91,10 +128,7 @@ export function applyWorldTaste(options) {
       if (disposed) return;
       disposed = true;
       ibl?.dispose?.();
-      for (const light of added) scene.remove(light);
-      scene.background = previous.background;
-      scene.fog = previous.fog;
-      if (renderer && previous.exposure !== undefined) renderer.toneMappingExposure = previous.exposure;
+      restore();
     },
   };
 }

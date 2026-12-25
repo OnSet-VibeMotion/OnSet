@@ -40,6 +40,11 @@ const separator = args.indexOf('--');
 const toolArgs = separator >= 0 ? args.slice(separator + 1) : [];
 const toolIndex = toolArgs.indexOf('--tool');
 const tool = toolIndex >= 0 ? toolArgs[toolIndex + 1] : 'script';
+const pythonIndex = args.indexOf('--python');
+if (pythonIndex >= 0 && fs.readFileSync(args[pythonIndex + 1], 'utf8').includes('rig_audit.py')) {
+  console.log('ONSET_BLENDER_JSON:' + JSON.stringify({ok:true,kind:'rig_audit',read_only:true,armatures:[{name:'HeroRig',issues:['non_finite_probe_matrix:Hand'],restored:true,deformation:[{mesh:'Body',missing_bones:['CTRL'],unweighted_vertices:2}]}]}));
+  process.exit(0);
+}
 const value = (flag) => { const i = toolArgs.indexOf(flag); return i >= 0 ? toolArgs[i + 1] : ''; };
 if (tool === 'export_glb_qa') fs.writeFileSync(value('--out'), 'glb');
 if (tool === 'render_batch') {
@@ -144,6 +149,37 @@ describe.skipIf(process.platform === 'win32')('blender CLI with deterministic mo
     expect(result.code, result.err).toBe(0);
     expect(result.body.data).toMatchObject({ ok: true, available: true, read_ledger: { blend_saves: 0 } });
     expect(fs.readFileSync(input, 'utf8')).toBe('original-blend');
+  });
+
+  it('prints audit issues and restoration results without --json', async () => {
+    const root = tempDir();
+    const input = path.join(root, 'character.blend');
+    fs.writeFileSync(input, 'original-blend');
+    setenv('BLENDER_EXE', fakeBlender(root));
+    const out = new OutBuffer();
+    const err = new OutBuffer();
+    const code = await run(['blender', 'rig-audit', '--blend', input], out, err);
+    expect(code, err.text).toBe(0);
+    expect(out.text).toContain('HeroRig');
+    expect(out.text).toContain('non_finite_probe_matrix:Hand');
+    expect(out.text).toContain('Body 缺少骨骼：CTRL');
+    expect(out.text).toContain('Body 未加权顶点：2');
+    expect(out.text).toContain('姿态恢复：成功');
+  });
+
+  it('prints the actual fallback checklist without --json', async () => {
+    const root = tempDir();
+    const input = path.join(root, 'character.blend');
+    fs.writeFileSync(input, 'original-blend');
+    setenv('BLENDER_EXE', path.join(root, 'missing-blender'));
+    setenv('PATH', '');
+    const out = new OutBuffer();
+    const code = await run(['blender', 'rig-audit', '--blend', input], out, out);
+    expect(code, out.text).toBe(0);
+    expect(out.text).toContain('Blender 不可用');
+    expect(out.text).toContain('- armatures_and_bones');
+    expect(out.text).toContain('- deformation_weights');
+    expect(out.text).toContain('- pose_restoration');
   });
 
   it('exports GLB and generates the manifest and Three.js snippet through the CLI', async () => {

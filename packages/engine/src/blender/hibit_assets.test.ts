@@ -45,6 +45,19 @@ describe('dotta hi-bit clean-room built-in assets', () => {
     expect(fs.existsSync(path.join(root, 'vendor'))).toBe(false);
   });
 
+  it('documents scene-local assembly and lights every standard-material template', () => {
+    const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+    for (const required of ['motion.mjs', 'vendor/three', 'vendor/onset-fx', 'onset-scene.js', 'scene-kit.js'])
+      expect(readme).toContain(required);
+    for (const relative of files.filter((name) => name.endsWith('.html'))) {
+      const template = fs.readFileSync(path.join(root, relative), 'utf8');
+      expect(template, relative).toContain("from './motion.mjs'");
+      expect(template.match(/new THREE\.DirectionalLight/g), relative).toHaveLength(2);
+      expect(template, relative).toContain('new THREE.HemisphereLight');
+      expect(template, relative).toContain('stage.scene.add(ambient, key, fill)');
+    }
+  });
+
   it('builds and deterministically seeks all styles with the shared Three.js runtime', async () => {
     const threeURL = pathToFileURL(path.join(assetsBase(), 'assets', 'runtime', 'three', 'three.module.js')).href;
     const THREE = await import(threeURL);

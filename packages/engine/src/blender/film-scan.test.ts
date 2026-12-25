@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { encodePngRgb } from '../mediaprobe/png_codec';
 import { runFFmpeg } from '../mediaprobe/rgb_frames';
 import { hasFfmpeg, toolchain } from '../mediaprobe/testutil';
-import { analyzeFlickerFrames, scanFilmFlicker } from './film-scan';
+import { Toolchain } from '../mediaprobe/toolchain';
+import { analyzeFlickerFrames, pngDirectory, scanFilmFlicker } from './film-scan';
 
 const temps: string[] = [];
 function temp(): string {
@@ -46,6 +47,87 @@ describe('film flicker metrics', () => {
   it('rejects invalid thresholds and mismatched RGB buffers', () => {
     expect(() => analyzeFlickerFrames([], 0)).toThrow('madMult');
     expect(() => analyzeFlickerFrames([frame(0, 0), { ...frame(1, 0), rgb: new Uint8Array(3) }])).toThrow('一致');
+  });
+});
+
+describe('film scan input safety and cancellation', () => {
+  function sourceFrame(): { dir: string; frames: string; source: string } {
+    const dir = temp();
+    const frames = path.join(dir, 'frames');
+    fs.mkdirSync(frames);
+    const source = path.join(frames, 'frame_001.png');
+    fs.writeFileSync(source, 'source-frame');
+    return { dir, frames, source };
+  }
+
+  function noDecodeToolchain(): Toolchain {
+    const value = new Toolchain('/unused', '', {});
+    value.ffmpegPath = () => {
+      throw new Error('解码不应启动');
+    };
+    return value;
+  }
+
+  it('orders PNG frames by UTF-8 bytes rather than locale', () => {
+    const dir = temp();
+    for (const name of ['a.png', 'ä.png', 'z.png']) fs.writeFileSync(path.join(dir, name), 'frame');
+    expect(pngDirectory(dir)).toEqual(['a.png', 'z.png', 'ä.png']);
+  });
+
+  it('rejects direct and hard-linked contact-sheet aliases before decoding', async () => {
+    for (const kind of ['direct', 'hardlink']) {
+      const { dir, frames, source } = sourceFrame();
+      const contactSheet = kind === 'direct' ? source : path.join(dir, 'contact.png');
+      if (kind === 'hardlink') fs.linkSync(source, contactSheet);
+      await expect(
+        scanFilmFlicker(frames, { contactSheet, toolchain: noDecodeToolchain(), tempRoot: dir }),
+      ).rejects.toThrow('contactSheet 不能覆盖输入源帧');
+      expect(fs.readFileSync(source, 'utf8')).toBe('source-frame');
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('rejects a symbolic-link contact-sheet alias before decoding', async () => {
+    const { dir, frames, source } = sourceFrame();
+    const contactSheet = path.join(dir, 'contact.png');
+    fs.symlinkSync(source, contactSheet, 'file');
+    await expect(
+      scanFilmFlicker(frames, { contactSheet, toolchain: noDecodeToolchain(), tempRoot: dir }),
+    ).rejects.toThrow('contactSheet 不能覆盖输入源帧');
+    expect(fs.readFileSync(source, 'utf8')).toBe('source-frame');
+  });
+
+  it.skipIf(process.platform === 'win32')('passes cancellation to asynchronous contact-sheet generation', async () => {
+    const dir = temp();
+    const input = path.join(dir, 'fixture.mp4');
+    const executable = path.join(dir, 'fake-ffmpeg.cjs');
+    fs.writeFileSync(input, 'fixture');
+    fs.writeFileSync(
+      executable,
+      `#!${process.execPath}\nconst args = process.argv.slice(2);\nif (args.includes('rawvideo')) process.stdout.write(Buffer.alloc(12), () => process.exit(0));\nelse setTimeout(() => process.exit(0), 250);\n`,
+      { mode: 0o755 },
+    );
+    const controller = new AbortController();
+    const value = new Toolchain('/unused', '', {});
+    value.ffmpegPath = () => executable;
+    const runAsync = value.runAsync.bind(value);
+    let seenSignal: AbortSignal | undefined;
+    value.runAsync = (command, args, options) => {
+      seenSignal = options?.signal;
+      const pending = runAsync(command, args, options);
+      controller.abort();
+      return pending;
+    };
+    await expect(
+      scanFilmFlicker(input, {
+        toolchain: value,
+        width: 2,
+        height: 2,
+        contactSheet: path.join(dir, 'contact.png'),
+        signal: controller.signal,
+        tempRoot: dir,
+      }),
+    ).rejects.toThrow(/aborted/i);
+    expect(seenSignal).toBe(controller.signal);
   });
 });
 

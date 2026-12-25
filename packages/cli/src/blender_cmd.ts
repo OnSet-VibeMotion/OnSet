@@ -33,6 +33,46 @@ function textResult(result: blender.BlenderRunResult): blender.BlenderRunResult 
   return result;
 }
 
+function records(value: unknown): Record<string, unknown>[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null)
+    : [];
+}
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
+function rigAuditText(blendPath: string, result: blender.RigAuditReport | blender.RigAuditUnavailable): string {
+  if (!result.available) {
+    return `Blender 不可用：${result.reason}\n只读检查清单：\n${result.checklist.map((item) => `- ${item}`).join('\n')}\n`;
+  }
+  const armatures = records(result.audit.armatures);
+  const summaries: string[] = [];
+  let issueCount = 0;
+  for (const armature of armatures) {
+    const name = typeof armature.name === 'string' ? armature.name : '未命名骨架';
+    const findings = strings(armature.issues);
+    for (const mesh of records(armature.deformation)) {
+      const meshName = typeof mesh.mesh === 'string' ? mesh.mesh : '未命名网格';
+      const missing = strings(mesh.missing_bones);
+      if (missing.length > 0) findings.push(`${meshName} 缺少骨骼：${missing.join('、')}`);
+      if (typeof mesh.unweighted_vertices === 'number' && mesh.unweighted_vertices > 0)
+        findings.push(`${meshName} 未加权顶点：${mesh.unweighted_vertices}`);
+    }
+    issueCount += findings.length;
+    const restored = armature.restored === true ? '成功' : armature.restored === false ? '失败' : '未知';
+    summaries.push(
+      `骨架 ${name}：${findings.length > 0 ? findings.join('；') : '未发现问题'}；姿态恢复：${restored}。`,
+    );
+  }
+  return (
+    [`绑定审计完成：${blendPath}`, `骨架总数：${armatures.length}；问题总数：${issueCount}。`, ...summaries].join(
+      '\n',
+    ) + '\n'
+  );
+}
+
 defineOp({
   name: 'blender_check',
   cli: ['blender', 'check'],
@@ -115,11 +155,7 @@ defineOp({
         timeoutMs: timeoutMs(num(p.timeout)),
         signal,
       });
-      out.write(
-        result.available
-          ? `绑定审计完成：${str(p.blend)}\n`
-          : `Blender 不可用：${result.reason}\n已返回只读检查清单。\n`,
-      );
+      out.write(rigAuditText(str(p.blend), result));
       return { data: result };
     } catch (err) {
       rethrowProcess(err);

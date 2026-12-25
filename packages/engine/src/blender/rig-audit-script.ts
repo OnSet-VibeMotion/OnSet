@@ -21,11 +21,17 @@ def finite_matrix(matrix):
 
 
 def matrix_delta(a, b):
-    return max(abs(a[i][j] - b[i][j]) for i in range(4) for j in range(4))
+    deltas = [abs(a[i][j] - b[i][j]) for i in range(4) for j in range(4)]
+    return max(deltas) if all(math.isfinite(value) for value in deltas) else math.nan
+
+
+def round_float(value, digits):
+    number = float(value)
+    return round(number, digits) if math.isfinite(number) else None
 
 
 def round_vec(values):
-    return [round(float(value), 6) for value in values]
+    return [round_float(value, 6) for value in values]
 
 
 armatures = sorted((obj for obj in bpy.context.scene.objects if obj.type == "ARMATURE"), key=lambda obj: obj.name)
@@ -49,7 +55,7 @@ for obj in armatures:
                 "name": constraint.name,
                 "type": constraint.type,
                 "enabled": not constraint.mute,
-                "influence": round(float(constraint.influence), 6),
+                "influence": round_float(constraint.influence, 6),
             })
     drivers = []
     animation = obj.animation_data
@@ -69,10 +75,15 @@ for obj in armatures:
     )
     deformation = []
     known = {bone.name for bone in obj.data.bones}
+    deform_bones = {bone.name for bone in obj.data.bones if bone.use_deform}
     for mesh in meshes:
         used = {group.index for vertex in mesh.data.vertices for group in vertex.groups if group.weight > 0.000001}
         missing = sorted({group.name for group in mesh.vertex_groups if group.index in used and group.name not in known})
-        unweighted = sum(1 for vertex in mesh.data.vertices if sum(group.weight for group in vertex.groups) < 0.000001)
+        deform_groups = {group.index for group in mesh.vertex_groups if group.name in deform_bones}
+        unweighted = sum(
+            1 for vertex in mesh.data.vertices
+            if sum(group.weight for group in vertex.groups if group.index in deform_groups) < 0.000001
+        )
         deformation.append({
             "mesh": mesh.name,
             "vertices": len(mesh.data.vertices),
@@ -98,6 +109,7 @@ for obj in armatures:
 
     probes = []
     original_frame = bpy.context.scene.frame_current
+    original_subframe = bpy.context.scene.frame_subframe
     saved = {}
     issues = []
     try:
@@ -117,12 +129,12 @@ for obj in armatures:
             bpy.context.view_layer.update()
             after = pose_bone.matrix.copy()
             delta = matrix_delta(before, after)
-            probes.append({"bone": pose_bone.name, "matrix_delta": round(delta, 8), "finite": finite_matrix(after)})
+            probes.append({"bone": pose_bone.name, "matrix_delta": round_float(delta, 8), "finite": finite_matrix(after)})
             if not finite_matrix(after):
                 issues.append("non_finite_probe_matrix:" + pose_bone.name)
             pose_bone.matrix_basis = saved[pose_bone.name][5]
             bpy.context.view_layer.update()
-        bpy.context.scene.frame_set(original_frame)
+        bpy.context.scene.frame_set(original_frame, subframe=original_subframe)
         bpy.context.view_layer.update()
     finally:
         for pose_bone in obj.pose.bones:
@@ -133,7 +145,7 @@ for obj in armatures:
             pose_bone.scale = scale
             pose_bone.rotation_mode = mode
             pose_bone.matrix_basis = basis
-        bpy.context.scene.frame_set(original_frame)
+        bpy.context.scene.frame_set(original_frame, subframe=original_subframe)
         bpy.context.view_layer.update()
     report.append({
         "name": obj.name,
@@ -155,6 +167,6 @@ print(SENTINEL + json.dumps({
     "armatures": report,
     "read_only": True,
     "saved": False,
-}, sort_keys=True, separators=(",", ":")), flush=True)
+}, sort_keys=True, separators=(",", ":"), allow_nan=False), flush=True)
 `;
 }

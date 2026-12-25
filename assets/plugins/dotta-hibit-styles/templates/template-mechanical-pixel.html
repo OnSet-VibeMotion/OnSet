@@ -9,9 +9,16 @@
 <script type="module">
 import * as THREE from 'three';
 import { createStageHost, playStage } from 'onset-fx/stage-host.js';
-import { createHibitStyle } from '../motion.mjs';
+import { createHibitStyle } from './motion.mjs';
 playStage(() => {
   const stage = createStageHost({ canvas: document.getElementById('c'), background: '#dce3e8', cameraPosition: [7, 4, 9], cameraTarget: [0, 0.5, 0], orthoSize: 5.2, cameraType: 'orthographic', shadows: true });
+  const ambient = new THREE.HemisphereLight('#fff8ec', '#536273', 1.35);
+  const key = new THREE.DirectionalLight('#fff3df', 2.8);
+  key.position.set(4, 8, 6);
+  key.castShadow = true;
+  const fill = new THREE.DirectionalLight('#bfd3e8', 1.1);
+  fill.position.set(-5, 3, -4);
+  stage.scene.add(ambient, key, fill);
   const actor = createHibitStyle(THREE, stage.scene, 'hibit-mechanical-pixel');
   stage.registerHero('hibit-mechanical-pixel', actor.root);
   stage.onSeek((time) => { actor.tick(time); });
