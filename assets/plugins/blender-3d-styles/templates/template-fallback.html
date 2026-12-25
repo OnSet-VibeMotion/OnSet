@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Blender optional — Three.js Cinema fallback</title>
+  <style>
+    *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#e7e4de;color:#20252b;font-family:Inter,"Helvetica Neue",Arial,sans-serif}
+    #root{position:relative;width:__W__px;height:__H__px;overflow:hidden}canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+    .editorial{position:absolute;z-index:2;right:6%;top:15%;width:29%;pointer-events:none}.kicker{font-size:14px;letter-spacing:.28em;text-transform:uppercase;opacity:.66;margin-bottom:20px}
+    h1{font-size:58px;line-height:1.02;letter-spacing:-.045em;margin:0 0 22px;font-weight:650}.rule{width:52px;height:3px;background:#d66a3a;margin:0 0 20px}
+    .dek{font-size:18px;line-height:1.55;max-width:330px;margin:0;opacity:.76}.meta{position:absolute;left:5%;bottom:5%;font:12px/1.5 monospace;letter-spacing:.12em;opacity:.6}
+    #root[data-portrait="true"] .editorial{left:8%;right:8%;top:6%;width:auto}#root[data-portrait="true"] h1{font-size:52px;max-width:80%}
+    #root[data-portrait="true"] .dek{font-size:16px;max-width:70%}#root.npr{background:#f1e9d8;color:#202d35}#root.npr .rule{background:#d95845}
+  </style>
+  <script type="importmap">
+    {"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/","onset-fx/":"./vendor/onset-fx/","stage/":"./vendor/stage/"}}
+  </script>
+</head>
+<body>
+<div id="root" data-no-timeline data-composition-id="blender-optional" data-start="0" data-width="__W__" data-height="__H__" data-duration="__DUR__" data-style="__STYLE__">
+  <section class="editorial"><div class="kicker" id="kicker"></div><h1 id="title"></h1><div class="rule"></div><p class="dek" id="dek"></p></section>
+  <div class="meta">ONSET · OPTIONAL BLENDER BACKEND · THREE.JS OFFLINE</div>
+</div>
+<script type="module">
+import * as THREE from 'three';
+import { createCinemaStage, createPBRMaterial } from 'stage/index.js';
+
+const W=__W__, H=__H__, DURATION=__DUR__, FPS=30;
+const style='__STYLE__';
+const product=style==='blender-product-cycles';
+const portrait=H>W;
+const root=document.getElementById('root');
+root.dataset.portrait=String(portrait);
+if(!product)root.classList.add('npr');
+document.getElementById('kicker').textContent=product?'FORM / MATERIAL / LIGHT':'SPACE / LINE / STORY';
+document.getElementById('title').textContent=product?'Precision, made visible.':'Architecture in ink.';
+document.getElementById('dek').textContent=product?'Beveled surfaces, honest materials and quiet studio light.':'Cel-shaded spaces with selective contours and room for words.';
+const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true,powerPreference:'high-performance'});
+renderer.setPixelRatio(1);renderer.setSize(W,H,false);renderer.domElement.id='c';root.prepend(renderer.domElement);
+const scene=new THREE.Scene();scene.background=new THREE.Color(product?'#e7e4de':'#f1e9d8');
+const camera=new THREE.PerspectiveCamera(product?34:38,W/H,.1,120);
+const target=new THREE.Vector3(portrait?0:-1.5,portrait?.4:1,0);
+camera.position.set(portrait?7:7,portrait?6:5.5,portrait?14:12);camera.lookAt(target);
+const hero=new THREE.Group();hero.name=product?'Beveled industrial product':'Editorial architectural cutaway';
+hero.position.set(portrait?0:-2,portrait?-.6:0,0);scene.add(hero);
+
+function mesh(geometry,material,name,parent=hero){const m=new THREE.Mesh(geometry,material);m.name=name;m.castShadow=true;m.receiveShadow=true;parent.add(m);return m}
+function inkFor(object,color='#202d35',threshold=24){const lines=new THREE.LineSegments(new THREE.EdgesGeometry(object.geometry,threshold),new THREE.LineBasicMaterial({color,transparent:true,opacity:.82}));lines.name='Selective editorial contour';object.add(lines);return lines}
+function roundedBox(width,height,depth,radius){const s=new THREE.Shape(),x=-width/2,y=-height/2;s.moveTo(x+radius,y);s.lineTo(x+width-radius,y);s.quadraticCurveTo(x+width,y,x+width,y+radius);s.lineTo(x+width,y+height-radius);s.quadraticCurveTo(x+width,y+height,x+width-radius,y+height);s.lineTo(x+radius,y+height);s.quadraticCurveTo(x,y+height,x,y+height-radius);s.lineTo(x,y+radius);s.quadraticCurveTo(x,y,x+radius,y);return new THREE.ExtrudeGeometry(s,{depth,bevelEnabled:true,bevelSegments:3,steps:1,bevelSize:.09,bevelThickness:.09,curveSegments:8})}
+const moving=[];
+if(product){
+  const body=mesh(roundedBox(3.8,2.8,1.5,.32),createPBRMaterial('anodized-aluminum',{color:'#d66a3a',roughness:.3,metalness:.72}),'Beveled product shell');body.position.set(0,1.6,-.75);
+  const face=mesh(roundedBox(2.8,1.75,.12,.18),createPBRMaterial('matte-ceramic',{color:'#252c33',roughness:.42}),'Inset control face');face.position.set(0,1.65,.83);
+  const dial=mesh(new THREE.CylinderGeometry(.52,.52,.24,64),createPBRMaterial('brushed-metal',{color:'#b8b4ab',roughness:.26,metalness:.9}),'Machined control dial');dial.rotation.x=Math.PI/2;dial.position.set(.72,1.65,1.03);moving.push(dial);
+  const slot=mesh(roundedBox(.8,.12,.05,.04),new THREE.MeshStandardMaterial({color:'#f2c078',emissive:'#f2c078',emissiveIntensity:1.4,roughness:.4}),'Status light');slot.position.set(-.65,1.72,.97);
+  const base=mesh(new THREE.CylinderGeometry(2.8,3.05,.24,96),createPBRMaterial('matte-ceramic',{color:'#b8b4ab',roughness:.48}),'Grounded display plinth',scene);base.position.set(hero.position.x,-.18,0);
+}else{
+  const matA=new THREE.MeshToonMaterial({color:'#d7cbb4'}),matB=new THREE.MeshToonMaterial({color:'#4f8191'}),matC=new THREE.MeshToonMaterial({color:'#d95845'});
+  const specs=[[-1.3,1.2,0,3.8,2.4,2.8,matA],[1.25,2.05,-.35,1.3,4.1,2.1,matB],[-.3,3.05,.15,2.6,1.05,2.35,matC]];
+  for(const [x,y,z,w,h,d,mat] of specs){const part=mesh(new THREE.BoxGeometry(w,h,d),mat,'Architectural cel volume');part.position.set(x,y,z);inkFor(part)}
+  const stairMat=new THREE.MeshToonMaterial({color:'#e3b341'});
+  for(let i=0;i<5;i++){const step=mesh(new THREE.BoxGeometry(1.45,.18,.55),stairMat,'Editorial stair '+i);step.position.set(-1.25,.1+i*.22,1.7-i*.38);inkFor(step)}
+  const floor=mesh(new THREE.BoxGeometry(7,.18,5.8),new THREE.MeshToonMaterial({color:'#e6dcc8'}),'Cutaway ground',scene);floor.position.set(hero.position.x,-.12,0);inkFor(floor,'#6d6559',35);
+}
+
+const cinema=createCinemaStage({renderer,scene,camera,width:W,height:H,preset:product?'studio-softbox':'overcast-diffused',toneMapping:'AgX',exposure:product?1.02:1.08,bloom:product?{threshold:1.4,strength:.14}:false,grain:product?.008:0,vignette:.1,enforcePBR:product,contactShadow:false,groundReflector:false});
+window.__ONSET_STAGE__={scene,camera,renderer};
+window.__onsetQA=()=>({camera,heroes:[{id:'main',object:hero}],telemetry:cinema.getTelemetry()});
+function seek(seconds){const t=Math.max(0,Math.min(DURATION,Number(seconds)||0)),p=t/DURATION;hero.rotation.y=(product?-.18:.08)+p*(product?.58:.12);hero.position.y=(portrait?-.6:0)+Math.sin(p*Math.PI)*.08;for(const dial of moving)dial.rotation.z=p*Math.PI*2;cinema.render(Math.round(t*FPS));return t}
+const hf=window.__hf=window.__hf||{};hf.buildReady=hf.buildReady||{};
+const ready=hf.buildReady.blender3D=(async()=>{if(document.fonts&&document.fonts.size)await document.fonts.ready;seek(0);window.__onsetStageHost={seek,frame:{width:W,height:H,fps:FPS,duration:DURATION},ready:true};return cinema})();
+window.addEventListener('hf-seek',event=>{const done=ready.then(()=>seek(event?.detail?.time||0));if(typeof event?.detail?.waitUntil==='function')event.detail.waitUntil(done)});
+</script>
+</body>
+</html>

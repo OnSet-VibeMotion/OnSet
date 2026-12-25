@@ -198,6 +198,26 @@ export interface SetupStatus {
   task?: SetupTask;
 }
 
+/** GET /api/setup/blender：可选 3D 后端，不参与必需项 ready 计数。 */
+export interface BlenderStatus {
+  state: 'installed' | 'missing' | 'unsupported';
+  optional: true;
+  installed: boolean;
+  supported: boolean;
+  version: string | null;
+  executable: string | null;
+  source: 'override' | 'path' | 'standard' | null;
+  platform: string;
+  minimum_version: string;
+  checked_at: string;
+  message: string;
+  install: { platform: string; label: string; command: string }[];
+  download_url: string;
+  skills_command: string;
+  skills_url: string;
+  fallback: 'threejs-cinema-pbr';
+}
+
 /** /api/settings 的一项：全局值、这个项目的值、现在实际用的值与它的来历。 */
 export interface SettingRow {
   key: string;
@@ -238,15 +258,7 @@ export interface SettingsResponse {
 
 /** 客户端更新的状态（main/updatestate.ts 的 UpdateState，两边一起改）。 */
 export type UpdateStatus =
-  | 'disabled'
-  | 'idle'
-  | 'checking'
-  | 'latest'
-  | 'available'
-  | 'downloading'
-  | 'downloaded'
-  | 'installing'
-  | 'error';
+  'disabled' | 'idle' | 'checking' | 'latest' | 'available' | 'downloading' | 'downloaded' | 'installing' | 'error';
 
 export interface UpdateState {
   status: UpdateStatus;

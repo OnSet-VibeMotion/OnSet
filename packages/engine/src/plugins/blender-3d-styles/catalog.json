@@ -1,0 +1,82 @@
+{
+  "source": "blender-3d",
+  "license": "MIT",
+  "version": "blender-3d-styles@1.0.0",
+  "upstream": "EL4CTEO/blender-skills",
+  "upstream_commit": "04fbfe6f4e93a9c9df623144e4ba64e43645a58b",
+  "three_version": "0.187.0",
+  "styles": [
+    {
+      "slug": "blender-product-cycles",
+      "order": "01",
+      "template": "template-fallback.html",
+      "cn": "Blender Cycles 写实产品棚拍",
+      "en": "Blender Cycles Studio Product",
+      "category_cn": "Blender 三维",
+      "category_en": "Blender 3D",
+      "uses": ["工业设计拆解", "消费产品发布", "精密硬件讲解", "材质与工艺演示"],
+      "summary": "Cycles/EEVEE + AgX + HDRI 柔光箱写实产品风格，支持 GLB 混合 Cinema PBR 与直接路径追踪两条交付路线，非对称构图预留干净标题区。",
+      "tags": ["blender", "cycles", "three.js", "pbr", "product", "agx", "mit"],
+      "engine_contract": {
+        "required": ["threejs"],
+        "severity": "error",
+        "note": "混合 GLB 与无 Blender 回退必须使用共享 Three.js + stage/createCinemaStage；直接 Cycles/EEVEE 帧包装须在入口前 50 行显式声明 threejs -> blender-cycles 或 blender-eevee 偏离。"
+      },
+      "motion_effects": ["motion-prompt:030", "motion-prompt:010", "motion-prompt:143"],
+      "palette": {
+        "bg": "#E7E4DE",
+        "surface": "#B8B4AB",
+        "primary": "#D66A3A",
+        "secondary": "#65717D",
+        "accent": "#F2C078",
+        "ink": "#20252B"
+      },
+      "typography": "克制的编辑级无衬线标题与精细参数标注，横屏位于右侧 30%–36% 留白，竖屏位于顶部；正文与字幕不压产品轮廓。",
+      "composition": "60–85mm 产品镜头或技术正交视角，横屏主体占左侧 58%–64%，竖屏主体位于中部并保留顶部标题与底部字幕带；接地 cyclorama 和真实接触阴影。",
+      "texture": "真实倒角高光、Principled metal/rough PBR、微表面 normal/roughness 变化、HDRI 条形柔光箱反射与 AgX 高光滚降，玻璃与金属物理可信。",
+      "motion_grammar": "缓慢转台、精密部件分层爆炸图与克制轨道推镜，所有运动按 hf-seek 或烘焙帧确定求值，不以实时时钟驱动。",
+      "taboos": [
+        "禁止无倒角白模、裸露 AmbientLight 或 CSS 伪 3D 充当最终产品镜头",
+        "禁止复制第二份 three.module.js 或引用 CDN；Blender 不可用时必须走共享 Cinema PBR 回退",
+        "禁止未做低成本 proof 与 sec_per_image 估算就启动完整 Cycles 动画",
+        "禁止标题压住主体、用裁切横屏冒充竖屏构图或让 Bloom 吞掉材质细节"
+      ]
+    },
+    {
+      "slug": "blender-npr-grease-pencil",
+      "order": "02",
+      "template": "template-fallback.html",
+      "cn": "Blender Grease Pencil 建筑墨线",
+      "en": "Blender EEVEE Grease Pencil Editorial",
+      "category_cn": "Blender 三维",
+      "category_en": "Blender 3D",
+      "uses": ["建筑空间叙事", "技术原理图解", "文化遗产讲解", "风格化产品故事"],
+      "summary": "EEVEE Shader-to-RGB 色阶赛璐璐 + Grease Pencil Line Art 轮廓墨线的建筑与技术叙事风格，搭配锐利编辑排版；无 Blender 时用共享 Three.js 描边回退。",
+      "tags": ["blender", "eevee", "grease-pencil", "npr", "architecture", "three.js", "mit"],
+      "engine_contract": {
+        "required": ["threejs"],
+        "severity": "error",
+        "note": "混合 GLB 与无 Blender 回退必须使用共享 Three.js 真 3D 与轮廓几何；直接 EEVEE/Grease Pencil 帧包装须显式声明 threejs -> blender-eevee 偏离。"
+      },
+      "motion_effects": ["motion-prompt:033", "motion-prompt:016", "motion-prompt:030"],
+      "palette": {
+        "bg": "#F1E9D8",
+        "surface": "#D7CBB4",
+        "primary": "#D95845",
+        "secondary": "#4F8191",
+        "accent": "#E3B341",
+        "ink": "#202D35"
+      },
+      "typography": "建筑杂志式大号标题、等宽编号与短注释，始终作为锐利 HTML 层排布在干净安全区，不把长段落贴在倾斜墙面上。",
+      "composition": "正交或长焦建筑剖切视角，一处主叙事空间与少量尺度道具，保留大面积纸色留白；横屏偏置构图，竖屏重排而非裁切。",
+      "texture": "3–4 阶清晰 cel 色带、纸色哑光墙面、选择性 Grease Pencil 轮廓与少量排线阴影；轮廓有主次，不给每条细小边都描黑。",
+      "motion_grammar": "建筑体块分层揭示、镜头沿正交轴平稳滑移、局部墨线随叙事重点强调；卡通色带与轮廓在运动中保持稳定不游泳。",
+      "taboos": [
+        "禁止把 NPR 做成写实 PBR 塑料球或用 CSS rotateX/rotateY 假装建筑空间",
+        "禁止全场景等粗等密墨线、过多交叉排线或让轮廓盖住标题",
+        "禁止未验证 EEVEE 无头图形环境、色带闪烁与 Line Art 遮挡就批量渲染",
+        "禁止引用外网运行时、复制 Three.js 或因 Blender 缺失而终止整片"
+      ]
+    }
+  ]
+}

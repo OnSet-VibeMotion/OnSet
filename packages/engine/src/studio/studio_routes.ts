@@ -17,6 +17,7 @@ import {
 } from './api_sessions';
 import { rawAPI, stylesAPI, treeAPI } from './api_ui';
 import { auditionAPI, auditionsAPI } from './auditions';
+import { blenderStatusAPI } from './blender_status';
 import { brandKitsAPI } from './brandkits';
 import { previewAPI, renderAllAPI, sceneFeatureAPI, scenesAPI } from './features';
 import { filmStylePosterAPI, filmStylesAPI, projectFilmStyleAPI } from './filmstyle';
@@ -159,6 +160,7 @@ export function buildRouteTable(s: Server, host: ProjectAPIHost, health: () => R
     ['/api/skins', (r) => skinsAPI(s, r)],
     ['/api/skins/current', (r) => currentSkinAPI(s, r)],
     ['/api/setup', (r) => setupAPI(r, s.projectRoot())],
+    ['/api/setup/blender', (r) => blenderStatusAPI(r)],
     [
       '/api/setup/run',
       (r) =>

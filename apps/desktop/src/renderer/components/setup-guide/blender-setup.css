@@ -1,0 +1,205 @@
+.setup-guide .blender-setup-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 15px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: linear-gradient(110deg, color-mix(in srgb, var(--accent) 4%, transparent), rgba(255, 255, 255, 0.012));
+}
+
+.setup-guide .blender-setup-heading {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.setup-guide .blender-setup-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--accent-line);
+  border-radius: 9px;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+
+.setup-guide .blender-setup-mark svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.35;
+  stroke-linejoin: round;
+}
+
+.setup-guide .blender-setup-title {
+  flex: 1;
+  min-width: 180px;
+}
+
+.setup-guide .blender-setup-title strong {
+  color: var(--text);
+  font-family: var(--serif);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.setup-guide .blender-setup-title strong span {
+  margin-left: 7px;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 400;
+  letter-spacing: 0.12em;
+}
+
+.setup-guide .blender-setup-title p,
+.setup-guide .blender-setup-message,
+.setup-guide .blender-skills-details p {
+  margin: 3px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.setup-guide .blender-setup-state {
+  flex: none;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font: 10px / 1.4 var(--mono);
+}
+
+.setup-guide .blender-setup-state.installed {
+  border-color: color-mix(in srgb, var(--ok) 35%, transparent);
+  color: var(--ok);
+}
+
+.setup-guide .blender-setup-state.unsupported {
+  border-color: var(--accent-line);
+  color: var(--accent-text);
+}
+
+.setup-guide .blender-refresh {
+  flex: none;
+  margin-left: 3px;
+}
+
+.setup-guide .blender-setup-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-left: 45px;
+}
+
+.setup-guide .blender-setup-path {
+  overflow: hidden;
+  color: var(--faint);
+  font: 10px / 1.4 var(--mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.setup-guide .blender-install-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.setup-guide .blender-install-row code {
+  flex: 1;
+  min-width: 230px;
+  padding: 7px 10px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--accent-text);
+  background: rgba(0, 0, 0, 0.22);
+  font: 11px / 1.4 var(--mono);
+  user-select: all;
+  white-space: nowrap;
+}
+
+.setup-guide .blender-install-row .ghost {
+  height: 29px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+
+.setup-guide .blender-setup-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.setup-guide .blender-setup-links a,
+.setup-guide .blender-skills-details summary {
+  color: var(--faint);
+  font-size: 11px;
+  text-decoration: none;
+}
+
+.setup-guide .blender-setup-links a:hover,
+.setup-guide .blender-skills-details summary:hover {
+  color: var(--accent-text);
+}
+
+.setup-guide .blender-skills-details summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.setup-guide .blender-skills-details[open] summary {
+  margin-bottom: 5px;
+}
+
+.setup-guide .blender-setup-error {
+  margin: 0 0 0 45px;
+  color: var(--bad);
+  font-size: 11px;
+}
+
+.setup-guide .blender-copy-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.setup-guide.ok .blender-setup-card {
+  margin-top: 10px;
+  text-align: left;
+}
+
+.setup-guide.compact .blender-setup-body {
+  padding-left: 0;
+}
+
+@media (max-width: 700px) {
+  .setup-guide .blender-setup-heading {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .setup-guide .blender-setup-title {
+    min-width: calc(100% - 50px);
+  }
+
+  .setup-guide .blender-setup-body,
+  .setup-guide .blender-setup-error {
+    padding-left: 0;
+    margin-left: 0;
+  }
+
+  .setup-guide .blender-install-row code {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+}

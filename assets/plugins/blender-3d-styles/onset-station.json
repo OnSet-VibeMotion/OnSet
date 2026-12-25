@@ -1,0 +1,6 @@
+{
+  "id": "blender-3d-styles",
+  "version": "1",
+  "name": "Blender 3D 电影风格库（MIT）",
+  "description": "策展自 MIT 项目 EL4CTEO/blender-skills 的两套 3D 电影风格：Cycles/AgX 写实产品棚拍与 EEVEE/Grease Pencil  editorial NPR。附建模、PBR、灯光相机构图、渲染导出 QA 指南；支持 Blender → GLB → Three.js Cinema PBR、Blender 直接渲染 → HyperFrames，以及未安装 Blender 时的零依赖 Three.js 回退。"
+}
