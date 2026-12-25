@@ -20,7 +20,37 @@ export {
   sfxCreditsPath,
   upsertSfxCredits,
 } from './credits';
+export {
+  type DecodedPcm16Wav,
+  decodePcm16Wav,
+  type VariantComparison,
+  type VariantVerifyResult,
+  verifySfxVariants,
+  verifyWav,
+  verifyWavFile,
+  type WavVerifyOptions,
+  type WavVerifyResult,
+  type WavViolation,
+} from './loop-verify';
 export { type PerformFetchOptions, readResponseBytesWithLimit, resolveProxyUrl, withSfxResponse } from './network';
+export {
+  blendLoopSeam,
+  buildSfxProvenance,
+  encodePhysicalWav,
+  listPhysicalSfxPresets,
+  mulberry32,
+  PhysicalSfxBitDepth,
+  type PhysicalSfxPreset,
+  PhysicalSfxPresets,
+  PhysicalSfxSampleRate,
+  type PhysicalSynthOptions,
+  type PhysicalSynthParams,
+  type PhysicalSynthResult,
+  type SfxProvenance,
+  sfxProvenancePath,
+  synthesizePhysicalSfx,
+  writeSfxProvenance,
+} from './physical-synth';
 export {
   buildFreesoundFilter,
   FreesoundApiBaseUrl,

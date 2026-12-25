@@ -14,6 +14,7 @@ import path from 'node:path';
 import { atomicWrite } from '@onset/engine/fsutil';
 import * as shotdesign from '@onset/engine/shotdesign';
 import { defineGroup } from './ops/cli';
+import './shot_editorial_cmd';
 import { bool, num, projectRoot, str, strs } from './ops/common';
 import { defineOp, ParamError } from './ops/op';
 import {
