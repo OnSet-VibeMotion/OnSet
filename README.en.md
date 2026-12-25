@@ -180,7 +180,7 @@ Renderers must follow `STYLE.md`, while content still comes from each scene's ow
 
 ### Skills
 
-When a project is created, the HyperFrames official skills at pinned release 0.10.46 are copied from the local cache into the project's `.agents/skills/`. They sit next to the built-in skills:
+When a project is created, the HyperFrames official skills at pinned release 0.10.71 are copied from the local cache into the project's `.agents/skills/`. They sit next to the built-in skills:
 
 - `text-to-lottie`: Lottie layers such as logo reveals, icons, loaders, SVG strokes, and vector effects
 - `algorithmic-art`: algorithmic and generative visuals

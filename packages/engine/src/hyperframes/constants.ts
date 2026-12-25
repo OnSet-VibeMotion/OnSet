@@ -21,6 +21,11 @@ export const SkillsSubdir = '.agents/skills';
  * 安装进项目时按 ExcludedUpstreamSkills 排除，同时在提示词与 MCP 策略中拦截
  * events / share / auth / billing / templates / memory / plugin-cli.mjs）。
  *
+ * 0.10.46 → 0.10.71：两处技能目录仍是 9 + 6，21 个 CANONICAL_FONTS 字体族与
+ * FONT_ALIAS_MAP 未变。新增 render --background、check --no-faces 等选项经现有 CLI
+ * 透传，@hf-progress / @hf-result 与 JSON 输出契约未变；usage 改为读取本机 coding
+ * tool 登录文件，仍由提示词与 MCP 策略按交互 / 遥测命令拦截。
+ *
  * ⚠️ 这个版本号固定的是 CLI 二进制，不是技能内容：上游 `hyperframes skills`
  * 直接 git clone 仓库默认分支取 skills/，安装器没有任何指定 ref 的口子。
  * 实测 0.8.1 与 0.8.14 装出来的 26 个技能逐字节相同，且都等于当天 main 的
@@ -31,7 +36,7 @@ export const SkillsSubdir = '.agents/skills';
  * 取值（提示词经 preset/gen 的 {{HYPERFRAMES_VERSION}} 占位符注入，
  * 由根目录 assets_test.go 的 TestPresetsPinSameHyperFramesVersionAsBinary 守住）。
  */
-export const PinnedVersion = '0.10.46';
+export const PinnedVersion = '0.10.71';
 
 /** 上游技能的来源仓库。 */
 export const SkillsRepoURL = 'https://github.com/heygen-com/hyperframes.git';
@@ -42,7 +47,7 @@ export const SkillsRepoURL = 'https://github.com/heygen-com/hyperframes.git';
  * 只钉 tag 不够：tag 可以被 force-push 移动，移动之后按 tag 克隆会静默拿到
  * 另一份技能而版本号一个字没变。解析出的 commit 与这里对不上就拒装。
  */
-export const PinnedSkillsCommit = '3eaf9df9fe76660a16ca1715b683817d8ee8c83e';
+export const PinnedSkillsCommit = '1bb0d41654b286e1db86226da16dc895c3d35a6f';
 
 /**
  * 该 commit 上应当拼装出的技能数。
@@ -59,7 +64,7 @@ export const PinnedSkillsCount = 15;
  *
  * 实测依据：0.8.14 时按这两处筛出含 SKILL.md 的目录（20 + 6），与上游安装器
  * `hyperframes skills` 在同一个 commit 上的产出逐字节相同；0.8.225 上是 8 + 6；
- * 0.10.46 上是 9 + 6（新增 skills/style-sampling）。
+ * 0.10.46 上是 9 + 6（新增 skills/style-sampling）；0.10.71 仍是 9 + 6。
  */
 export const skillsSubdirsInRepo = ['skills', SkillsSubdir];
 

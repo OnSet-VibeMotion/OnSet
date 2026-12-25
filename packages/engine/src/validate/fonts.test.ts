@@ -9,7 +9,7 @@ import {
   resolveCanonicalFont,
 } from './fonts';
 
-describe('HyperFrames 0.10.46 canonical fonts & aliases', () => {
+describe('HyperFrames 0.10.71 canonical fonts & aliases', () => {
   it('contains all 21 CANONICAL_FONTS including Simplified/Traditional Chinese and Korean', () => {
     expect(Object.keys(canonicalFonts)).toHaveLength(21);
     expect(autoEmbeddedFonts.size).toBe(21);

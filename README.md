@@ -123,7 +123,7 @@ onset setup --json
 
 ### 技能
 
-新建项目时，固定版本 0.10.46 的 HyperFrames 官方技能从本机缓存拷进项目的 `.agents/skills/`，与内置的 `text-to-lottie`（Lottie 图层：logo 演绎、图标、loader、SVG 描边、矢量特效）、`algorithmic-art`（算法与生成式视觉效果）、`scene-kit` 同处一个目录。技能装进项目而不是 HOME，项目之间才互不覆盖。
+新建项目时，固定版本 0.10.71 的 HyperFrames 官方技能从本机缓存拷进项目的 `.agents/skills/`，与内置的 `text-to-lottie`（Lottie 图层：logo 演绎、图标、loader、SVG 描边、矢量特效）、`algorithmic-art`（算法与生成式视觉效果）、`scene-kit` 同处一个目录。技能装进项目而不是 HOME，项目之间才互不覆盖。
 
 上游的 `hyperframes skills` 安装器直接克隆仓库默认分支，没有指定 tag 或 commit 的口子：实测 `hyperframes@0.8.1` 与 `0.8.14` 装出的技能逐字节相同、都等于当天 `main`。所以片场自己按 tag 浅克隆，校验 commit 与技能数量，并在 `.agents/skills/hyperframes-upstream.json` 记下版本、commit 与每个技能的内容摘要。
 

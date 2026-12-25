@@ -8,7 +8,7 @@ describe('setup view', () => {
     const view = new SetupView(
       { write: (t) => (out += t) },
       ['HyperFrames 技能', '整片风格 lemo-opuscar'],
-      ['0.10.46', ''],
+      ['0.10.71', ''],
     );
     view.set(0, ViewState.Ready, '');
     view.set(1, ViewState.Running, '准备中');

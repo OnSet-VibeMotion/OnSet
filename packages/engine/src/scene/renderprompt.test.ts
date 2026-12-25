@@ -57,8 +57,8 @@ describe('render prompt version', () => {
     const oldPrompt = buildPrompt(old, {});
     expect(crypto.createHash('sha256').update(oldPrompt).digest('hex')).toBe(
       process.platform === 'win32'
-        ? '799ca23b3b5a8ffd2959f82ed6eb03dbfde03af2bab487029cc4e92811df6ff0'
-        : '235e8ee63ad5e7227dde04c728178a23ede67b0582190e3370d72734cb6c6084',
+        ? '6563fda675e76a5ed5d490276201c78da8b47f07dc9098685d2789e11ed20f4e'
+        : '45f26e984a9725112ec844c09ae6b585c6b296b0b2c3002e16f2399ba6ac7af2',
     );
     expect(oldPrompt).not.toContain('开工须知');
     expect(oldPrompt).toContain('先阅读完整字幕并检查素材。');
