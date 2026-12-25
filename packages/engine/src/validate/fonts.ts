@@ -1,5 +1,5 @@
 /**
- * HyperFrames 0.10.46 自动内联的规范字体清单（CANONICAL_FONTS）与别名映射（FONT_ALIAS_MAP）。
+ * HyperFrames 0.10.71 自动内联的规范字体清单（CANONICAL_FONTS）与别名映射（FONT_ALIAS_MAP）。
  *
  * 与上游两处保持同步：
  *   - packages/core/src/fonts/deterministicFonts.ts（CANONICAL_FONTS，21 族）
@@ -20,7 +20,7 @@ export interface CanonicalFontInfo {
   readonly cjk?: boolean;
 }
 
-/** HyperFrames 0.10.46 的 21 个规范字体族（CANONICAL_FONTS）。 */
+/** HyperFrames 0.10.71 的 21 个规范字体族（CANONICAL_FONTS）。 */
 export const canonicalFonts: Readonly<Record<string, CanonicalFontInfo>> = {
   inter: { slug: 'inter', displayName: 'Inter', bundledWeights: ['400', '700', '900'] },
   montserrat: { slug: 'montserrat', displayName: 'Montserrat', bundledWeights: ['400', '700', '900'] },
@@ -50,7 +50,7 @@ export const canonicalFonts: Readonly<Record<string, CanonicalFontInfo>> = {
 };
 
 /**
- * HyperFrames 0.10.46 自动识别的规范字体族（小写显示名，与 CANONICAL_FONTS 一一对应）。
+ * HyperFrames 0.10.71 自动识别的规范字体族（小写显示名，与 CANONICAL_FONTS 一一对应）。
  * 0.10.43 起新增 noto sans sc、noto sans tc、noto sans kr（共 21 族）。
  */
 export const autoEmbeddedFonts: ReadonlySet<string> = new Set(

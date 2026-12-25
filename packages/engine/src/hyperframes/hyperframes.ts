@@ -61,7 +61,7 @@ export { cloneEnv } from './fetch';
 export interface Options {
   /** 用户项目根目录。 */
   projectDir?: string;
-  /** 要安装的上游版本，例如 "0.10.46"。技能按 tag v<version> 克隆。 */
+  /** 要安装的上游版本，例如 "0.10.71"。技能按 tag v<version> 克隆。 */
   version?: string;
   /** 技能来源仓库，留空取 SkillsRepoURL。测试用它指向本地夹具仓库。 */
   repoURL?: string;

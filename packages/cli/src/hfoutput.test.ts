@@ -78,7 +78,7 @@ const check = `[hyperframes] check: the report is saved to /p/scenes/scene-02/.h
   "layout": { "ok": true, "findings": [], "samples": [0.939, 2.817, 4.694] },
   "craft": { "ok": true, "samples": 136 },
   "saved": { "report": "/p/scenes/scene-02/.hyperframes/artifacts/checks/a.json" },
-  "_meta": { "version": "0.10.46", "updateAvailable": false, "updateNotice": "Update available" }
+  "_meta": { "version": "0.10.71", "updateAvailable": false, "updateNotice": "Update available" }
 }`;
 
 describe('compactHyperFrames', () => {
@@ -159,7 +159,7 @@ describe('compactHyperFrames', () => {
   // onset 缩小截图后在 JSON 后面接一句提示：JSON 照样精简，那句话留在最后。
   it('keeps a note appended after the JSON', () => {
     const { text } = compactHyperFrames(
-      '{\n  "ok": true,\n  "_meta": { "version": "0.10.46", "updateNotice": "Newer release" }\n}\nonset 已把 3 张单帧截图缩到宽 960\n',
+      '{\n  "ok": true,\n  "_meta": { "version": "0.10.71", "updateNotice": "Newer release" }\n}\nonset 已把 3 张单帧截图缩到宽 960\n',
     );
     expect(text).toBe('{"ok":true}\nonset 已把 3 张单帧截图缩到宽 960');
   });

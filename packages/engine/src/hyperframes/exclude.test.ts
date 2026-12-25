@@ -61,9 +61,9 @@ function fixtureRepo(tag: string, topSkills: string[], agentSkills: string[]): {
 }
 
 describe('upstream skill exclusion (style-sampling)', () => {
-  it('pins HyperFrames 0.10.46 metadata and excludes style-sampling by default', () => {
-    expect(PinnedVersion).toBe('0.10.46');
-    expect(PinnedSkillsCommit).toBe('3eaf9df9fe76660a16ca1715b683817d8ee8c83e');
+  it('pins HyperFrames 0.10.71 metadata and excludes style-sampling by default', () => {
+    expect(PinnedVersion).toBe('0.10.71');
+    expect(PinnedSkillsCommit).toBe('1bb0d41654b286e1db86226da16dc895c3d35a6f');
     expect(PinnedSkillsCount).toBe(15);
     expect(ExcludedUpstreamSkills.has('style-sampling')).toBe(true);
   });
@@ -87,7 +87,7 @@ describe('upstream skill exclusion (style-sampling)', () => {
     'install verifies full upstream skill count while keeping style-sampling out of project and manifest',
     async () => {
       const { url, commit } = fixtureRepo(
-        'v0.10.46',
+        'v0.10.71',
         ['hyperframes', 'hyperframes-cli', 'style-sampling'],
         ['seam-craft'],
       );
@@ -96,7 +96,7 @@ describe('upstream skill exclusion (style-sampling)', () => {
       const env = { PATH: process.env.PATH ?? '' };
 
       await prepareSkills({
-        version: '0.10.46',
+        version: '0.10.71',
         repoURL: url,
         expectCommit: commit,
         expectSkills: 4,
@@ -107,7 +107,7 @@ describe('upstream skill exclusion (style-sampling)', () => {
 
       const result = await install({
         projectDir: project,
-        version: '0.10.46',
+        version: '0.10.71',
         repoURL: url,
         expectCommit: commit,
         expectSkills: 4,
