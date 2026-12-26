@@ -5,6 +5,7 @@ import { ExitError } from './cobra';
 import { defineGroup } from './ops/cli';
 import { bool, num, str, strs } from './ops/common';
 import { defineOp, ParamError } from './ops/op';
+import './blender_workflow_cmd';
 
 defineGroup({
   path: ['blender'],
