@@ -32,6 +32,7 @@ export { motionLevel, summarizeLayout, summarizeMotion, summarizeShotMotion } fr
 export { prepareProbeOutput } from './output_guard';
 export { clusterPalette, contrastRatio, hexOf, relativeLuminance, rgbOfHex, rgbToOklab, shotPalette } from './palette';
 export { probeVideo, readStyleDNA } from './probe';
+export * from './stage3d';
 export type { CompileStyleOptions, CompileStyleResult, MimicStyleListItem } from './style_compiler';
 export { compileStyle, listMimicStyles, validateStyleSlug } from './style_compiler';
 export type {
