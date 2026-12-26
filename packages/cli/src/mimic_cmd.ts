@@ -1,4 +1,5 @@
 /** CLI-only local video reverse engineering and clean-room OnSet style compiler. */
+import './mimic_stage3d_cmd';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
