@@ -11,6 +11,30 @@ export {
   renderBlenderToScene,
 } from './bridge';
 export {
+  type BlenderCheckpoint,
+  BlenderCheckpointDirectory,
+  type CheckpointStoreOptions,
+  listCheckpoints,
+  type PruneCheckpointsOptions,
+  pruneCheckpoints,
+  type RestoreCheckpointResult,
+  restoreCheckpoint,
+  type SaveCheckpointOptions,
+  saveCheckpoint,
+} from './checkpoint';
+export {
+  type BlenderDaemonCapabilities,
+  BlenderDaemonClient,
+  type BlenderDaemonCommand,
+  type BlenderDaemonOptions,
+  type BlenderDaemonResponse,
+  type BlenderDaemonStarted,
+  type BlenderDaemonUnavailable,
+  detectFastBridge,
+  type FastBridgeCapability,
+} from './daemon';
+export { BlenderDaemonSentinel, blenderDaemonPythonSource, daemonPythonSource } from './daemon-script';
+export {
   type BlenderDetection,
   type BlenderVersion,
   blenderInstallHint,
@@ -19,6 +43,23 @@ export {
   detectBlender,
   parseBlenderVersion,
 } from './detect';
+export {
+  compareDreamImages,
+  DefaultDreamLoopIterations,
+  DefaultDreamLoopScore,
+  type DreamCriticHints,
+  type DreamIteration,
+  type DreamLoopEvalOptions,
+  type DreamLoopEvaluation,
+  type DreamLoopInitOptions,
+  type DreamLoopPhase,
+  type DreamLoopState,
+  type DreamLoopStatus,
+  type DreamMetrics,
+  evaluateDreamIteration,
+  getDreamLoopStatus,
+  initDreamLoop,
+} from './dream-loop';
 export { type EncodeFramesOptions, encodeBlenderFrames, type RenderedFrame } from './encode';
 export { type BlenderEnv, defaultExecFile, type ExecFileFn, type ExecFileOptions, type ExecFileResult } from './exec';
 export {
@@ -56,3 +97,14 @@ export {
   runBlender,
 } from './runner';
 export { type BlenderSceneOptions, type BlenderSceneResult, writeBlenderScene } from './scene_wrapper';
+export {
+  type CanonicalViewportView,
+  CanonicalViewportViews,
+  type CapturedViewport,
+  captureBlenderViewports,
+  captureViewportViews,
+  type ViewportCaptureOptions,
+  type ViewportCaptureResult,
+  type ViewportCaptureUnavailable,
+  viewportCapturePythonSource,
+} from './viewport-capture';
