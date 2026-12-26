@@ -25,13 +25,13 @@ ps = emitter.particle_systems[0]
 ps.seed = 17
 cache = ps.point_cache
 cache.frame_start, cache.frame_end = 1, 96
-cache.filepath = '//cache/burst_017'
 with bpy.context.temp_override(scene=scene, object=emitter,
                              active_object=emitter, point_cache=cache):
     bpy.ops.ptcache.bake(bake=True)
+bpy.ops.wm.save_mainfile()  # Persist the baked internal point cache in the .blend.
 ```
 
-Save the `.blend` before baking and keep the cache beside it. Do not rename the emitter after the bake.
+Save the `.blend` before baking to establish its path, then save it again immediately after baking as shown above. The internal cache is stored in that saved file; setting `cache.filepath` alone does not create a disk cache. Do not rename the emitter after the bake.
 
 ## Mantaflow liquid or smoke
 

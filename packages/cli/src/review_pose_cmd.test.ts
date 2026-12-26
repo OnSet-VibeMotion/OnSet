@@ -1,6 +1,7 @@
 import { Buffer as NodeBuffer } from 'node:buffer';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { ExecFileFn } from '@onset/engine/blender';
 import { describe, expect, it } from 'vitest';
 import { defineOp, findOp, opScopes, removeOp } from './ops/op';
 import { Buffer, run, setenv, tempDir } from './testutil';
@@ -124,6 +125,32 @@ describe('pose/cutaway review registration and compact MCP +0 B budget', () => {
     const invalid = await runJson(['review', 'cutaway-route', file, '--blender-available', 'false']);
     expect(invalid.code).toBe(1);
     expect(invalid.body.error).toContain('parts');
+  });
+
+  it('passes cancellation to Blender probing and propagates it without trying another process', async () => {
+    const { detectBlenderForReview } = await import('./review_pose_cmd');
+    const controller = new AbortController();
+    const calls: Array<{ file: string; signal?: AbortSignal; timeoutMs?: number }> = [];
+    const execFileFn: ExecFileFn = (file, _args, options) => {
+      calls.push({ file, signal: options.signal, timeoutMs: options.timeoutMs });
+      return new Promise<never>((_resolve, reject) => {
+        const abort = () => reject(options.signal?.reason ?? new Error('missing abort signal'));
+        if (options.signal?.aborted) abort();
+        else options.signal?.addEventListener('abort', abort, { once: true });
+      });
+    };
+    const pending = detectBlenderForReview({
+      env: { BLENDER_EXE: '/first', PATH: '/bin', HOME: '/missing' },
+      platform: 'linux',
+      projectDir: '/missing',
+      existsSyncFn: (file) => file === '/first' || file === '/bin/blender',
+      execFileFn,
+      signal: controller.signal,
+    });
+    expect(calls).toHaveLength(1);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(calls).toEqual([{ file: '/first', signal: controller.signal, timeoutMs: 10_000 }]);
   });
 
   it('retrieves specialist metadata on demand and prints useful human output', async () => {

@@ -63,7 +63,7 @@ export function createCutawaySection(THREE, target, spec = {}) {
   const normal = vector(THREE, planeSpec.normal ?? axisNormal).normalize();
   if (normal.lengthSq() < 1e-12) throw new Error('Cutaway normal must be non-zero');
   let constant = planeSpec.constant ?? -(planeSpec.offset ?? 0);
-  if (planeSpec.keep === 'positive') { normal.negate(); constant = -constant; }
+  if ((planeSpec.keep ?? 'negative') === 'negative') { normal.negate(); constant = -constant; }
   const clippingPlane = new THREE.Plane(normal, constant);
   const roots = Array.isArray(target) ? target : [target];
   const touched = new Set();
@@ -90,6 +90,14 @@ function inside(object, root) {
   for (let cursor = object; cursor; cursor = cursor.parent) if (cursor === root) return true;
   return false;
 }
+function clippedHit(hit) {
+  const materials = Array.isArray(hit.object?.material) ? hit.object.material : [hit.object?.material];
+  const material = materials[hit.face?.materialIndex ?? hit.materialIndex ?? 0];
+  const planes = material?.clippingPlanes ?? [];
+  if (planes.length === 0) return false;
+  const outside = (plane) => plane.distanceToPoint(hit.point) < 0;
+  return material.clipIntersection ? planes.every(outside) : planes.some(outside);
+}
 function occludedByGeometry(context, opts) {
   if (!opts.occluders) return false;
   const THREE = opts.THREE;
@@ -97,14 +105,23 @@ function occludedByGeometry(context, opts) {
   if (!raycaster) throw new Error('Occlusion tests require opts.THREE or opts.raycaster');
   const origin = context.world.clone();
   context.camera.getWorldPosition(origin);
-  const delta = context.world.clone().sub(origin);
-  const distance = delta.length();
+  const direction = context.world.clone();
+  let distance;
+  if (context.camera.isOrthographicCamera) {
+    context.camera.getWorldDirection(direction);
+    distance = context.world.clone().sub(origin).dot(direction);
+    origin.copy(context.world).addScaledVector(direction, -distance);
+  } else {
+    direction.sub(origin);
+    distance = direction.length();
+    if (distance >= 1e-9) direction.multiplyScalar(1 / distance);
+  }
   if (distance < 1e-9) return false;
-  raycaster.set(origin, delta.multiplyScalar(1 / distance));
+  raycaster.set(origin, direction);
   raycaster.near = 0;
   raycaster.far = distance;
   return raycaster.intersectObjects(opts.occluders, true).some((hit) =>
-    hit.distance < distance - (opts.occlusionEpsilon ?? 0.002) && !inside(hit.object, context.object));
+    hit.distance < distance - (opts.occlusionEpsilon ?? 0.002) && !inside(hit.object, context.object) && !clippedHit(hit));
 }
 function layoutColumn(items, minimum, maximum, step) {
   if (items.length === 0) return false;
@@ -129,7 +146,7 @@ function layoutColumn(items, minimum, maximum, step) {
  */
 export function projectCallouts(objectsById, camera, viewport, opts = {}) {
   if (!camera || !viewport || !(viewport.width > 0) || !(viewport.height > 0)) throw new Error('A camera and positive viewport are required');
-  camera.updateMatrixWorld?.();
+  camera.updateWorldMatrix?.(true, false);
   const left = viewport.left ?? 0;
   const top = viewport.top ?? 0;
   const callouts = Object.keys(objectsById).sort().map((id) => {

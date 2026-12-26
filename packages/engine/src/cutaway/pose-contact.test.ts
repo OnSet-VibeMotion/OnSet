@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { marshalIndent } from '../gojson';
 import { validatePoseContact } from './pose-contact';
 
 function quat(angleDeg: number): [number, number, number, number] {
@@ -83,6 +84,50 @@ describe('deterministic pose and 0–5 mm contact QA', () => {
     expect(validatePoseContact(collapsed).violations.some((entry) => entry.code === 'degenerate_silhouette')).toBe(
       true,
     );
+  });
+
+  it('prefers canonical Chest over the Spine alias regardless of joint key order', () => {
+    const report = (reversed: boolean) => {
+      const spine = { Spine: { pos: [0, 0.2, 0] } };
+      const chest = { Chest: { pos: [0, 1, 0] } };
+      return validatePoseContact({
+        frames: [
+          {
+            frame: 1,
+            timeSec: 0,
+            joints: {
+              Hips: { pos: [0, 0, 0] },
+              ...(reversed ? { ...chest, ...spine } : { ...spine, ...chest }),
+              LeftShoulder: { pos: [-0.25, 1, 0] },
+              RightShoulder: { pos: [0.25, 1, 0] },
+              LeftHand: { pos: [0, 0.9, 0] },
+            },
+            contacts: [],
+          },
+        ],
+      });
+    };
+    for (const reversed of [false, true]) {
+      const overlap = report(reversed).violations.find((entry) => entry.code === 'limb_torso_overlap');
+      expect(overlap).toMatchObject({ joint: 'LeftHand' });
+      expect(overlap?.value).toBeCloseTo(-0.25, 8);
+    }
+  });
+
+  it('omits infinite aspect evidence so pose reports remain Go-JSON encodable', () => {
+    const collapsed = telemetry();
+    for (const frame of collapsed.frames) {
+      frame.contacts = [];
+      for (const joint of Object.values(frame.joints)) joint.pos = [0, joint.pos[1], 0];
+    }
+    const report = validatePoseContact(collapsed);
+    const degenerate = report.violations.filter((entry) => entry.code === 'degenerate_silhouette');
+    expect(degenerate).toHaveLength(2);
+    for (const violation of degenerate) expect(violation).not.toHaveProperty('value');
+    expect(() => marshalIndent(report)).not.toThrow();
+    const finite = validatePoseContact(telemetry(), { maxSilhouetteAspectRatio: 1 });
+    const violation = finite.violations.find((entry) => entry.code === 'degenerate_silhouette');
+    expect(Number.isFinite(violation?.value)).toBe(true);
   });
 
   it('rejects malformed or unordered telemetry instead of passing it vacuously', () => {

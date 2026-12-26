@@ -78,8 +78,10 @@ const aliases: Record<string, string[]> = {
 const normalized = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
 
 function joint(frame: PoseFrame, name: string): PoseJoint | undefined {
-  const wanted = new Set([normalized(name), ...(aliases[name] ?? [])]);
-  for (const [key, value] of Object.entries(frame.joints)) if (wanted.has(normalized(key))) return value;
+  const entries = Object.entries(frame.joints).map(([key, value]) => [normalized(key), value] as const);
+  const canonical = normalized(name);
+  for (const [key, value] of entries) if (key === canonical) return value;
+  for (const alias of aliases[name] ?? []) for (const [key, value] of entries) if (key === alias) return value;
   return undefined;
 }
 function object(value: unknown, label: string): Record<string, unknown> {
@@ -300,7 +302,7 @@ export function validatePoseContact(input: unknown, options: PoseContactOptions 
       violations.push({
         frame: frame.frame,
         code: 'degenerate_silhouette',
-        value: aspect,
+        ...(Number.isFinite(aspect) ? { value: aspect } : {}),
         limit: aspectLimit,
         message: `Pose bounding-box aspect ratio ${Number.isFinite(aspect) ? aspect.toFixed(2) : 'infinite'} is degenerate`,
       });

@@ -4,7 +4,12 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { detectBlender } from '@onset/engine/blender';
+import {
+  type BlenderDetection,
+  type DetectBlenderOptions,
+  defaultExecFile,
+  detectBlender,
+} from '@onset/engine/blender';
 import {
   type PoseContactReport,
   type PoseViolation,
@@ -35,6 +40,28 @@ function printViolations(out: OpContext['out'], report: PoseContactReport): void
   for (const violation of report.violations.slice(0, 30))
     out.write(`  - F${violation.frame} [${violation.code}] ${label(violation)}: ${violation.message}\n`);
   if (report.violations.length > 30) out.write(`  …另有 ${report.violations.length - 30} 条\n`);
+}
+
+interface ReviewDetectBlenderOptions extends DetectBlenderOptions {
+  signal: AbortSignal;
+}
+
+/** Keep Blender's optional discovery total while making this CLI operation cancellable. */
+export async function detectBlenderForReview({
+  signal,
+  ...opts
+}: ReviewDetectBlenderOptions): Promise<BlenderDetection> {
+  signal.throwIfAborted();
+  const execute = opts.execFileFn ?? defaultExecFile;
+  const detection = await detectBlender({
+    ...opts,
+    execFileFn: (executable, args, options) => {
+      signal.throwIfAborted();
+      return execute(executable, args, { ...options, signal });
+    },
+  });
+  signal.throwIfAborted();
+  return detection;
 }
 
 /** Called exactly once by review_cmd.ts, avoiding any cli.ts or 17A/17C registration changes. */
@@ -85,10 +112,10 @@ export function registerReviewPoseCommands(): void {
         enum: ['auto', 'true', 'false'],
       },
     },
-    run: async (p, { out }) => {
+    run: async (p, { out, signal }) => {
       const spec = validateMechanismSpec(readJson(str(p.mechanism_spec)));
       const mode = str(p.blender_available) || 'auto';
-      const detection = mode === 'auto' ? await detectBlender({ env: currentEnvironment() }) : null;
+      const detection = mode === 'auto' ? await detectBlenderForReview({ env: currentEnvironment(), signal }) : null;
       const blenderAvailable = detection ? detection.installed && detection.supported : mode === 'true';
       const decision = routeCutaway(spec, { blenderAvailable });
       out.write(

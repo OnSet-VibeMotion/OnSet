@@ -28,11 +28,28 @@ describe('offline cutaway primitive and clipping builders', () => {
     expect(outer.geometry.parameters).toMatchObject({ width: 2, height: 1, depth: 3 });
     const renderer = {};
     const section = runtime.createCutawaySection(THREE, outer, { axis: 'x', offset: 0.25, keep: 'negative', renderer });
-    expect(section.clippingPlane.constant).toBe(-0.25);
-    expect(section.normal).toEqual([1, 0, 0]);
+    expect(section.clippingPlane.constant).toBe(0.25);
+    expect(section.normal[0]).toBe(-1);
+    expect(section.clippingPlane.distanceToPoint(new THREE.Vector3(0, 0, 0))).toBeGreaterThanOrEqual(0);
+    expect(section.clippingPlane.distanceToPoint(new THREE.Vector3(1, 0, 0))).toBeLessThan(0);
     expect(outer.material.clippingPlanes).toEqual([section.clippingPlane]);
     expect(inner.material.clippingPlanes).toEqual([section.clippingPlane]);
     expect(renderer).toMatchObject({ localClippingEnabled: true });
+  });
+
+  it('retains the requested positive half-space and defaults to the negative half-space', async () => {
+    const { THREE, runtime } = await load();
+    const positive = runtime.createCutawaySection(THREE, new THREE.Object3D(), {
+      axis: 'x',
+      offset: 0.25,
+      keep: 'positive',
+    });
+    expect(positive.clippingPlane.distanceToPoint(new THREE.Vector3(1, 0, 0))).toBeGreaterThanOrEqual(0);
+    expect(positive.clippingPlane.distanceToPoint(new THREE.Vector3(0, 0, 0))).toBeLessThan(0);
+    const fallback = runtime.createCutawaySection(THREE, new THREE.Object3D(), { axis: 'x', offset: 0.25 });
+    expect(fallback.keep).toBe('negative');
+    expect(fallback.clippingPlane.distanceToPoint(new THREE.Vector3(0, 0, 0))).toBeGreaterThanOrEqual(0);
+    expect(fallback.clippingPlane.distanceToPoint(new THREE.Vector3(1, 0, 0))).toBeLessThan(0);
   });
 
   it('rejects unknown primitives and non-finite transforms without importing a renderer', async () => {
@@ -108,5 +125,84 @@ describe('world-space callout projection and layout', () => {
       },
     );
     expect(custom[0].occluded).toBe(true);
+  });
+
+  it('updates camera ancestors before the first projection', async () => {
+    const { THREE, runtime } = await load();
+    const cam = camera(THREE);
+    const rig = new THREE.Group();
+    rig.add(cam);
+    rig.updateMatrixWorld(true);
+    const target = new THREE.Object3D();
+    const viewport = { width: 800, height: 600 };
+    expect(runtime.projectCallouts({ target }, cam, viewport, { THREE })[0].anchor.x).toBeCloseTo(400, 6);
+    rig.position.x = 2;
+    const moved = runtime.projectCallouts({ target }, cam, viewport, { THREE })[0];
+    expect(cam.matrixWorld.elements[12]).toBe(2);
+    expect(moved.anchor.x).not.toBeCloseTo(400, 6);
+  });
+
+  it('uses parallel orthographic occlusion rays through each anchor', async () => {
+    const { THREE, runtime } = await load();
+    const cam = new THREE.OrthographicCamera(-4, 4, 3, -3, 0.1, 100);
+    cam.position.set(0, 0, 8);
+    cam.lookAt(0, 0, 0);
+    cam.updateMatrixWorld(true);
+    const target = new THREE.Object3D();
+    target.position.set(2, 0, 0);
+    target.updateMatrixWorld(true);
+    const blocker = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), new THREE.MeshBasicMaterial());
+    blocker.position.set(1, 0, 4);
+    blocker.updateMatrixWorld(true);
+    const viewport = { width: 800, height: 600 };
+    const clear = runtime.projectCallouts({ target }, cam, viewport, { THREE, occluders: [blocker] });
+    expect(clear[0]).toMatchObject({ visible: true, occluded: false });
+    blocker.position.x = 2;
+    blocker.updateMatrixWorld(true);
+    const blocked = runtime.projectCallouts({ target }, cam, viewport, { THREE, occluders: [blocker] });
+    expect(blocked[0]).toMatchObject({ visible: false, occluded: true });
+  });
+
+  it('ignores clipped occluder hits and honors clipIntersection', async () => {
+    const { THREE, runtime } = await load();
+    const cam = camera(THREE);
+    const target = new THREE.Object3D();
+    const material = new THREE.MeshBasicMaterial();
+    const blocker = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 0.1), material);
+    blocker.position.set(0, 0, 3);
+    blocker.updateMatrixWorld(true);
+    material.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, 0, 1), -4)];
+    const options = { THREE, occluders: [blocker] };
+    const viewport = { width: 800, height: 600 };
+    expect(runtime.projectCallouts({ target }, cam, viewport, options)[0].visible).toBe(true);
+    material.clippingPlanes.push(new THREE.Plane(new THREE.Vector3(1, 0, 0), 5));
+    material.clipIntersection = true;
+    expect(runtime.projectCallouts({ target }, cam, viewport, options)[0].visible).toBe(false);
+    material.clipIntersection = false;
+    expect(runtime.projectCallouts({ target }, cam, viewport, options)[0].visible).toBe(true);
+  });
+
+  it('uses the hit face material when filtering multi-material occluders', async () => {
+    const { THREE, runtime } = await load();
+    const clipped = new THREE.MeshBasicMaterial();
+    clipped.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, 0, 1), -4)];
+    const blocker = new THREE.Mesh(new THREE.BoxGeometry(), [clipped, new THREE.MeshBasicMaterial()]);
+    const target = new THREE.Object3D();
+    const project = (materialIndex: number) => {
+      const raycaster = {
+        set: () => undefined,
+        intersectObjects: () => [
+          { distance: 5, point: new THREE.Vector3(0, 0, 3), object: blocker, face: { materialIndex } },
+        ],
+      };
+      return runtime.projectCallouts(
+        { target },
+        camera(THREE),
+        { width: 800, height: 600 },
+        { THREE, occluders: [blocker], raycaster },
+      )[0];
+    };
+    expect(project(0).visible).toBe(true);
+    expect(project(1).visible).toBe(false);
   });
 });

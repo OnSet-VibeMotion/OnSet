@@ -6,21 +6,21 @@ Use for 2D editorial contours, accents, and drawn annotations layered over real 
 
 ```python
 import bpy
-ink = bpy.data.grease_pencils_v3.new('EditorialInk')
+ink = bpy.data.grease_pencils.new('EditorialInk')
 gp = bpy.data.objects.new('EditorialInk', ink)
 bpy.context.collection.objects.link(gp)
-line = gp.modifiers.new('Hero contours', 'GREASE_PENCIL_LINEART')
+line = gp.modifiers.new('Hero contours', 'LINEART')
 line.source_type = 'OBJECT'
 line.source_object = hero
 line.target_layer = 'Hero'
-line.thickness = 1.4
+line.radius = 0.0025  # Blender 5.x stroke radius, not legacy pixel thickness
 line.opacity = 0.88
-line.use_silhouette = True
+line.use_contour = True
 line.use_crease = True
 line.crease_threshold = 2.530727  # 145 degrees
 ```
 
-If the installed 5.x build exposes the modern collection as `bpy.data.grease_pencils`, use it instead of `grease_pencils_v3`; do not create both data blocks. Create the target layer before evaluating the modifier when required by that minor release.
+Create the target layer before evaluating the modifier when required by the installed 5.x minor release. Keep exactly one Grease Pencil data block.
 
 ## Readability controls
 

@@ -6,7 +6,7 @@ Use for anisotropic machined metal, frosted glass, subsurface molded plastics, a
 
 | Material | Key settings |
 |---|---|
-| Brushed aluminum | Base `(0.62,0.66,0.70)`, Metallic `1`, Roughness `0.27`, Anisotropic IOR Level `0.65` |
+| Brushed aluminum | Base `(0.62,0.66,0.70)`, Metallic `1`, Roughness `0.27`, Anisotropic `0.65` |
 | Frosted glass | Base near white, Metallic `0`, Roughness `0.16–0.24`, Transmission Weight `1`, IOR `1.45` |
 | Molded polymer | Base color as authored, Roughness `0.32`, Subsurface Weight `0.08`, Subsurface Radius `(1,0.45,0.25)`, Subsurface Scale `0.0015 m` |
 | Coated product shell | Dielectric base, Coat Weight `0.25`, Coat Roughness `0.18`; do not set Metallic merely because the substrate is metal |
@@ -20,7 +20,7 @@ def put(name, value):
 
 put('Metallic', 1.0)
 put('Roughness', 0.27)
-put('Anisotropic IOR Level', 0.65)
+put('Anisotropic', 0.65)
 ```
 
 For brushed metal, connect Texture Coordinate Generated/Object → Mapping with a deliberate stretch (for example `(2,180,2)`) → Noise Texture at scale `35`, detail `2` → Map Range to roughness `0.22–0.31`. Align the tangent/brush direction with the manufactured surface; random isotropic noise is not brushed metal.

@@ -76,7 +76,7 @@ function validatePlane(value: unknown, label: string): void {
   }
   const plane = record(value, label);
   if (plane.axis === undefined && plane.normal === undefined) throw new Error(`${label} requires axis or normal`);
-  if (plane.axis !== undefined && !['x', 'y', 'z'].includes(String(plane.axis)))
+  if (plane.axis !== undefined && (typeof plane.axis !== 'string' || !['x', 'y', 'z'].includes(plane.axis)))
     throw new Error(`${label}.axis must be x, y, or z`);
   if (plane.normal !== undefined) {
     vec(plane.normal, 3, `${label}.normal`);
@@ -84,7 +84,7 @@ function validatePlane(value: unknown, label: string): void {
   }
   if (plane.offset !== undefined) finite(plane.offset, `${label}.offset`);
   if (plane.constant !== undefined) finite(plane.constant, `${label}.constant`);
-  if (plane.keep !== undefined && !['positive', 'negative'].includes(String(plane.keep)))
+  if (plane.keep !== undefined && (typeof plane.keep !== 'string' || !['positive', 'negative'].includes(plane.keep)))
     throw new Error(`${label}.keep must be positive or negative`);
 }
 function validAspect(value: unknown): boolean {
@@ -113,7 +113,10 @@ export function validateMechanismSpec(input: unknown): MechanismSpec {
     if (part.anchorWorld !== undefined) vec(part.anchorWorld, 3, `parts[${index}].anchorWorld`);
   }
   if (doc.animationAxes !== undefined) {
-    if (!Array.isArray(doc.animationAxes) || doc.animationAxes.some((axis) => !['x', 'y', 'z'].includes(String(axis))))
+    if (
+      !Array.isArray(doc.animationAxes) ||
+      doc.animationAxes.some((axis) => typeof axis !== 'string' || !['x', 'y', 'z'].includes(axis))
+    )
       throw new Error('animationAxes must contain only x, y, or z');
   }
   for (const key of ['requiresCycles', 'requiresCadPrecision', 'hasExternalGlb']) optionalBoolean(doc, key);
