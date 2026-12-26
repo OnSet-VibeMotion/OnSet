@@ -1,0 +1,66 @@
+[
+  {
+    "id": "geometry-nodes-dataviz",
+    "title": "Geometry Nodes data visualization",
+    "tags": ["geometry-nodes", "charts", "dataviz", "fields", "arrays", "animated-growth"],
+    "file": "specialists/geometry-nodes-dataviz.md",
+    "summary": "Deterministic point attributes and Geometry Nodes recipes for bars, lines, scatter plots, and scrub-stable growth.",
+    "whenToUse": "Use when a chart must be generated from exact data arrays or animated without frame handlers and random state."
+  },
+  {
+    "id": "cinema-three-point-volumetric",
+    "title": "Three-point cinema lighting and volumetric rays",
+    "tags": ["lighting", "three-point", "practical", "volumetric", "god-rays", "agx", "cycles"],
+    "file": "specialists/cinema-three-point-volumetric.md",
+    "summary": "A metric key/fill/rim rig with motivated practicals, occluded volumetric rays, and explicit AgX exposure.",
+    "whenToUse": "Use for cinematic Blender lighting, atmospheric depth, or visible light shafts without flattening the hero silhouette."
+  },
+  {
+    "id": "compositor-film-grade",
+    "title": "AgX compositor film grade",
+    "tags": ["compositor", "film-grade", "halation", "glare", "grain", "vignette", "agx"],
+    "file": "specialists/compositor-film-grade.md",
+    "summary": "A restrained Blender 5.x compositor chain for halation, highlight glare, deterministic grain, and vignette.",
+    "whenToUse": "Use after lighting is approved when a cinematic finish is needed without hiding labels or crushing shadow detail."
+  },
+  {
+    "id": "particles-fluids-fx",
+    "title": "Deterministic particles and fluid FX caches",
+    "tags": ["particles", "fluid", "mantaflow", "smoke", "liquid", "burst", "cache", "fx"],
+    "file": "specialists/particles-fluids-fx.md",
+    "summary": "Directly scrubbable procedural bursts and explicit baked particle/Mantaflow cache contracts.",
+    "whenToUse": "Use for repeatable spray, smoke, liquid, or graphic bursts and for validating immutable physics caches before delivery."
+  },
+  {
+    "id": "grease-pencil-hybrid",
+    "title": "Grease Pencil and 3D hybrid line art",
+    "tags": ["grease-pencil", "line-art", "npr", "hybrid", "contours", "annotations"],
+    "file": "specialists/grease-pencil-hybrid.md",
+    "summary": "Generated Grease Pencil contours and protected manual ink layers over editable 3D geometry.",
+    "whenToUse": "Use for editorial outlines, technical ink, and 2D accents that must remain registered to 3D forms."
+  },
+  {
+    "id": "realistic-product-shaders",
+    "title": "Realistic product shaders and bevel catchlights",
+    "tags": ["shader", "pbr", "anisotropic", "metal", "frosted-glass", "subsurface", "plastic", "bevel"],
+    "file": "specialists/realistic-product-shaders.md",
+    "summary": "Principled material starting points, metric bevels, controlled normals, and micro-catchlight QA.",
+    "whenToUse": "Use for brushed metal, frosted glass, molded plastics, coated shells, and realistic product close-ups."
+  },
+  {
+    "id": "camera-lens-blocking",
+    "title": "Camera lens and editorial blocking",
+    "tags": ["camera", "24mm", "35mm", "50mm", "85mm", "rack-focus", "handheld", "rule-of-thirds"],
+    "file": "specialists/camera-lens-blocking.md",
+    "summary": "Lens-specific staging, world-anchor safe-area checks, rack focus, and fixed-phase handheld noise.",
+    "whenToUse": "Use when selecting a focal length, blocking type-safe compositions, pulling focus, or adding subtle camera motion."
+  },
+  {
+    "id": "golden-poses-acting",
+    "title": "Golden poses and readable character acting",
+    "tags": ["acting", "golden-pose", "silhouette", "line-of-action", "anticipation", "follow-through", "wrist", "contact"],
+    "file": "specialists/golden-poses-acting.md",
+    "summary": "Silhouette-first gesture keys, acting rhythm, quaternion wrist limits, and 0–5 mm contact telemetry.",
+    "whenToUse": "Use for character key poses, hand/prop acting, anticipation and follow-through, or pose-contact QA repair."
+  }
+]

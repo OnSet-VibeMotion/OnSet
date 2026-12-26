@@ -20,6 +20,7 @@ import { type Finding, recordCheckFindings } from './memory_cmd';
 import { registerReviewMimicDiffAlias } from './mimic_cmd';
 import { bool, num, str } from './ops/common';
 import { defineOp } from './ops/op';
+import { registerReviewPoseCommands } from './review_pose_cmd';
 
 defineOp({
   name: 'review',
@@ -258,7 +259,6 @@ production/silent-master.mp4）：客户端的成片页与制作路线只认这�
     return { data: review.reportToJSON(report) };
   },
 });
-
 /**
  * reviewLoudnessTarget 从项目根的 frame.md 读成片响度目标。
  * 没有 frame.md（脱离项目使用）时不比对；有但读不出目标时报错，
@@ -396,5 +396,5 @@ defineOp({
     };
   },
 });
-
 registerReviewMimicDiffAlias();
+registerReviewPoseCommands();
