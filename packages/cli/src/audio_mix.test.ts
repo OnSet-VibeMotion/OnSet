@@ -3,8 +3,11 @@ import path from 'node:path';
 import { MixOutputs, MixSampleRate, Toolchain } from '@onset/engine/mediaprobe';
 import { describe, expect, it, vi } from 'vitest';
 import { readMixCues } from './audio_mix_cues';
-import { findOp, normalizeParams } from './ops/op';
+import { resolveMixDspOptions } from './audio_mix_dsp';
+import { execute } from './cli';
+import { findOp, markParamProvided, normalizeParams } from './ops/op';
 import { Buffer, hasFfmpeg, makeClip, tempDir } from './testutil';
+import { describeToolCatalog } from './toolsmcp';
 import './audio_mix';
 import './review_cmd';
 
@@ -263,4 +266,42 @@ describe('audio_mix SFX peak back-calculation', () => {
       expect(qc.limiter_passes).toBeGreaterThanOrEqual(1);
     },
   );
+});
+
+describe('audio_mix --fix-true-peak and --ceiling-dbtp CLI-only flags', () => {
+  it('keeps both flags cliOnly (+0 B MCP core), parses options, and shows them in --help', async () => {
+    const schema = describeToolCatalog('orchestrator').all.find((t) => t.name === 'audio_mix')!;
+    expect(schema.inputSchema.properties).not.toHaveProperty('fix_true_peak');
+    expect(schema.inputSchema.properties).not.toHaveProperty('ceiling_dbtp');
+
+    const root = tempDir();
+    fs.mkdirSync(path.join(root, 'production/audio'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'production/audio/cue-sheet.json'), JSON.stringify({ schema: 1, cues: [] }));
+
+    const defaults = resolveMixDspOptions(root, 'production/audio/cue-sheet.json', [], {});
+    expect(defaults.fixTruePeak).toBe(false);
+    expect(defaults.ceilingDbtp).toBeUndefined();
+    expect(defaults.signaturePart).toEqual({});
+
+    const customParams: Record<string, unknown> = { fix_true_peak: true, ceiling_dbtp: -1.5 };
+    markParamProvided(customParams, 'fix_true_peak');
+    markParamProvided(customParams, 'ceiling_dbtp');
+    const custom = resolveMixDspOptions(root, 'production/audio/cue-sheet.json', [], customParams);
+    expect(custom.fixTruePeak).toBe(true);
+    expect(custom.ceilingDbtp).toBe(-1.5);
+    expect(custom.signaturePart).toEqual({ fixTruePeak: true, ceilingDbtp: -1.5 });
+
+    const invalidParams: Record<string, unknown> = { ceiling_dbtp: 1.0 };
+    markParamProvided(invalidParams, 'ceiling_dbtp');
+    expect(() => resolveMixDspOptions(root, 'production/audio/cue-sheet.json', [], invalidParams)).toThrow(
+      /ceiling_dbtp/,
+    );
+
+    const out = new Buffer();
+    const err = new Buffer();
+    const code = await execute(['audio', 'mix', '--help'], out, err);
+    expect(code).toBe(0);
+    expect(out.text).toContain('--fix-true-peak');
+    expect(out.text).toContain('--ceiling-dbtp');
+  });
 });

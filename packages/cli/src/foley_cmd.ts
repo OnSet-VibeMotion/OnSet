@@ -15,6 +15,7 @@ import {
   DefaultFoleyTargetLUFS,
   isAmbiencePreset,
   isRoomPreset,
+  loadFoleyPack,
   type RoomPresetId,
   RoomPresetIds,
   readSfxEventsFile,
@@ -103,6 +104,11 @@ defineOp({
       enum: RoomPresetIds,
       description: '可选：共享空间算法混响总线预设（dry 旁通 / intimate 近场 / studio 录音室 / hall 大厅，默认 dry）',
       default: 'dry',
+    },
+    foley_pack: {
+      type: 'string',
+      cliOnly: true,
+      description: '可选：本地 CC0 拟音包 MANIFEST.json 路径，按通道能量匹配替换对应事件并记录前后 6 频段对比',
     },
   },
   run: (p, { out }) => {
@@ -229,6 +235,8 @@ defineOp({
       throw new ParamError(`不支持的空间混响预设：${roomRaw}（可选：${RoomPresetIds.join(' / ')}）`);
     }
     const roomPreset = roomRaw as RoomPresetId;
+    const foleyPackRaw = str(p.foley_pack).trim();
+    const foleyPack = foleyPackRaw ? loadFoleyPack(foleyPackRaw) : undefined;
     const rendered = renderFoleyBed({
       fps,
       total_frames: totalFrames,
@@ -238,10 +246,13 @@ defineOp({
       seed,
       room: roomPreset,
       toolchain,
+      foley_pack: foleyPack,
       normalize_loudness: normalizeLoudness,
       target_lufs: targetLufs,
       loudness_tolerance_lu: loudnessTol,
     });
+    const finalReport = rendered.report;
+    const foleyPackSummary = finalReport.foley_pack;
 
     fs.mkdirSync(path.dirname(outputRef.abs), { recursive: true });
     atomicWrite(outputRef.abs, rendered.foleyWav, 0o644);
@@ -250,7 +261,7 @@ defineOp({
       atomicWrite(ambOutRef.abs, rendered.ambienceWav, 0o644);
     }
     fs.mkdirSync(path.dirname(reportRef.abs), { recursive: true });
-    atomicWrite(reportRef.abs, `${marshalIndent(rendered.report, '  ', false)}\n`, 0o644);
+    atomicWrite(reportRef.abs, `${marshalIndent(finalReport, '  ', false)}\n`, 0o644);
 
     let cueSheetUpdated = false;
     if (shouldUpdateCueSheet) {
@@ -265,8 +276,8 @@ defineOp({
       cueSheetUpdated = true;
     }
 
-    const m = rendered.report.foley_metrics;
-    const r = rendered.report;
+    const m = finalReport.foley_metrics;
+    const r = finalReport;
     const lufsNote =
       r.integrated_lufs !== undefined
         ? `，响度 ${formatFixed(r.integrated_lufs, 1)} LUFS / LRA ${formatFixed(r.lra_lu ?? 0, 1)} LU（${r.loudness_passed ? '达标' : '未达标'}）`
@@ -293,6 +304,7 @@ defineOp({
         rendered_event_count: r.rendered_event_count,
         skipped_event_count: r.skipped_event_count,
         ...(r.room_preset ? { room_preset: r.room_preset } : {}),
+        ...(foleyPackSummary ? { foley_pack: foleyPackSummary } : {}),
         ...(r.integrated_lufs !== undefined
           ? { integrated_lufs: r.integrated_lufs, lra_lu: r.lra_lu, loudness_passed: r.loudness_passed }
           : {}),

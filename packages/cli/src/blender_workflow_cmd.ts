@@ -3,7 +3,7 @@ import * as blender from '@onset/engine/blender';
 import { currentEnvironment } from './cli';
 import { ExitError } from './cobra';
 import { defineGroup } from './ops/cli';
-import { num, str } from './ops/common';
+import { bool, num, str } from './ops/common';
 import { defineOp } from './ops/op';
 
 defineGroup({
@@ -177,5 +177,56 @@ defineOp({
     }
     if (result.stopRecommended) out.write(`建议停止：${result.stopReason}\n`);
     return { data: result };
+  },
+});
+
+defineOp({
+  name: 'blender_lock',
+  cli: ['blender', 'lock'],
+  summary: '只读重开 .blend 执行 shot-lock 封签、4/16/48 线性耗时标定与 5×960px 局部裁剪',
+  description:
+    '以 --disable-autoexec 和 use_scripts=False 重开已保存 .blend，不修改源文件；校验分辨率/帧率/帧范围/相机区/主体 NDC/DOF/无脚本驱动/must_see，执行 4/16/48 采样耗时标定（reach >= 64），写出 5 张 <=960px 局部 crop 与 SHA-256 lock-receipt.json。未安装 Blender 时返回结构化 unavailable JSON。',
+  examples: ['blender_lock({"blend":"./shot.blend","contract":"./shot.json","out":"./lock","budget_s":60})'],
+  scopes: ['cli'],
+  params: {
+    blend: { type: 'string', description: '输入 .blend 文件', required: true, positional: 0 },
+    contract: { type: 'string', description: 'shot-lock 合同 JSON 文件路径', required: true },
+    out: { type: 'string', description: '证据与 lock-receipt.json 输出目录', required: true },
+    budget_s: { type: 'number', description: '单帧渲染时间预算（秒，默认 60）', default: 60 },
+    rules_only: { type: 'boolean', description: '仅检查静态规则，跳过耗时标定与渲染裁剪', default: false },
+    require_pass: { type: 'boolean', description: '规则或校验未通过时以退出码 3 失败', default: false },
+    timeout: { type: 'integer', description: '最长执行秒数（1..3600）', default: 300 },
+  },
+  run: async (p, { out, signal }) => {
+    const timeoutS = num(p.timeout);
+    if (!Number.isInteger(timeoutS) || timeoutS < 1 || timeoutS > 3600) {
+      throw new ExitError(1, '--timeout 必须是 1..3600 秒的整数');
+    }
+    try {
+      const result = await blender.lockBlenderShot(str(p.blend), {
+        contractPath: str(p.contract),
+        outDir: str(p.out),
+        budgetS: num(p.budget_s),
+        rulesOnly: bool(p.rules_only),
+        env: currentEnvironment(),
+        projectDir: process.cwd(),
+        timeoutMs: timeoutS * 1000,
+        signal,
+      });
+      if (!result.installed) {
+        out.write(`Blender 不可用：${result.reason}\n计划规则：${result.planned_rules.join(', ')}\n`);
+        return { data: result };
+      }
+      out.write(`shot-lock：${result.pass ? '通过' : '未通过'}\n回执：${result.receipt_path}\n`);
+      if (result.receipt.rules_failed.length > 0) {
+        out.write(`未通过规则：${result.receipt.rules_failed.join(', ')}\n`);
+      }
+      if (bool(p.require_pass) && !result.pass) {
+        throw new ExitError(3, `shot-lock 未通过：${result.receipt.rules_failed.join(', ') || '存在错误'}`);
+      }
+      return { data: result };
+    } catch (error) {
+      rethrowProcess(error);
+    }
   },
 });

@@ -98,6 +98,30 @@ export {
 } from './runner';
 export { type BlenderSceneOptions, type BlenderSceneResult, writeBlenderScene } from './scene_wrapper';
 export {
+  calibrateLinearTiming,
+  computeShotLockCropBoxes,
+  DefaultShotLockBudgetSeconds,
+  fstopFloorForSize,
+  lockBlenderShot,
+  MaxShotLockCropSize,
+  MinShotLockReachSamples,
+  parseShotLockContract,
+  readShotLockContract,
+  type ShotLockContract,
+  type ShotLockCropBox,
+  ShotLockCropFiles,
+  type ShotLockCropTag,
+  type ShotLockOptions,
+  type ShotLockReceipt,
+  type ShotLockResult,
+  ShotLockRuleNames,
+  type ShotLockTiming,
+  type ShotLockUnavailable,
+  type ShotSize,
+  verifyShotLockReceipt,
+} from './shot-lock';
+export { ShotLockCropTags, shotLockPythonSource } from './shot-lock-script';
+export {
   type CanonicalViewportView,
   CanonicalViewportViews,
   type CapturedViewport,
