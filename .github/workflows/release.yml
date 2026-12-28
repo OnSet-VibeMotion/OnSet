@@ -5,21 +5,83 @@ on:
   workflow_dispatch:
   push:
     tags: ['v*']
+  release:
+    types: [published]
 
-# Serialize runs per tag so manual retries or concurrent pushes never race.
-concurrency:
-  group: release-${{ github.ref_name }}
-  cancel-in-progress: false
+# Concurrency is scoped to publish jobs so a duplicate event's preflight skips
+# immediately instead of queuing behind an active build.
 
 permissions:
   contents: read
 
 env:
-  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && format('v0.0.0-test.{0}', github.run_number) || github.ref_name }}
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && format('v0.0.0-test.{0}', github.run_number) || github.event.release.tag_name || github.ref_name }}
 
 jobs:
+  preflight:
+    name: Preflight release gate
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      should_run: ${{ steps.check.outputs.should_run }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Check duplicate or completed release runs
+        id: check
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "Manual workflow_dispatch run; proceeding."
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # When `gh release create` fires both `push` and `release` events within seconds,
+          # give GitHub a moment to register the companion `push` run in the workflow runs API.
+          if [[ "${{ github.event_name }}" == "release" ]]; then
+            sleep 10
+          fi
+
+          runs_json="$(gh api --method GET "repos/${GH_REPO}/actions/workflows/release.yml/runs" -f branch="$RELEASE_TAG" -F per_page=100)"
+
+          decision="$(jq -r \
+            --arg tag "$RELEASE_TAG" \
+            --arg event "${{ github.event_name }}" \
+            --argjson run_id "${{ github.run_id }}" '
+            def is_active:
+              .status == "queued" or .status == "in_progress" or .status == "waiting" or .status == "requested" or .status == "pending";
+            [
+              .workflow_runs[]
+              | select(.id != $run_id)
+              | select(.head_branch == $tag)
+              | select(.event == "push" or .event == "release")
+            ] as $others
+            | if ($others | any(.status == "completed" and .conclusion == "success")) then
+                "skip:already_succeeded"
+              elif $event == "release" and ($others | any(.event == "push" and is_active)) then
+                "skip:companion_push_active"
+              elif ($others | any(.event == $event and is_active and .id < $run_id)) then
+                "skip:older_run_active"
+              else
+                "run:clear"
+              end
+          ' <<< "$runs_json")"
+
+          echo "Preflight decision for ${RELEASE_TAG} (${{ github.event_name }}): ${decision}"
+          if [[ "$decision" == run:* ]]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+          fi
+
   package:
     name: Package (${{ matrix.platform }})
+    needs: preflight
+    if: needs.preflight.outputs.should_run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -157,8 +219,11 @@ jobs:
 
   publish:
     name: Publish all installers
-    if: github.event_name != 'workflow_dispatch'
-    needs: package
+    needs: [preflight, package]
+    if: github.event_name != 'workflow_dispatch' && needs.preflight.outputs.should_run == 'true' && needs.package.result == 'success'
+    concurrency:
+      group: release-publish-${{ env.RELEASE_TAG }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -199,8 +264,11 @@ jobs:
 
   publish-npm:
     name: Publish @onset-vibemotion/cli to npm
-    if: github.event_name != 'workflow_dispatch'
-    needs: package
+    needs: [preflight, package]
+    if: github.event_name != 'workflow_dispatch' && needs.preflight.outputs.should_run == 'true' && needs.package.result == 'success'
+    concurrency:
+      group: release-publish-npm-${{ env.RELEASE_TAG }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: read
