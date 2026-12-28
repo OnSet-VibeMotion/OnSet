@@ -23,13 +23,7 @@ import {
   SeamAudioBridgeModes,
 } from '@onset/engine/foley';
 import { marshal } from '@onset/engine/gojson';
-import {
-  type MasterPeakRepairResult,
-  type MixCue,
-  MixSampleRate,
-  repairMasterTruePeak,
-  type Toolchain,
-} from '@onset/engine/mediaprobe';
+import { type MixCue, MixSampleRate } from '@onset/engine/mediaprobe';
 import { rejectSymlinkPath } from '@onset/engine/project';
 import { asObject, inputFile, readProjectJSON } from './audio_mix_cues';
 import { bool, num, str } from './ops/common';
@@ -288,22 +282,4 @@ export function buildMixSignature(args: {
   });
 }
 
-/** 若启用 --fix-true-peak，对编码后候选成片执行有界仅音轨真峰自动修整并回写 QC 记录。 */
-export async function maybeRepairCandidatePeak(
-  toolchain: Toolchain,
-  candidatePath: string,
-  ceilingDbtp: number,
-  qcRecord: { ok: boolean; problems: string[]; true_peak_dbtp: number; peak_repair?: MasterPeakRepairResult },
-  signal?: AbortSignal,
-): Promise<MasterPeakRepairResult> {
-  const repair = await repairMasterTruePeak(toolchain, candidatePath, { ceilingDbtp, signal });
-  qcRecord.peak_repair = repair;
-  if (repair.repaired) qcRecord.true_peak_dbtp = repair.final_true_peak_dbtp;
-  if (repair.ok) {
-    qcRecord.problems = qcRecord.problems.filter((msg) => !msg.includes('真峰超标'));
-  } else if (!qcRecord.problems.some((msg) => msg.includes('真峰超标'))) {
-    qcRecord.problems.push(`编码后真峰超标：${repair.final_true_peak_dbtp} dBTP（${repair.status}）`);
-  }
-  qcRecord.ok = qcRecord.problems.length === 0;
-  return repair;
-}
+export { maybeRepairCandidatePeak, mergePeakRepairResults, type PeakRepairQcRecord } from './audio_mix_peak';

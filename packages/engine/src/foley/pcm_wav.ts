@@ -130,18 +130,24 @@ export function radix2FftInPlace(real: Float64Array, imag: Float64Array): void {
   }
   for (let len = 2; len <= n; len <<= 1) {
     const ang = (-2 * Math.PI) / len;
+    const wStepR = Math.cos(ang);
+    const wStepI = Math.sin(ang);
+    const half = len >> 1;
     for (let s = 0; s < n; s += len) {
-      for (let j = 0; j < len / 2; j++) {
-        const wr = Math.cos(ang * j);
-        const wi = Math.sin(ang * j);
+      let wr = 1;
+      let wi = 0;
+      for (let j = 0; j < half; j++) {
         const a = s + j;
-        const b = a + len / 2;
+        const b = a + half;
         const br = real[b]! * wr - imag[b]! * wi;
         const bi = real[b]! * wi + imag[b]! * wr;
         real[b] = real[a]! - br;
         imag[b] = imag[a]! - bi;
         real[a] = real[a]! + br;
         imag[a] = imag[a]! + bi;
+        const nextWr = wr * wStepR - wi * wStepI;
+        wi = wr * wStepI + wi * wStepR;
+        wr = nextWr;
       }
     }
   }

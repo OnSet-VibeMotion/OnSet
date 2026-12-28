@@ -52,4 +52,45 @@ describe('sound_sheet pure-Node visual spectrogram PNG renderer', () => {
     expect(hasColor(decoded.rgb, [255, 218, 60])).toBe(true);
     expect(hasColor(decoded.rgb, [255, 150, 50])).toBe(true);
   });
+
+  it('captures short 10ms bursts inside 120s audio without STFT frame gaps', () => {
+    const n = SR * 120;
+    const burstStart = Math.round(0.1875 * SR);
+    const burstLen = Math.round(0.01 * SR);
+    const mono = new Float32Array(n);
+    for (let i = 0; i < burstLen; i++) {
+      mono[burstStart + i] = 0.9 * Math.sin((2 * Math.PI * 3000 * i) / SR);
+    }
+    const res = renderSoundSheetPng({ mono, sampleRate: SR });
+    const decoded = decodePngRgb(res.png);
+    const specX0 = 88;
+    const specY0 = 40;
+    let nonBlack = 0;
+    for (let y = specY0; y < specY0 + 140; y++) {
+      for (let x = specX0; x < specX0 + 20; x++) {
+        const i = (y * decoded.width + x) * 3;
+        if (decoded.rgb[i]! > 20 || decoded.rgb[i + 1]! > 20 || decoded.rgb[i + 2]! > 20) nonBlack++;
+      }
+    }
+    expect(nonBlack).toBeGreaterThan(0);
+
+    // Stereo PCM16 WAV input produces non-black pixels as well
+    const pcmL = new Int16Array(n);
+    const pcmR = new Int16Array(n);
+    for (let i = 0; i < burstLen; i++) {
+      const s = Math.round(0.9 * 32767 * Math.sin((2 * Math.PI * 3000 * i) / SR));
+      pcmL[burstStart + i] = s;
+      pcmR[burstStart + i] = s;
+    }
+    const wavRes = renderSoundSheetPng({ wav: encodePcm16Int16Wav([pcmL, pcmR], SR) });
+    const wavDec = decodePngRgb(wavRes.png);
+    let wavNonBlack = 0;
+    for (let y = specY0; y < specY0 + 140; y++) {
+      for (let x = specX0; x < specX0 + 20; x++) {
+        const i = (y * wavDec.width + x) * 3;
+        if (wavDec.rgb[i]! > 20 || wavDec.rgb[i + 1]! > 20 || wavDec.rgb[i + 2]! > 20) wavNonBlack++;
+      }
+    }
+    expect(wavNonBlack).toBeGreaterThan(0);
+  });
 });

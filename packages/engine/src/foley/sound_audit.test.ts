@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { goRound } from '../gofmt';
 import {
   assertFiniteNonClippingSamples,
   auditSoundMix,
@@ -50,7 +51,7 @@ describe('sound_audit pure-Node verification', () => {
     const s1 = makeSine(SR, 440, 0.2);
     const s2 = makeSine(SR, 880, 0.15);
     const mixArr = new Int16Array(SR);
-    for (let i = 0; i < SR; i++) mixArr[i] = Math.round(s1[i]! + 0.5 * s2[i]!);
+    for (let i = 0; i < SR; i++) mixArr[i] = goRound(s1[i]! + 0.5 * s2[i]!);
     const w1 = encodePcm16Int16Wav([s1], SR); // mono expanded equally to L & R
     const w2 = encodePcm16Int16Wav([s2, s2], SR);
     const mixWav = encodePcm16Int16Wav([mixArr, mixArr], SR);
@@ -80,6 +81,20 @@ describe('sound_audit pure-Node verification', () => {
     ]);
     expect(overflow.ok).toBe(false);
     expect(overflow.overload_pairs).toBeGreaterThan(0);
+
+    // Negative half-integer rounding parity with goRound: -1 * 0.5 = -0.5 -> -1
+    const negStem = encodePcm16Int16Wav([new Int16Array([-1, -1, -1, -1])], SR);
+    const negMix = encodePcm16Int16Wav([new Int16Array([-1, -1, -1, -1])], SR);
+    expect(verifyTrackSumEqualsMix(negMix, [{ name: 'neg', wav: negStem, gain: 0.5 }]).ok).toBe(true);
+
+    // 3-channel mix must be rejected rather than silently ignoring channel 3
+    const ch1 = new Int16Array([1000, 1000]);
+    const ch3 = new Int16Array([1234, 1234]);
+    const mix3ch = encodePcm16Int16Wav([ch1, ch1, ch3], SR);
+    const mono1 = encodePcm16Int16Wav([ch1], SR);
+    const res3 = verifyTrackSumEqualsMix(mix3ch, [{ name: 'm', wav: mono1, gain: 1 }]);
+    expect(res3.ok).toBe(false);
+    expect(res3.problems.some((p) => p.includes('声道数'))).toBe(true);
   });
 
   it('flags stems whose loudest 1s is >30 dB below mix', () => {
@@ -112,6 +127,14 @@ describe('sound_audit pure-Node verification', () => {
     expect(rep.flagged).toBe(true);
     expect(rep.pairs_alike).toBe(1);
     expect(rep.most_alike?.exact).toBe(true);
+
+    // Three identical impulses -> exactly 3 unique pairs (no double counting across exact + similarity scans)
+    const tri = new Float64Array(SR);
+    tri.set(grain, 4800);
+    tri.set(grain, 14400);
+    tri.set(grain, 24000);
+    const triRep = detectRepeatedGrains(tri, SR, [4800, 14400, 24000]);
+    expect(triRep.pairs_alike).toBe(3);
 
     // Pseudo-random non-tonal 0.5s block repeated identically -> MUST detect loop
     const blockLen = SR / 2;

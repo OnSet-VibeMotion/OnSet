@@ -66,7 +66,12 @@ def sha256_file(path):
             h.update(block)
     return h.hexdigest()
 
+def assert_not_symlink(path):
+    if os.path.islink(path):
+        raise RuntimeError(f"Refusing symlink path: {path}")
+
 def write_rgb_png(path, width, height, rgb_bytes):
+    assert_not_symlink(path)
     def chunk(tag, data):
         body = tag + data
         return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
@@ -77,8 +82,23 @@ def write_rgb_png(path, width, height, rgb_bytes):
         raw[dst] = 0
         raw[dst + 1:dst + 1 + stride] = rgb_bytes[y * stride:(y + 1) * stride]
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    with open(path, "wb") as fp:
-        fp.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b""))
+    payload = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b"")
+    parent = os.path.dirname(os.path.abspath(path))
+    assert_not_symlink(parent)
+    tmp_path = os.path.join(parent, f".{os.path.basename(path)}.{os.getpid()}.tmp")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(tmp_path, flags, 0o644)
+    try:
+        with os.fdopen(fd, "wb") as fp:
+            fp.write(payload)
+        assert_not_symlink(path)
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 def to_byte(val):
     if val <= 0.0:
@@ -144,14 +164,27 @@ def bbox_screen_share(sc, cam, obj):
 
 def count_scripted_drivers():
     scripted = 0
-    blocks = (
-        list(bpy.data.objects)
-        + list(bpy.data.materials)
-        + list(bpy.data.node_groups)
-        + list(bpy.data.lights)
-        + list(bpy.data.worlds)
-    )
-    for block in blocks:
+    seen_ids = set()
+    candidates = []
+    for attr in ("objects", "cameras", "materials", "node_groups", "lights", "worlds", "shape_keys", "scenes"):
+        col = getattr(bpy.data, attr, None)
+        if col is not None:
+            candidates.extend(col)
+    for attr in ("materials", "worlds", "scenes"):
+        col = getattr(bpy.data, attr, None)
+        if col is not None:
+            for block in col:
+                nt = getattr(block, "node_tree", None)
+                if nt is not None:
+                    candidates.append(nt)
+    for block in candidates:
+        if block is None:
+            continue
+        ident = getattr(block, "as_pointer", None)
+        key = ident() if callable(ident) else id(block)
+        if key in seen_ids:
+            continue
+        seen_ids.add(key)
         ad = getattr(block, "animation_data", None)
         if not ad:
             continue
@@ -162,7 +195,13 @@ def count_scripted_drivers():
 
 def main():
     opts = parse_args(sys.argv[sys.argv.index("--") + 1:])
+    assert_not_symlink(opts["out"])
     os.makedirs(opts["out"], exist_ok=True)
+    assert_not_symlink(opts["out"])
+    proof_mid_check = os.path.join(opts["out"], "proof_mid.png")
+    assert_not_symlink(proof_mid_check)
+    for tag in ("c", "l", "r", "s", "b"):
+        assert_not_symlink(os.path.join(opts["out"], f"crop_{tag}.png"))
     with open(opts["contract"], "r", encoding="utf-8") as fp:
         contract = json.load(fp)
     blend_path = bpy.data.filepath
@@ -193,7 +232,7 @@ def main():
     }
     rules["frames_ok"] = as_delivered["frames"] == [1, n]
     rules["fps_ok"] = abs(as_delivered["fps"] - target_fps) < 1e-3
-    rules["resolution_ok"] = as_delivered["resolution"][:2] == [rx, ry]
+    rules["resolution_ok"] = as_delivered["resolution"] == [rx, ry, 100]
     rules["camera_ok"] = cam is not None
     scripted = count_scripted_drivers()
     rules["no_python_drivers_ok"] = scripted == 0
@@ -203,9 +242,10 @@ def main():
     zone_ok = subj_ok = lens_ok = dof_ok = True
     mid_subject_ndc = None
     if cam is not None:
-        dof_ok = (not cam.data.dof.use_dof) or cam.data.dof.aperture_fstop >= fstop_floor - 1e-6
         for f in sample_frames:
             sc.frame_set(f)
+            if cam.data.dof.use_dof and cam.data.dof.aperture_fstop < fstop_floor - 1e-6:
+                dof_ok = False
             loc = cam.matrix_world.translation
             if zone is not None:
                 lo, hi = zone
@@ -243,7 +283,7 @@ def main():
         r.image_settings.color_mode = "RGB"
         r.image_settings.color_depth = "8"
         sc.frame_set(mid)
-        if cam is not None and c is not None:
+        if cam is not None and r.engine == "CYCLES" and c is not None:
             keep_limit, keep_adapt, keep_pers = c.time_limit, c.use_adaptive_sampling, r.use_persistent_data
             c.time_limit = 0
             def time_samples(samples):
@@ -272,6 +312,10 @@ def main():
                 "time_ok": reach >= 64,
             }
             rules["time_ok"] = reach >= 64
+        elif cam is not None and r.engine != "CYCLES":
+            unmeasured.append("time_ok")
+            rules["time_ok"] = False
+            errors.append(f"timing: unsupported render engine {r.engine} (only CYCLES is calibrated)")
         else:
             errors.append("timing: missing camera or cycles engine")
         if cam is not None:

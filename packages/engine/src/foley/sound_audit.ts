@@ -3,7 +3,7 @@
  * and sample sanity checks. DSP detectors live in sound_audit_dsp.ts.
  * Inspired by NVIDIA NVlabs/nanolize, Apache-2.0.
  */
-import { formatFixed } from '../gofmt';
+import { formatFixed, goRound } from '../gofmt';
 import { compareBytes } from '../gojson';
 import {
   encodePcm16Int16Wav,
@@ -184,6 +184,9 @@ export function verifyTrackSumEqualsMix(
 ): TrackSumCheckResult {
   const mix = loadWavBufferAndParse(mixWav, 'mix').parsed;
   const problems: string[] = [];
+  if (mix.channels !== 1 && mix.channels !== 2) {
+    problems.push(`mix 声道数 ${mix.channels} 不受支持（仅支持 1 或 2 声道）`);
+  }
   if (options.sampleRate !== undefined && mix.sample_rate !== options.sampleRate) {
     problems.push(`mix 采样率 ${mix.sample_rate} != ${options.sampleRate}`);
   }
@@ -226,8 +229,8 @@ export function verifyTrackSumEqualsMix(
   let worst = 0;
   let firstDiff: number | null = null;
   for (let i = 0; i < mix.frames; i++) {
-    const wL = Math.round(sumL[i]!);
-    const wR = Math.round(sumR[i]!);
+    const wL = goRound(sumL[i]!);
+    const wR = goRound(sumR[i]!);
     if (wL < -32768 || wL > 32767 || wR < -32768 || wR > 32767) overload++;
     const dL = Math.abs(wL - mL[i]!);
     const dR = Math.abs(wR - mR[i]!);

@@ -12,6 +12,7 @@ import { formatFixed } from '@onset/engine/gofmt';
 import { ExitError } from './cobra';
 import { bool, num, str, strs } from './ops/common';
 import { defineOp, isParamProvided, ParamError } from './ops/op';
+import { rejectInputOutputConflicts } from './sfx_auto_cmd';
 
 function requiredFile(raw: unknown, label: string): string {
   const file = str(raw).trim();
@@ -72,16 +73,30 @@ defineOp({
     if (!Number.isFinite(floorDb) || floorDb <= 0 || floorDb > 120) {
       throw new ParamError('audibility_floor_db 必须在 (0, 120] 之间');
     }
+    const compareRaw = str(p.compare_mix).trim();
+    const compareFile = compareRaw ? requiredFile(compareRaw, 'compare_mix WAV') : undefined;
+    const sheetRaw = str(p.sheet).trim();
+    let sheetPath: string | undefined;
+    if (sheetRaw) {
+      if (!path.isAbsolute(sheetRaw) && sheetRaw.includes('..')) {
+        throw new ParamError(`输出路径不允许包含 ..：${sheetRaw}`);
+      }
+      sheetPath = path.resolve(sheetRaw);
+      const inputs: Array<readonly [string, string]> = [
+        ['混音 WAV', mixFile],
+        ...stems.map((s, idx) => [`分轨 ${idx + 1}（${s.name}）`, String(s.wav)] as const),
+        ...(compareFile ? [['compare_mix WAV', compareFile] as const] : []),
+      ];
+      rejectInputOutputConflicts(inputs, [['声谱图', sheetPath]]);
+    }
     const report = auditSoundMix({
       mixWav: mixFile,
       stems,
       expectedFrames: expectFrames,
       audibilityFloorDb: floorDb,
     });
-    const compareRaw = str(p.compare_mix).trim();
     let doubleRun: { ok: boolean; compare_mix: string; sha_a: string; sha_b: string } | undefined;
-    if (compareRaw) {
-      const compareFile = requiredFile(compareRaw, 'compare_mix WAV');
+    if (compareFile) {
       const shaB = sha256File(compareFile);
       const match = report.mix_sha256 === shaB;
       doubleRun = { ok: match, compare_mix: compareFile, sha_a: report.mix_sha256, sha_b: shaB };
@@ -90,13 +105,8 @@ defineOp({
         report.ok = false;
       }
     }
-    const sheetRaw = str(p.sheet).trim();
     let sheetInfo: { path: string; width: number; height: number; clipping_samples: number } | undefined;
-    if (sheetRaw) {
-      if (!path.isAbsolute(sheetRaw) && sheetRaw.includes('..')) {
-        throw new ParamError(`输出路径不允许包含 ..：${sheetRaw}`);
-      }
-      const sheetPath = path.resolve(sheetRaw);
+    if (sheetPath) {
       const rendered = writeSoundSheetPng(sheetPath, {
         wav: fs.readFileSync(mixFile),
         title: path.basename(mixFile),

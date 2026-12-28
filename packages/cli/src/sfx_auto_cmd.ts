@@ -41,19 +41,29 @@ function canonicalPath(file: string): string {
   }
 }
 
-function rejectPathConflicts(video: string, outputs: readonly (readonly [string, string])[]): void {
+export function rejectInputOutputConflicts(
+  inputs: readonly (readonly [string, string])[],
+  outputs: readonly (readonly [string, string])[],
+): void {
   const key = (file: string) => {
     const canonical = canonicalPath(file);
     if (process.platform === 'darwin') return canonical.normalize('NFC').toLowerCase();
     return process.platform === 'win32' ? canonical.toLowerCase() : canonical;
   };
-  const claimed = new Map<string, string>([[key(video), '输入视频']]);
+  const claimed = new Map<string, string>();
+  for (const [label, file] of inputs) {
+    claimed.set(key(file), label);
+  }
   for (const [label, file] of outputs) {
     const canonical = key(file);
     const previous = claimed.get(canonical);
     if (previous) throw new ParamError(`${label}与${previous}不能指向同一路径：${file}`);
     claimed.set(canonical, label);
   }
+}
+
+function rejectPathConflicts(video: string, outputs: readonly (readonly [string, string])[]): void {
+  rejectInputOutputConflicts([['输入视频', video]], outputs);
 }
 
 interface ArtifactWrite {
@@ -244,7 +254,12 @@ defineOp({
     const audio = audioRaw ? requiredFile(audioRaw, '音轨') : undefined;
     const sheetRaw = str(p.sheet).trim();
     const sheetPath = sheetRaw ? outputFile(sheetRaw, 'sound-sheet.png') : undefined;
-    if (sheetPath) rejectPathConflicts(video, [['声谱图', sheetPath]]);
+    if (sheetPath) {
+      rejectInputOutputConflicts(
+        [['输入视频', video], ...(audio ? [['独立音轨', audio] as const] : [])],
+        [['声谱图', sheetPath]],
+      );
+    }
     const toleranceMs = isParamProvided(p, 'tolerance_ms') ? num(p.tolerance_ms) : 50;
     if (!Number.isFinite(toleranceMs) || toleranceMs <= 0 || toleranceMs > 140)
       throw new ParamError('tolerance_ms 必须在 (0, 140] 之间');

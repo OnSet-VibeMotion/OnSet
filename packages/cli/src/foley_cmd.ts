@@ -15,6 +15,7 @@ import {
   DefaultFoleyTargetLUFS,
   isAmbiencePreset,
   isRoomPreset,
+  loadFoleyPack,
   type RoomPresetId,
   RoomPresetIds,
   readSfxEventsFile,
@@ -32,7 +33,6 @@ import { rejectSymlinkPath } from '@onset/engine/project';
 import { canvasOf } from '@onset/engine/scene';
 import { currentEnvironment } from './cli';
 import {
-  applyFoleyPackSwap,
   ReservedMixOutputs,
   readSceneTimingInfo,
   resolveProjectFile,
@@ -235,7 +235,9 @@ defineOp({
       throw new ParamError(`不支持的空间混响预设：${roomRaw}（可选：${RoomPresetIds.join(' / ')}）`);
     }
     const roomPreset = roomRaw as RoomPresetId;
-    let rendered = renderFoleyBed({
+    const foleyPackRaw = str(p.foley_pack).trim();
+    const foleyPack = foleyPackRaw ? loadFoleyPack(foleyPackRaw) : undefined;
+    const rendered = renderFoleyBed({
       fps,
       total_frames: totalFrames,
       scenes: sceneInputs,
@@ -244,19 +246,13 @@ defineOp({
       seed,
       room: roomPreset,
       toolchain,
+      foley_pack: foleyPack,
       normalize_loudness: normalizeLoudness,
       target_lufs: targetLufs,
       loudness_tolerance_lu: loudnessTol,
     });
-    const foleyPackRaw = str(p.foley_pack).trim();
-    let finalReport: typeof rendered.report & { foley_pack?: Record<string, unknown> } = rendered.report;
-    let foleyPackSummary: Record<string, unknown> | undefined;
-    if (foleyPackRaw) {
-      const swapped = applyFoleyPackSwap(foleyPackRaw, rendered);
-      rendered = { ...rendered, foleyWav: swapped.wav };
-      finalReport = swapped.report;
-      foleyPackSummary = swapped.summary;
-    }
+    const finalReport = rendered.report;
+    const foleyPackSummary = finalReport.foley_pack;
 
     fs.mkdirSync(path.dirname(outputRef.abs), { recursive: true });
     atomicWrite(outputRef.abs, rendered.foleyWav, 0o644);

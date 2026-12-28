@@ -12,7 +12,7 @@ import {
   MixSampleRate,
   type Toolchain,
 } from '@onset/engine/mediaprobe';
-import { maybeRepairCandidatePeak } from './audio_mix_dsp';
+import { maybeRepairCandidatePeak, type PeakRepairQcRecord } from './audio_mix_dsp';
 
 export interface PublishAudioMixOptions {
   root: string;
@@ -168,7 +168,10 @@ export async function stitchAndVerifyBrandedCandidate(opts: {
   workCleanCopy: string;
   fps: number;
   effectiveTruePeakMax: number;
+  integratedLUFS: number;
+  loudnessTolerance: number;
   fixTruePeak: boolean;
+  priorPeakRepair?: MasterPeakRepairResult;
   brandIntro: boolean;
   brandOutro: boolean;
   customBrand?: brandbumper.CustomBrandAsset;
@@ -180,6 +183,7 @@ export async function stitchAndVerifyBrandedCandidate(opts: {
     decoded_samples_per_channel: number;
     integrated_lufs: number;
     true_peak_dbtp: number;
+    hints?: string[];
   };
   hashes: (files: readonly string[]) => Promise<string[]>;
   signal?: AbortSignal;
@@ -225,20 +229,27 @@ export async function stitchAndVerifyBrandedCandidate(opts: {
     finalProblems.push(`品牌拼接后真峰超标：${finalLoudness.true_peak_dbtp} dBTP`);
   }
   fs.renameSync(workBranded, opts.workCandidate);
-  const brandedQc: { ok: boolean; problems: string[]; true_peak_dbtp: number; peak_repair?: MasterPeakRepairResult } = {
+  const brandedHints = [...(opts.report.hints ?? [])].filter((msg) => !msg.startsWith('编码后积分响度 '));
+  if (Math.abs(finalLoudness.integrated_lufs - opts.integratedLUFS) > opts.loudnessTolerance) {
+    brandedHints.push(`编码后积分响度 ${finalLoudness.integrated_lufs} LUFS，目标 ${opts.integratedLUFS} LUFS`);
+  }
+  const brandedQc: PeakRepairQcRecord = {
     ok: finalProblems.length === 0,
     problems: finalProblems,
+    hints: brandedHints,
+    integrated_lufs: finalLoudness.integrated_lufs,
+    range_lu: finalLoudness.range_lu,
     true_peak_dbtp: finalLoudness.true_peak_dbtp,
+    ...(opts.priorPeakRepair ? { peak_repair: opts.priorPeakRepair } : {}),
   };
   const peakRepair = opts.fixTruePeak
-    ? await maybeRepairCandidatePeak(
-        opts.toolchain,
-        opts.workCandidate,
-        opts.effectiveTruePeakMax,
-        brandedQc,
-        opts.signal,
-      )
-    : undefined;
+    ? await maybeRepairCandidatePeak(opts.toolchain, opts.workCandidate, opts.effectiveTruePeakMax, brandedQc, {
+        signal: opts.signal,
+        priorRepair: opts.priorPeakRepair,
+        integratedLUFS: opts.integratedLUFS,
+        loudnessTolerance: opts.loudnessTolerance,
+      })
+    : opts.priorPeakRepair;
   const finalQcRecord: Record<string, unknown> = {
     ...opts.report,
     ...finalLoudness,

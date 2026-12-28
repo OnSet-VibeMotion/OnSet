@@ -136,6 +136,36 @@ describe('master_peak_repair pure-TS true peak and bounded loop', () => {
     });
     expect(res.attempts[0]).toMatchObject({ accepted: false, reason: 'peak_rose' });
     expect(fs.readFileSync(file, 'utf8')).toBe('untouched-original');
+
+    // Attempt 1 improves (0.2 -> -0.5), attempt 2 rises (-0.5 -> -0.4): must restore original snapshot
+    const file2 = path.join(mkTemp(), 'master-second-rise.mp4');
+    fs.writeFileSync(file2, 'untouched-original-2');
+    const peaks2 = [0.2, -0.5, -0.4];
+    let idx2 = 0;
+    const res2 = await repairMasterTruePeak(null, file2, {
+      ceilingDbtp: -1.0,
+      measure: async () => ({
+        sample_peak_db: 0,
+        true_peak_dbtp: peaks2[idx2++] ?? -0.4,
+        full_scale_samples: 0,
+        channels: 2,
+        frames: 10,
+      }),
+      reencode: async (_src, dst, db) => {
+        fs.writeFileSync(dst, `reencoded-${db}`);
+      },
+    });
+    expect(res2).toMatchObject({
+      ok: false,
+      repaired: false,
+      kept_original: true,
+      status: 'rejected_peak_rose',
+      final_true_peak_dbtp: 0.2,
+      total_attenuation_db: 0,
+    });
+    expect(res2.attempts).toHaveLength(2);
+    expect(res2.attempts[1]).toMatchObject({ accepted: false, reason: 'peak_rose' });
+    expect(fs.readFileSync(file2, 'utf8')).toBe('untouched-original-2');
   });
 
   it('bounds total attenuation to 3.0 dB and max 2 attempts', async () => {

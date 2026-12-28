@@ -14,6 +14,13 @@ import { formatFixed, goRound } from '../gofmt';
 import { compareBytes } from '../gojson';
 import type { Toolchain } from '../mediaprobe';
 import { addAmbienceWindow, finalizeBusToWav, mixIntoBus, type SampleSpan } from './bus';
+import type { ValidatedFoleyPack } from './foley_replace';
+import {
+  createEventSwapTracker,
+  type FoleyPackSwapSummary,
+  finalizeEventSwapSummary,
+  mixEventWithOptionalSwap,
+} from './foley_replace_dsp';
 import {
   DefaultFoleyLoudnessToleranceLU,
   DefaultFoleyTargetLUFS,
@@ -57,6 +64,8 @@ export interface RenderFoleyBedOptions {
   room?: RoomPresetId;
   /** 可选：提供 mediaprobe Toolchain 以经 FFmpeg `ebur128` 实测响度。 */
   toolchain?: Toolchain;
+  /** 可选：本地 CC0 拟音包，在事件层完成通道能量匹配替换（先于混响、氛围与真峰限幅）。 */
+  foley_pack?: ValidatedFoleyPack;
   /** 可选：自定义 EBU R128 测量函数（测试或外部注入用，优先于 toolchain）。 */
   measure_loudness?: FoleyLoudnessMeasurer;
   /** 是否开启自动增益归一化至 target_lufs（默认 false，保住 ≤ -1.5 dBTP 真峰值护栏）。 */
@@ -122,6 +131,8 @@ export interface FoleyRenderReport {
   ambience_scope?: 'project' | 'scene';
   /** 共享空间混响预设（仅非 dry 时写出）。 */
   room_preset?: RoomPresetId;
+  /** 可选：本地 CC0 拟音包事件层替换摘要。 */
+  foley_pack?: FoleyPackSwapSummary;
   event_count: number;
   rendered_event_count: number;
   skipped_event_count: number;
@@ -180,6 +191,7 @@ export function renderFoleyBed(opts: RenderFoleyBedOptions): RenderFoleyBedResul
 
   const traces: FoleyEventTrace[] = [];
   const sceneSummaries: FoleySceneSummary[] = [];
+  const swapTracker = createEventSwapTracker(opts.foley_pack);
   let renderedCount = 0;
   let skippedCount = 0;
 
@@ -213,7 +225,19 @@ export function renderFoleyBed(opts: RenderFoleyBedOptions): RenderFoleyBedResul
       let peakSample: number | undefined;
       if (inRange) {
         const clip = synthesizeFoleyEvent(ev, sampleRate, seed);
-        const mixed = mixIntoBus(foleyBus, clip, startSample, 10 ** (gainDb / 20), pan, sampleRate);
+        const mixed = mixEventWithOptionalSwap({
+          tracker: swapTracker,
+          bus: foleyBus,
+          clip,
+          startSample,
+          totalSamples,
+          gainLinear: 10 ** (gainDb / 20),
+          pan,
+          sampleRate,
+          foleyId: ev.foley_id,
+          eventId: ev.id,
+          mixInto: mixIntoBus,
+        });
         written = mixed.written;
         if (mixed.activeSpan) foleySpans.push(mixed.activeSpan);
         peakSample = mixed.peakSample;
@@ -362,6 +386,7 @@ export function renderFoleyBed(opts: RenderFoleyBedOptions): RenderFoleyBedResul
       : {}),
     ...(ambienceScope ? { ambience_scope: ambienceScope } : {}),
     ...(roomPreset ? { room_preset: roomPreset } : {}),
+    ...(swapTracker ? { foley_pack: finalizeEventSwapSummary(swapTracker, sampleRate) } : {}),
     event_count: traces.length,
     rendered_event_count: renderedCount,
     skipped_event_count: skippedCount,

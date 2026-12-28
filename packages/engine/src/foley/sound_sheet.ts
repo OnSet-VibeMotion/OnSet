@@ -216,23 +216,50 @@ export function renderSoundSheetPng(options: RenderSoundSheetOptions): SoundShee
   const edges = new Float64Array(SPEC_H + 1);
   for (let r = 0; r <= SPEC_H; r++) edges[r] = LO_HZ * (HI_HZ / LO_HZ) ** (r / SPEC_H);
 
-  // Compute STFT spectrogram column by column.
+  // Compute contiguous overlapping STFT frames and max-pool per pixel column so short bursts never fall between gaps.
+  const shortHop = SHORT_WIN >> 1;
+  const longHop = LONG_WIN >> 1;
+  const runFftMaxPool = (
+    colStart: number,
+    colEnd: number,
+    winLen: number,
+    hop: number,
+    win: Float64Array,
+    scale: number,
+    re: Float64Array,
+    im: Float64Array,
+    magOut: Float64Array,
+  ) => {
+    magOut.fill(0);
+    const evalFrame = (center: number) => {
+      const half = winLen >> 1;
+      for (let i = 0; i < winLen; i++) {
+        const idx = center - half + i;
+        re[i] = idx >= 0 && idx < n ? mono[idx]! * win[i]! : 0;
+        im[i] = 0;
+      }
+      radix2FftInPlace(re, im);
+      for (let b = 0; b <= half; b++) {
+        const m = Math.hypot(re[b]!, im[b]!) * scale;
+        if (m > magOut[b]!) magOut[b] = m;
+      }
+    };
+    if (colEnd - colStart <= hop) {
+      evalFrame(Math.floor((colStart + colEnd) / 2));
+      return;
+    }
+    let lastCenter = colStart;
+    for (let center = colStart; center < colEnd; center += hop) {
+      evalFrame(center);
+      lastCenter = center;
+    }
+    if (colEnd - 1 - lastCenter > hop >> 1) evalFrame(colEnd - 1);
+  };
   for (let c = 0; c < plotW; c++) {
-    const center = Math.floor(((c + 0.5) * n) / plotW);
-    for (let i = 0; i < SHORT_WIN; i++) {
-      const idx = center - (SHORT_WIN >> 1) + i;
-      sReal[i] = idx >= 0 && idx < n ? mono[idx]! * shortH.win[i]! : 0;
-      sImag[i] = 0;
-    }
-    radix2FftInPlace(sReal, sImag);
-    for (let b = 0; b <= SHORT_WIN / 2; b++) sMag[b] = Math.hypot(sReal[b]!, sImag[b]!) * shortH.scale;
-    for (let i = 0; i < LONG_WIN; i++) {
-      const idx = center - (LONG_WIN >> 1) + i;
-      lReal[i] = idx >= 0 && idx < n ? mono[idx]! * longH.win[i]! : 0;
-      lImag[i] = 0;
-    }
-    radix2FftInPlace(lReal, lImag);
-    for (let b = 0; b <= LONG_WIN / 2; b++) lMag[b] = Math.hypot(lReal[b]!, lImag[b]!) * longH.scale;
+    const colStart = Math.floor((c * n) / plotW);
+    const colEnd = Math.max(colStart + 1, Math.min(n, Math.floor(((c + 1) * n) / plotW)));
+    runFftMaxPool(colStart, colEnd, SHORT_WIN, shortHop, shortH.win, shortH.scale, sReal, sImag, sMag);
+    runFftMaxPool(colStart, colEnd, LONG_WIN, longHop, longH.win, longH.scale, lReal, lImag, lMag);
     for (let r = 0; r < SPEC_H; r++) {
       const useLong = edges[r + 1]! <= SPLIT_HZ;
       const winLen = useLong ? LONG_WIN : SHORT_WIN;

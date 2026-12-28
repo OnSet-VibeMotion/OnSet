@@ -115,6 +115,19 @@ export interface ShotLockResult {
 const sha256Buf = (data: Uint8Array) => crypto.createHash('sha256').update(data).digest('hex');
 const sha256File = (file: string) => sha256Buf(fs.readFileSync(file));
 
+function assertNoSymlink(target: string, label: string): void {
+  const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+  if (stat?.isSymbolicLink()) throw new Error(`${label} 不能是符号链接：${target}`);
+}
+
+function assertOutputDirSafe(outDir: string): void {
+  const resolved = path.resolve(outDir);
+  assertNoSymlink(resolved, '输出目录');
+  for (const name of ['proof_mid.png', ...ShotLockCropFiles, 'lock-receipt.json']) {
+    assertNoSymlink(path.join(resolved, name), `输出文件 ${name}`);
+  }
+}
+
 /** 4/16/48 linear timing model: per = max((t48 - t16)/32, 1e-3), fixed = max(t16 - 16*per, 0). */
 export function calibrateLinearTiming(
   s16Seconds: number,
@@ -174,28 +187,50 @@ export function verifyShotLockReceipt(
   receiptPath: string,
   blendPath?: string,
 ): { ok: boolean; problems: string[]; receipt: ShotLockReceipt } {
-  const dir = path.dirname(path.resolve(receiptPath));
-  const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8')) as ShotLockReceipt;
+  const resolvedReceipt = path.resolve(receiptPath);
+  assertNoSymlink(resolvedReceipt, 'lock-receipt.json');
+  const dir = path.dirname(resolvedReceipt);
+  const receipt = JSON.parse(fs.readFileSync(resolvedReceipt, 'utf8')) as ShotLockReceipt;
   const problems: string[] = [];
   if (blendPath && sha256File(blendPath) !== receipt.blend_sha256) problems.push('源 .blend SHA-256 与封签不一致');
-  for (const name of Object.keys(receipt.proof_files).sort(compareBytes)) {
+  const requiredProofs = receipt.rules_only ? [] : ['proof_mid.png', ...ShotLockCropFiles];
+  for (const name of requiredProofs) {
+    if (!Object.prototype.hasOwnProperty.call(receipt.proof_files ?? {}, name) || !receipt.proof_files[name]) {
+      problems.push(`缺少证据记录：${name}`);
+    }
+  }
+  const allProofNames = [...new Set([...requiredProofs, ...Object.keys(receipt.proof_files ?? {})])].sort(compareBytes);
+  for (const name of allProofNames) {
+    const expectedHash = receipt.proof_files?.[name];
     const full = path.join(dir, name);
     if (!fs.existsSync(full)) {
-      problems.push(`缺少证据文件：${name}`);
+      if (expectedHash) problems.push(`缺少证据文件：${name}`);
       continue;
     }
     if (fs.lstatSync(full).isSymbolicLink()) {
       problems.push(`证据文件不能是符号链接：${name}`);
       continue;
     }
-    if (sha256File(full) !== receipt.proof_files[name]) problems.push(`证据文件哈希不匹配：${name}`);
+    if (expectedHash && sha256File(full) !== expectedHash) problems.push(`证据文件哈希不匹配：${name}`);
   }
   for (const tag of ShotLockCropTags) {
-    const entry = receipt.crops[tag];
-    const full = entry ? path.join(dir, entry.file) : '';
-    if (!entry || !fs.existsSync(full)) continue;
-    const w = entry.box[2] - entry.box[0],
-      h = entry.box[3] - entry.box[1];
+    const expectedFile = `crop_${tag}.png`;
+    const entry = receipt.crops?.[tag];
+    if (!entry) {
+      if (!receipt.rules_only) problems.push(`缺少裁剪记录：${expectedFile}`);
+      continue;
+    }
+    if (entry.file !== expectedFile) {
+      problems.push(`crop_${tag} 文件名不匹配：期望 ${expectedFile}，实际 ${entry.file}`);
+      continue;
+    }
+    if (receipt.proof_files?.[expectedFile] && entry.sha256 !== receipt.proof_files[expectedFile]) {
+      problems.push(`crop_${tag} 摘要与 proof_files 不一致`);
+    }
+    const full = path.join(dir, entry.file);
+    if (!fs.existsSync(full) || fs.lstatSync(full).isSymbolicLink()) continue;
+    const w = entry.box[2] - entry.box[0];
+    const h = entry.box[3] - entry.box[1];
     if (w !== h || w <= 0 || w > MaxShotLockCropSize) {
       problems.push(`crop_${tag} 尺寸非法：${w}x${h}`);
       continue;
@@ -221,17 +256,22 @@ export async function lockBlenderShot(
   const budgetS = options.budgetS ?? DefaultShotLockBudgetSeconds;
   if (!Number.isFinite(budgetS) || budgetS <= 0) throw new Error('budget_s 必须是有限正数');
   const outDir = outputPath(options.outDir, 'outDir');
+  assertOutputDirSafe(outDir);
   const beforeBlendSha = sha256File(source);
   const temporary = fs.mkdtempSync(path.join(options.tempRoot ?? os.tmpdir(), 'onset-shot-lock-'));
   const scriptPath = path.join(temporary, 'shot_lock.py');
+  const contractSnapshotPath = path.join(temporary, 'contract.json');
+  const stageDir = path.join(temporary, 'out');
   try {
+    fs.mkdirSync(stageDir, { mode: 0o700 });
     fs.writeFileSync(scriptPath, shotLockPythonSource(), { mode: 0o600 });
+    fs.writeFileSync(contractSnapshotPath, `${marshalIndent(contract, '  ', false)}\n`, { mode: 0o600 });
     const run = options.runner ?? runBlender;
     const args = [
       '--contract',
-      contractFile,
+      contractSnapshotPath,
       '--out',
-      outDir,
+      stageDir,
       '--budget-s',
       String(budgetS),
       ...(options.rulesOnly ? ['--rules-only'] : []),
@@ -268,33 +308,49 @@ export async function lockBlenderShot(
       );
     const data = result.data;
     if (data.blend_sha256 !== beforeBlendSha) throw new Error('shot-lock 返回的 blend_sha256 与源文件不一致');
+    assertOutputDirSafe(outDir);
     fs.mkdirSync(outDir, { recursive: true });
-    const proofFiles: Record<string, string> = {};
-    const crops: Partial<Record<ShotLockCropTag, ShotLockCropEntry>> = {};
-    if (!options.rulesOnly) {
-      const midPath = path.join(outDir, 'proof_mid.png');
-      if (!fs.existsSync(midPath)) throw new Error(`shot-lock 缺少输出：${midPath}`);
-      proofFiles['proof_mid.png'] = sha256File(midPath);
-      const rawCrops = (data.crops ?? {}) as Record<string, { file: string; box: ShotLockCropBox }>;
-      for (const tag of ShotLockCropTags) {
-        const entry = rawCrops[tag],
-          expected = `crop_${tag}.png`;
-        if (!entry || entry.file !== expected) throw new Error(`shot-lock 缺少裁剪记录：${expected}`);
-        const cropPath = path.join(outDir, expected);
-        if (!fs.existsSync(cropPath)) throw new Error(`shot-lock 缺少裁剪图片：${cropPath}`);
-        const digest = sha256File(cropPath);
-        proofFiles[expected] = digest;
-        crops[tag] = { file: expected, box: entry.box, sha256: digest };
-      }
-    }
-    const sortedProofs: Record<string, string> = {};
-    for (const k of Object.keys(proofFiles).sort(compareBytes)) sortedProofs[k] = proofFiles[k]!;
     const rules = (data.rules ?? {}) as Record<string, boolean>;
     const rulesFailed = Object.keys(rules)
       .filter((k) => rules[k] !== true)
       .sort(compareBytes);
     const errors = Array.isArray(data.errors) ? data.errors.map(String) : [];
-    const passed = errors.length === 0 && rulesFailed.length === 0 && data.pass !== false;
+    const explicitFailure = data.pass === false || rulesFailed.length > 0 || errors.length > 0;
+    const proofFiles: Record<string, string> = {};
+    const crops: Partial<Record<ShotLockCropTag, ShotLockCropEntry>> = {};
+    let incompleteEvidence = false;
+    const publishEvidence = (name: string): string | null => {
+      const staged = path.join(stageDir, name);
+      if (!fs.existsSync(staged)) return null;
+      assertNoSymlink(staged, `暂存证据 ${name}`);
+      const target = path.join(outDir, name);
+      assertNoSymlink(target, `输出文件 ${name}`);
+      const bytes = fs.readFileSync(staged);
+      atomicWrite(target, bytes, 0o644);
+      return sha256Buf(bytes);
+    };
+    if (!options.rulesOnly) {
+      const midDigest = publishEvidence('proof_mid.png');
+      if (!midDigest) {
+        if (!explicitFailure) throw new Error(`shot-lock 缺少输出：${path.join(stageDir, 'proof_mid.png')}`);
+        incompleteEvidence = true;
+      } else {
+        proofFiles['proof_mid.png'] = midDigest;
+        const rawCrops = (data.crops ?? {}) as Record<string, { file: string; box: ShotLockCropBox }>;
+        for (const tag of ShotLockCropTags) {
+          const entry = rawCrops[tag];
+          const expected = `crop_${tag}.png`;
+          if (!entry || entry.file !== expected) throw new Error(`shot-lock 缺少裁剪记录：${expected}`);
+          const digest = publishEvidence(expected);
+          if (!digest) throw new Error(`shot-lock 缺少裁剪图片：${path.join(stageDir, expected)}`);
+          proofFiles[expected] = digest;
+          crops[tag] = { file: expected, box: entry.box, sha256: digest };
+        }
+      }
+    }
+    const sortedProofs: Record<string, string> = {};
+    for (const k of Object.keys(proofFiles).sort(compareBytes)) sortedProofs[k] = proofFiles[k]!;
+    const passed = !incompleteEvidence && errors.length === 0 && rulesFailed.length === 0 && data.pass !== false;
     const receipt: ShotLockReceipt = {
       schema: 1,
       shot_id: contract.shot_id,

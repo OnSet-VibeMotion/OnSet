@@ -98,6 +98,14 @@ describe('shot-lock contract and math helpers', () => {
   it('generates clean-room Python source reopening with use_scripts=False and 4/16/48 timing', () => {
     const py = shotLockPythonSource();
     expect(py).toContain('use_scripts=False');
+    expect(py).toContain('assert_not_symlink');
+    expect(py).toContain('O_NOFOLLOW');
+    expect(py).toContain('"cameras"');
+    expect(py).toContain('"shape_keys"');
+    expect(py).toContain('"scenes"');
+    expect(py).toContain('node_tree');
+    expect(py).toContain('as_delivered["resolution"] == [rx, ry, 100]');
+    expect(py).toContain('r.engine == "CYCLES"');
     expect(py).toContain('time_samples(4)');
     expect(py).toContain('time_samples(16)');
     expect(py).toContain('time_samples(48)');
@@ -105,6 +113,12 @@ describe('shot-lock contract and math helpers', () => {
     expect(py).toContain('must_see_ok');
     expect(py).toContain('no_python_drivers_ok');
     expect(py).not.toContain('save_mainfile');
+    // DOF check must sit inside the frame_set loop after sc.frame_set(f)
+    const loopIdx = py.indexOf('for f in sample_frames:');
+    const frameSetIdx = py.indexOf('sc.frame_set(f)', loopIdx);
+    const dofIdx = py.indexOf('aperture_fstop', frameSetIdx);
+    expect(frameSetIdx).toBeGreaterThan(loopIdx);
+    expect(dofIdx).toBeGreaterThan(frameSetIdx);
   });
 });
 
@@ -154,12 +168,14 @@ describe('lockBlenderShot integration with mocked runner', () => {
       budgetS: 60,
       runner: async (opts) => {
         expect(opts.disableAutoexec).toBe(true);
-        fs.mkdirSync(outDir, { recursive: true });
-        writeSolidPng(path.join(outDir, 'proof_mid.png'), 64, 64);
+        const stageIdx = opts.args!.indexOf('--out');
+        const stageDir = opts.args![stageIdx + 1]!;
+        fs.mkdirSync(stageDir, { recursive: true });
+        writeSolidPng(path.join(stageDir, 'proof_mid.png'), 64, 64);
         const crops: Record<string, { file: string; box: number[] }> = {};
         for (const tag of ['c', 'l', 'r', 's', 'b']) {
           const file = `crop_${tag}.png`;
-          writeSolidPng(path.join(outDir, file), 64, 64);
+          writeSolidPng(path.join(stageDir, file), 64, 64);
           crops[tag] = { file, box: [0, 0, 64, 64] };
         }
         const sha = (await import('node:crypto')).createHash('sha256').update(fs.readFileSync(blend)).digest('hex');
@@ -194,6 +210,83 @@ describe('lockBlenderShot integration with mocked runner', () => {
 
     writeSolidPng(path.join(outDir, 'crop_c.png'), 32, 32);
     expect(verifyShotLockReceipt(res.receipt_path, blend).ok).toBe(false);
+
+    // Full mode receipt must reject emptied proof_files/crops even when pass=true
+    const tamperedPath = path.join(outDir, 'tampered-receipt.json');
+    fs.writeFileSync(
+      tamperedPath,
+      JSON.stringify({ ...res.receipt, rules_only: false, pass: true, proof_files: {}, crops: {} }),
+    );
+    expect(verifyShotLockReceipt(tamperedPath, blend).ok).toBe(false);
+    // rules_only mode permits omitting rendered proofs
+    fs.writeFileSync(
+      tamperedPath,
+      JSON.stringify({ ...res.receipt, rules_only: true, pass: true, proof_files: {}, crops: {} }),
+    );
+    expect(verifyShotLockReceipt(tamperedPath, blend).ok).toBe(true);
+  });
+
+  it('passes normalized contract snapshot, rejects symlink targets, and retains failure receipt without camera', async () => {
+    const root = tempDir();
+    const blend = path.join(root, 'shot.blend');
+    const contract = path.join(root, 'shot.json');
+    const outDir = path.join(root, 'lock');
+    fs.writeFileSync(blend, 'immutable');
+    fs.writeFileSync(
+      contract,
+      JSON.stringify({ shot_id: ' S04 ', frames: 24, fps: 24, resolution: [64, 64], must_see: [' HERO '] }),
+    );
+    const failRes = await lockBlenderShot(blend, {
+      contractPath: contract,
+      outDir,
+      runner: async (opts) => {
+        const cPath = opts.args![opts.args!.indexOf('--contract') + 1]!;
+        const snap = JSON.parse(fs.readFileSync(cPath, 'utf8'));
+        expect(cPath).not.toBe(contract);
+        expect(snap.shot_id).toBe('S04');
+        expect(snap.must_see).toEqual(['HERO']);
+        // Mutating original contract must not affect the snapshot already read
+        fs.writeFileSync(contract, JSON.stringify({ shot_id: 'CHANGED', frames: 24, fps: 24, resolution: [64, 64] }));
+        const sha = (await import('node:crypto')).createHash('sha256').update(fs.readFileSync(blend)).digest('hex');
+        return {
+          ok: true,
+          code: 0,
+          executable: '/mock/blender',
+          stdout: '',
+          stderr: '',
+          data: {
+            ok: true,
+            kind: 'shot_lock',
+            pass: false,
+            blend_sha256: sha,
+            as_delivered: { frames: [1, 24], fps: 24, resolution: [64, 64, 100], camera: null, objects: 0 },
+            timing: null,
+            rules: { camera_ok: false },
+            rules_failed: ['camera_ok'],
+            unmeasured: [],
+            must_see: {},
+            python_drivers: 0,
+            crops: {},
+            errors: ['timing: missing camera or cycles engine'],
+          },
+        };
+      },
+    });
+    expect(failRes.installed).toBe(true);
+    if (!failRes.installed) return;
+    expect(failRes.pass).toBe(false);
+    expect(failRes.receipt.shot_id).toBe('S04');
+    expect(failRes.receipt.rules_failed).toContain('camera_ok');
+    expect(fs.existsSync(failRes.receipt_path)).toBe(true);
+
+    // Pre-existing symlink crop_c.png pointing at source .blend must be rejected without touching .blend
+    if (process.platform !== 'win32') {
+      const symDir = path.join(root, 'sym-lock');
+      fs.mkdirSync(symDir, { recursive: true });
+      fs.symlinkSync(blend, path.join(symDir, 'crop_c.png'));
+      await expect(lockBlenderShot(blend, { contractPath: contract, outDir: symDir })).rejects.toThrow(/符号链接/);
+      expect(fs.readFileSync(blend, 'utf8')).toBe('immutable');
+    }
   });
 
   it('rejects if runner mutates the source .blend', async () => {

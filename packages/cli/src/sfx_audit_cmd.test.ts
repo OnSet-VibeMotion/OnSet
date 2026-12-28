@@ -1,10 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { encodePcm16Int16Wav } from '@onset/engine/foley';
+import { encodePcm16Int16Wav, renderFoleyBed } from '@onset/engine/foley';
 import { decodePngRgb } from '@onset/engine/mediaprobe';
 import { describe, expect, it } from 'vitest';
 import { execute } from './cli';
+import { applyFoleyPackSwap } from './foley_cmd_io';
 import { defineOp, findOp, opScopes, removeOp } from './ops/op';
 import { Buffer as OutBuffer, tempDir } from './testutil';
 import { describeToolCatalog, describeTools } from './toolsmcp';
@@ -151,5 +152,115 @@ describe('Wave 19B SFX audit CLI and +0 B compact MCP core', () => {
     const res = await runCli(['sfx', 'verify-sync', '--help']);
     expect(res.code).toBe(0);
     expect(res.stdout).toContain('--sheet');
+  });
+
+  it('rejects output --sheet colliding with mix, stems, compare-mix, or verify-sync --audio (including symlinks)', async () => {
+    const root = tempDir();
+    const realDir = path.join(root, 'real');
+    fs.mkdirSync(realDir, { recursive: true });
+    const tone = makeTone(4800, 440, 0.2);
+    const wavBuf = encodePcm16Int16Wav([tone, tone], SR);
+    const mixPath = path.join(realDir, 'mix.wav');
+    const stemPath = path.join(realDir, 'stem.wav');
+    const cmpPath = path.join(realDir, 'cmp.wav');
+    const videoPath = path.join(realDir, 'video.mp4');
+    fs.writeFileSync(mixPath, wavBuf);
+    fs.writeFileSync(stemPath, wavBuf);
+    fs.writeFileSync(cmpPath, wavBuf);
+    fs.writeFileSync(videoPath, 'fake-mp4');
+
+    const badMix = await runCli(['sfx', 'verify-mix', mixPath, '--sheet', mixPath]);
+    expect(badMix.code).not.toBe(0);
+    expect(fs.readFileSync(mixPath).subarray(0, 4).toString('ascii')).toBe('RIFF');
+
+    const badStem = await runCli(['sfx', 'verify-mix', mixPath, '--stems', stemPath, '--sheet', stemPath]);
+    expect(badStem.code).not.toBe(0);
+    const badCmp = await runCli(['sfx', 'verify-mix', mixPath, '--compare-mix', cmpPath, '--sheet', cmpPath]);
+    expect(badCmp.code).not.toBe(0);
+
+    const badSync = await runCli(['sfx', 'verify-sync', videoPath, '--audio', stemPath, '--sheet', stemPath]);
+    expect(badSync.code).not.toBe(0);
+    expect(fs.readFileSync(stemPath).subarray(0, 4).toString('ascii')).toBe('RIFF');
+
+    if (process.platform !== 'win32') {
+      const aliasDir = path.join(root, 'alias');
+      fs.symlinkSync(realDir, aliasDir);
+      const aliasMix = await runCli(['sfx', 'verify-mix', mixPath, '--sheet', path.join(aliasDir, 'mix.wav')]);
+      expect(aliasMix.code).not.toBe(0);
+      const aliasSync = await runCli([
+        'sfx',
+        'verify-sync',
+        videoPath,
+        '--audio',
+        stemPath,
+        '--sheet',
+        path.join(aliasDir, 'stem.wav'),
+      ]);
+      expect(aliasSync.code).not.toBe(0);
+      expect(fs.readFileSync(stemPath).subarray(0, 4).toString('ascii')).toBe('RIFF');
+    }
+  });
+
+  it('rebuilds event traces and refreshes/clears stale loudness in applyFoleyPackSwap and rejects hot peaks', () => {
+    const packDir = path.join(tempDir(), 'pack');
+    fs.mkdirSync(packDir, { recursive: true });
+    const clip = makeTone(2400, 1000, 0.2);
+    const clipBuf = encodePcm16Int16Wav([clip], SR);
+    fs.writeFileSync(path.join(packDir, 'tap.wav'), clipBuf);
+    const hot = new Int16Array(2400);
+    hot[10] = 30000;
+    const hotBuf = encodePcm16Int16Wav([hot], SR);
+    fs.writeFileSync(path.join(packDir, 'hot.wav'), hotBuf);
+    const sha = (b: Buffer) => crypto.createHash('sha256').update(b).digest('hex');
+    const manifest = path.join(packDir, 'MANIFEST.json');
+    fs.writeFileSync(
+      manifest,
+      JSON.stringify({
+        items: [
+          {
+            id: 'cc0-tap',
+            kind: 'sound',
+            class: 'CC0',
+            file: 'tap.wav',
+            what: 'tap',
+            source_url: 'https://example.invalid/tap',
+            licence: 'CC0',
+            licence_quote: 'PD',
+            verified: '2026-12-28',
+            sha256: sha(clipBuf),
+            bytes: clipBuf.length,
+          },
+        ],
+      }),
+    );
+    const rendered = renderFoleyBed({
+      fps: 30,
+      total_frames: 30,
+      measure_loudness: () => ({ integrated_lufs: -20, lra_lu: 3, true_peak_dbtp: -5 }),
+      scenes: [
+        {
+          scene_id: 's1',
+          start_frame: 0,
+          end_frame_exclusive: 30,
+          events: [{ id: 'tap', foley_id: 'cc0-tap', frame: 3, preset: 'paper-tap', gain_db: -6 }],
+        },
+      ],
+    });
+    // Without measurer, stale loudness fields MUST be stripped and duration_samples rebuilt
+    const swappedNoMeas = applyFoleyPackSwap(manifest, rendered);
+    expect(swappedNoMeas.report.events[0]!.duration_samples).toBe(2400);
+    expect(swappedNoMeas.report.integrated_lufs).toBeUndefined();
+    expect(swappedNoMeas.report.lra_lu).toBeUndefined();
+    expect(swappedNoMeas.report.loudness_passed).toBeUndefined();
+
+    // With measurer, loudness fields are refreshed from final WAV
+    const swappedWithMeas = applyFoleyPackSwap(manifest, rendered, {
+      measureLoudness: () => ({ integrated_lufs: -14.2, lra_lu: 2.1, true_peak_dbtp: -3.0 }),
+    });
+    expect(swappedWithMeas.report.integrated_lufs).toBe(-14.2);
+    expect(swappedWithMeas.report.loudness_passed).toBe(true);
+
+    // Hot impulse swap exceeding -1.5 dBTP must throw before commit
+    expect(() => applyFoleyPackSwap(manifest, rendered, { ceilingDb: -30 })).toThrow(/真峰超标/);
   });
 });

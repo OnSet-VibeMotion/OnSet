@@ -162,7 +162,11 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
         });
         const workCandidate = path.join(work, 'candidate.mp4');
         let peakRepair = dsp.fixTruePeak
-          ? await maybeRepairCandidatePeak(toolchain, workCandidate, effectiveTruePeakMax, report, signal)
+          ? await maybeRepairCandidatePeak(toolchain, workCandidate, effectiveTruePeakMax, report, {
+              signal,
+              integratedLUFS,
+              loudnessTolerance,
+            })
           : undefined;
         if (!report.ok) {
           atomicWrite(
@@ -187,7 +191,10 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
             workCleanCopy,
             fps,
             effectiveTruePeakMax,
+            integratedLUFS,
+            loudnessTolerance,
             fixTruePeak: dsp.fixTruePeak,
+            priorPeakRepair: peakRepair,
             brandIntro: bumpers.brandIntro,
             brandOutro: bumpers.brandOutro,
             customBrand,
@@ -244,7 +251,8 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
             `已为候选成片拼接片场品牌${tags}（+片头 ${stitched.introFrames} 帧 / +片尾 ${stitched.outroFrames} 帧）\n`,
           );
         }
-        for (const hint of report.hints) out.write(`提示：${hint}\n`);
+        const finalHints = Array.isArray(finalQcRecord.hints) ? (finalQcRecord.hints as string[]) : report.hints;
+        for (const hint of finalHints) out.write(`提示：${hint}\n`);
         if (peakRepair?.repaired) {
           out.write(
             `已自动修整编码后真峰：${peakRepair.initial_true_peak_dbtp} → ${peakRepair.final_true_peak_dbtp} dBTP（-${peakRepair.total_attenuation_db} dB，-c:v copy）\n`,

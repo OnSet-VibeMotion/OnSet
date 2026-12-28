@@ -3,17 +3,22 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { measurePcm16Metrics } from '@onset/engine/baseassets';
+import { BaseSfxTargetTruePeakDB, measurePcm16Metrics } from '@onset/engine/baseassets';
 import {
+  DefaultFoleyLoudnessToleranceLU,
+  DefaultFoleyTargetLUFS,
+  type FoleyLoudnessMeasurer,
   type FoleyRenderReport,
   loadFoleyPack,
+  parsePcm16Wav,
   type RenderFoleyBedResult,
   replaceFoleyEventsEnergyMatched,
 } from '@onset/engine/foley';
 import { atomicWrite } from '@onset/engine/fsutil';
+import { formatFixed } from '@onset/engine/gofmt';
 import { marshalIndent } from '@onset/engine/gojson';
 import type { LaunchCuesSummary } from '@onset/engine/launch';
-import { MixOutputs } from '@onset/engine/mediaprobe';
+import { MixOutputs, SilenceFloorDB } from '@onset/engine/mediaprobe';
 import { rejectSymlinkPath } from '@onset/engine/project';
 import { contained } from '@onset/engine/scene';
 import { asObject, expectFrame } from './audio_mix_cues';
@@ -135,15 +140,22 @@ export function upsertBedCue(
   atomicWrite(sheetPath, `${marshalIndent(sheet, '  ', false)}\n`, 0o644);
 }
 
-/** 可选加载本地 CC0 foley pack，按各事件区间声道能量等比替换为真实干声并回写报告指标。 */
+/** 可选加载本地 CC0 foley pack，按各事件区间声道能量等比替换为真实干声，重建事件轨迹、校验真峰并刷新或移除旧响度。 */
 export function applyFoleyPackSwap(
   packPath: string,
   rendered: RenderFoleyBedResult,
+  options: {
+    ceilingDb?: number;
+    measureLoudness?: FoleyLoudnessMeasurer;
+    targetLufs?: number;
+    toleranceLu?: number;
+  } = {},
 ): {
   wav: Buffer;
-  report: FoleyRenderReport & { foley_pack?: Record<string, unknown> };
+  report: FoleyRenderReport;
   summary: Record<string, unknown>;
 } {
+  const ceilingDb = options.ceilingDb ?? BaseSfxTargetTruePeakDB;
   const pack = loadFoleyPack(packPath);
   const active = rendered.report.events
     .filter((ev) => ev.status === 'rendered')
@@ -154,6 +166,42 @@ export function applyFoleyPackSwap(
   });
   const replaced = replaceFoleyEventsEnergyMatched(rendered.foleyWav, swapEvents, pack);
   const metrics = measurePcm16Metrics(replaced.wav);
+  if (metrics.true_peak_dbtp > ceilingDb + 0.01) {
+    throw new Error(
+      `foley pack 替换后真峰超标：${formatFixed(metrics.true_peak_dbtp, 2)} dBTP > ${formatFixed(ceilingDb, 2)} dBTP`,
+    );
+  }
+  const parsed = parsePcm16Wav(replaced.wav, 'foley-swapped');
+  const chL = parsed.channel_data[0]!;
+  const chR = parsed.channels >= 2 ? parsed.channel_data[1]! : chL;
+  const editByKey = new Map<string, (typeof replaced.edits)[number]>();
+  for (const edit of replaced.edits) {
+    editByKey.set(`${edit.start_sample}:${edit.event_id ?? ''}:${edit.id}`, edit);
+  }
+  const updatedEvents = rendered.report.events.map((ev) => {
+    const chosen = ev.foley_id ?? (ev.id && pack.items.has(ev.id) ? ev.id : null);
+    const edit = chosen ? editByKey.get(`${ev.start_sample}:${ev.id ?? ''}:${chosen}`) : undefined;
+    if (!edit || ev.status !== 'rendered') return ev;
+    const stop = Math.min(parsed.frames, edit.start_sample + edit.clip_samples);
+    let maxMag = 0;
+    let peakSample: number | undefined;
+    for (let i = edit.start_sample; i < stop; i++) {
+      const mag = Math.max(Math.abs(chL[i]!), Math.abs(chR[i]!));
+      if (mag > maxMag) {
+        maxMag = mag;
+        peakSample = i;
+      }
+    }
+    const next = { ...ev, duration_samples: edit.clip_samples };
+    if (peakSample !== undefined) {
+      next.peak_sample = peakSample;
+      next.peak_offset_ms = Number(formatFixed(((peakSample - ev.start_sample) / parsed.sample_rate) * 1000, 3));
+    } else {
+      delete next.peak_sample;
+      delete next.peak_offset_ms;
+    }
+    return next;
+  });
   const packMeta = {
     manifest_path: pack.manifest_path,
     manifest_sha256: pack.manifest_sha256,
@@ -163,16 +211,41 @@ export function applyFoleyPackSwap(
     edits: replaced.edits,
     comparison: replaced.comparison,
   };
+  const {
+    integrated_lufs: _oldI,
+    lra_lu: _oldLra,
+    loudness_passed: _oldPassed,
+    target_lufs: _oldTarget,
+    loudness_gain_applied_db: _oldGain,
+    ...baseReport
+  } = rendered.report;
+  const loudnessFields: Partial<FoleyRenderReport> = {};
+  if (options.measureLoudness) {
+    const measured = options.measureLoudness(replaced.wav);
+    const targetLufs = options.targetLufs ?? rendered.report.target_lufs ?? DefaultFoleyTargetLUFS;
+    const toleranceLu = options.toleranceLu ?? DefaultFoleyLoudnessToleranceLU;
+    const lufsOk =
+      Number.isFinite(measured.integrated_lufs) &&
+      measured.integrated_lufs > SilenceFloorDB + 1 &&
+      Math.abs(measured.integrated_lufs - targetLufs) <= toleranceLu;
+    const tpOk = measured.true_peak_dbtp <= ceilingDb + 0.01 && metrics.true_peak_dbtp <= ceilingDb + 0.01;
+    loudnessFields.integrated_lufs = Number(formatFixed(measured.integrated_lufs, 2));
+    loudnessFields.lra_lu = Number(formatFixed(measured.lra_lu, 2));
+    loudnessFields.target_lufs = Number(formatFixed(targetLufs, 2));
+    loudnessFields.loudness_passed = lufsOk && tpOk;
+  }
   return {
     wav: replaced.wav,
     report: {
-      ...rendered.report,
+      ...baseReport,
+      ...loudnessFields,
       sha256: replaced.sha256,
       foley_sha256: replaced.sha256,
       foley_bytes: replaced.wav.length,
       foley_metrics: metrics,
       true_peak_dbtp: metrics.true_peak_dbtp,
       dc_offset: metrics.dc_offset,
+      events: updatedEvents,
       foley_pack: packMeta,
     },
     summary: packMeta,

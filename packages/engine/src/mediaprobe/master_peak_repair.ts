@@ -293,13 +293,24 @@ export async function repairMasterTruePeak(
       const measured = await measureFn(candidate, options.signal);
       if (measured.true_peak_dbtp >= currentPeak) {
         fs.rmSync(candidate, { force: true });
+        if (repaired) {
+          // 后续尝试升峰时回滚到最初快照，保持“拒绝升峰并保留原文件”的契约。
+          fs.copyFileSync(snapshot, file);
+          repaired = false;
+          currentPeak = initial.true_peak_dbtp;
+          cumulative = 0;
+        }
         attempts.push({
           attempt,
           attenuation_db: nextCumulative,
-          before_dbtp: currentPeak,
+          before_dbtp: attempt === 1 ? initial.true_peak_dbtp : attempts[attempts.length - 1]!.after_dbtp,
           after_dbtp: measured.true_peak_dbtp,
           accepted: false,
-          reason: measured.true_peak_dbtp > currentPeak ? 'peak_rose' : 'no_improvement',
+          reason:
+            measured.true_peak_dbtp >
+            (attempt === 1 ? initial.true_peak_dbtp : attempts[attempts.length - 1]!.after_dbtp)
+              ? 'peak_rose'
+              : 'no_improvement',
         });
         status = 'rejected_peak_rose';
         break;

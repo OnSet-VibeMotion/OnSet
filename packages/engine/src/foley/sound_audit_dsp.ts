@@ -3,7 +3,7 @@
  * Inspired by NVIDIA NVlabs/nanolize, Apache-2.0.
  */
 import { formatFixed } from '../gofmt';
-import { sha256Hex } from './pcm_wav';
+import { radix2FftInPlace, sha256Hex } from './pcm_wav';
 
 export const DefaultGrainSimilarityThreshold = 0.9;
 
@@ -85,25 +85,35 @@ export function detectRepeatedGrains(
       : Array.from({ length: maxG }, (_, i) => eligible[Math.floor((i * (eligible.length - 1)) / (maxG - 1))]!);
   let pairs = 0;
   let best: RepeatedGrainPair | null = null;
-  const seen = new Map<string, number>();
+  const seen = new Map<string, number[]>();
+  const exactPairs = new Set<string>();
+  const pairKey = (a: number, b: number) => (a < b ? `${a}:${b}` : `${b}:${a}`);
   for (const pos of eligible) {
     const sl = mono.subarray(pos, pos + grainLen);
     let e = 0;
     for (let k = 0; k < grainLen; k++) e += sl[k]! * sl[k]!;
     if (e <= 1e-12) continue;
     const key = sha256Hex(Buffer.from(sl.buffer, sl.byteOffset, sl.byteLength));
-    const prev = seen.get(key);
-    if (prev !== undefined) {
-      pairs++;
-      best = {
-        a_sample: prev,
-        b_sample: pos,
-        a_s: r3(prev / sampleRate),
-        b_s: r3(pos / sampleRate),
-        similarity: 1,
-        exact: true,
-      };
-    } else seen.set(key, pos);
+    const prevList = seen.get(key);
+    if (prevList) {
+      for (const prev of prevList) {
+        const pk = pairKey(prev, pos);
+        if (exactPairs.has(pk)) continue;
+        exactPairs.add(pk);
+        pairs++;
+        if (!best || !best.exact) {
+          best = {
+            a_sample: prev,
+            b_sample: pos,
+            a_s: r3(prev / sampleRate),
+            b_s: r3(pos / sampleRate),
+            similarity: 1,
+            exact: true,
+          };
+        }
+      }
+      prevList.push(pos);
+    } else seen.set(key, [pos]);
   }
   const stride = Math.max(1, Math.floor(grainLen / 480));
   const shift = Math.max(1, Math.round(maxShift / stride));
@@ -122,7 +132,7 @@ export function detectRepeatedGrains(
     .filter((g) => g.norm > 1e-9);
   for (let i = 0; i < vecs.length; i++) {
     for (let j = i + 1; j < vecs.length; j++) {
-      if (best?.exact && vecs[i]!.pos === best.a_sample && vecs[j]!.pos === best.b_sample) continue;
+      if (exactPairs.has(pairKey(vecs[i]!.pos, vecs[j]!.pos))) continue;
       let maxSim = -1;
       for (let lag = -shift; lag <= shift; lag++) {
         let dot = 0;
@@ -175,12 +185,23 @@ export function detectLoopRepetition(
   }
   const totalE = cum[n]!;
   if (totalE <= 1e-12) return null;
+  // O(n log n) FFT autocorrelation: rxx[lag] = sum_{i=0}^{n-1-lag} sig[i]*sig[i+lag].
+  let fftSize = 1;
+  while (fftSize < 2 * n) fftSize <<= 1;
+  const re = new Float64Array(fftSize);
+  const im = new Float64Array(fftSize);
+  re.set(sig, 0);
+  radix2FftInPlace(re, im);
+  for (let k = 0; k < fftSize; k++) {
+    re[k] = re[k]! * re[k]! + im[k]! * im[k]!;
+    im[k] = 0;
+  }
+  // Power spectrum is real and even, so IDFT(P)[lag] = Re(DFT(P)[lag]) / fftSize.
+  radix2FftInPlace(re, im);
   const corr = (lag: number): number => {
     const d = Math.sqrt(cum[n - lag]! * (totalE - cum[lag]!));
     if (d <= 1e-9 * totalE) return 0;
-    let dot = 0;
-    for (let i = 0; i < n - lag; i++) dot += sig[i]! * sig[i + lag]!;
-    return dot / d;
+    return re[lag]! / (fftSize * d);
   };
   let near = -1;
   let far = -1;
