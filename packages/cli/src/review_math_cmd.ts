@@ -15,6 +15,7 @@ import {
 } from '@onset/engine/sceneqa';
 import { num, str } from './ops/common';
 import { defineOp, isParamProvided } from './ops/op';
+import { registerReviewCameraCommands } from './review_camera_cmd';
 
 type JsonObject = Record<string, unknown>;
 
@@ -143,3 +144,4 @@ defineOp({
     return { data: report };
   },
 });
+registerReviewCameraCommands();

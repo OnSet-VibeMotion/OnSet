@@ -8,6 +8,7 @@ import * as scene from '@onset/engine/scene';
 import { currentEnvironment, validateTolerance } from './cli';
 import { num, str } from './ops/common';
 import { defineOp } from './ops/op';
+import { registerSceneSpliceCommands } from './scene_splice_cmd';
 
 defineOp({
   name: 'scene_repair',
@@ -33,10 +34,23 @@ defineOp({
     const stats = fs.statSync(request);
     if (!stats.isFile() || stats.size > 32 * 1024) throw new Error('返修问题单须为不超过 32 KiB 的普通 JSON 文件');
     const { fps } = scene.sceneCanvas(s);
-    const issues = scene.parseRepairIssues(JSON.parse(fs.readFileSync(request, 'utf8')), goRound(s.duration_seconds * fps));
+    const issues = scene.parseRepairIssues(
+      JSON.parse(fs.readFileSync(request, 'utf8')),
+      goRound(s.duration_seconds * fps),
+    );
     const tolerance = num(p.duration_tolerance);
     validateTolerance(tolerance);
-    const { evidence } = await scene.repairScene(s, issues, config.load(root, null), isUnsafe(unsafe), currentEnvironment(), out, tolerance, signal);
+    const { evidence } = await scene.repairScene(
+      s,
+      issues,
+      config.load(root, null),
+      isUnsafe(unsafe),
+      currentEnvironment(),
+      out,
+      tolerance,
+      signal,
+    );
     return { data: { scene: s.id, output: scene.outputPath(s), evidence, issues: issues.length } };
   },
 });
+registerSceneSpliceCommands();

@@ -33,8 +33,10 @@ import type {
 
 export * from './anti-slideshow';
 export * from './camera-math-probe';
+export * from './camera-repair';
 export { launchCDPBrowser, PipeCDPTransport, resolveServedFile, startSceneStaticServer } from './cdp_client';
 export * from './cdp_session';
+export * from './clay-beauty-check';
 export * from './continuity';
 export * from './deliver-gate';
 export * from './evaluate';
