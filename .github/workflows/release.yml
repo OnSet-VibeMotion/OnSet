@@ -222,7 +222,7 @@ jobs:
     needs: [preflight, package]
     if: github.event_name != 'workflow_dispatch' && needs.preflight.outputs.should_run == 'true' && needs.package.result == 'success'
     concurrency:
-      group: release-publish-${{ env.RELEASE_TAG }}
+      group: release-publish-${{ github.event.release.tag_name || github.ref_name }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
@@ -267,7 +267,7 @@ jobs:
     needs: [preflight, package]
     if: github.event_name != 'workflow_dispatch' && needs.preflight.outputs.should_run == 'true' && needs.package.result == 'success'
     concurrency:
-      group: release-publish-npm-${{ env.RELEASE_TAG }}
+      group: release-publish-npm-${{ github.event.release.tag_name || github.ref_name }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
