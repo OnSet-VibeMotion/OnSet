@@ -23,6 +23,7 @@ export * from './seam';
 export * from './skills';
 export * from './timing';
 export * from './verification';
+export * from './webgl_capture';
 
 // 内置插件登记的镜头扩展块与渲染技能：导入 plugin 包即登记全部内置插件。
 import '../plugin';

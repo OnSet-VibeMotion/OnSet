@@ -11,6 +11,20 @@ export {
   quantizeFloat,
   saveShotFingerprint,
 } from './fingerprint';
+export {
+  type ActivityRollbackReceipt,
+  type CheckpointRollbackReceipt,
+  DefaultMaxFarPixelsPct,
+  DefaultMinDetailRatio,
+  DefaultMinLumaRatio,
+  evaluateKeepOrRevert,
+  type KeepOrRevertOptions,
+  type KeepOrRevertReason,
+  type KeepOrRevertReasonCode,
+  type KeepOrRevertReport,
+  type KeepOrRevertRollbackReceipt,
+  type KeepOrRevertVerdict,
+} from './keep-or-revert';
 export { type PostWriteRoutePlan, routeModifiedFiles, runPostWriteGate } from './post-write-gate';
 export { runArgusPreflightSync, runArgusSuite } from './suite';
 export {

@@ -277,8 +277,15 @@ export {
   PreviewX264Preset,
   transcodeHalfResPreview,
 } from './preview_encode';
-export type { EncodeRawRgbMp4Options } from './raw_encode';
-export { DefaultRawEncodeCRF, DefaultRawEncodePreset, encodeRawRgbVideoFromPipe } from './raw_encode';
+export type { EncodeRawRgbaMp4Options, EncodeRawRgbMp4Options } from './raw_encode';
+export {
+  DefaultRawEncodeCRF,
+  DefaultRawEncodePreset,
+  DefaultRawRgbaEncodeCRF,
+  DefaultRawRgbaEncodePreset,
+  encodeRawRgbaVideoFromPipe,
+  encodeRawRgbVideoFromPipe,
+} from './raw_encode';
 export type { RgbFrame } from './rgb_frames';
 export { decodeRgbFrames, extractExactPngs } from './rgb_frames';
 export type { AlphaBBox, PngAlphaReport, RgbaImage } from './rgba_image';
@@ -347,4 +354,6 @@ export type {
   TransitionBridgePrimitive,
 } from './transition_bridge';
 export { buildBridgeFilterGraph, spliceClipWithBridges, synthesizeTransitionBridge } from './transition_bridge';
+export * from './visual_diff';
 export { patchVoice } from './voicepatch';
+export * from './xt_slitscan';

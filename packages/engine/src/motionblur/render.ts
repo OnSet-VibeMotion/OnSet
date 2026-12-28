@@ -6,6 +6,13 @@
  * directly into FFmpeg via mediaprobe.encodeRawRgbVideoFromPipe with O(1) memory.
  */
 import * as mediaprobe from '../mediaprobe';
+import {
+  type AttachedWebglFrameSource,
+  type CaptureMode,
+  composeWebglBrowserWrapper,
+  tryAttachWebglFrameSource,
+  WebglInitHookScript,
+} from '../scene/webgl_capture';
 import { buildWaitReadyScript, launchCDPBrowser, startSceneStaticServer } from '../sceneqa';
 import {
   downsampleLumaGrid,
@@ -31,6 +38,7 @@ export interface RenderMotionBlurOptions {
   motionBlur: MotionBlurConfig;
   crf?: number;
   preset?: string;
+  captureMode?: CaptureMode;
   signal?: AbortSignal;
   /** Optional launch wrapper (e.g. macOS sandbox-exec) applied to the headless browser argv. */
   wrapBrowserLaunch?: (argv: string[]) => string[];
@@ -218,6 +226,12 @@ export async function renderSceneWithMotionBlur(opts: RenderMotionBlurOptions): 
   const server = await startSceneStaticServer(opts.sceneDir);
   let transport: Awaited<ReturnType<typeof launchCDPBrowser>> | null = null;
   let onAbortClose: (() => void) | null = null;
+  const captureMode: CaptureMode = opts.captureMode ?? 'auto';
+  const wrapLaunch =
+    captureMode !== 'cdp'
+      ? composeWebglBrowserWrapper(process.platform, opts.browserEnv, opts.wrapBrowserLaunch)
+      : opts.wrapBrowserLaunch;
+  let webglSource: AttachedWebglFrameSource | null = null;
   try {
     transport = await launchCDPBrowser(
       opts.browserEnv,
@@ -225,7 +239,7 @@ export async function renderSceneWithMotionBlur(opts: RenderMotionBlurOptions): 
       opts.heightPx,
       undefined,
       opts.signal,
-      opts.wrapBrowserLaunch,
+      wrapLaunch,
     );
     // Host-side cancellation guard: immediately close CDP transport on abort even if the page main thread hangs.
     onAbortClose = () => {
@@ -270,6 +284,9 @@ export async function renderSceneWithMotionBlur(opts: RenderMotionBlurOptions): 
         },
         sessionId,
       );
+      if (captureMode !== 'cdp') {
+        await transport.send('Page.addScriptToEvaluateOnNewDocument', { source: WebglInitHookScript }, sessionId);
+      }
       await transport.send('Page.navigate', { url: `${server.baseUrl}/index.html` }, sessionId);
       await loadPromise;
       clearTimeout(loadTimer);
@@ -301,8 +318,17 @@ export async function renderSceneWithMotionBlur(opts: RenderMotionBlurOptions): 
         throw new Error(readyVal.reason || '合成初始化等待超时');
       }
 
+      webglSource = await tryAttachWebglFrameSource(
+        transport,
+        sessionId,
+        server.baseUrl,
+        opts.widthPx,
+        opts.heightPx,
+        captureMode,
+      );
       const source: FrameCaptureSource = {
         captureAt: async (atSeconds: number, frameValue: number): Promise<Uint8Array> => {
+          if (webglSource) return webglSource.captureAt(atSeconds);
           const seekRes = await transport!.send(
             'Runtime.evaluate',
             {
@@ -357,6 +383,7 @@ export async function renderSceneWithMotionBlur(opts: RenderMotionBlurOptions): 
     }
   } finally {
     if (onAbortClose) opts.signal?.removeEventListener('abort', onAbortClose);
+    if (webglSource) await webglSource.close().catch(() => {});
     if (transport) await transport.close().catch(() => {});
     await server.close().catch(() => {});
   }

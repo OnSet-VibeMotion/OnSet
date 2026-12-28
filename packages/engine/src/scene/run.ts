@@ -55,7 +55,12 @@ import {
 import { transcriptTimingWarning } from './timing';
 
 export { type EncodeSceneMotionBlurResult, type EncodeSceneOptions, encodeScene } from './run_encode';
-export { type EncodeScenePreviewResult, encodeScenePreview, previewOutputPath } from './run_preview';
+export {
+  type EncodeScenePreviewOptions,
+  type EncodeScenePreviewResult,
+  encodeScenePreview,
+  previewOutputPath,
+} from './run_preview';
 export { recoverOutput } from './run_recover';
 export {
   designLog,

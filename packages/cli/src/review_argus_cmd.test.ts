@@ -152,5 +152,7 @@ describe('Argus & fingerprint CLI registration and +0 B compact MCP budget', () 
     expect(code, stderr.text).toBe(0);
     expect(stdout.text).toContain('argus');
     expect(stdout.text).toContain('fingerprint');
+    expect(stdout.text).toContain('visual-diff');
+    expect(stdout.text).toContain('keep-or-revert');
   });
 });

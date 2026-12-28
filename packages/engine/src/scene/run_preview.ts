@@ -18,6 +18,18 @@ import { buildChildEnv, buildHyperFramesEnv, sandboxReadDirs, TerminateGrace } f
 import type { Writer } from './run_verify';
 import { sandboxAvailable, sandboxed, sandboxProfile } from './sandbox';
 import { contained, findProjectRoot, type Scene, sceneCanvas } from './scene';
+import {
+  type CaptureMode,
+  captureSceneKeyframeSheet,
+  captureSceneVideoViaWebgl,
+  WebglCaptureUnavailableError,
+} from './webgl_capture';
+
+export interface EncodeScenePreviewOptions {
+  captureMode?: CaptureMode;
+  keyframes?: number[];
+  sheet?: string;
+}
 
 export interface EncodeScenePreviewResult {
   output: string;
@@ -28,7 +40,8 @@ export interface EncodeScenePreviewResult {
   fps: number;
   frames: number;
   preset: typeof mediaprobe.PreviewX264Preset;
-  method: 'cdp-half-res' | 'hyperframes-draft';
+  method: 'webgl-blob' | 'cdp-half-res' | 'hyperframes-draft';
+  sheet?: string;
 }
 
 /** 镜头专属半分辨率预览输出路径（始终隔离在 .onset/preview/，绝不覆盖正式产物或缓存）。 */
@@ -249,6 +262,7 @@ export async function encodeScenePreview(
   userOutput: Writer,
   signal?: AbortSignal,
   skipLease = false,
+  options?: EncodeScenePreviewOptions,
 ): Promise<EncodeScenePreviewResult> {
   const release = skipLease ? () => {} : acquireSceneLease(s.directory, s.id);
   try {
@@ -262,31 +276,86 @@ export async function encodeScenePreview(
     const relativeOutput = path.relative(s.directory, dest).split(path.sep).join('/');
     contained(s.directory, relativeOutput, '预览输出路径');
     fs.mkdirSync(path.dirname(dest), { recursive: true });
-
     const toolchain = mediaprobe.newToolchain(baseEnv);
     const cliEnv = buildHyperFramesEnv(cfg, baseEnv);
+    const captureMode: CaptureMode = options?.captureMode ?? 'auto';
+    if (options?.keyframes && options.keyframes.length > 0) {
+      const sheetPath = options.sheet || path.join(s.directory, '.onset', 'preview', 'keyframes-sheet.jpg');
+      const sheet = await captureSceneKeyframeSheet({
+        sceneDir: s.directory,
+        widthPx: dims.widthPx,
+        heightPx: dims.heightPx,
+        fps: canvas.fps,
+        keyframes: options.keyframes,
+        sheetPath,
+        env: cliEnv,
+        toolchain,
+        captureMode,
+        signal,
+      });
+      userOutput.write(`[${s.id}] 关键帧联系表预览已完成（${sheet.tiles} 帧，${sheet.method}）：${sheet.sheetPath}\n`);
+      return {
+        output: sheet.sheetPath,
+        relativeOutput: path.relative(s.directory, sheet.sheetPath).split(path.sep).join('/'),
+        preview: true,
+        widthPx: dims.widthPx,
+        heightPx: dims.heightPx,
+        fps: canvas.fps,
+        frames: sheet.tiles,
+        preset: mediaprobe.PreviewX264Preset,
+        method: sheet.method,
+        sheet: sheet.sheetPath,
+      };
+    }
     userOutput.write(
       `[${s.id}] 正在快速预览渲染（${dims.widthPx}×${dims.heightPx} @ ${canvas.fps}fps，${mediaprobe.PreviewX264Preset}，${totalFrames} 帧）…\n`,
     );
-
-    let method: 'cdp-half-res' | 'hyperframes-draft' = 'cdp-half-res';
-    try {
-      await captureHalfResViaCDP({
-        sceneDir: s.directory,
-        canvasW: canvas.widthPx,
-        canvasH: canvas.heightPx,
-        previewW: dims.widthPx,
-        previewH: dims.heightPx,
-        fps: canvas.fps,
-        totalFrames,
-        dest,
-        env: cliEnv,
-        toolchain,
-        signal,
-      });
-    } catch (err) {
-      if (!(err instanceof QAProbeUnavailableError)) throw err;
-      method = 'hyperframes-draft';
+    let method: 'webgl-blob' | 'cdp-half-res' | 'hyperframes-draft' =
+      captureMode === 'cdp' ? 'cdp-half-res' : 'webgl-blob';
+    if (captureMode !== 'cdp') {
+      try {
+        await captureSceneVideoViaWebgl({
+          sceneDir: s.directory,
+          widthPx: dims.widthPx,
+          heightPx: dims.heightPx,
+          fps: canvas.fps,
+          totalFrames,
+          dest,
+          env: cliEnv,
+          toolchain,
+          captureMode,
+          preset: mediaprobe.PreviewX264Preset,
+          crf: mediaprobe.DefaultPreviewCRF,
+          signal,
+        });
+      } catch (err) {
+        if (captureMode === 'webgl') throw err;
+        if (err instanceof WebglCaptureUnavailableError) method = 'cdp-half-res';
+        else if (err instanceof QAProbeUnavailableError) method = 'hyperframes-draft';
+        else throw err;
+      }
+    }
+    if (method === 'cdp-half-res') {
+      try {
+        await captureHalfResViaCDP({
+          sceneDir: s.directory,
+          canvasW: canvas.widthPx,
+          canvasH: canvas.heightPx,
+          previewW: dims.widthPx,
+          previewH: dims.heightPx,
+          fps: canvas.fps,
+          totalFrames,
+          dest,
+          env: cliEnv,
+          toolchain,
+          signal,
+        });
+      } catch (err) {
+        if (!(err instanceof QAProbeUnavailableError)) throw err;
+        method = 'hyperframes-draft';
+      }
+    }
+    if (method === 'hyperframes-draft') {
       await captureHalfResViaHyperFramesDraft({
         s,
         cfg,

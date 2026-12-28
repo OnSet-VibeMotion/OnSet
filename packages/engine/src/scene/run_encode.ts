@@ -17,6 +17,7 @@ import { verifyOutput, type Writer } from './run_verify';
 import { sandboxAvailable, sandboxed, sandboxProfile } from './sandbox';
 import { contained, findProjectRoot, outputPath, type Scene, sceneCanvas, withMotionBlur } from './scene';
 import { resolveAllSkills, skillsEnvironment } from './skills';
+import { type CaptureMode, captureSceneVideoViaWebgl } from './webgl_capture';
 
 /** SIGTERM 之后等渲染器进程组自行退出的时间（毫秒）。 */
 export const TerminateGrace = 500;
@@ -85,6 +86,12 @@ export interface EncodeSceneOptions {
   preview?: boolean;
   /** 物理快门线性光运动模糊配置（缺省或 mode='off' 走原 HyperFrames 默认路径，零开销）。 */
   motionBlur?: motionblur.MotionBlurConfig;
+  /** 帧捕获路径：auto（WebGL 适用时优先直读，否则回退 CDP）、webgl（强制直读）、cdp（强制 CDP/HyperFrames）。 */
+  captureMode?: CaptureMode;
+  /** 按时间戳导出半分辨率关键帧联系表（不编码完整 MP4）。 */
+  keyframes?: number[];
+  /** 关键帧联系表输出路径（配合 keyframes 使用）。 */
+  sheet?: string;
 }
 
 export interface EncodeSceneMotionBlurResult {
@@ -109,11 +116,15 @@ export async function encodeScene(
 ): Promise<EncodeScenePreviewResult | EncodeSceneMotionBlurResult | void> {
   if (!Number.isFinite(tolerance) || tolerance < 0) throw new Error('tolerance 必须是有限且非负的数字');
   const mbConfig = motionblur.resolveMotionBlurConfig(options?.motionBlur ?? s.motionBlur);
-  if (options?.preview) {
+  if (options?.preview || (options?.keyframes && options.keyframes.length > 0)) {
     if (mbConfig.mode !== 'off') {
       throw new Error('快速预览模式（--preview）固定使用 1 采样（--motion-blur off），不能同时开启运动模糊');
     }
-    return encodeScenePreview(s, cfg, unsafe, baseEnv, userOutput, signal);
+    return encodeScenePreview(s, cfg, unsafe, baseEnv, userOutput, signal, false, {
+      captureMode: options?.captureMode,
+      keyframes: options?.keyframes,
+      sheet: options?.sheet,
+    });
   }
   const release = acquireSceneLease(s.directory, s.id);
   try {
@@ -167,6 +178,38 @@ export async function encodeScene(
           browserEnv: cliEnv,
           toolchain: mediaprobe.newToolchain(baseEnv),
           motionBlur: mbConfig,
+          captureMode: options?.captureMode,
+          signal,
+          wrapBrowserLaunch,
+        });
+      } else if (options?.captureMode === 'webgl') {
+        const canvas = sceneCanvas(s);
+        const totalFrames = Math.max(1, goRound(s.duration_seconds * canvas.fps));
+        const projectRoot = findProjectRoot(s.directory);
+        let wrapBrowserLaunch: ((argv: string[]) => string[]) | undefined;
+        if (!unsafe && projectRoot !== '' && sandboxAvailable()) {
+          const profile = sandboxProfile({
+            sceneDir: s.directory,
+            projectRoot,
+            env: { ...baseEnv, ...renderEnv },
+            toolStateDirs: [],
+            readDirs: sandboxReadDirs(browser, childEnv, cliEnv),
+          });
+          wrapBrowserLaunch = (argv) => sandboxed([...argv, '--no-sandbox'], profile);
+        }
+        userOutput.write(
+          `[${s.id}] 正在通过 WebGL gl.readPixels 双缓冲直读出片（${canvas.widthPx}×${canvas.heightPx} @ ${canvas.fps}fps，${totalFrames} 帧）…\n`,
+        );
+        await captureSceneVideoViaWebgl({
+          sceneDir: s.directory,
+          widthPx: canvas.widthPx,
+          heightPx: canvas.heightPx,
+          fps: canvas.fps,
+          totalFrames,
+          dest: outputPath(candidate),
+          env: cliEnv,
+          toolchain: mediaprobe.newToolchain(baseEnv),
+          captureMode: 'webgl',
           signal,
           wrapBrowserLaunch,
         });
