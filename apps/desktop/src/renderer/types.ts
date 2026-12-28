@@ -13,3 +13,4 @@ export * from './types/scene';
 export * from './types/series';
 export * from './types/shotdesign';
 export * from './types/stations';
+export * from './types/visualQa';

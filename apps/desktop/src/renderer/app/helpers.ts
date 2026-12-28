@@ -34,7 +34,7 @@ export const PANEL_WIDTH_KEY = 'onset-studio.panel-width:';
 export type PanelKind = 'media' | 'doc';
 
 export const panelKind = (tab: Tab): PanelKind =>
-  ['scene', 'compose', 'final', 'review', 'style', 'motion', 'audition'].includes(tab) ||
+  ['scene', 'compose', 'final', 'review', 'style', 'motion', 'audition', 'visual-qa'].includes(tab) ||
   pageView(tab)?.media ||
   isStationTab(tab)
     ? 'media'
