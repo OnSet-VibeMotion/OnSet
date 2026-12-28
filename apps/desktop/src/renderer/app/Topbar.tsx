@@ -213,6 +213,25 @@ export function Topbar(props: TopbarProps) {
       {currentId && !homeOpen && <span className="topbar-sep" aria-hidden="true" />}
       {currentId && !homeOpen && (
         <button
+          className={'ghost icon activity-toggle' + (panelOpen && tab === 'activity' ? ' on' : '')}
+          aria-label="活动时间线"
+          id="activity-toggle"
+          aria-pressed={panelOpen && tab === 'activity'}
+          title={
+            panelOpen && tab === 'activity'
+              ? '收起活动时间线 / Close Activity Timeline'
+              : '活动时间线 / Activity Timeline'
+          }
+          onClick={() => {
+            if (panelOpen && tab === 'activity') props.onTogglePanel();
+            else props.onShowTab('activity');
+          }}
+        >
+          <Icon name="history" size={14} />
+        </button>
+      )}
+      {currentId && !homeOpen && (
+        <button
           className={'ghost icon panel-toggle' + (panelOpen ? ' on' : '')}
           aria-label="画面"
           id="panel-toggle"

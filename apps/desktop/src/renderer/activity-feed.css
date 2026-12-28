@@ -1,0 +1,311 @@
+/*
+ * 项目 Agent 活动时间线与单步 Diff / 撤回面板。
+ * 严格使用 styles.css `:root` 语义变量（兼容所有主题皮肤），全部选择器挂在 `.activity-feed` 下。
+ */
+.activity-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px 28px;
+  height: 100%;
+  overflow-y: auto;
+  color: var(--text);
+}
+
+.activity-feed-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.activity-feed-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.activity-feed-title h2 {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.activity-feed-sub {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.activity-feed-banner {
+  padding: 9px 12px;
+  border-radius: var(--radius);
+  font-size: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  color: var(--text-2);
+}
+
+.activity-feed-banner.error {
+  border-color: color-mix(in srgb, var(--bad) 55%, var(--line));
+  color: var(--bad);
+}
+
+.activity-feed-banner.status {
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--line));
+  color: var(--ok);
+}
+
+.activity-feed-empty {
+  padding: 36px 16px;
+  text-align: center;
+  color: var(--muted);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  font-size: 12px;
+}
+
+.activity-feed-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.activity-feed-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--raised);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.activity-feed-card.reverted {
+  opacity: 0.78;
+}
+
+.activity-feed-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.activity-feed-actor {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent-text);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.activity-feed-action {
+  font-family: var(--mono);
+  color: var(--text-3);
+  font-size: 11px;
+}
+
+.activity-feed-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--chip);
+  border: 1px solid var(--line-strong);
+  color: var(--text-2);
+  font-size: 10px;
+}
+
+.activity-feed-tag.reverted {
+  color: var(--stale);
+  border-color: color-mix(in srgb, var(--stale) 45%, var(--line));
+}
+
+.activity-feed-time {
+  margin-left: auto;
+  font-family: var(--mono);
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.activity-feed-summary {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text);
+  line-height: 1.45;
+}
+
+.activity-feed-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.activity-feed-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--chip);
+  border: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-2);
+  max-width: 100%;
+}
+
+.activity-feed-chip-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-feed-chip-add {
+  color: var(--ok);
+}
+
+.activity-feed-chip-del {
+  color: var(--bad);
+}
+
+.activity-feed-chip-skip {
+  color: var(--muted);
+}
+
+.activity-feed-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.activity-feed-actions button {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+
+.activity-feed-confirm,
+.activity-feed-conflict {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  font-size: 12px;
+}
+
+.activity-feed-conflict {
+  border-color: color-mix(in srgb, var(--bad) 55%, var(--line));
+}
+
+.activity-feed-conflict-title {
+  color: var(--bad);
+  font-weight: 600;
+}
+
+.activity-feed-conflict-list {
+  margin: 0;
+  padding-left: 16px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.activity-feed-inline-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.activity-feed-inline-btns button {
+  height: 26px;
+  padding: 0 11px;
+  font-size: 11px;
+}
+
+.activity-feed-danger {
+  border-color: color-mix(in srgb, var(--bad) 65%, var(--line));
+  color: var(--bad);
+}
+
+.activity-feed-diff {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.activity-feed-diff-file {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--well);
+  overflow: hidden;
+}
+
+.activity-feed-diff-file-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.activity-feed-diff-pre {
+  margin: 0;
+  padding: 6px 0;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.activity-feed-diff-hunk {
+  padding: 2px 10px;
+  color: var(--accent-text);
+  background: var(--panel);
+}
+
+.activity-feed-diff-line {
+  padding: 0 10px;
+  white-space: pre;
+  color: var(--text-2);
+}
+
+.activity-feed-diff-line.add {
+  background: var(--add-bg);
+  color: var(--ok);
+}
+
+.activity-feed-diff-line.remove {
+  background: var(--del-bg);
+  color: var(--bad);
+}
+
+.activity-feed-diff-note {
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--stale);
+}
