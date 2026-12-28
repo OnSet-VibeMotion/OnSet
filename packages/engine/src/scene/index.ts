@@ -9,6 +9,7 @@ export * from './components';
 export * from './edits';
 export * from './failure';
 export * from './frames';
+export * from './incremental-splice';
 export * from './lease';
 export * from './live';
 export * from './motion_prompt';

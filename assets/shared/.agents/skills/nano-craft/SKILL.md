@@ -83,6 +83,16 @@ onset review findings settle qc:S1:flicker --ledger findings.json --state explai
 - Preloading unrelated stack references or duplicating `./vendor/three/three.module.js`.
 - Tight-loop polling during long renders instead of `90–120s` intervals.
 
+## Offline Render Budget (Anti-Self-Downgrade)
+
+Inspired by `thesylenus/compute-belief` (MIT / CC BY 4.0). OnSet renders are **offline headless frame-by-frame encodes**, never real-time 60fps interactive apps on an assumed integrated GPU. Never silently degrade final render quality:
+
+1. **Samples**: never slash Blender Cycles/EEVEE samples (`< 32` SPP) or disable denoising assuming CPU or integrated-GPU slowness.
+2. **MSAA & resolution**: preserve full target resolution, `antialias: true`, and `4x–8x` HDR MSAA (`createCinemaStage`); never lower pixel ratio below `1` or downsample final frames.
+3. **Shadows**: keep `shadowMap.enabled = true`, `PCFSoftShadowMap`, `>= 1024` shadow maps, and contact shadows; never disable shadows "to keep it light".
+4. **PBR & IBL**: keep `MeshPhysicalMaterial` / `enforceScenePBR` and PMREM IBL; never swap in `MeshBasicMaterial` or `MeshLambertMaterial` as a performance fallback.
+5. **Post-processing**: keep AgX/ACES tone mapping, subtle bloom, and cinematic DoF intact; use explicit `--preview` for fast drafts instead of weakening the final render path, and run `auditOfflineRenderQualitySource` to catch accidental downgrades.
+
 ## 8. Clean-Room Note
 
 All guidance here adapts single-machine low-turn workflow discipline for OnSet. Do not vendor external fonts, mocap BVH files, binary asset packs, or GPL scripts into a project or repository.
