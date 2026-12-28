@@ -80,7 +80,7 @@ test('subtitles alone are not playable, unreadable audio says so, and versioned 
   api.set('/api/script', withAudio('production/audio/voice-v00.wav'));
   rerender(<ScriptTab version={3} {...props} />);
   await waitFor(() => expect(audioElement().getAttribute('src')).toContain('voice-v00.wav'));
-  // 换了一份音频：上一份的报错清掉（清除在 effect 里，等它跑完）。
+  // 换了一份音频：上一份的报错随 audioURL 变化同步清掉。
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   HTMLMediaElement.prototype.play = () => Promise.reject(new DOMException('no supported source', 'NotSupportedError'));
   fireEvent.click(screen.getByRole('button', { name: '播放配音' }));
