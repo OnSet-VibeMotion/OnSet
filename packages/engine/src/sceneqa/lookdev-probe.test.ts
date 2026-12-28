@@ -206,4 +206,25 @@ describe('headless probe orchestration', () => {
     expect(session.evaluate.mock.calls[0]?.[0]).toContain('await __onsetSeekTo(0, 0)');
     expect(fs.existsSync(path.join(dir, 'sheet.png'))).toBe(true);
   });
+
+  it('writes unscaled <=960px tile inspection outputs when tilesDir is provided', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-lookdev-tiles-'));
+    temps.push(dir);
+    const tilesDir = path.join(dir, 'tiles');
+    const session = {
+      entry: 'index.html',
+      fps: 30,
+      captureScreenshot: vi.fn(async () => image([64, 128, 192])),
+      evaluate: vi.fn(async (expression: string) => {
+        if (expression.includes('lookdevBrowserAudit')) {
+          return { value: { found: true, meshes: [], meshCount: 0 }, errors: [] };
+        }
+        return { value: true, errors: [] };
+      }),
+    };
+    const report = await probeLookdevSession({ sceneDir: dir, tilesDir, sampleTimeSeconds: 0 }, session as never);
+    expect(report.tiles?.grid).toMatchObject({ width: 2, height: 2, total_pixels: 4 });
+    expect(report.tiles?.coverage).toMatchObject({ total_pixels: 4, seen_pixels: 0 });
+    expect(fs.existsSync(report.tiles!.tiles[0]!.path!)).toBe(true);
+  });
 });

@@ -8,6 +8,7 @@ import * as sceneqa from '@onset/engine/sceneqa';
 import { currentEnvironment } from './cli';
 import { bool, num, positiveDuration, str, timeout, withTimeoutSignal } from './ops/common';
 import { defineOp } from './ops/op';
+import { registerReviewFindingsCommands } from './review_findings_cmd';
 
 function orbitAngles(raw: string): number[] | undefined {
   const text = raw.trim();
@@ -41,6 +42,8 @@ defineOp({
     entry: { type: 'string', description: '可选的镜头目录内相对 HTML 入口' },
     before: { type: 'string', description: '之前 Lookdev JSON 报告或 PNG 截图' },
     sheet_out: { type: 'string', description: '多角度联系表 PNG 输出路径' },
+    tiles: { type: 'boolean', description: '导出无缩放 <=960px 瓦片切片并追踪像素覆盖率', default: false },
+    tiles_out: { type: 'string', description: '无缩放瓦片输出目录（设置时自动启用 --tiles）' },
     out: { type: 'string', description: '完整结构化 JSON 报告输出路径' },
     orbit_angles: { type: 'string', description: '逗号分隔的 2–16 个环绕角度，缺省每 45 度一圈' },
     width: { type: 'integer', description: '视口宽度（默认 1280）', default: 1280 },
@@ -53,6 +56,15 @@ defineOp({
   run: async (p, { out, signal }) => {
     const timeoutNs = positiveDuration(p.timeout, 'timeout');
     const aaa = bool(p.aaa);
+    const reportPath = str(p.out).trim();
+    const explicitTilesOut = str(p.tiles_out).trim();
+    const tilesDir =
+      explicitTilesOut ||
+      (bool(p.tiles)
+        ? reportPath
+          ? path.join(path.dirname(reportPath), 'lookdev-tiles')
+          : path.join(str(p.scene), 'lookdev-tiles')
+        : undefined);
     const report = await sceneqa.probeLookdev({
       sceneDir: str(p.scene),
       entry: str(p.entry) || undefined,
@@ -61,13 +73,13 @@ defineOp({
       sampleTimeSeconds: p.duration === undefined ? 0.1 : num(p.duration),
       before: str(p.before) || undefined,
       contactSheetPath: str(p.sheet_out) || undefined,
+      tilesDir,
       orbitAngles: orbitAngles(str(p.orbit_angles)),
       aaa,
       env: currentEnvironment(),
       signal: withTimeoutSignal(signal, timeoutNs),
       timeoutMs: Math.max(2000, Math.ceil(timeoutNs / 1e6)),
     });
-    const reportPath = str(p.out).trim();
     if (reportPath) {
       fs.mkdirSync(path.dirname(reportPath), { recursive: true });
       atomicWrite(reportPath, marshalIndent(report) + '\n', 0o644);
@@ -100,9 +112,16 @@ defineOp({
     out.write(`质检：${report.ok ? '通过' : '未通过'}\n`);
     if (report.before) out.write(`前后对比：${report.before.source}\n`);
     if (report.contact_sheet) out.write(`多角度联系表：${report.contact_sheet.path}\n`);
+    if (report.tiles) {
+      out.write(
+        `无缩放瓦片：${report.tiles.tiles.length} 块（${report.tiles.grid.cols}x${report.tiles.grid.rows}，max<=${report.tiles.grid.max_edge}px），` +
+          `覆盖 ${report.tiles.coverage.seen_pixels}/${report.tiles.coverage.total_pixels} px -> ${report.tiles.out_dir}\n`,
+      );
+    }
     if (reportPath) out.write(`报告：${reportPath}\n`);
     if (aaa && !report.aaaLookdev.ok) throw new Error('AAA 3D Lookdev 质检未通过；请按上述诊断修复');
     if (bool(p.strict) && !report.ok) throw new Error('3D Lookdev 质检未通过');
     return { data: report };
   },
 });
+registerReviewFindingsCommands();

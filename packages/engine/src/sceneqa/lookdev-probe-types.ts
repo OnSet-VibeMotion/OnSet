@@ -1,4 +1,5 @@
 import type { SceneSessionOptions } from './cdp_session';
+import type { TileInspectionReport } from './tile-inspect';
 
 export const LookdevProbeSchemaVersion = 1;
 
@@ -131,6 +132,7 @@ export interface LookdevReport {
   runtime: LookdevRuntime;
   warnings: string[];
   contact_sheet?: LookdevContactSheet;
+  tiles?: TileInspectionReport;
   before?: LookdevBeforeDelta;
   attribution: { lookdev: string; camera_and_shadows: string };
 }
@@ -138,6 +140,8 @@ export interface LookdevReport {
 export interface ProbeLookdevOptions extends SceneSessionOptions {
   sampleTimeSeconds?: number;
   contactSheetPath?: string;
+  tilesDir?: string;
+  tileMaxEdge?: number;
   orbitAngles?: readonly number[];
   before?: string;
   paletteSize?: number;

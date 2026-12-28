@@ -4,6 +4,9 @@
  * No upstream source was copied; this module implements the editorial contract independently.
  */
 
+import { analyzeCutGeometry } from './cut-geometry';
+import { validateMonotonicReadings } from './readings';
+
 export type PlanLintSeverity = 'FIX' | 'CONSIDER';
 
 export interface EditorialShot {
@@ -238,6 +241,26 @@ export function lintEditorialPlan(input: unknown, options: PlanLintOptions = {})
     if (expectedRatio && shot.aspectRatio && shot.aspectRatio !== expectedRatio) {
       add('FIX', 'aspect-ratio', `Shot ratio ${shot.aspectRatio} differs from plan ratio ${expectedRatio}.`, shot);
     }
+  }
+  const byId = new Map(plan.shots.map((shot) => [shot.id, shot]));
+  const staticHoldIds = new Set(findings.filter((f) => f.rule === 'static-hold' && f.shotId).map((f) => f.shotId!));
+  const cutGeo = analyzeCutGeometry(input);
+  const geoShots = new Map(cutGeo.shots.map((s) => [s.id, s]));
+  for (const flag of cutGeo.flags) {
+    const shot = flag.shotId ? byId.get(flag.shotId) : undefined;
+    if (flag.kind === 'alike') add('CONSIDER', 'cut-close-framing', flag.message, shot);
+    else if (flag.kind === 'axis') add('CONSIDER', 'cut-axis-crossed', flag.message, shot);
+    else if (flag.kind === 'out_of_frame') add('FIX', 'must-see-out-of-frame', flag.message, shot);
+    else if (flag.kind === 'static') {
+      const summary = flag.shotId ? geoShots.get(flag.shotId) : undefined;
+      if (summary?.hasGeometry && (!flag.shotId || !staticHoldIds.has(flag.shotId))) {
+        add('CONSIDER', 'cut-static-hold', flag.message, shot);
+      }
+    } else if (flag.kind === 'same_size_run') add('CONSIDER', 'same-size-run', flag.message, shot);
+  }
+  const readings = validateMonotonicReadings(input);
+  for (const violation of readings.violations) {
+    add('FIX', 'reading_back', violation.message, byId.get(violation.shotId));
   }
   const fixCount = findings.filter((f) => f.severity === 'FIX').length;
   const considerCount = findings.length - fixCount;

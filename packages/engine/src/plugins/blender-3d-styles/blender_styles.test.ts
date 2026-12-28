@@ -110,7 +110,9 @@ describe('blender-3d-styles curated MIT catalog and offline packaging', () => {
     const generated = catalog()
       .flatMap((entry) => [renderStyleMD(entry), renderSkillMD(entry)])
       .join('\n');
-    for (const text of [core, exportGuide, lookdev, generated]) expect(text).not.toContain('onset blender');
+    for (const text of [core, lookdev, generated]) expect(text).not.toContain('onset blender');
+    expect(exportGuide).toContain('nano-craft');
+    expect(exportGuide).toContain('onset blender lock');
     for (const text of [core, exportGuide]) {
       expect(text).toContain('blender-3d/template-fallback.html');
       expect(text).not.toContain('templates/template-fallback.html');

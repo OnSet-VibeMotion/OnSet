@@ -9,7 +9,27 @@
 import path from 'node:path';
 import * as filmstyle from '../filmstyle';
 import { goQuote } from '../gofmt';
+import {
+  parseCameraZone,
+  parseCompose,
+  parseMustSee,
+  parseReadings,
+  type StageCameraZone,
+  type StageComposeSpec,
+  type StageMustSeeItem,
+  type StageReadingSpec,
+} from './contract_extensions';
 
+export type {
+  StageCameraZone,
+  StageComposeKind,
+  StageComposeRelation,
+  StageComposeSpec,
+  StageMustSeeItem,
+  StageMustSeeMode,
+  StageReadingOrder,
+  StageReadingSpec,
+} from './contract_extensions';
 export { listStageFiles, loadStageContract, stageTreeSha256, validateStageDirectory } from './contract_fs';
 
 export const StageContractSchema = 1;
@@ -38,6 +58,10 @@ const knownContractKeys = new Set([
   'cameras',
   'lighting',
   'shared_runtimes',
+  'must_see',
+  'camera_zone',
+  'readings',
+  'compose',
 ]);
 
 export type Vec3 = [number, number, number];
@@ -89,6 +113,10 @@ export interface StageContract {
   cameras: StageCameraSpec[];
   lighting: StageLightingSpec;
   shared_runtimes?: filmstyle.SharedRuntimeRef[];
+  must_see?: StageMustSeeItem[];
+  camera_zone?: StageCameraZone;
+  readings?: StageReadingSpec[];
+  compose?: StageComposeSpec;
 }
 
 export function verifyStageId(id: string): void {
@@ -290,6 +318,10 @@ export function parseStageContract(raw: unknown, expectedId?: string): StageCont
       return typeof item === 'string' ? normalized.id : { id: normalized.id, to: normalized.to };
     });
   }
+  const mustSee = obj.must_see !== undefined ? parseMustSee(obj.must_see) : undefined;
+  const cameraZone = obj.camera_zone !== undefined ? parseCameraZone(obj.camera_zone) : undefined;
+  const readings = obj.readings !== undefined ? parseReadings(obj.readings) : undefined;
+  const compose = obj.compose !== undefined ? parseCompose(obj.compose) : undefined;
   return {
     schema: StageContractSchema,
     id: obj.id,
@@ -300,5 +332,9 @@ export function parseStageContract(raw: unknown, expectedId?: string): StageCont
     cameras,
     lighting,
     ...(sharedRuntimes ? { shared_runtimes: sharedRuntimes } : {}),
+    ...(mustSee ? { must_see: mustSee } : {}),
+    ...(cameraZone ? { camera_zone: cameraZone } : {}),
+    ...(readings ? { readings } : {}),
+    ...(compose ? { compose } : {}),
   };
 }
