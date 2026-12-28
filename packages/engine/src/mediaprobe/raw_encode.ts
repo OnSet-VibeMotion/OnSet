@@ -249,7 +249,7 @@ export async function encodeRawRgbaVideoFromPipe(t: Toolchain, opts: EncodeRawRg
   const crf = opts.crf ?? DefaultRawRgbaEncodeCRF;
   const preset = opts.preset ?? DefaultRawRgbaEncodePreset;
   const vflip = opts.vflip !== false;
-  const vf = `${vflip ? 'vflip,' : ''}scale=out_color_matrix=bt709:out_range=tv`;
+  const vf = `${vflip ? 'vflip,' : ''}scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv`;
   await runRawPipeEncoder(t, {
     dest: opts.dest,
     prefix: 'rawrgba-enc',
@@ -296,6 +296,10 @@ export async function encodeRawRgbaVideoFromPipe(t: Toolchain, opts: EncodeRawRg
       'bt709',
       '-color_trc',
       'bt709',
+      '-color_range',
+      'tv',
+      '-x264-params',
+      'colorprim=bt709:transfer=bt709:colormatrix=bt709:fullrange=off',
       '-an',
       '-movflags',
       '+faststart',
