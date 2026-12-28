@@ -202,6 +202,24 @@ export {
   SilenceFloorDB,
 } from './loudness';
 export type {
+  MasterPeakMeasurement,
+  MasterPeakRepairAttempt,
+  MasterPeakRepairResult,
+  MasterPeakRepairStatus,
+  RepairMasterTruePeakOptions,
+} from './master_peak_repair';
+export {
+  computeTruePeakFromFloatPcm,
+  DefaultMasterPeakCeilingDbtp,
+  DefaultRepairAudioBitrate,
+  MasterPeakMarginDb,
+  MaxMasterPeakAttenuationDb,
+  MaxMasterPeakRepairAttempts,
+  measureMasterTruePeak,
+  reencodeAudioAttenuated,
+  repairMasterTruePeak,
+} from './master_peak_repair';
+export type {
   Audio,
   AudioStream,
   ExtractedFrame,

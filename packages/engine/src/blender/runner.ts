@@ -14,6 +14,8 @@ export interface RunBlenderOptions extends Omit<DetectBlenderOptions, 'execFileF
   script?: string;
   tool?: string;
   blend?: string;
+  /** Default true when opening a .blend file; set false only to explicitly opt out of --disable-autoexec. */
+  disableAutoexec?: boolean;
   empty?: boolean;
   save?: string;
   requirePass?: boolean;
@@ -106,7 +108,10 @@ function scriptInvocation(
   script: string,
 ): { file: string; args: string[] } {
   const args = ['--background', '--factory-startup'];
-  if (opts.blend) args.push(existingFile(opts.blend, '--blend', '.blend'));
+  if (opts.blend) {
+    if (opts.disableAutoexec !== false) args.push('--disable-autoexec');
+    args.push(existingFile(opts.blend, '--blend', '.blend'));
+  }
   args.push('--python-exit-code', '1', '--python', script, '--');
   if (opts.tool) {
     args.push('--tool', opts.tool);

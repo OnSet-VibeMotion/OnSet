@@ -3,6 +3,13 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { measurePcm16Metrics } from '@onset/engine/baseassets';
+import {
+  type FoleyRenderReport,
+  loadFoleyPack,
+  type RenderFoleyBedResult,
+  replaceFoleyEventsEnergyMatched,
+} from '@onset/engine/foley';
 import { atomicWrite } from '@onset/engine/fsutil';
 import { marshalIndent } from '@onset/engine/gojson';
 import type { LaunchCuesSummary } from '@onset/engine/launch';
@@ -126,4 +133,48 @@ export function upsertBedCue(
   sheet.cues = cues;
   fs.mkdirSync(path.dirname(sheetPath), { recursive: true });
   atomicWrite(sheetPath, `${marshalIndent(sheet, '  ', false)}\n`, 0o644);
+}
+
+/** 可选加载本地 CC0 foley pack，按各事件区间声道能量等比替换为真实干声并回写报告指标。 */
+export function applyFoleyPackSwap(
+  packPath: string,
+  rendered: RenderFoleyBedResult,
+): {
+  wav: Buffer;
+  report: FoleyRenderReport & { foley_pack?: Record<string, unknown> };
+  summary: Record<string, unknown>;
+} {
+  const pack = loadFoleyPack(packPath);
+  const active = rendered.report.events
+    .filter((ev) => ev.status === 'rendered')
+    .sort((a, b) => a.start_sample - b.start_sample);
+  const swapEvents = active.map((ev) => {
+    const chosen = ev.foley_id ?? (ev.id && pack.items.has(ev.id) ? ev.id : null);
+    return { start_sample: ev.start_sample, foley_id: chosen, event_id: ev.id };
+  });
+  const replaced = replaceFoleyEventsEnergyMatched(rendered.foleyWav, swapEvents, pack);
+  const metrics = measurePcm16Metrics(replaced.wav);
+  const packMeta = {
+    manifest_path: pack.manifest_path,
+    manifest_sha256: pack.manifest_sha256,
+    replaced_count: replaced.replaced_count,
+    control_sha256: replaced.control_sha256,
+    output_sha256: replaced.sha256,
+    edits: replaced.edits,
+    comparison: replaced.comparison,
+  };
+  return {
+    wav: replaced.wav,
+    report: {
+      ...rendered.report,
+      sha256: replaced.sha256,
+      foley_sha256: replaced.sha256,
+      foley_bytes: replaced.wav.length,
+      foley_metrics: metrics,
+      true_peak_dbtp: metrics.true_peak_dbtp,
+      dc_offset: metrics.dc_offset,
+      foley_pack: packMeta,
+    },
+    summary: packMeta,
+  };
 }

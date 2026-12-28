@@ -83,9 +83,36 @@ describe('secure built-in and user-script execution', () => {
       }),
     );
     expect(result.ok).toBe(true);
-    expect(seen).toContain(blend);
+    const blendIdx = seen.indexOf(blend);
+    expect(blendIdx).toBeGreaterThan(0);
+    expect(seen[blendIdx - 1]).toBe('--disable-autoexec');
     expect(seen.slice(-3)).toEqual(['--', '--flag', 'value with spaces']);
     expect(fs.existsSync(generated)).toBe(false);
+  });
+
+  it('allows explicit opt-out from --disable-autoexec when opening a .blend', async () => {
+    const root = tempDir();
+    const script = path.join(root, 'custom.py');
+    const blend = path.join(root, 'input.blend');
+    fs.writeFileSync(script, 'print("hello")');
+    fs.writeFileSync(blend, 'blend');
+    let seen: readonly string[] = [];
+    const result = await runBlender(
+      options({
+        script,
+        tool: undefined,
+        empty: false,
+        blend,
+        disableAutoexec: false,
+        execFileFn: async (_file, args) => {
+          seen = args;
+          return { stdout: json({ ok: true }), stderr: '' };
+        },
+      }),
+    );
+    expect(result.ok).toBe(true);
+    expect(seen).toContain(blend);
+    expect(seen).not.toContain('--disable-autoexec');
   });
 
   it('ships all three real built-in Python tools', () => {

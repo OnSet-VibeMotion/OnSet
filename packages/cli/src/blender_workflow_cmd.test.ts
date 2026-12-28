@@ -14,6 +14,7 @@ const opNames = [
   'blender_views',
   'blender_dream_loop_init',
   'blender_dream_loop_eval',
+  'blender_lock',
 ];
 async function runJson(args: string[]): Promise<{ code: number; body: any; err: string }> {
   const out = new OutBuffer();
@@ -109,5 +110,35 @@ describe('Wave 17A Blender workflow CLI and +0 B compact core', () => {
       status: 'active',
     });
     expect(fs.existsSync(path.join(session, 'dream-loop.json'))).toBe(true);
+  });
+
+  it('returns structured unavailable JSON for blender lock when Blender is absent', async () => {
+    const root = tempDir();
+    const blend = path.join(root, 'shot.blend');
+    const contract = path.join(root, 'shot.json');
+    fs.writeFileSync(blend, 'immutable blend');
+    fs.writeFileSync(contract, JSON.stringify({ shot_id: 'S01', frames: 24, fps: 24, resolution: [128, 128] }));
+    setenv('BLENDER_EXE', path.join(root, 'missing-blender'));
+    setenv('PATH', '');
+    setenv('HOME', root);
+    const result = await runJson([
+      'blender',
+      'lock',
+      blend,
+      '--contract',
+      contract,
+      '--out',
+      path.join(root, 'lock'),
+      '--budget-s',
+      '60',
+    ]);
+    expect(result.code, result.err).toBe(0);
+    expect(result.body.data).toMatchObject({
+      ok: true,
+      installed: false,
+      available: false,
+      planned_crops: ['crop_c.png', 'crop_l.png', 'crop_r.png', 'crop_s.png', 'crop_b.png'],
+    });
+    expect(fs.readFileSync(blend, 'utf8')).toBe('immutable blend');
   });
 });

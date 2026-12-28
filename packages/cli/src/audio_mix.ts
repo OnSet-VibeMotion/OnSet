@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as brandbumper from '@onset/engine/brandbumper';
@@ -8,26 +7,17 @@ import { atomicWrite } from '@onset/engine/fsutil';
 import { goRound } from '@onset/engine/gofmt';
 import { marshal, marshalIndent } from '@onset/engine/gojson';
 import { lockFile } from '@onset/engine/hyperframes';
-import {
-  AudioPresent,
-  decodedSamples,
-  MixOutputs,
-  MixSampleRate,
-  mixProgram,
-  newToolchain,
-  patchVoice,
-} from '@onset/engine/mediaprobe';
+import { MixOutputs, MixSampleRate, mixProgram, newToolchain, patchVoice } from '@onset/engine/mediaprobe';
 import { rejectSymlinkPath } from '@onset/engine/project';
 import { audioTargetsOf, canvasOf, contained } from '@onset/engine/scene';
 import { sha256File } from '@onset/engine/toolinstall';
 import { asObject, expectFrame, inputFile, readMixCues, readProjectJSON } from './audio_mix_cues';
-import { MixDspCliParams, resolveMixDspOptions } from './audio_mix_dsp';
-import { publishAudioMixOutputs } from './audio_mix_publish';
+import { buildMixSignature, MixDspCliParams, maybeRepairCandidatePeak, resolveMixDspOptions } from './audio_mix_dsp';
+import { publishAudioMixOutputs, stitchAndVerifyBrandedCandidate } from './audio_mix_publish';
 import { bool, projectRoot, str } from './ops/common';
 import { defineOp } from './ops/op';
 
 const outputNames = [...MixOutputs, 'machine-qc.json'] as const;
-const hash = (value: unknown) => crypto.createHash('sha256').update(marshal(value)).digest('hex');
 
 defineOp({
   name: 'audio_mix',
@@ -101,31 +91,21 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
       const bumpers = config.resolveBrandBumpers(root, env);
       const brandIdentity = bumpers.brandIntro || bumpers.brandOutro ? config.resolveBrandIdentity(root, env) : null;
       const customBrand = brandIdentity ? brandbumper.resolveCustomBrandAsset(brandIdentity, root) : undefined;
-      const signature = hash({
-        recipe: 2,
+      const effectiveTruePeakMax = dsp.ceilingDbtp ?? truePeakMax;
+      const signature = buildMixSignature({
         primaryMusic: !!primaryMusic,
         fps,
         frames,
         integratedLUFS,
         loudnessTolerance,
-        truePeakMax,
+        truePeakMax: effectiveTruePeakMax,
         allowCueClip,
         cues,
-        ...dsp.signaturePart,
+        signaturePart: dsp.signaturePart,
         sourceHashes,
-        ...(bumpers.brandIntro ? { brandIntro: true } : {}),
-        ...(bumpers.brandOutro ? { brandOutro: true } : {}),
-        ...(customBrand
-          ? {
-              customBrand: {
-                logoKind: customBrand.logoKind,
-                logoSha256: customBrand.logoSha256,
-                title: customBrand.title,
-                tagline: customBrand.tagline,
-                accent: customBrand.accentExplicit ? customBrand.accentColor : '',
-              },
-            }
-          : {}),
+        brandIntro: bumpers.brandIntro,
+        brandOutro: bumpers.brandOutro,
+        customBrand,
       });
       const receipt = path.join(audio, 'machine-qc.json');
       const data = {
@@ -172,7 +152,7 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
           cues,
           integratedLUFS,
           loudnessTolerance,
-          truePeakMax,
+          truePeakMax: effectiveTruePeakMax,
           allowCueClip,
           room: dsp.room,
           duckEvents: dsp.duckEvents,
@@ -180,6 +160,10 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
           seamAudioBridge: dsp.seamAudioBridge,
           signal,
         });
+        const workCandidate = path.join(work, 'candidate.mp4');
+        let peakRepair = dsp.fixTruePeak
+          ? await maybeRepairCandidatePeak(toolchain, workCandidate, effectiveTruePeakMax, report, signal)
+          : undefined;
         if (!report.ok) {
           atomicWrite(
             path.join(work, 'machine-qc.json'),
@@ -191,80 +175,31 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
           );
           throw new Error(report.problems.join('；'));
         }
-        const workCandidate = path.join(work, 'candidate.mp4');
         const workCleanCopy = path.join(work, 'candidate.clean.mp4');
         let finalQcRecord: Record<string, unknown> = { ...report };
         let stitched: brandbumper.StitchBumpersResult | null = null;
         if (bumpers.brandIntro || bumpers.brandOutro) {
           // 先在工作目录完成品牌拼接并对最终候选执行真实成片校验，全部通过后再原子发布，避免半发布状态。
-          fs.copyFileSync(workCandidate, workCleanCopy, fs.constants.COPYFILE_FICLONE);
-          const workBranded = path.join(work, 'candidate.branded.mp4');
-          stitched = await brandbumper.stitchVideoWithBumpers({
-            mainVideo: workCleanCopy,
-            dest: workBranded,
+          const branded = await stitchAndVerifyBrandedCandidate({
+            toolchain,
+            work,
+            workCandidate,
+            workCleanCopy,
+            fps,
+            effectiveTruePeakMax,
+            fixTruePeak: dsp.fixTruePeak,
             brandIntro: bumpers.brandIntro,
             brandOutro: bumpers.brandOutro,
-            ...(customBrand ? { customBrand } : {}),
+            customBrand,
             env,
-            toolchain,
+            signature,
+            report,
+            hashes,
             signal,
           });
-          const totalFrames = stitched.totalFrames;
-          const totalSamples = goRound((totalFrames / fps) * MixSampleRate);
-          const verified = toolchain.verify(workBranded, {
-            spec: {
-              fps,
-              frames: totalFrames,
-              durationSeconds: totalFrames / fps,
-              tolerance: 1 / fps,
-              audio: AudioPresent,
-              sampleRate: MixSampleRate,
-              channels: 2,
-            },
-            exactFrames: true,
-            decode: true,
-          });
-          const decodedCount = await decodedSamples(toolchain, workBranded, signal);
-          const finalLoudness = toolchain.measureProgramLoudness(workBranded);
-          const finalProblems = [...verified.problems];
-          if (decodedCount < totalSamples || decodedCount - totalSamples >= 2048) {
-            finalProblems.push(`品牌拼接后解码采样数不符：期望 ${totalSamples}，实际 ${decodedCount}`);
-          }
-          if (finalLoudness.true_peak_dbtp > truePeakMax) {
-            finalProblems.push(`品牌拼接后真峰超标：${finalLoudness.true_peak_dbtp} dBTP`);
-          }
-          fs.renameSync(workBranded, workCandidate);
-          finalQcRecord = {
-            ...report,
-            ...finalLoudness,
-            ok: finalProblems.length === 0,
-            problems: finalProblems,
-            total_frames: totalFrames,
-            target_samples_per_channel: totalSamples,
-            decoded_samples_per_channel: decodedCount,
-            brand_intro: bumpers.brandIntro,
-            brand_outro: bumpers.brandOutro,
-            intro_frames: stitched.introFrames,
-            outro_frames: stitched.outroFrames,
-            program_qc: {
-              total_frames: report.total_frames,
-              target_samples_per_channel: report.target_samples_per_channel,
-              decoded_samples_per_channel: report.decoded_samples_per_channel,
-              integrated_lufs: report.integrated_lufs,
-              true_peak_dbtp: report.true_peak_dbtp,
-            },
-          };
-          if (finalProblems.length > 0) {
-            atomicWrite(
-              path.join(work, 'machine-qc.json'),
-              marshalIndent({
-                ...finalQcRecord,
-                signature,
-                outputs: await hashes(MixOutputs.map((name) => path.join(work, name))),
-              }) + '\n',
-            );
-            throw new Error(finalProblems.join('；'));
-          }
+          stitched = branded.stitched;
+          finalQcRecord = branded.finalQcRecord;
+          if (branded.peakRepair) peakRepair = branded.peakRepair;
         }
         const outputHashes = await hashes(MixOutputs.map((name) => path.join(work, name)));
         const sourceVideoSha = sourceHashes[inputs.indexOf(video)];
@@ -310,6 +245,11 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
           );
         }
         for (const hint of report.hints) out.write(`提示：${hint}\n`);
+        if (peakRepair?.repaired) {
+          out.write(
+            `已自动修整编码后真峰：${peakRepair.initial_true_peak_dbtp} → ${peakRepair.final_true_peak_dbtp} dBTP（-${peakRepair.total_attenuation_db} dB，-c:v copy）\n`,
+          );
+        }
         out.write('已输出 production/audio/candidate.mp4，编码后真峰与采样数校验通过\n');
         fs.rmSync(work, { recursive: true, force: true });
         return {
@@ -319,6 +259,7 @@ cue sheet：{"schema":1,"cues":[{"kind":"music","asset":"assets/music.wav","star
             ...(report.room_preset ? { room_preset: report.room_preset } : {}),
             ...(report.duck_event_count !== undefined ? { duck_event_count: report.duck_event_count } : {}),
             ...(report.audio_bridges ? { audio_bridges: report.audio_bridges } : {}),
+            ...(peakRepair ? { peak_repair: peakRepair } : {}),
             reused: false,
             ...(report.clamped_cues.length > 0 ? { clamped_cues: report.clamped_cues } : {}),
           },

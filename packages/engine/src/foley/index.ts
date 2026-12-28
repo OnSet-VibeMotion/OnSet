@@ -64,6 +64,19 @@ export {
   readDuckEventsFile,
 } from './ducking';
 export {
+  DefaultMaxFoleyPackBytes,
+  type FoleyBandShare,
+  type FoleyIntervalMetrics,
+  type FoleyPackItem,
+  type FoleyReplaceResult,
+  type FoleySwapEdit,
+  type FoleySwapEvent,
+  loadFoleyPack,
+  RequiredFoleyPackSampleRate,
+  replaceFoleyEventsEnergyMatched,
+  type ValidatedFoleyPack,
+} from './foley_replace';
+export {
   DefaultFoleyLoudnessToleranceLU,
   DefaultFoleyTargetLUFS,
   type FoleyLoudnessEvaluation,
@@ -134,6 +147,39 @@ export {
   type ZzfxShapeName,
   type ZzfxWaveShape,
 } from './schema';
+export {
+  type AudibilityEntry,
+  assertFiniteNonClippingSamples,
+  auditSoundMix,
+  DefaultAudibilityFloorDb,
+  DefaultGrainSimilarityThreshold,
+  DefaultSoundAuditSampleRate,
+  type DoubleRunDeterminismReport,
+  detectAudioOnsetsEnergy,
+  detectLoopRepetition,
+  detectRepeatedGrains,
+  encodePcm16Int16Wav,
+  type LoopRepetitionReport,
+  type ParsedPcm16Wav,
+  parsePcm16Wav,
+  type RepeatedGrainPair,
+  type RepeatedGrainReport,
+  readPcm16Wav,
+  type SampleSanityReport,
+  type SoundMixAuditOptions,
+  type SoundMixAuditReport,
+  type StemMixInput,
+  type TrackSumCheckResult,
+  verifyDoubleRunDeterminism,
+  verifyTrackSumEqualsMix,
+} from './sound_audit';
+export {
+  type RenderSoundSheetOptions,
+  renderSoundSheetPng,
+  type SoundSheetEventMarker,
+  type SoundSheetRenderResult,
+  writeSoundSheetPng,
+} from './sound_sheet';
 export {
   computeTelemetryModulation,
   parseTelemetryTrack,

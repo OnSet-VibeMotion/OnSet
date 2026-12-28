@@ -71,6 +71,7 @@ export interface FoleyEventTrace {
   scene_id: string;
   index: number;
   id?: string;
+  foley_id?: string;
   preset: FoleyPresetId;
   local_frame: number;
   global_frame: number;
@@ -224,6 +225,7 @@ export function renderFoleyBed(opts: RenderFoleyBedOptions): RenderFoleyBedResul
         scene_id: scene.scene_id,
         index: idx,
         ...(ev.id ? { id: ev.id } : {}),
+        ...(ev.foley_id ? { foley_id: ev.foley_id } : {}),
         preset: ev.preset,
         local_frame: localFrame,
         global_frame: globalFrame,

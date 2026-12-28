@@ -4,6 +4,7 @@
  * - 同步支持 cue-sheet.json 顶层可选字段 room / duck_events / duck_db，供 MCP 与自动化管线零成本配置；
  * - 支持 duck_events="auto" 自动从 foley-report.json 与非音床 SFX cue 提取精准闪避事件。
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -21,13 +22,20 @@ import {
   type SeamAudioBridgeMode,
   SeamAudioBridgeModes,
 } from '@onset/engine/foley';
-import { type MixCue, MixSampleRate } from '@onset/engine/mediaprobe';
+import { marshal } from '@onset/engine/gojson';
+import {
+  type MasterPeakRepairResult,
+  type MixCue,
+  MixSampleRate,
+  repairMasterTruePeak,
+  type Toolchain,
+} from '@onset/engine/mediaprobe';
 import { rejectSymlinkPath } from '@onset/engine/project';
 import { asObject, inputFile, readProjectJSON } from './audio_mix_cues';
-import { num, str } from './ops/common';
+import { bool, num, str } from './ops/common';
 import { isParamProvided, ParamError, type ParamSpec, type ParamValues } from './ops/op';
 
-/** 挂在 audio_mix 上的 CLI 专用混响/闪避参数（cliOnly: true，严格保证紧凑 MCP Schema +0 B）。 */
+/** 挂在 audio_mix 上的 CLI 专用混响/闪避/真峰修整参数（cliOnly: true，严格保证紧凑 MCP Schema +0 B）。 */
 export const MixDspCliParams: Record<string, ParamSpec> = {
   room: {
     type: 'string',
@@ -51,6 +59,16 @@ export const MixDspCliParams: Record<string, ParamSpec> = {
     cliOnly: true,
     description: '电影级 J-Cut / L-Cut 氛围拟音音床音频桥接（auto/j-cut/l-cut/off，人声零重叠）',
   },
+  fix_true_peak: {
+    type: 'boolean',
+    cliOnly: true,
+    description: '编码后实测真峰超标时启用有界仅音轨衰减自动修整（-c:v copy，最多 2 次、累计 ≤ 3.0 dB）',
+  },
+  ceiling_dbtp: {
+    type: 'number',
+    cliOnly: true,
+    description: '覆盖编码后真峰上限（dBTP，范围 -36..0，默认沿用 frame.md 或 -1.0）',
+  },
 };
 
 export interface ResolvedMixDsp {
@@ -58,6 +76,8 @@ export interface ResolvedMixDsp {
   duckEvents: DuckEvent[];
   duckOptions?: DuckEnvelopeOptions;
   seamAudioBridge: SeamAudioBridgeMode;
+  fixTruePeak: boolean;
+  ceilingDbtp?: number;
   signaturePart: Record<string, unknown>;
 }
 
@@ -194,12 +214,96 @@ export function resolveMixDspOptions(
     seamAudioBridge = bridgeRaw;
   }
   const hasMultiBed = cues.filter((c) => c.kind === 'sfx' && c.isBed === true).length >= 2;
+  const fixTruePeak = isParamProvided(params, 'fix_true_peak') ? bool(params.fix_true_peak) : false;
+  let ceilingDbtp: number | undefined;
+  if (isParamProvided(params, 'ceiling_dbtp')) {
+    ceilingDbtp = num(params.ceiling_dbtp);
+    if (!Number.isFinite(ceilingDbtp) || ceilingDbtp < -36 || ceilingDbtp > 0) {
+      throw new ParamError('ceiling_dbtp 必须在 [-36, 0] 范围内');
+    }
+  }
 
   const signaturePart: Record<string, unknown> = {
     ...(room ? { room } : {}),
     ...(duckEvents.length > 0 ? { duckSource, duckEvents, ...(duckOptions ? { duckOptions } : {}) } : {}),
     ...(hasMultiBed ? { seamAudioBridge } : {}),
+    ...(fixTruePeak ? { fixTruePeak: true } : {}),
+    ...(ceilingDbtp !== undefined ? { ceilingDbtp } : {}),
   };
 
-  return { room, duckEvents, duckOptions, seamAudioBridge, signaturePart };
+  return { room, duckEvents, duckOptions, seamAudioBridge, fixTruePeak, ceilingDbtp, signaturePart };
+}
+
+export function buildAudioMixSignature(payload: Record<string, unknown>): string {
+  return crypto.createHash('sha256').update(marshal(payload)).digest('hex');
+}
+
+export function buildMixSignature(args: {
+  primaryMusic: boolean;
+  fps: number;
+  frames: number;
+  integratedLUFS: number;
+  loudnessTolerance: number;
+  truePeakMax: number;
+  allowCueClip: boolean;
+  cues: readonly MixCue[];
+  signaturePart: Record<string, unknown>;
+  sourceHashes: readonly string[];
+  brandIntro: boolean;
+  brandOutro: boolean;
+  customBrand?: {
+    logoKind: string;
+    logoSha256: string;
+    title: string;
+    tagline: string;
+    accentExplicit: boolean;
+    accentColor: string;
+  };
+}): string {
+  return buildAudioMixSignature({
+    recipe: 2,
+    primaryMusic: args.primaryMusic,
+    fps: args.fps,
+    frames: args.frames,
+    integratedLUFS: args.integratedLUFS,
+    loudnessTolerance: args.loudnessTolerance,
+    truePeakMax: args.truePeakMax,
+    allowCueClip: args.allowCueClip,
+    cues: args.cues,
+    ...args.signaturePart,
+    sourceHashes: args.sourceHashes,
+    ...(args.brandIntro ? { brandIntro: true } : {}),
+    ...(args.brandOutro ? { brandOutro: true } : {}),
+    ...(args.customBrand
+      ? {
+          customBrand: {
+            logoKind: args.customBrand.logoKind,
+            logoSha256: args.customBrand.logoSha256,
+            title: args.customBrand.title,
+            tagline: args.customBrand.tagline,
+            accent: args.customBrand.accentExplicit ? args.customBrand.accentColor : '',
+          },
+        }
+      : {}),
+  });
+}
+
+/** 若启用 --fix-true-peak，对编码后候选成片执行有界仅音轨真峰自动修整并回写 QC 记录。 */
+export async function maybeRepairCandidatePeak(
+  toolchain: Toolchain,
+  candidatePath: string,
+  ceilingDbtp: number,
+  qcRecord: { ok: boolean; problems: string[]; true_peak_dbtp: number; peak_repair?: MasterPeakRepairResult },
+  signal?: AbortSignal,
+): Promise<MasterPeakRepairResult> {
+  const repair = await repairMasterTruePeak(toolchain, candidatePath, { ceilingDbtp, signal });
+  qcRecord.peak_repair = repair;
+  if (repair.repaired) qcRecord.true_peak_dbtp = repair.final_true_peak_dbtp;
+  if (repair.ok) {
+    qcRecord.problems = qcRecord.problems.filter((msg) => !msg.includes('真峰超标'));
+  } else if (!qcRecord.problems.some((msg) => msg.includes('真峰超标'))) {
+    qcRecord.problems.push(`编码后真峰超标：${repair.final_true_peak_dbtp} dBTP（${repair.status}）`);
+  }
+  qcRecord.ok = qcRecord.problems.length === 0;
+  return repair;
 }

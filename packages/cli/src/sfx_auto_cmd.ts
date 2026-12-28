@@ -8,10 +8,11 @@ import {
   isAutoFoleyPalette,
   renderAutoFoley,
   verifyMotionAudioSync,
+  writeSoundSheetPng,
 } from '@onset/engine/foley';
 import { formatFixed } from '@onset/engine/gofmt';
 import { marshalIndent } from '@onset/engine/gojson';
-import { newToolchain } from '@onset/engine/mediaprobe';
+import { decodeStereoFloat32PCM, newToolchain } from '@onset/engine/mediaprobe';
 import { currentEnvironment } from './cli';
 import { num, str } from './ops/common';
 import { defineOp, isParamProvided, ParamError } from './ops/op';
@@ -232,30 +233,62 @@ defineOp({
     video: { type: 'string', description: '用于提取视觉运动峰的视频文件', required: true, positional: 0 },
     audio: { type: 'string', description: '可选：独立音轨；省略时使用视频内第一音轨' },
     tolerance_ms: { type: 'number', description: '每个匹配事件的绝对偏移容差（默认 50ms）', default: 50 },
+    sheet: {
+      type: 'string',
+      description: '可选：输出纯 Node 视觉声谱图 PNG（20Hz-20kHz 频谱、事件/瞬态、立体声声像与削波标注）',
+    },
   },
   run: async (p, { out, signal }) => {
     const video = requiredFile(p.video, '输入视频');
     const audioRaw = str(p.audio).trim();
     const audio = audioRaw ? requiredFile(audioRaw, '音轨') : undefined;
+    const sheetRaw = str(p.sheet).trim();
+    const sheetPath = sheetRaw ? outputFile(sheetRaw, 'sound-sheet.png') : undefined;
+    if (sheetPath) rejectPathConflicts(video, [['声谱图', sheetPath]]);
     const toleranceMs = isParamProvided(p, 'tolerance_ms') ? num(p.tolerance_ms) : 50;
     if (!Number.isFinite(toleranceMs) || toleranceMs <= 0 || toleranceMs > 140)
       throw new ParamError('tolerance_ms 必须在 (0, 140] 之间');
-    const report = await verifyMotionAudioSync(newToolchain(currentEnvironment()), video, {
+    const toolchain = newToolchain(currentEnvironment());
+    const report = await verifyMotionAudioSync(toolchain, video, {
       audio,
       toleranceMs,
       signal,
     });
     signal.throwIfAborted();
+    let sheetInfo: { path: string; width: number; height: number; clipping_samples: number } | undefined;
+    if (sheetPath) {
+      const targetAudio = audio ?? video;
+      const expectedSamples = Math.max(1, Math.round(report.duration_seconds * report.sample_rate));
+      const stereo = await decodeStereoFloat32PCM(toolchain, targetAudio, expectedSamples, signal);
+      const rendered = writeSoundSheetPng(sheetPath, {
+        left: stereo[0],
+        right: stereo[1],
+        sampleRate: report.sample_rate,
+        title: path.basename(targetAudio),
+        events: report.matches.map((m) => ({
+          time_s: m.motion_time_ms / 1000,
+          matched: m.status === 'matched',
+        })),
+        onsetsSeconds: report.audio_transients.map((t) => t.time_ms / 1000),
+      });
+      sheetInfo = {
+        path: sheetPath,
+        width: rendered.width,
+        height: rendered.height,
+        clipping_samples: rendered.clipping_samples,
+      };
+    }
     out.write(
       `音画同步：${report.sync.matched_events}/${report.matches.length} 匹配，平均偏移 ${report.sync.mean_offset_ms ?? 'N/A'}ms，P95 ${report.sync.p95_abs_offset_ms ?? 'N/A'}ms\n`,
     );
     out.write(
       `响度 ${formatFixed(report.integrated_lufs, 2)} LUFS，真峰 ${formatFixed(report.true_peak_dbtp, 2)} dBTP，${report.sync.passed ? '通过' : '未通过'} ${toleranceMs}ms 容差\n`,
     );
+    if (sheetInfo) out.write(`声谱图：${sheetInfo.path}（${sheetInfo.width}x${sheetInfo.height}）\n`);
     for (const match of report.matches)
       out.write(
         `  帧 ${match.motion_frame}：${match.offset_ms === null ? '未匹配' : `${match.offset_ms >= 0 ? '+' : ''}${match.offset_ms}ms`}\n`,
       );
-    return { data: report };
+    return { data: sheetInfo ? { ...report, sheet: sheetInfo } : report };
   },
 });

@@ -94,6 +94,7 @@ export interface SfxAmbienceConfig {
 
 export interface SfxEvent {
   id?: string;
+  foley_id?: string;
   frame?: number;
   time_s?: number;
   preset: FoleyPresetId;
@@ -122,6 +123,7 @@ const AmbiencePresetSet = new Set<string>(AmbiencePresetIds);
 const AllowedDocKeys = new Set(['schema', 'scene_id', 'ambience', 'telemetry', 'events']);
 const AllowedEventKeys = new Set([
   'id',
+  'foley_id',
   'frame',
   'time_s',
   'preset',
@@ -285,6 +287,12 @@ function parseEvent(raw: unknown, label: string): SfxEvent {
       throw new Error(`${label}.id 必须是非空字符串`);
     }
     out.id = obj.id;
+  }
+  if (obj.foley_id !== undefined) {
+    if (typeof obj.foley_id !== 'string' || obj.foley_id.trim() === '') {
+      throw new Error(`${label}.foley_id 必须是非空字符串`);
+    }
+    out.foley_id = obj.foley_id.trim();
   }
   if (hasFrame) out.frame = expectSafeInt(obj.frame, `${label}.frame`, 0);
   if (hasTime) out.time_s = expectFiniteRange(obj.time_s, `${label}.time_s`, 0, 86_400);
