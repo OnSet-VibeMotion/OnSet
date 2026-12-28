@@ -51,18 +51,20 @@ export function ScriptTab({ version, busy, onQuick, onFile, onAttach }: Props) {
   const [audioSeconds, setAudioSeconds] = useState(0);
   const [audioError, setAudioError] = useState('');
   const audioURL = script?.voice ? rawURL(script.voice.path, script.voice.version) : '';
+  // Synchronously reset playback state on URL changes so no deferred passive effect can overwrite seeking/timeUpdate.
+  const [prevAudioURL, setPrevAudioURL] = useState(audioURL);
+  if (prevAudioURL !== audioURL) {
+    setPrevAudioURL(audioURL);
+    setPlaying(false);
+    setTime(-1);
+    setAudioSeconds(0);
+    setAudioError('');
+  }
   const timedBlocks = useMemo(() => {
     if (!script?.blocks || script.dialogue || !script.voice || script.voice.timing !== 'estimated')
       return script?.blocks;
     return estimateScriptTiming(script.blocks, audioSeconds || script.voice?.seconds || 0);
   }, [script, audioSeconds]);
-
-  useEffect(() => {
-    setPlaying(false);
-    setTime(-1);
-    setAudioSeconds(0);
-    setAudioError('');
-  }, [audioURL]);
 
   useEffect(() => {
     if (!playing) return;

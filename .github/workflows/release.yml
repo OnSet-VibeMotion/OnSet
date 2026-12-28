@@ -5,19 +5,17 @@ on:
   workflow_dispatch:
   push:
     tags: ['v*']
-  release:
-    types: [published]
 
-# Tag pushes and manually published Releases share one publication queue.
+# Serialize runs per tag so manual retries or concurrent pushes never race.
 concurrency:
-  group: release-${{ github.event.release.tag_name || github.ref_name }}
+  group: release-${{ github.ref_name }}
   cancel-in-progress: false
 
 permissions:
   contents: read
 
 env:
-  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && format('v0.0.0-test.{0}', github.run_number) || github.event.release.tag_name || github.ref_name }}
+  RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && format('v0.0.0-test.{0}', github.run_number) || github.ref_name }}
 
 jobs:
   package:

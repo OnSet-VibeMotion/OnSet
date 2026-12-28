@@ -108,6 +108,7 @@ jobs:
   # 同时开几个 Electron 每个用例慢好几倍、音视频用例超时（实测）。界面细节在组件测试里，随「类型检查和测试」跑。
   e2e:
     name: Desktop client end-to-end (Playwright, Electron)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v6

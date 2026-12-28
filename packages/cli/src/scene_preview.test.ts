@@ -1,13 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { expect, it } from 'vitest';
 import * as hyperframes from '@onset/engine/hyperframes';
 import { fakeCLI } from '@onset/engine/hyperframes/hftest';
-import { runIn, setenv, tempDir } from './testutil';
+import { expect, it } from 'vitest';
+import { hasFfmpeg, runIn, setenv, tempDir } from './testutil';
 
 function fixture() {
   const dir = tempDir();
-  fs.writeFileSync(path.join(dir, 'scene.json'), '{"id":"one","duration_seconds":1,"output":"one.mp4","transcript":"transcript.srt","text":"内容"}');
+  fs.writeFileSync(
+    path.join(dir, 'scene.json'),
+    '{"id":"one","duration_seconds":1,"output":"one.mp4","transcript":"transcript.srt","text":"内容"}',
+  );
   fs.writeFileSync(path.join(dir, 'transcript.srt'), '1\n00:00:00,000 --> 00:00:01,000\n内容\n');
   fs.writeFileSync(path.join(dir, 'frame.md'), '---\ncanvas:\n  width_px: 320\n  height_px: 240\n  fps: 30\n---\n');
   fs.writeFileSync(path.join(dir, 'index.html'), '<html></html>');
@@ -15,7 +18,9 @@ function fixture() {
   fakeCLI(cli);
   const script = path.join(cli, 'node_modules', 'hyperframes', 'cli.cjs');
   fs.mkdirSync(path.dirname(script), { recursive: true });
-  fs.writeFileSync(script, `
+  fs.writeFileSync(
+    script,
+    `
 const fs = require('node:fs');
 const path = require('node:path');
 const args = process.argv.slice(2);
@@ -38,9 +43,12 @@ if (args[0] === 'check') {
   });
   fs.writeFileSync(sheet, 'sheet');
   console.log(JSON.stringify({ ok: true, contactSheets: [sheet], frames }));
-}`);
+}`,
+  );
   if (process.platform !== 'win32') {
-    fs.writeFileSync(hyperframes.cliBinary(cli), `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, { mode: 0o755 });
+    fs.writeFileSync(hyperframes.cliBinary(cli), `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, {
+      mode: 0o755,
+    });
   }
   setenv(hyperframes.CLIDirEnv, cli);
   return dir;
@@ -54,7 +62,9 @@ it('checks once and generates one contact sheet for exact integer frames', async
   expect(out).toContain('0, 12, 29');
   const [check, snapshot] = commands(dir);
   expect(check.slice(0, 2)).toEqual(['check', '--json']);
-  expect(snapshot).toEqual(expect.arrayContaining(['snapshot', '--no-end', '--describe', 'false', '--at', '0.000000,0.400000,0.966667']));
+  expect(snapshot).toEqual(
+    expect.arrayContaining(['snapshot', '--no-end', '--describe', 'false', '--at', '0.000000,0.400000,0.966667']),
+  );
   expect(fs.existsSync(path.join(dir, 'one.mp4'))).toBe(false);
 });
 
@@ -64,7 +74,7 @@ it('checks all ten requested frames in one call', async () => {
   const result = await runIn(dir, ['scene', 'preview-check', '--frames', frames]);
   expect(result.code, result.out).toBe(0);
   expect(result.out).toContain(frames.split(',').join(', '));
-  expect(commands(dir).map(args => args[0])).toEqual(['check', 'snapshot']);
+  expect(commands(dir).map((args) => args[0])).toEqual(['check', 'snapshot']);
 });
 
 it('validates frame bounds before starting and leaves the check error without taking screenshots', async () => {
@@ -77,17 +87,31 @@ it('validates frame bounds before starting and leaves the check error without ta
   const failure = await runIn(dir, ['scene', 'preview-check']);
   expect(failure.code).toBe(1);
   expect(failure.out).toContain('layout failed');
-  expect(commands(dir).map(args => args[0])).toEqual(['check']);
+  expect(commands(dir).map((args) => args[0])).toEqual(['check']);
 });
 
 it('keeps preview findings actionable while retaining the complete check report', async () => {
   const dir = fixture();
   fs.mkdirSync(path.join(dir, '.onset'));
   const runtimeWarnings = [
-    { code: 'console_warning', severity: 'warning', message: 'Electron Security Warning (Insecure Content-Security-Policy) from the preview shell' },
-    { code: 'console_warning', severity: 'warning', message: 'Refused to load the title font because it violates the Content Security Policy' },
+    {
+      code: 'console_warning',
+      severity: 'warning',
+      message: 'Electron Security Warning (Insecure Content-Security-Policy) from the preview shell',
+    },
+    {
+      code: 'console_warning',
+      severity: 'warning',
+      message: 'Refused to load the title font because it violates the Content Security Policy',
+    },
   ];
-  const layoutWarning = { code: 'overflow', severity: 'warning', message: 'Title overflows', selector: '#title', time: 0.25 };
+  const layoutWarning = {
+    code: 'overflow',
+    severity: 'warning',
+    message: 'Title overflows',
+    selector: '#title',
+    time: 0.25,
+  };
   const report = {
     ok: true,
     runtime: { ok: true, findings: runtimeWarnings },
@@ -106,11 +130,15 @@ it('keeps preview findings actionable while retaining the complete check report'
     const saved = result.out.match(/完整检查记录：([^\n\r]+)/)?.[1];
     expect(JSON.parse(fs.readFileSync(saved!, 'utf8'))).toEqual(report);
   }
-  expect(commands(dir).map(args => args[0])).toEqual(['check', 'snapshot']);
+  expect(commands(dir).map((args) => args[0])).toEqual(['check', 'snapshot']);
 });
 
 function commands(dir: string): string[][] {
-  return fs.readFileSync(path.join(dir, '.onset/commands.log'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  return fs
+    .readFileSync(path.join(dir, '.onset/commands.log'), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
 }
 
 it('reuses successful previews, invalidates on asset changes, and can force a fresh preview', async () => {
@@ -121,7 +149,7 @@ it('reuses successful previews, invalidates on asset changes, and can force a fr
   const repeat = await runIn(dir, args);
   expect(original.code, original.out).toBe(0);
   expect(repeat.code, repeat.out).toBe(0);
-  expect(commands(dir).map(cmd => cmd[0])).toEqual(['check', 'snapshot']);
+  expect(commands(dir).map((cmd) => cmd[0])).toEqual(['check', 'snapshot']);
   expect(repeat.out).toContain('缓存命中');
 
   fs.writeFileSync(path.join(dir, 'local-font.woff2'), 'new font');
@@ -171,13 +199,16 @@ it('reuses previews with the bundled local GSAP, and rejects modified copies for
 
 it('runs fresh previews when the composition uses a remote script', async () => {
   const dir = fixture();
-  fs.writeFileSync(path.join(dir, 'index.html'), '<script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>');
+  fs.writeFileSync(
+    path.join(dir, 'index.html'),
+    '<script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>',
+  );
   const args = ['scene', 'preview-check', '--frames', '0'];
   const first = await runIn(dir, args);
   const second = await runIn(dir, args);
   expect(first.code, first.out).toBe(0);
   expect(second.code, second.out).toBe(0);
-  expect(commands(dir).map(cmd => cmd[0])).toEqual(['check', 'snapshot', 'check', 'snapshot']);
+  expect(commands(dir).map((cmd) => cmd[0])).toEqual(['check', 'snapshot', 'check', 'snapshot']);
 });
 
 it('rejects a stale preview when the composition changes during capture', async () => {
@@ -194,14 +225,14 @@ it('rejects a stale preview when the composition changes during capture', async 
   fs.unlinkSync(marker);
   const fresh = await runIn(dir, args);
   expect(fresh.code, fresh.out).toBe(0);
-  expect(commands(dir).map(cmd => cmd[0])).toEqual(['check', 'snapshot', 'check', 'snapshot']);
+  expect(commands(dir).map((cmd) => cmd[0])).toEqual(['check', 'snapshot', 'check', 'snapshot']);
 });
 
-it('zoom_frame reuses a cached frame with zero extra snapshot calls and supports cached local crop', async () => {
+it('zoom_frame reuses a cached frame with zero extra snapshot calls', async () => {
   const dir = fixture();
   const initial = await runIn(dir, ['scene', 'preview-check', '--frames', '0,15,29']);
   expect(initial.code, initial.out).toBe(0);
-  expect(commands(dir).map(cmd => cmd[0])).toEqual(['check', 'snapshot']);
+  expect(commands(dir).map((cmd) => cmd[0])).toEqual(['check', 'snapshot']);
 
   // 单帧原分辨率放大直接命中上一步缓存，不再调 check 或 snapshot。
   const zoom = await runIn(dir, ['scene', 'preview-check', '--zoom-frame', '15']);
@@ -210,6 +241,13 @@ it('zoom_frame reuses a cached frame with zero extra snapshot calls and supports
   expect(zoom.out).toContain('帧 15（原分辨率）');
   expect(zoom.out).toContain('缓存命中：合成检查，1 张截图');
   expect(commands(dir)).toHaveLength(2);
+});
+
+it.skipIf(!hasFfmpeg)('zoom_frame supports cached local crop', async () => {
+  const dir = fixture();
+  const initial = await runIn(dir, ['scene', 'preview-check', '--frames', '0,15,29']);
+  expect(initial.code, initial.out).toBe(0);
+  expect(commands(dir).map((cmd) => cmd[0])).toEqual(['check', 'snapshot']);
 
   // 局部裁剪：fixture 里的 PNG 是 2x2，裁 0,0,2,2 验证裁剪与缓存复用。
   const crop1 = await runIn(dir, ['scene', 'preview-check', '--zoom-frame', '15', '--crop', '0,0,2,2']);
@@ -248,45 +286,51 @@ it('rejects invalid zoom_frame or crop parameters before running CLI', async () 
   expect(fs.existsSync(path.join(dir, '.onset/commands.log'))).toBe(false);
 });
 
-it('zoom_frames batches multiple frames into one cached detail sheet and emits a soft budget nudge after repeated checks', async () => {
-  const dir = fixture();
-  const initial = await runIn(dir, ['scene', 'preview-check', '--frames', '0,10,20,29']);
-  expect(initial.code, initial.out).toBe(0);
-  expect(commands(dir).map(cmd => cmd[0])).toEqual(['check', 'snapshot']);
+it.skipIf(!hasFfmpeg)(
+  'zoom_frames batches multiple frames into one cached detail sheet and emits a soft budget nudge after repeated checks',
+  async () => {
+    const dir = fixture();
+    const initial = await runIn(dir, ['scene', 'preview-check', '--frames', '0,10,20,29']);
+    expect(initial.code, initial.out).toBe(0);
+    expect(commands(dir).map((cmd) => cmd[0])).toEqual(['check', 'snapshot']);
 
-  const batch = await runIn(dir, ['scene', 'preview-check', '--zoom-frames', '10,20']);
-  expect(batch.code, batch.out).toBe(0);
-  expect(batch.out).toContain('细节拼图：');
-  expect(batch.out).toContain('detail-sheet-f10-20.png');
-  expect(batch.out).toContain('帧序 10, 20（每格 720px 高分细节）');
-  expect(batch.out).toContain('缓存命中：合成检查，2 张截图');
-  expect(commands(dir)).toHaveLength(2);
+    const batch = await runIn(dir, ['scene', 'preview-check', '--zoom-frames', '10,20']);
+    expect(batch.code, batch.out).toBe(0);
+    expect(batch.out).toContain('细节拼图：');
+    expect(batch.out).toContain('detail-sheet-f10-20.png');
+    expect(batch.out).toContain('帧序 10, 20（每格 720px 高分细节）');
+    expect(batch.out).toContain('缓存命中：合成检查，2 张截图');
+    expect(commands(dir)).toHaveLength(2);
 
-  // 同一组 zoom_frames 再次调用直接命中拼图缓存。
-  const batchRepeat = await runIn(dir, ['scene', 'preview-check', '--zoom-frames', '10,20']);
-  expect(batchRepeat.code, batchRepeat.out).toBe(0);
-  expect(batchRepeat.out).toContain('细节图与上次完全相同');
-  expect(commands(dir)).toHaveLength(2);
+    // 同一组 zoom_frames 再次调用直接命中拼图缓存。
+    const batchRepeat = await runIn(dir, ['scene', 'preview-check', '--zoom-frames', '10,20']);
+    expect(batchRepeat.code, batchRepeat.out).toBe(0);
+    expect(batchRepeat.out).toContain('细节图与上次完全相同');
+    expect(commands(dir)).toHaveLength(2);
 
-  // 带 crop 的批量细节图也能复用帧并触发软预算提示（累计第 4 次预览调用 / 第 3 次细节放大）。
-  const batchCrop = await runIn(dir, ['scene', 'preview-check', '--zoom-frames', '10,20', '--crop', '0,0,2,2']);
-  expect(batchCrop.code, batchCrop.out).toBe(0);
-  expect(batchCrop.out).toContain('detail-sheet-f10-20-0-0-2-2.png');
-  expect(batchCrop.out).toContain('本镜头已执行 4 次预览检查');
-  expect(commands(dir)).toHaveLength(2);
-});
+    // 带 crop 的批量细节图也能复用帧并触发软预算提示（累计第 4 次预览调用 / 第 3 次细节放大）。
+    const batchCrop = await runIn(dir, ['scene', 'preview-check', '--zoom-frames', '10,20', '--crop', '0,0,2,2']);
+    expect(batchCrop.code, batchCrop.out).toBe(0);
+    expect(batchCrop.out).toContain('detail-sheet-f10-20-0-0-2-2.png');
+    expect(batchCrop.out).toContain('本镜头已执行 4 次预览检查');
+    expect(commands(dir)).toHaveLength(2);
+  },
+);
 
-it.skipIf(process.platform === 'win32')('refuses to follow a symlinked preview-stats.json outside the scene directory', async () => {
-  const dir = fixture();
-  const outside = tempDir();
-  const target = path.join(outside, 'sentinel.txt');
-  fs.writeFileSync(target, 'untouched');
-  fs.mkdirSync(path.join(dir, '.onset'), { recursive: true });
-  fs.symlinkSync(target, path.join(dir, '.onset', 'preview-stats.json'));
-  const res = await runIn(dir, ['scene', 'preview-check', '--frames', '0']);
-  expect(res.code, res.out).toBe(0);
-  expect(fs.readFileSync(target, 'utf8')).toBe('untouched');
-});
+it.skipIf(process.platform === 'win32')(
+  'refuses to follow a symlinked preview-stats.json outside the scene directory',
+  async () => {
+    const dir = fixture();
+    const outside = tempDir();
+    const target = path.join(outside, 'sentinel.txt');
+    fs.writeFileSync(target, 'untouched');
+    fs.mkdirSync(path.join(dir, '.onset'), { recursive: true });
+    fs.symlinkSync(target, path.join(dir, '.onset', 'preview-stats.json'));
+    const res = await runIn(dir, ['scene', 'preview-check', '--frames', '0']);
+    expect(res.code, res.out).toBe(0);
+    expect(fs.readFileSync(target, 'utf8')).toBe('untouched');
+  },
+);
 
 it('disables preview cache when index.html references an ignored local asset like snapshots/cover.png', async () => {
   const dir = fixture();
@@ -298,5 +342,5 @@ it('disables preview cache when index.html references an ignored local asset lik
   fs.writeFileSync(path.join(dir, 'snapshots', 'cover.png'), 'v2');
   const second = await runIn(dir, ['scene', 'preview-check', '--frames', '0,15']);
   expect(second.code, second.out).toBe(0);
-  expect(commands(dir).map(cmd => cmd[0])).toEqual(['check', 'snapshot', 'check', 'snapshot']);
+  expect(commands(dir).map((cmd) => cmd[0])).toEqual(['check', 'snapshot', 'check', 'snapshot']);
 });
