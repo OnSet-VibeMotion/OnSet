@@ -1,4 +1,11 @@
 // Studio 接口的薄封装。错误统一抛 ApiError，message 用后端给的中文说明。
+import type {
+  ActivityDiffResponse,
+  ActivityListResponse,
+  RecordActivityPayload,
+  RecordActivityResponse,
+  RollbackActivityResponse,
+} from './types';
 
 export class ApiError extends Error {
   constructor(
@@ -59,6 +66,62 @@ export function rawURL(path: string, version?: number): string {
   const query = new URLSearchParams({ path });
   if (version) query.set('v', String(version));
   return `/api/raw?${query}`;
+}
+
+/** 查询项目的 Agent 活动时间线（按时间倒序）。 */
+export function fetchProjectActivities(projectId: string, limit?: number): Promise<ActivityListResponse> {
+  const encoded = encodeURIComponent(projectId);
+  const query = limit && limit > 0 ? `?limit=${limit}` : '';
+  return api<ActivityListResponse>(`/api/projects/${encoded}/activity${query}`);
+}
+
+/** 查询单条活动记录的结构化 Unified Diff。 */
+export function fetchActivityDiff(
+  projectId: string,
+  entryId: string,
+  maxLines?: number,
+): Promise<ActivityDiffResponse> {
+  const pid = encodeURIComponent(projectId);
+  const eid = encodeURIComponent(entryId);
+  const query = maxLines && maxLines > 0 ? `?max_lines=${maxLines}` : '';
+  return api<ActivityDiffResponse>(`/api/projects/${pid}/activity/${eid}/diff${query}`);
+}
+
+/** 记录一条项目活动快照。 */
+export function recordProjectActivity(
+  projectId: string,
+  payload: RecordActivityPayload,
+): Promise<RecordActivityResponse> {
+  const pid = encodeURIComponent(projectId);
+  return post<RecordActivityResponse>(`/api/projects/${pid}/activity/record`, payload);
+}
+
+/** 原子撤回单条活动记录；若后端返回 409 外部修改冲突，返回结构化 conflict 对象供界面提示强制撤回。 */
+export async function rollbackProjectActivity(
+  projectId: string,
+  entryId: string,
+  options: { force?: boolean } = {},
+): Promise<RollbackActivityResponse> {
+  const pid = encodeURIComponent(projectId);
+  const eid = encodeURIComponent(entryId);
+  try {
+    return await post<RollbackActivityResponse>(`/api/projects/${pid}/activity/${eid}/rollback`, {
+      force: Boolean(options.force),
+    });
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 409 && err.body.conflict === true) {
+      const conflictedFiles = Array.isArray(err.body.conflictedFiles)
+        ? err.body.conflictedFiles.map((item) => String(item))
+        : [];
+      return {
+        ok: false,
+        conflict: true,
+        entryId,
+        conflictedFiles,
+      };
+    }
+    throw err;
+  }
 }
 
 export function errorText(err: unknown): string {

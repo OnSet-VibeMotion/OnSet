@@ -16,6 +16,7 @@ export type BuiltinTab =
   | 'memory'
   | 'evidence'
   | 'audition'
+  | 'activity'
   | 'file';
 
 /** 按钮触发的写任务：返回 task_id 的接口。App 负责发请求、提示与刷新任务列表。 */

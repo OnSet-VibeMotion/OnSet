@@ -1,5 +1,6 @@
 // 与 internal/studio 的 JSON 结构一一对应。改后端字段时同步改这里。
 
+export * from './types/activity';
 export * from './types/agents';
 export * from './types/audition';
 export * from './types/chat';

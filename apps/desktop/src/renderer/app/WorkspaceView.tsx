@@ -198,6 +198,8 @@ export function WorkspaceView(props: WorkspaceViewProps) {
                 pages={props.pluginPages}
                 progress={props.route}
                 busy={props.busy}
+                projectId={props.project?.id ?? ''}
+                onFilesChanged={props.onFilesChanged}
                 onAttach={props.onAttach}
                 onQuick={props.onQuick}
                 onFile={(path) => {

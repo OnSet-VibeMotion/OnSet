@@ -12,6 +12,7 @@ import { getToolVersion } from '@onset/engine/version';
 import { defineGroup } from './ops/cli';
 import { bool, str } from './ops/common';
 import { defineOp, ParamError } from './ops/op';
+import './logs_activity_cmd';
 
 defineGroup({
   path: ['logs'],

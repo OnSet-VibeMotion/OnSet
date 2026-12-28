@@ -8,6 +8,7 @@ import type {
   SceneTimelineSpan,
   TreeFile,
 } from '../types';
+import { ActivityFeedPanel } from './ActivityFeedPanel';
 import { AuditionTab } from './Audition';
 import { EvidenceTab } from './Evidence';
 import type { QuickSendResult } from './frame-annotation';
@@ -52,6 +53,7 @@ const hostTabs: [Tab, string][] = [
   ['memory', '记忆'],
   ['evidence', '进化'],
   ['audition', '试镜'],
+  ['activity', '活动时间线'],
   ['file', '文件'],
 ];
 
@@ -79,8 +81,8 @@ export function visibleTabs(
   const list: [Tab, string][] = pages
     ? pages.filter((pg) => known(pg.id)).map((pg) => [pg.id as Tab, pg.label])
     : hostTabs;
-  // 制作路线在顶栏步骤条左边有自己的按钮。
-  return list.filter(([id]) => id !== 'progress' && !hidden.includes(id));
+  // 制作路线与活动时间线在顶栏各有独立按钮。
+  return list.filter(([id]) => id !== 'progress' && id !== 'activity' && !hidden.includes(id));
 }
 
 interface Props {
@@ -101,6 +103,8 @@ interface Props {
   pages: string[];
   progress: ProgressState | null;
   busy: string;
+  projectId?: string;
+  onFilesChanged?: (files: string[]) => void;
   onAttach: (attachment: Attachment) => void;
   /** 把一条消息交给对话：draftOnly 为 true 时只填进输入框。 */
   onQuick: (text: string, attachments: Attachment[], draftOnly?: boolean, appendDraft?: boolean) => QuickSendResult;
@@ -294,6 +298,14 @@ export function Preview(props: Props) {
             onOpen={(t) => guardedOnTab(t)}
             scenes={props.scenes}
             sceneId={props.sceneId}
+          />
+        )}
+        {props.tab === 'activity' && (
+          <ActivityFeedPanel
+            projectId={props.projectId || props.state?.project.id || ''}
+            version={props.version}
+            busy={props.busy}
+            onRolledBack={props.onFilesChanged}
           />
         )}
         {props.tab === 'file' && (

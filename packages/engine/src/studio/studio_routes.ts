@@ -3,6 +3,7 @@
  */
 import { goClean } from '../gofmt';
 import * as plugin from '../plugin';
+import { projectActivityAPI } from './activity_api';
 import { agentModelsAPI, agentsAPI } from './agents';
 import { agentServiceAPI, agentServiceModelsAPI, agentServicesAPI, agentVisionAPI } from './agentservices';
 import {
@@ -73,6 +74,7 @@ export function buildRouteTable(s: Server, host: ProjectAPIHost, health: () => R
     ['/api/projects/name', (r) => namingAPI(r)],
     ['/api/directories', (r) => directoriesAPI(r)],
     ['/api/projects/recent/remove', (r) => removeProjectAPI(host, r)],
+    ['/api/projects/', (r, rest) => projectActivityAPI(s, r, rest)],
     ['/api/workspaces/current', () => currentProjectAPI(host)],
     ['/api/workspaces/switch', (r) => switchProjectAPI(host, r)],
     ['/api/state', () => stateAPI(s)],
