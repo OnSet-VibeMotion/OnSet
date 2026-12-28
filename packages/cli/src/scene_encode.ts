@@ -43,6 +43,31 @@ export function parseSceneMotionBlur(p: Record<string, unknown>): motionblur.Mot
   }
 }
 
+function parseCaptureModeParam(raw: string): scene.CaptureMode {
+  try {
+    return scene.parseCaptureMode(raw);
+  } catch (err) {
+    throw new ParamError((err as Error).message);
+  }
+}
+
+function parseKeyframesParam(raw: string): number[] | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const parts = trimmed
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (parts.length === 0) throw new ParamError('keyframes 不能为空');
+  return parts.map((tok) => {
+    const val = Number(tok);
+    if (!Number.isFinite(val) || val < 0) {
+      throw new ParamError(`keyframes 包含无效时间戳：${tok}（需要非负有限秒数）`);
+    }
+    return val;
+  });
+}
+
 /** 共用半分辨率 ultrafast 预览执行器（scene_encode --preview 与 scene_run --preview 共用）。 */
 export async function runScenePreviewData(
   s: scene.Scene,
@@ -50,6 +75,7 @@ export async function runScenePreviewData(
   unsafe: boolean,
   out: scene.Writer,
   signal?: AbortSignal,
+  previewOpts?: scene.EncodeScenePreviewOptions,
 ): Promise<Record<string, unknown>> {
   const budget = schedule.renderBudget(os.availableParallelism(), schedule.systemMemory(), os.freemem(), 1, 1);
   const res = await scene.encodeScenePreview(
@@ -59,6 +85,8 @@ export async function runScenePreviewData(
     currentEnvironment(),
     out,
     signal,
+    false,
+    previewOpts,
   );
   return {
     scene: s.id,
@@ -70,6 +98,7 @@ export async function runScenePreviewData(
     frames: res.frames,
     preset: res.preset,
     method: res.method,
+    ...(res.sheet ? { sheet: res.sheet } : {}),
   };
 }
 
@@ -101,18 +130,53 @@ defineOp({
       default: false,
     },
     ...motionBlurParams(false),
+    capture: {
+      type: 'string',
+      description: '帧捕获模式：auto（WebGL 适用时优先直读）| webgl | cdp',
+      default: 'auto',
+      enum: [...scene.CaptureModes],
+      cliOnly: true,
+    },
+    keyframes: {
+      type: 'string',
+      description: '逗号分隔的预览关键帧时间戳（秒，如 0,1.5,3），直接生成联系表而不编码 MP4',
+      default: '',
+      cliOnly: true,
+    },
+    sheet: {
+      type: 'string',
+      description: '关键帧联系表输出路径（.jpg/.png，需配合 keyframes 使用）',
+      default: '',
+      cliOnly: true,
+    },
   },
   run: async (p, { out, signal, unsafe }) => {
     const tolerance = num(p.duration_tolerance);
     validateTolerance(tolerance);
     const preview = bool(p.preview);
     const motionBlur = parseSceneMotionBlur(p);
-    if (preview && motionBlur) {
-      throw new ParamError('快速预览模式（preview=true）固定使用 1 采样（motion_blur=off），不能同时开启运动模糊');
+    const captureMode = parseCaptureModeParam(str(p.capture) || 'auto');
+    const keyframes = parseKeyframesParam(str(p.keyframes));
+    const sheet = str(p.sheet).trim();
+    if (sheet && !keyframes) {
+      throw new ParamError('sheet 参数需配合 keyframes 一起使用');
+    }
+    if ((preview || keyframes) && motionBlur) {
+      throw new ParamError(
+        '快速预览模式（preview=true / keyframes）固定使用 1 采样（motion_blur=off），不能同时开启运动模糊',
+      );
     }
     const cfg = config.load('.', null);
     let s = scene.load(str(p.scene));
-    if (preview) return { data: await runScenePreviewData(s, cfg, unsafe, out, signal) };
+    if (preview || keyframes) {
+      return {
+        data: await runScenePreviewData(s, cfg, unsafe, out, signal, {
+          captureMode,
+          keyframes,
+          ...(sheet ? { sheet } : {}),
+        }),
+      };
+    }
     const budget = schedule.renderBudget(os.availableParallelism(), schedule.systemMemory(), os.freemem(), 1, 1);
     s = scene.withRenderWorkers(s, budget.workers);
     const res = await scene.encodeScene(
@@ -125,6 +189,7 @@ defineOp({
       signal,
       {
         motionBlur,
+        captureMode,
       },
     );
     const mbStats = res && 'motionBlur' in res ? res.motionBlur : undefined;

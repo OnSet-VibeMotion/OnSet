@@ -22,6 +22,7 @@ import { currentEnvironment } from './cli';
 import { bool, str } from './ops/common';
 import { defineOp, type OpContext } from './ops/op';
 import { detectBlenderForReview } from './review_pose_cmd';
+import { registerReviewVisualCommands } from './review_visual_cmd';
 
 const MechanismCandidates = ['mechanism-spec.json', 'mechanism_spec.json'] as const;
 
@@ -40,7 +41,7 @@ function needsBlenderProbe(targetDir: string): boolean {
   return false;
 }
 
-function parseWindowFlag(raw: string): FrameWindow | undefined {
+export function parseWindowFlag(raw: string): FrameWindow | undefined {
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
   const match = /^(\d+):(\d+)$/.exec(trimmed);
@@ -223,4 +224,6 @@ export function registerReviewArgusCommands(): void {
       };
     },
   });
+
+  registerReviewVisualCommands();
 }
