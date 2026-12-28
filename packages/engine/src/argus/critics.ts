@@ -9,6 +9,7 @@ import * as determinism from '../determinism';
 import { checkPlatformSafeZones, lintEditorialPlan } from '../editorial';
 import { compareBytes } from '../gojson';
 import { analyzeCameraMath, analyzeFootSkate } from '../sceneqa';
+import { scanSourceEntries } from './source-scan';
 import type { ArgusCheckName, ArgusIssue, ArgusSuiteOptions } from './types';
 
 const MaxJsonBytes = 64 * 1024 * 1024;
@@ -58,109 +59,30 @@ function readJsonArtifact(filePath: string): unknown {
   return JSON.parse(fs.readFileSync(filePath, 'utf8'));
 }
 
-function stripCommentsForStandaloneJs(source: string): string {
-  let out = '';
-  let i = 0;
-  let quote: string | null = null;
-  while (i < source.length) {
-    const ch = source[i]!;
-    const next = source[i + 1];
-    if (quote) {
-      out += ch;
-      if (ch === '\\' && next !== undefined) {
-        out += next;
-        i += 2;
-        continue;
-      }
-      if (ch === quote) quote = null;
-      i++;
-      continue;
-    }
-    if (ch === "'" || ch === '"' || ch === '`') {
-      quote = ch;
-      out += ch;
-      i++;
-      continue;
-    }
-    if (ch === '/' && next === '/') {
-      while (i < source.length && source[i] !== '\n') {
-        out += ' ';
-        i++;
-      }
-      continue;
-    }
-    if (ch === '/' && next === '*') {
-      out += '  ';
-      i += 2;
-      while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) {
-        out += source[i] === '\n' ? '\n' : ' ';
-        i++;
-      }
-      if (i < source.length) {
-        out += '  ';
-        i += 2;
-      }
-      continue;
-    }
-    out += ch;
-    i++;
+function dedupeIssues(issues: readonly ArgusIssue[]): ArgusIssue[] {
+  const seen = new Set<string>();
+  const out: ArgusIssue[] = [];
+  for (const issue of issues) {
+    const key = `${issue.check}:${issue.severity}:${issue.code}:${issue.file ?? ''}:${issue.line ?? ''}:${issue.frame ?? ''}:${issue.message}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(issue);
   }
   return out;
 }
 
-function scanStandaloneJsFiles(root: string, target: string): CriticRunResult {
-  const files = isRegularFile(target)
-    ? [target]
-    : sortedDirEntries(target)
-        .filter((e) => e.isFile() && JsExtensions.has(path.extname(e.name).toLowerCase()))
-        .map((e) => path.join(target, e.name));
-  const blocking: ArgusIssue[] = [];
-  const rules = determinism.scriptRules;
-  for (const file of files) {
-    const raw = fs.readFileSync(file, 'utf8');
-    const rel = toPosixRel(root, file);
-    const lines = raw.split('\n');
-    const cleanLines = stripCommentsForStandaloneJs(raw).split('\n');
-    for (let idx = 0; idx < cleanLines.length; idx++) {
-      if ((lines[idx] ?? '').includes(determinism.AllowMarker)) continue;
-      const lineText = cleanLines[idx] ?? '';
-      for (const rule of rules) {
-        rule.pattern.lastIndex = 0;
-        if (rule.pattern.test(lineText)) {
-          blocking.push({
-            check: 'determinism',
-            severity: 'blocking',
-            code: rule.id,
-            message: `${rule.message}: ${(lines[idx] ?? '').trim()}`,
-            file: rel,
-            line: idx + 1,
-          });
-        }
-      }
-    }
-  }
-  return { pass: blocking.length === 0, blocking, warnings: [], details: { filesScanned: files.length } };
+function findHtmEntries(dir: string, isFile: boolean, target: string, ext: string): string[] {
+  if (isFile && ext === '.htm') return [path.basename(target)];
+  if (isRegularFile(path.join(dir, 'index.htm'))) return ['index.htm'];
+  return sortedDirEntries(dir)
+    .filter((e) => e.isFile() && path.extname(e.name).toLowerCase() === '.htm')
+    .map((e) => e.name);
 }
 
-export function runDeterminismCritic(root: string, target: string): CriticRunResult {
-  const dir = isRegularFile(target) ? path.dirname(target) : target;
-  if (isRegularFile(target) && JsExtensions.has(path.extname(target).toLowerCase())) {
-    const probe = determinism.scan(dir);
-    if (probe.entries.length === 0) return scanStandaloneJsFiles(root, target);
-  }
-  const report = determinism.scan(dir);
-  if (report.entries.length === 0) return scanStandaloneJsFiles(root, dir);
-  const contract = determinism.checkEngineContract(dir, { files: report.files });
-  const glsl = determinism.checkSceneGlsl(dir, { files: report.files });
+function collectContractAndGlsl(dir: string, files: readonly string[]) {
+  const contract = determinism.checkEngineContract(dir, { files });
+  const glsl = determinism.checkSceneGlsl(dir, { files });
   const blocking: ArgusIssue[] = [
-    ...report.findings.map((f) => ({
-      check: 'determinism' as const,
-      severity: 'blocking' as const,
-      code: f.rule,
-      message: `${f.message}: ${f.snippet}`,
-      file: f.file,
-      line: f.line,
-    })),
     ...contract.errors.map((e) => ({
       check: 'determinism' as const,
       severity: 'blocking' as const,
@@ -192,11 +114,103 @@ export function runDeterminismCritic(root: string, target: string): CriticRunRes
       ...(w.line !== undefined ? { line: w.line } : {}),
     })),
   ];
+  return { blocking, warnings, shadersChecked: glsl.shaders_checked };
+}
+
+export function runDeterminismCritic(root: string, target: string): CriticRunResult {
+  const isFile = isRegularFile(target);
+  const dir = isFile ? path.dirname(target) : target;
+  const ext = isFile ? path.extname(target).toLowerCase() : '';
+  const report = determinism.scan(dir);
+
+  if (report.entries.length === 0) {
+    const htmEntries = findHtmEntries(dir, isFile, target, ext);
+    if (htmEntries.length > 0) {
+      const scanned = scanSourceEntries(root, dir, htmEntries);
+      const extra = collectContractAndGlsl(dir, scanned.files);
+      const blocking = dedupeIssues([...scanned.blocking, ...extra.blocking]);
+      const warnings = dedupeIssues(extra.warnings);
+      return {
+        pass: blocking.length === 0,
+        blocking,
+        warnings,
+        details: { entries: htmEntries, filesScanned: scanned.files.length, shadersChecked: extra.shadersChecked },
+      };
+    }
+    const jsEntries =
+      isFile && JsExtensions.has(ext)
+        ? [path.basename(target)]
+        : sortedDirEntries(dir)
+            .filter((e) => e.isFile() && JsExtensions.has(path.extname(e.name).toLowerCase()))
+            .map((e) => e.name);
+    const scanned = scanSourceEntries(root, dir, jsEntries);
+    return {
+      pass: scanned.blocking.length === 0,
+      blocking: scanned.blocking,
+      warnings: [],
+      details: { filesScanned: scanned.files.length },
+    };
+  }
+
+  const baseExtra = collectContractAndGlsl(dir, report.files);
+  const blocking: ArgusIssue[] = [
+    ...report.findings.map((f) => ({
+      check: 'determinism' as const,
+      severity: 'blocking' as const,
+      code: f.rule,
+      message: `${f.message}: ${f.snippet}`,
+      file: f.file,
+      line: f.line,
+    })),
+    ...baseExtra.blocking,
+  ];
+  const warnings: ArgusIssue[] = [...baseExtra.warnings];
+  let filesScanned = report.files.length;
+  let shadersChecked = baseExtra.shadersChecked;
+
+  // Ensure an explicit JS/.htm target not referenced by index.html is still scanned and merged.
+  if (isFile && (JsExtensions.has(ext) || ext === '.htm')) {
+    const alreadyScanned = new Set<string>(
+      [...report.files, ...(report.skipped ?? [])].map((rel) => path.resolve(dir, rel)),
+    );
+    if (!alreadyScanned.has(path.resolve(target))) {
+      const extra = scanSourceEntries(root, dir, [path.basename(target)], alreadyScanned);
+      blocking.push(...extra.blocking);
+      filesScanned += extra.files.length;
+      if (extra.files.length > 0) {
+        const extraGlsl = determinism.checkSceneGlsl(dir, { files: extra.files });
+        shadersChecked += extraGlsl.shaders_checked;
+        for (const e of extraGlsl.errors) {
+          blocking.push({
+            check: 'determinism',
+            severity: 'blocking',
+            code: e.rule,
+            message: determinism.formatGlslIssue(e),
+            ...(e.file ? { file: e.file } : {}),
+            ...(e.line !== undefined ? { line: e.line } : {}),
+          });
+        }
+        for (const w of extraGlsl.warnings) {
+          warnings.push({
+            check: 'determinism',
+            severity: 'warning',
+            code: w.rule,
+            message: determinism.formatGlslIssue(w),
+            ...(w.file ? { file: w.file } : {}),
+            ...(w.line !== undefined ? { line: w.line } : {}),
+          });
+        }
+      }
+    }
+  }
+
+  const dedupedBlocking = dedupeIssues(blocking);
+  const dedupedWarnings = dedupeIssues(warnings);
   return {
-    pass: blocking.length === 0,
-    blocking,
-    warnings,
-    details: { entries: report.entries, filesScanned: report.files.length, shadersChecked: glsl.shaders_checked },
+    pass: dedupedBlocking.length === 0,
+    blocking: dedupedBlocking,
+    warnings: dedupedWarnings,
+    details: { entries: report.entries, filesScanned, shadersChecked },
   };
 }
 

@@ -6,9 +6,16 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite, ProjectSkippedDirs } from '../fsutil';
-import { goRound } from '../gofmt';
 import { compareBytes, marshal, marshalIndent } from '../gojson';
 import { resolveExisting, safeRelative } from '../validate';
+import {
+  canonicalizeSampleDoc,
+  DefaultQuantizeStep,
+  extractFrameMap,
+  normalizeFileBytes,
+  quantizeFloat,
+  StateSampleBasenames,
+} from './fingerprint-canonical';
 import type {
   CompareFingerprintOptions,
   ComputeFingerprintOptions,
@@ -20,8 +27,8 @@ import type {
   ShotFingerprint,
 } from './types';
 
+export { DefaultQuantizeStep, quantizeFloat };
 export const DefaultFingerprintRelativePath = '.onset/argus-fingerprints.json';
-export const DefaultQuantizeStep = 1e-5;
 const MaxFingerprintBytes = 64 * 1024 * 1024;
 
 const DefaultIgnoredDirs = new Set<string>([
@@ -34,94 +41,12 @@ const DefaultIgnoredDirs = new Set<string>([
   'snapshots',
 ]);
 
-const BinaryExtensions = new Set(
-  '.png .jpg .jpeg .webp .gif .bmp .ico .mp4 .mov .mkv .webm .wav .mp3 .ogg .flac .m4a .aac .glb .bin .woff .woff2 .ttf .otf .pdf .zip .gz .tar .blend'.split(
-    ' ',
-  ),
-);
-
-const TextExtensions = new Set(
-  '.html .htm .js .mjs .cjs .ts .tsx .jsx .css .json .jsonc .md .txt .svg .glsl .vert .frag .py .yaml .yml .srt .csv .xml'.split(
-    ' ',
-  ),
-);
-
-const StateSampleBasenames = new Set([
-  'state-samples.json',
-  'camera.json',
-  'trajectory.json',
-  'camera-trajectory.json',
-  'feet.json',
-  'foot-skate.json',
-  'feet-trajectory.json',
-  'pose-contact.json',
-  'pose-scene.json',
-  'pose.json',
-]);
-
 function sha256Hex(data: string | Uint8Array): string {
   return crypto.createHash('sha256').update(data).digest('hex');
 }
 
-/** Quantize finite floats deterministically to `step` (default 1e-5) and collapse -0 to +0. */
-export function quantizeFloat(value: number, step = DefaultQuantizeStep): number {
-  if (!Number.isFinite(value)) return value;
-  const scaled = goRound(value / step);
-  const inv = Math.round(1 / step);
-  const result = Math.abs(inv * step - 1) < 1e-12 ? scaled / inv : scaled * step;
-  return Object.is(result, -0) || result === 0 ? 0 : result;
-}
-
-function canonicalizeValue(value: unknown, step: number): unknown {
-  if (typeof value === 'number') return quantizeFloat(value, step);
-  if (typeof value === 'string') return value.replace(/\r\n?/g, '\n');
-  if (Array.isArray(value)) return value.map((item) => canonicalizeValue(item, step));
-  if (value !== null && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    const record = value as Record<string, unknown>;
-    for (const key of Object.keys(record).sort(compareBytes)) {
-      const entry = record[key];
-      if (entry !== undefined) out[key] = canonicalizeValue(entry, step);
-    }
-    return out;
-  }
-  return value;
-}
-
-function normalizeFileBytes(filePath: string, raw: Buffer): Buffer {
-  const ext = path.extname(filePath).toLowerCase();
-  const isText = BinaryExtensions.has(ext) ? false : TextExtensions.has(ext) ? true : !raw.includes(0);
-  if (!isText) return raw;
-  return Buffer.from(raw.toString('utf8').replace(/\r\n?/g, '\n'), 'utf8');
-}
-
-function extractFrameMap(parsed: unknown): Map<number, unknown> {
-  const map = new Map<number, unknown>();
-  const addRow = (row: unknown) => {
-    if (!row || typeof row !== 'object' || Array.isArray(row)) return;
-    const rec = row as Record<string, unknown>;
-    const frame = rec.frame;
-    if (typeof frame === 'number' && Number.isSafeInteger(frame) && frame >= 0) map.set(frame, rec);
-  };
-  if (Array.isArray(parsed)) {
-    for (const row of parsed) addRow(row);
-    return map;
-  }
-  if (!parsed || typeof parsed !== 'object') return map;
-  const doc = parsed as Record<string, unknown>;
-  for (const key of ['frames', 'samples', 'frameStates']) {
-    const bucket = doc[key];
-    if (Array.isArray(bucket)) {
-      for (const row of bucket) addRow(row);
-      if (map.size > 0) return map;
-    } else if (bucket && typeof bucket === 'object') {
-      for (const [k, v] of Object.entries(bucket as Record<string, unknown>)) {
-        if (/^\d+$/.test(k)) map.set(Number(k), v);
-      }
-      if (map.size > 0) return map;
-    }
-  }
-  return map;
+function escapesRoot(rel: string): boolean {
+  return rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
 }
 
 function collectFiles(root: string, ignoreDirs: ReadonlySet<string>): Array<{ rel: string; full: string }> {
@@ -139,8 +64,7 @@ function collectFiles(root: string, ignoreDirs: ReadonlySet<string>): Array<{ re
         continue;
       }
       if (!entry.isFile()) continue;
-      const check = path.relative(realRoot, fs.realpathSync(full));
-      if (check === '..' || check.startsWith(`..${path.sep}`)) continue;
+      if (escapesRoot(path.relative(realRoot, fs.realpathSync(full)))) continue;
       found.push({ rel, full });
     }
   };
@@ -164,6 +88,7 @@ export function computeShotFingerprint(targetDir: string, options: ComputeFinger
 
   const files: FingerprintFileEntry[] = [];
   const perFrame = new Map<number, Record<string, unknown>>();
+  const sampleFilesFound = new Set<string>();
   for (const { rel, full } of collectFiles(root, ignoreDirs)) {
     const raw = fs.readFileSync(full);
     const base = path.posix.basename(rel).toLowerCase();
@@ -171,12 +96,17 @@ export function computeShotFingerprint(targetDir: string, options: ComputeFinger
     let fileHash: string;
     if (isSample) {
       try {
-        const canonicalDoc = canonicalizeValue(JSON.parse(raw.toString('utf8')) as unknown, step);
+        const canonicalDoc = canonicalizeSampleDoc(JSON.parse(raw.toString('utf8')) as unknown, step);
         fileHash = sha256Hex(marshal(canonicalDoc, { escapeHTML: false }));
-        for (const [frame, state] of extractFrameMap(canonicalDoc).entries()) {
-          const existing = perFrame.get(frame) ?? {};
+        const frameMap = extractFrameMap(canonicalDoc);
+        if (frameMap.size > 0) sampleFilesFound.add(rel);
+        for (const [frame, state] of frameMap.entries()) {
+          let existing = perFrame.get(frame);
+          if (!existing) {
+            existing = Object.create(null) as Record<string, unknown>;
+            perFrame.set(frame, existing);
+          }
           existing[rel] = state;
-          perFrame.set(frame, existing);
         }
       } catch {
         fileHash = sha256Hex(normalizeFileBytes(full, raw));
@@ -191,7 +121,7 @@ export function computeShotFingerprint(targetDir: string, options: ComputeFinger
   const sortedFrames = [...perFrame.keys()].sort((a, b) => a - b);
   for (const frame of sortedFrames) {
     const bucket = perFrame.get(frame)!;
-    const ordered: Record<string, unknown> = {};
+    const ordered: Record<string, unknown> = Object.create(null);
     for (const key of Object.keys(bucket).sort(compareBytes)) ordered[key] = bucket[key];
     frameHashes[frame] = sha256Hex(marshal(ordered, { escapeHTML: false }));
   }
@@ -203,7 +133,16 @@ export function computeShotFingerprint(targetDir: string, options: ComputeFinger
       { escapeHTML: false },
     ),
   );
-  return { schemaVersion: 1, overallHash, sourceHash, frameCount: sortedFrames.length, frameHashes, files };
+  const sampleFiles = [...sampleFilesFound].sort(compareBytes);
+  return {
+    schemaVersion: 1,
+    overallHash,
+    sourceHash,
+    frameCount: sortedFrames.length,
+    frameHashes,
+    files,
+    ...(sampleFiles.length > 0 ? { sampleFiles } : {}),
+  };
 }
 
 function validateWindow(window: FrameWindow): void {
@@ -219,7 +158,8 @@ function validateWindow(window: FrameWindow): void {
 
 /**
  * Compare two shot fingerprints frame-by-frame and file-by-file.
- * When `allowedWindow` is set, `pass` proves every frame outside `[startFrame, endFrame]` is 100% hash-identical.
+ * When `allowedWindow` is set, `pass` proves every frame outside `[startFrame, endFrame]` is 100% hash-identical
+ * and no unattributable non-sample file diffs exist.
  */
 export function compareShotFingerprints(
   before: ShotFingerprint,
@@ -261,8 +201,20 @@ export function compareShotFingerprints(
     }
   }
 
+  const hasSampleList = before.sampleFiles !== undefined || after.sampleFiles !== undefined;
+  const knownSamplePaths = hasSampleList
+    ? new Set<string>([...(before.sampleFiles ?? []), ...(after.sampleFiles ?? [])])
+    : null;
+  const isSamplePath = (rel: string) =>
+    knownSamplePaths ? knownSamplePaths.has(rel) : StateSampleBasenames.has(path.posix.basename(rel).toLowerCase());
+  const unattributedFileDiffs =
+    allowedWindow !== null
+      ? fileDiffs.filter((diff) => !isSamplePath(diff.path) || inWindowChangedFrames.length === 0)
+      : [];
   const pass =
-    allowedWindow !== null ? outOfWindowDrifts.length === 0 : outOfWindowDrifts.length === 0 && fileDiffs.length === 0;
+    allowedWindow !== null
+      ? outOfWindowDrifts.length === 0 && unattributedFileDiffs.length === 0
+      : outOfWindowDrifts.length === 0 && fileDiffs.length === 0;
   return {
     ok: true,
     pass,
@@ -272,6 +224,7 @@ export function compareShotFingerprints(
     inWindowChangedFrames,
     outOfWindowDrifts,
     fileDiffs,
+    unattributedFileDiffs,
     comparedFrameCount: allFrames.length,
   };
 }
@@ -311,6 +264,11 @@ function validateFingerprintPayload(raw: unknown): ShotFingerprint {
     throw new Error('Fingerprint has invalid frameHashes');
   }
   if (!Array.isArray(doc.files)) throw new Error('Fingerprint has invalid files array');
+  if (doc.sampleFiles !== undefined) {
+    if (!Array.isArray(doc.sampleFiles) || !doc.sampleFiles.every((entry) => typeof entry === 'string')) {
+      throw new Error('Fingerprint has invalid sampleFiles array');
+    }
+  }
   return doc as unknown as ShotFingerprint;
 }
 
@@ -322,8 +280,7 @@ export function loadShotFingerprint(filePath: string, options: { containWithin?:
     const root = path.resolve(options.containWithin);
     const realRoot = fs.realpathSync(root);
     resolved = path.isAbsolute(filePath) ? path.resolve(filePath) : path.resolve(root, filePath);
-    const rel = path.relative(realRoot, resolveExisting(resolved));
-    if (rel === '..' || rel.startsWith(`..${path.sep}`)) {
+    if (escapesRoot(path.relative(realRoot, resolveExisting(resolved)))) {
       throw new Error(`Fingerprint path escapes target directory: ${filePath}`);
     }
   } else {

@@ -1,12 +1,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   compareShotFingerprints,
   computeShotFingerprint,
   DefaultFingerprintRelativePath,
   loadBaselineFingerprint,
+  loadShotFingerprint,
   quantizeFloat,
   saveShotFingerprint,
 } from './fingerprint';
@@ -155,5 +156,57 @@ describe('compareShotFingerprints & out-of-window regression verification', () =
     expect(() => saveShotFingerprint(dir, fp, '../escape.json')).toThrow(/逃出项目目录/);
     expect(() => saveShotFingerprint(dir, fp, path.join(os.tmpdir(), 'outside.json'))).toThrow(/项目内/);
     expect(() => loadBaselineFingerprint(dir, '../escape.json')).toThrow(/逃出项目目录/);
+
+    // Reject absolute relative path results (e.g. Windows cross-drive path.relative)
+    const relSpy = vi.spyOn(path, 'relative').mockReturnValueOnce('D:\\baseline.json');
+    const absSpy = vi
+      .spyOn(path, 'isAbsolute')
+      .mockImplementation((p) => p === 'D:\\baseline.json' || p.startsWith('/'));
+    try {
+      expect(() => loadShotFingerprint(saved, { containWithin: dir })).toThrow(/escapes target directory/);
+    } finally {
+      relSpy.mockRestore();
+      absSpy.mockRestore();
+    }
+  });
+
+  it('preserves integer frame numbers, __proto__ own fields, raw unknown bytes, and rejects unattributed diffs', () => {
+    // 1) Integer frame keys are not quantized by arbitrary quantizeStep values
+    const frameDir = tempDir();
+    fs.writeFileSync(path.join(frameDir, 'state-samples.json'), JSON.stringify(makeSamples([0, 1, 2])));
+    expect(computeShotFingerprint(frameDir, { quantizeStep: 0.3 }).frameCount).toBe(3);
+    expect(computeShotFingerprint(frameDir, { quantizeStep: 2 }).frameCount).toBe(3);
+
+    // 2) __proto__ own JSON field and __proto__ sample filename affect hashes
+    const protoDir = tempDir();
+    const protoFile = path.join(protoDir, '__proto__');
+    fs.writeFileSync(protoFile, '{"frames":[{"frame":0,"__proto__":{"x":1}}]}');
+    const proto1 = computeShotFingerprint(protoDir, { sampleFiles: ['__proto__'] });
+    fs.writeFileSync(protoFile, '{"frames":[{"frame":0,"__proto__":{"x":2}}]}');
+    const proto2 = computeShotFingerprint(protoDir, { sampleFiles: ['__proto__'] });
+    expect(proto2.overallHash).not.toBe(proto1.overallHash);
+    expect(proto2.frameHashes[0]).toBeDefined();
+    expect(proto2.frameHashes[0]).not.toBe(proto1.frameHashes[0]);
+
+    // 3) Unknown binary extensions without NUL keep raw bytes (no lossy UTF-8 replacement)
+    const binDir = tempDir();
+    fs.writeFileSync(path.join(binDir, 'heightmap.dat'), Buffer.from([0xff, 0x80, 0x01]));
+    const bin1 = computeShotFingerprint(binDir);
+    fs.writeFileSync(path.join(binDir, 'heightmap.dat'), Buffer.from([0xff, 0x81, 0x01]));
+    const bin2 = computeShotFingerprint(binDir);
+    expect(bin2.overallHash).not.toBe(bin1.overallHash);
+    expect(bin2.files[0]?.sha256).not.toBe(bin1.files[0]?.sha256);
+
+    // 4) Non-sample file change under allowedWindow fails as unattributed
+    const winDir = tempDir();
+    fs.writeFileSync(path.join(winDir, 'index.html'), '<div>v1</div>\n');
+    const beforeHtml = computeShotFingerprint(winDir);
+    fs.writeFileSync(path.join(winDir, 'index.html'), '<div>v2</div>\n');
+    const afterHtml = computeShotFingerprint(winDir);
+    const htmlCmp = compareShotFingerprints(beforeHtml, afterHtml, { allowedWindow: { startFrame: 2, endFrame: 3 } });
+    expect(htmlCmp.pass).toBe(false);
+    expect(htmlCmp.comparedFrameCount).toBe(0);
+    expect(htmlCmp.unattributedFileDiffs).toHaveLength(1);
+    expect(htmlCmp.unattributedFileDiffs[0]?.path).toBe('index.html');
   });
 });

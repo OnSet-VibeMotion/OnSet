@@ -2,6 +2,8 @@
  * CLI review extensions for the unified Argus white-box critic suite and shot state fingerprinting.
  * Registered by review_cmd.ts with `scopes: ['cli']` to preserve +0 B compact MCP core delta.
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   type ArgusIssue,
   type ArgusMode,
@@ -15,9 +17,28 @@ import {
   runArgusSuite,
   saveShotFingerprint,
 } from '@onset/engine/argus';
+import { routeCutaway, validateMechanismSpec } from '@onset/engine/cutaway';
 import { currentEnvironment } from './cli';
 import { bool, str } from './ops/common';
 import { defineOp, type OpContext } from './ops/op';
+import { detectBlenderForReview } from './review_pose_cmd';
+
+const MechanismCandidates = ['mechanism-spec.json', 'mechanism_spec.json'] as const;
+
+function needsBlenderProbe(targetDir: string): boolean {
+  const root = path.resolve(targetDir);
+  for (const name of MechanismCandidates) {
+    const filePath = path.join(root, name);
+    try {
+      if (!fs.statSync(filePath).isFile()) continue;
+      const spec = validateMechanismSpec(JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown);
+      return routeCutaway(spec, { blenderAvailable: false }).fallbackReason !== null;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 
 function parseWindowFlag(raw: string): FrameWindow | undefined {
   const trimmed = raw.trim();
@@ -85,6 +106,12 @@ function printComparison(out: OpContext['out'], comparison: FingerprintCompariso
   if (comparison.outOfWindowDrifts.length > 20) {
     out.write(`  …另有 ${comparison.outOfWindowDrifts.length - 20} 个漂移帧\n`);
   }
+  for (const diff of comparison.unattributedFileDiffs.slice(0, 20)) {
+    out.write(`  ✗ 无法归属到帧窗口的文件变化：${diff.path} (${diff.status})\n`);
+  }
+  if (comparison.unattributedFileDiffs.length > 20) {
+    out.write(`  …另有 ${comparison.unattributedFileDiffs.length - 20} 个未归属文件变化\n`);
+  }
 }
 
 /** Called once by review_cmd.ts; keeps compact MCP core untouched (+0 B). */
@@ -114,13 +141,25 @@ export function registerReviewArgusCommands(): void {
       const targetDir = str(p.dir) || '.';
       const mode = (str(p.mode) || 'preflight') as ArgusMode;
       const strict = bool(p.strict);
+      const env = currentEnvironment();
+      let blenderAvailable: boolean | undefined;
+      if (needsBlenderProbe(targetDir)) {
+        const detection = await detectBlenderForReview({ env, signal });
+        blenderAvailable = detection.installed && detection.supported;
+      }
       const report = await runArgusSuite(targetDir, {
         mode,
         strict,
-        filmScan: { env: currentEnvironment() },
+        ...(blenderAvailable !== undefined ? { blenderAvailable } : {}),
+        filmScan: { env },
         signal,
       });
       printArgusSummary(out, report);
+      if (strict && !report.pass) {
+        throw new Error(
+          `Argus 严格质检未通过（score=${report.score}，blocking=${report.blockingIssues.length}，warnings=${report.warnings.length}）`,
+        );
+      }
       return { data: report };
     },
   });

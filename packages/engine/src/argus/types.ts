@@ -96,6 +96,7 @@ export interface PostWriteGateReport extends ArgusSuiteReport {
   modifiedFiles: string[];
   routedChecks: ArgusPreflightCheckName[];
   unmatchedFiles: string[];
+  missingFiles: string[];
 }
 
 export interface FingerprintFileEntry {
@@ -110,6 +111,8 @@ export interface ShotFingerprint {
   frameCount: number;
   frameHashes: Record<number, string>;
   files: FingerprintFileEntry[];
+  /** Sorted POSIX paths of sample files that contributed at least one frame hash. */
+  sampleFiles?: string[];
 }
 
 export interface ComputeFingerprintOptions {
@@ -152,5 +155,7 @@ export interface FingerprintComparison {
   inWindowChangedFrames: number[];
   outOfWindowDrifts: FrameDrift[];
   fileDiffs: FileDiff[];
+  /** File changes that cannot be attributed to in-window frame sample diffs. */
+  unattributedFileDiffs: FileDiff[];
   comparedFrameCount: number;
 }

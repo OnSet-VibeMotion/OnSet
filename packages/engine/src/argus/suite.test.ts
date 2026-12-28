@@ -84,9 +84,9 @@ function validArtifacts(dir: string): void {
 }
 
 function fakeFlickerToolchain(dir: string, frameValues: number[]): Toolchain {
-  const executable = path.join(dir, 'fake-ffmpeg.cjs');
+  const script = path.join(dir, 'fake-ffmpeg.cjs');
   fs.writeFileSync(
-    executable,
+    script,
     `#!${process.execPath}
 const values = ${JSON.stringify(frameValues)};
 const chunks = values.map((v) => Buffer.alloc(4 * 3, v));
@@ -94,6 +94,12 @@ process.stdout.write(Buffer.concat(chunks), () => process.exit(0));
 `,
     { mode: 0o755 },
   );
+  let executable = script;
+  if (process.platform === 'win32') {
+    const wrapper = path.join(dir, 'fake-ffmpeg.cmd');
+    fs.writeFileSync(wrapper, `@echo off\r\n"${process.execPath}" "${script}" %*\r\n`);
+    executable = wrapper;
+  }
   const tc = new Toolchain('/unused', '', {});
   tc.ffmpegPath = () => executable;
   return tc;
@@ -211,6 +217,33 @@ describe('runArgusSuite', () => {
     expect(report.blockingIssues.some((i) => i.check === 'film-scan' && i.code === 'flicker' && i.frame === 3)).toBe(
       true,
     );
+  });
+
+  it('rethrows abort errors in full mode for both top-level and filmScan signals', async () => {
+    const dir = tempDir();
+    const framesDir = path.join(dir, 'frames');
+    fs.mkdirSync(framesDir);
+    fs.writeFileSync(path.join(framesDir, '0001.png'), 'stub');
+    const tc = fakeFlickerToolchain(dir, [20, 20, 20]);
+
+    const topAbort = new AbortController();
+    topAbort.abort();
+    await expect(
+      runArgusSuite(dir, {
+        mode: 'full',
+        signal: topAbort.signal,
+        filmScan: { toolchain: tc, width: 2, height: 2 },
+      }),
+    ).rejects.toThrow(/abort/i);
+
+    const scanAbort = new AbortController();
+    scanAbort.abort();
+    await expect(
+      runArgusSuite(dir, {
+        mode: 'full',
+        filmScan: { toolchain: tc, width: 2, height: 2, signal: scanAbort.signal },
+      }),
+    ).rejects.toThrow(/abort/i);
   });
 
   it.skipIf(!hasFfmpeg)('runs real ffmpeg film-scan on PNG frames in full mode', async () => {

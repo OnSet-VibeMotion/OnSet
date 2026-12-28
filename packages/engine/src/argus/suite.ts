@@ -222,10 +222,11 @@ export async function runArgusSuite(targetDir: string, options: ArgusSuiteOption
     } else {
       const checkStart = performance.now();
       const rel = toPosixRel(base.targetDir, mediaTarget);
+      const scanSignal = options.signal ?? options.filmScan?.signal;
       try {
         const scanReport = await scanFilmFlicker(mediaTarget, {
           ...options.filmScan,
-          ...(options.signal ? { signal: options.signal } : {}),
+          ...(scanSignal ? { signal: scanSignal } : {}),
         });
         const issues: ArgusIssue[] = scanReport.suspicious_frames.map((frameNum) => {
           const entry = scanReport.frames.find((f) => f.frame === frameNum);
@@ -254,6 +255,7 @@ export async function runArgusSuite(targetDir: string, options: ArgusSuiteOption
           },
         });
       } catch (error) {
+        if (scanSignal?.aborted) throw error;
         blockingIssues.push({
           check: 'film-scan',
           severity: 'blocking',

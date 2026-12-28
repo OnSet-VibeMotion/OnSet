@@ -1,11 +1,15 @@
 import { Buffer as NodeBuffer } from 'node:buffer';
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defineOp, findOp, opScopes, removeOp } from './ops/op';
 import { Buffer, run, tempDir } from './testutil';
 import { describeToolCatalog } from './toolsmcp';
 import { CompactCoreOps } from './toolsmcp_policy';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const opNames = ['review_argus', 'review_fingerprint'];
 
@@ -51,7 +55,17 @@ describe('Argus & fingerprint CLI registration and +0 B compact MCP budget', () 
       }),
     );
 
+    const reviewPoseCmd = await import('./review_pose_cmd');
+    const detectSpy = vi.spyOn(reviewPoseCmd, 'detectBlenderForReview').mockResolvedValue({
+      installed: false,
+      supported: false,
+      executable: null,
+      version: null,
+      installHint: 'install blender',
+    });
+
     const nonStrict = await runJson(['review', 'argus', dir, '--mode', 'preflight']);
+    expect(detectSpy).toHaveBeenCalledTimes(1);
     expect(nonStrict.code, nonStrict.stderr).toBe(0);
     expect(nonStrict.body.ok).toBe(true);
     expect(nonStrict.body.data).toMatchObject({
@@ -63,9 +77,32 @@ describe('Argus & fingerprint CLI registration and +0 B compact MCP budget', () 
     expect(nonStrict.body.data.warnings).toHaveLength(1);
 
     const strict = await runJson(['review', 'argus', dir, '--mode', 'preflight', '--strict']);
-    expect(strict.code, strict.stderr).toBe(0);
-    expect(strict.body.data.pass).toBe(false);
-    expect(strict.body.data.score).toBe(95);
+    expect(strict.code, strict.stderr).toBe(1);
+    expect(strict.body.ok).toBe(false);
+    expect(strict.body.error).toContain('score=95');
+    expect(strict.body.error).toContain('warnings=1');
+
+    // Supported Blender prevents cutaway_fallback warning and passes --strict
+    detectSpy.mockResolvedValue({
+      installed: true,
+      supported: true,
+      executable: '/usr/bin/blender',
+      version: { major: 4, minor: 2, patch: 0, raw: 'Blender 4.2.0' },
+      installHint: '',
+    });
+    const withBlender = await runJson(['review', 'argus', dir, '--mode', 'preflight', '--strict']);
+    expect(withBlender.code, withBlender.stderr).toBe(0);
+    expect(withBlender.body.ok).toBe(true);
+    expect(withBlender.body.data.pass).toBe(true);
+    expect(withBlender.body.data.warnings).toEqual([]);
+
+    // Shots without a cutaway needing Blender skip detection
+    detectSpy.mockClear();
+    const plainDir = tempDir();
+    fs.writeFileSync(path.join(plainDir, 'index.html'), '<html><body><script>const x = 1;</script></body></html>\n');
+    const plain = await runJson(['review', 'argus', plainDir, '--mode', 'preflight']);
+    expect(plain.code, plain.stderr).toBe(0);
+    expect(detectSpy).not.toHaveBeenCalled();
   });
 
   it('runs `onset review fingerprint` with --save, --compare, and --window', async () => {
