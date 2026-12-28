@@ -19,6 +19,7 @@ import './blink_map_cmd';
 import './blender_cmd';
 import './brand_bumper_cmd';
 import './brandkit_cmd';
+import './character_cmd';
 import './collect_cmd';
 
 import './timing_report';
