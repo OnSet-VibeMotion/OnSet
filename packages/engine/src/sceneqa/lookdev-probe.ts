@@ -19,6 +19,7 @@ import type {
 } from './lookdev-probe-types';
 import { LookdevProbeSchemaVersion } from './lookdev-probe-types';
 import { decodePngFrame } from './png_stats';
+import { slicePngBufferToTiles } from './tile-inspect';
 
 type Diagnostic<T> = { value: T; errors: { message?: string }[] };
 
@@ -123,9 +124,10 @@ function auditGeometry(raw: RawAudit): LookdevGeometry {
   };
 }
 
-async function capture(session: SceneSession): Promise<ReturnType<typeof decodePngFrame>> {
+async function captureRaw(session: SceneSession): Promise<{ png: Buffer; frame: ReturnType<typeof decodePngFrame> }> {
   if (!session.captureScreenshot) throw new Error('Lookdev 探针需要 CDP Page.captureScreenshot');
-  return decodePngFrame(await session.captureScreenshot(), 0);
+  const png = await session.captureScreenshot();
+  return { png, frame: decodePngFrame(png, 0) };
 }
 
 function comparePixels(
@@ -175,7 +177,10 @@ export async function probeLookdevSession(options: ProbeLookdevOptions, session:
   collect(
     await session.evaluate(lookdevSeekScript(options.sampleTimeSeconds ?? 0.1, session.fps), { collectErrors: true }),
   );
-  const frame = await capture(session);
+  const { png: screenshotPng, frame } = await captureRaw(session);
+  const tiles = options.tilesDir
+    ? slicePngBufferToTiles(screenshotPng, options.tilesDir, { maxEdge: options.tileMaxEdge })
+    : undefined;
   const raw = collect(await session.evaluate<RawAudit>(lookdevBrowserAuditScript(), { collectErrors: true }));
   const geometry = auditGeometry(raw);
   const luminance = analyzeLookdevPixels(frame, options.paletteSize);
@@ -244,6 +249,7 @@ export async function probeLookdevSession(options: ProbeLookdevOptions, session:
     runtime: { errors, webgl_errors: webglErrors },
     warnings,
     ...(contact_sheet ? { contact_sheet } : {}),
+    ...(tiles ? { tiles } : {}),
     ...(before ? { before } : {}),
     attribution: LookdevAttribution,
   };

@@ -57,3 +57,10 @@ Use `blender-eevee` as the replacement for EEVEE/NPR instead. This records why t
 - Save the preview proof, `sec_per_image` estimate, export/re-import QA, and final render settings next to the working artifacts so another operator can reproduce the decision.
 
 If Blender is unavailable at any point, switch to `blender-3d/template-fallback.html` relative to the installed style root; never fail the user's film solely because the optional backend is absent.
+
+## 5. Low-turn craft & pre-render shot lock
+
+For minimal-turn, deterministic look-dev and QA discipline, load `.agents/skills/nano-craft/SKILL.md` on demand (read only the matching single-stack reference: `references/blender-lock.md` or `references/lookdev-sheet.md`).
+
+- Before a long sequence render, lock and calibrate the saved `.blend` via `onset blender lock` (`--disable-autoexec`, 4/16/48 linear timing calibration with `reach >= 64`, contract rules, up to 5 unscaled `<=960px` 1:1 crops, and `blend_sha256` seal).
+- Inspect full-resolution detail without downscaling via `onset review lookdev <dir> --tiles`, and track every open defect or skipped check explicitly (`unverified != pass`) in `findings.json` via `onset review findings list|add|settle`.

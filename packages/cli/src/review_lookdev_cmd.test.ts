@@ -158,4 +158,39 @@ describe('review_lookdev CLI registration and execution', () => {
     expect(err.text).toContain('AAA 3D Lookdev 质检未通过');
     expect(await run(['review', 'lookdev', root, '--aaa', '--strict'], new Buffer(), err)).toBe(1);
   });
+
+  it('passes tilesDir when --tiles or --tiles-out is provided', async () => {
+    const root = tempDir();
+    const tilesOut = path.join(root, 'custom-tiles');
+    const spy = vi.spyOn(sceneqa, 'probeLookdev').mockResolvedValue({
+      ...report(true),
+      tiles: {
+        source_sha256: 'abc',
+        out_dir: tilesOut,
+        grid: { width: 1920, height: 1080, max_edge: 960, cols: 2, rows: 2, total_pixels: 1920 * 1080, boxes: [] },
+        tiles: [],
+        coverage: {
+          total_pixels: 1920 * 1080,
+          seen_pixels: 0,
+          coverage_ratio: 0,
+          total_tiles: 4,
+          seen_tiles: 0,
+          skipped_tiles: 0,
+          unseen_places: [],
+        },
+      },
+    });
+    const out = new Buffer();
+    const err = new Buffer();
+    expect(await run(['review', 'lookdev', root, '--tiles', '--tiles-out', tilesOut], out, err)).toBe(0);
+    expect(spy.mock.calls[0]?.[0].tilesDir).toBe(tilesOut);
+    expect(out.text).toContain('无缩放瓦片：');
+    expect(out.text).toContain('max<=960px');
+
+    const defaultOut = new Buffer();
+    expect(
+      await run(['review', 'lookdev', root, '--tiles', '--out', path.join(root, 'rep', 'l.json')], defaultOut, err),
+    ).toBe(0);
+    expect(spy.mock.calls[1]?.[0].tilesDir).toBe(path.join(root, 'rep', 'lookdev-tiles'));
+  });
 });

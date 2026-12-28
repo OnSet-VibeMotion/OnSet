@@ -39,6 +39,7 @@ export * from './continuity';
 export * from './deliver-gate';
 export * from './evaluate';
 export * from './film_qa_types';
+export * from './findings-ledger';
 export * from './foot-skate-probe';
 export * from './legibility';
 export * from './lookdev-probe';
@@ -46,6 +47,7 @@ export { type DecodedPngFrame, decodePngFrame, decodePngGrayStats } from './png_
 export { buildFrameProbeScript, buildWaitReadyScript, initProbeScript, waitReadyScript } from './probe_browser_script';
 export * from './rhythm';
 export * from './spatial-lint';
+export * from './tile-inspect';
 export * from './types';
 export { defaultSampleFrames, writeQAProbeReportJSON };
 

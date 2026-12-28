@@ -83,6 +83,82 @@ describe('stage contract & DAG plan', () => {
     ).toThrow('重复');
   });
 
+  it('parses optional spatial/temporal extensions and rejects invalid compose/readings/camera_zone', () => {
+    const parsed = parseStageContract(
+      sampleContract('lab', {
+        must_see: [
+          'cube',
+          {
+            id: 'dial',
+            mode: 'glass',
+            min_share: 0.01,
+            box: [
+              [-1, 0, -1],
+              [1, 1, 1],
+            ],
+            frames: [0, 30],
+          },
+        ],
+        camera_zone: { min: [-2, 1, 4], max: [2, 3, 8], tolerance_m: 0.3 },
+        readings: [{ run: 'timer', from: 0, to: 10, order: 'up', unit: 's', slack: 0.1, shows: '00:10' }],
+        compose: {
+          relations: [
+            { id: 'r1', a: 'cup', b: 'table', kind: 'touch', gap_mm: 2, depth_mm: 1, move_by: [['cup'], ['table']] },
+            { id: 'r2', a: 'drawer', b: 'desk', kind: 'slide', slide_mm: 120, window: [0, 60] },
+            { id: 'r3', a: 'lamp', b: 'wall', kind: 'clear', gap_mm: 50, move_by: ['lamp'] },
+          ],
+          fatal: ['new_crossing'],
+        },
+      }),
+      'lab',
+    );
+    expect(parsed.must_see).toHaveLength(2);
+    expect(parsed.camera_zone).toEqual({ min: [-2, 1, 4], max: [2, 3, 8], tolerance_m: 0.3 });
+    expect(parsed.readings?.[0]?.order).toBe('up');
+    expect(parsed.compose?.relations).toHaveLength(3);
+
+    const tupleZone = parseStageContract(
+      sampleContract('lab', {
+        camera_zone: [
+          [-1, 0, 3],
+          [1, 2, 5],
+        ],
+        compose: [{ id: 'c1', a: 'box', b: 'floor', kind: 'clear', gap_mm: 5 }],
+      }),
+    );
+    expect(tupleZone.camera_zone).toEqual([
+      [-1, 0, 3],
+      [1, 2, 5],
+    ]);
+    expect(tupleZone.compose?.relations[0]?.id).toBe('c1');
+
+    expect(() =>
+      parseStageContract(sampleContract('lab', { compose: [{ id: 'bad', a: 'x', b: 'y', kind: 'glue' }] })),
+    ).toThrow('clear / touch / slide');
+    expect(() =>
+      parseStageContract(
+        sampleContract('lab', { compose: [{ id: 'bad', a: 'x', b: 'y', kind: 'clear', gap_mm: -1 }] }),
+      ),
+    ).toThrow('非负');
+    expect(() =>
+      parseStageContract(sampleContract('lab', { compose: [{ id: 'bad', a: 'x', b: 'x', kind: 'touch' }] })),
+    ).toThrow('不能相同');
+    expect(() =>
+      parseStageContract(
+        sampleContract('lab', {
+          compose: [
+            { id: 'dup', a: 'x', b: 'y', kind: 'touch' },
+            { id: 'dup', a: 'a', b: 'b', kind: 'clear' },
+          ],
+        }),
+      ),
+    ).toThrow('重复');
+    expect(() =>
+      parseStageContract(sampleContract('lab', { readings: [{ run: 'clk', from: 1, order: 'sideways' }] })),
+    ).toThrow('up / down / any');
+    expect(() => parseStageContract(sampleContract('lab', { camera_zone: [[0, 0, 0]] }))).toThrow('[min, max]');
+  });
+
   it('validates stage-plan DAG order and rejects cycles, cross-stage handoffs, and self references', () => {
     const known = new Set(['scene-001', 'scene-002', 'scene-003']);
     const plan = parseStagePlan(

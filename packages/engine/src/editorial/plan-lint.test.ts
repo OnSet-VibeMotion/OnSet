@@ -76,4 +76,59 @@ describe('editorial plan linter', () => {
     expect(result.score).toBe(80);
     expect(result.findings[0]).toMatchObject({ severity: 'FIX', rule: 'plan-shape' });
   });
+
+  it('integrates cut-geometry and monotonic readings checks into plan-lint for Argus preflight', () => {
+    const result = lintEditorialPlan({
+      aspectRatio: '16:9',
+      durationSec: 6,
+      hero: 'desk',
+      regions: [
+        {
+          id: 'desk',
+          box: [
+            [-5, 0, -0.5],
+            [5, 1, 0.5],
+          ],
+        },
+        {
+          id: 'off',
+          box: [
+            [25, 0, 0],
+            [26, 1, 1],
+          ],
+        },
+      ],
+      runs: [{ name: 'clock', order: 'up', unit: 's' }],
+      shots: [
+        {
+          id: 's1',
+          startSec: 0,
+          endSec: 2,
+          hook: true,
+          camera: { position: [0, 2, 5], target: [0, 0.5, 0], fov: 45 },
+          must_see: ['off'],
+          readings: [{ run: 'clock', from: 10, to: 15 }],
+        },
+        {
+          id: 's2',
+          startSec: 2,
+          endSec: 4,
+          camera: { position: [0.2, 2, 5.1], target: [0, 0.5, 0], fov: 44 },
+          readings: [{ run: 'clock', from: 12, to: 20 }],
+        },
+        {
+          id: 's3',
+          startSec: 4,
+          endSec: 6,
+          camera: { position: [0, 2, -5], target: [0, 0.5, 0], fov: 45 },
+          readings: [{ run: 'clock', from: 20, to: 25 }],
+        },
+      ],
+    });
+    expect(result.pass).toBe(false);
+    const rules = result.findings.map((f) => f.rule);
+    expect(rules).toEqual(
+      expect.arrayContaining(['must-see-out-of-frame', 'cut-close-framing', 'cut-axis-crossed', 'reading_back']),
+    );
+  });
 });
