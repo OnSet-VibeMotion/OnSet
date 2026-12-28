@@ -2,6 +2,12 @@
 import type {
   ActivityDiffResponse,
   ActivityListResponse,
+  QaPreflightResponse,
+  QaRevertPayload,
+  QaRevertResponse,
+  QaSettleFindingPayload,
+  QaSettleFindingResponse,
+  QaSummaryResponse,
   RecordActivityPayload,
   RecordActivityResponse,
   RollbackActivityResponse,
@@ -117,6 +123,56 @@ export async function rollbackProjectActivity(
         ok: false,
         conflict: true,
         entryId,
+        conflictedFiles,
+      };
+    }
+    throw err;
+  }
+}
+
+/** 视觉质检产物安全 URL（仅允许项目内 .png/.jpg/.jpeg/.json）。 */
+export function qaArtifactURL(projectId: string, relPath: string, version?: number): string {
+  const pid = encodeURIComponent(projectId);
+  const query = new URLSearchParams({ path: relPath });
+  if (version) query.set('v', String(version));
+  return `/api/projects/${pid}/qa/artifact?${query}`;
+}
+
+/** 获取项目视觉质检总览（Argus 预检、问题账本、5 类产物与 Keep-or-Revert 回执）。 */
+export function fetchProjectVisualQa(projectId: string): Promise<QaSummaryResponse> {
+  return api<QaSummaryResponse>(`/api/projects/${encodeURIComponent(projectId)}/qa/summary`);
+}
+
+/** 按需执行零渲染纯 CPU Argus 预检并缓存结果。 */
+export function runProjectQaPreflight(
+  projectId: string,
+  options: { strict?: boolean; targetDir?: string } = {},
+): Promise<QaPreflightResponse> {
+  return post<QaPreflightResponse>(`/api/projects/${encodeURIComponent(projectId)}/qa/preflight`, options);
+}
+
+/** 结算或忽略审片问题账本条目。 */
+export function settleProjectQaFinding(
+  projectId: string,
+  payload: QaSettleFindingPayload,
+): Promise<QaSettleFindingResponse> {
+  return post<QaSettleFindingResponse>(`/api/projects/${encodeURIComponent(projectId)}/qa/findings/settle`, payload);
+}
+
+/** 执行 Keep-or-Revert 一键原子回滚（Wave 18B Activity 或 Wave 17A Blender 检查点）。 */
+export async function revertProjectQa(projectId: string, payload: QaRevertPayload): Promise<QaRevertResponse> {
+  const pid = encodeURIComponent(projectId);
+  try {
+    return await post<QaRevertResponse>(`/api/projects/${pid}/qa/revert`, payload);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 409 && err.body.conflict === true) {
+      const conflictedFiles = Array.isArray(err.body.conflictedFiles)
+        ? err.body.conflictedFiles.map((item) => String(item))
+        : [];
+      return {
+        ok: false,
+        conflict: true,
+        entryId: typeof err.body.entryId === 'string' ? err.body.entryId : payload.entryId,
         conflictedFiles,
       };
     }

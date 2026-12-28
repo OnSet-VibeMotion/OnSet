@@ -35,6 +35,7 @@ import { progressAPI } from './progress';
 import { projectZipAPI } from './projectzip';
 import { promptChecksAPI } from './promptchecks';
 import { publishInboxAPI } from './publish_inbox';
+import { projectVisualQaAPI } from './qa_visual_api';
 import { renderCheckAPI } from './rendercheck';
 import { reviewCommentsAPI } from './reviewcomments';
 import { scriptAPI } from './script';
@@ -65,6 +66,13 @@ import { voiceAPI, voiceDesignAPI, voiceDraftAPI, voiceRecordAPI, voicesAPI } fr
 
 export type Handler = (request: Request, rest: string) => Response | Promise<Response>;
 
+function dispatchProjectSubroute(s: Server, request: Request, rest: string): Response | Promise<Response> {
+  const section = rest.split('/').filter(Boolean)[1];
+  if (section === 'activity') return projectActivityAPI(s, request, rest);
+  if (section === 'qa') return projectVisualQaAPI(s, request, rest);
+  return writeError(404, 'not_found', 'Studio API 路径不存在');
+}
+
 export function buildRouteTable(s: Server, host: ProjectAPIHost, health: () => Response): [string, Handler][] {
   return [
     ['/api/health', () => health()],
@@ -74,7 +82,7 @@ export function buildRouteTable(s: Server, host: ProjectAPIHost, health: () => R
     ['/api/projects/name', (r) => namingAPI(r)],
     ['/api/directories', (r) => directoriesAPI(r)],
     ['/api/projects/recent/remove', (r) => removeProjectAPI(host, r)],
-    ['/api/projects/', (r, rest) => projectActivityAPI(s, r, rest)],
+    ['/api/projects/', (r, rest) => dispatchProjectSubroute(s, r, rest)],
     ['/api/workspaces/current', () => currentProjectAPI(host)],
     ['/api/workspaces/switch', (r) => switchProjectAPI(host, r)],
     ['/api/state', () => stateAPI(s)],

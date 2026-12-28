@@ -213,6 +213,25 @@ export function Topbar(props: TopbarProps) {
       {currentId && !homeOpen && <span className="topbar-sep" aria-hidden="true" />}
       {currentId && !homeOpen && (
         <button
+          className={'ghost icon visual-qa-toggle' + (panelOpen && tab === 'visual-qa' ? ' on' : '')}
+          aria-label="视觉质检"
+          id="visual-qa-toggle"
+          aria-pressed={panelOpen && tab === 'visual-qa'}
+          title={
+            panelOpen && tab === 'visual-qa'
+              ? '收起视觉质检 / Close Visual QA Inspector'
+              : '视觉质检 / Visual QA Inspector'
+          }
+          onClick={() => {
+            if (panelOpen && tab === 'visual-qa') props.onTogglePanel();
+            else props.onShowTab('visual-qa');
+          }}
+        >
+          <Icon name="eye" size={14} />
+        </button>
+      )}
+      {currentId && !homeOpen && (
+        <button
           className={'ghost icon activity-toggle' + (panelOpen && tab === 'activity' ? ' on' : '')}
           aria-label="活动时间线"
           id="activity-toggle"

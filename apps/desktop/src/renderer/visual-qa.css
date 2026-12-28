@@ -1,0 +1,435 @@
+/*
+ * 桌面视觉质检面板（VisualQaPanel）。
+ * 严格使用 styles.css `:root` 语义变量（零硬编码十六进制色值），全部选择器挂在 `.visual-qa` 下。
+ */
+.visual-qa {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px 28px;
+  height: 100%;
+  overflow-y: auto;
+  color: var(--text);
+}
+
+.visual-qa-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.visual-qa-title h2 {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.visual-qa-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.visual-qa-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--raised);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.visual-qa-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.visual-qa-card-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.visual-qa-card-title h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.visual-qa-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--chip);
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.visual-qa-badge.ok {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 48%, var(--line));
+  background: color-mix(in srgb, var(--ok) 12%, var(--panel));
+}
+
+.visual-qa-badge.warn {
+  color: var(--stale);
+  border-color: color-mix(in srgb, var(--stale) 52%, var(--line));
+  background: color-mix(in srgb, var(--stale) 12%, var(--panel));
+}
+
+.visual-qa-badge.bad {
+  color: var(--bad);
+  border-color: color-mix(in srgb, var(--bad) 55%, var(--line));
+  background: color-mix(in srgb, var(--bad) 12%, var(--panel));
+}
+
+.visual-qa-badge.neutral {
+  color: var(--accent-text);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.visual-qa-banner {
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.visual-qa-banner.error {
+  border-color: color-mix(in srgb, var(--bad) 55%, var(--line));
+  color: var(--bad);
+}
+
+.visual-qa-banner.warn {
+  border-color: color-mix(in srgb, var(--stale) 55%, var(--line));
+  background: color-mix(in srgb, var(--stale) 10%, var(--panel));
+  color: var(--stale);
+}
+
+.visual-qa-banner.status {
+  border-color: color-mix(in srgb, var(--ok) 48%, var(--line));
+  color: var(--ok);
+}
+
+.visual-qa-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.visual-qa-critics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.visual-qa-critic {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--well);
+  border: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--text-2);
+}
+
+.visual-qa-critic.ok {
+  border-color: color-mix(in srgb, var(--ok) 40%, var(--line));
+  color: var(--ok);
+}
+
+.visual-qa-critic.fail {
+  border-color: color-mix(in srgb, var(--bad) 50%, var(--line));
+  color: var(--bad);
+}
+
+.visual-qa-critic.skip {
+  color: var(--faint);
+}
+
+.visual-qa-issues {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.visual-qa-issues li.blocking {
+  color: var(--bad);
+}
+
+.visual-qa-issues li.warning {
+  color: var(--stale);
+}
+
+.visual-qa-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.visual-qa-chip-btn {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 11px;
+  background: var(--chip);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+}
+
+.visual-qa-chip-btn.on {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent-text);
+}
+
+.visual-qa-findings {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.visual-qa-finding {
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.visual-qa-finding.unverified {
+  border-color: color-mix(in srgb, var(--stale) 48%, var(--line));
+}
+
+.visual-qa-finding-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.visual-qa-finding-id {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.visual-qa-finding-text {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.visual-qa-finding-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.visual-qa-finding-actions button {
+  height: 24px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+
+.visual-qa-empty {
+  padding: 20px 14px;
+  text-align: center;
+  color: var(--muted);
+  border: 1px dashed var(--line-strong);
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.visual-qa-tablist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.visual-qa-tab {
+  height: 28px;
+  padding: 0 11px;
+  font-size: 11px;
+  background: var(--chip);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+}
+
+.visual-qa-tab.on {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--accent-text);
+}
+
+.visual-qa-gallery {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.visual-qa-artifact {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--well);
+  overflow: hidden;
+}
+
+.visual-qa-artifact-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-2);
+}
+
+.visual-qa-artifact-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.visual-qa-artifact-head button {
+  height: 24px;
+  padding: 0 9px;
+  font-size: 10px;
+}
+
+.visual-qa-preview-wrap {
+  width: 100%;
+  overflow: hidden;
+  background: var(--well);
+}
+
+.visual-qa-preview-wrap.zoomed {
+  overflow: auto;
+  max-height: 520px;
+}
+
+.visual-qa-preview-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  cursor: zoom-in;
+}
+
+.visual-qa-preview-wrap.zoomed .visual-qa-preview-img {
+  width: auto;
+  max-width: none;
+  cursor: zoom-out;
+}
+
+.visual-qa-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  gap: 8px;
+}
+
+.visual-qa-metric {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.visual-qa-metric.fail {
+  border-color: color-mix(in srgb, var(--bad) 52%, var(--line));
+}
+
+.visual-qa-metric-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.visual-qa-metric-val {
+  font-family: var(--mono);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.visual-qa-metric.fail .visual-qa-metric-val {
+  color: var(--bad);
+}
+
+.visual-qa-metric-bound {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--faint);
+}
+
+.visual-qa-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.visual-qa-danger {
+  border-color: color-mix(in srgb, var(--bad) 60%, var(--line));
+  color: var(--bad);
+}
+
+.visual-qa-conflict {
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--bad) 55%, var(--line));
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.visual-qa-crop-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}

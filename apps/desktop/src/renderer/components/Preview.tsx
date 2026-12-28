@@ -29,6 +29,7 @@ import { Timeline } from './preview/Timeline';
 import { ScriptTab } from './Script';
 import { isStationTab, StationPage, StationSlots } from './Stations';
 import { StoryboardTab } from './Storyboard';
+import { VisualQaPanel } from './VisualQaPanel';
 import { VoicesTab } from './Voices';
 
 export { FileView } from './preview/FilesTab';
@@ -54,6 +55,7 @@ const hostTabs: [Tab, string][] = [
   ['evidence', '进化'],
   ['audition', '试镜'],
   ['activity', '活动时间线'],
+  ['visual-qa', '视觉质检'],
   ['file', '文件'],
 ];
 
@@ -81,8 +83,8 @@ export function visibleTabs(
   const list: [Tab, string][] = pages
     ? pages.filter((pg) => known(pg.id)).map((pg) => [pg.id as Tab, pg.label])
     : hostTabs;
-  // 制作路线与活动时间线在顶栏各有独立按钮。
-  return list.filter(([id]) => id !== 'progress' && id !== 'activity' && !hidden.includes(id));
+  // 制作路线、活动时间线与视觉质检在顶栏各有独立按钮。
+  return list.filter(([id]) => id !== 'progress' && id !== 'activity' && id !== 'visual-qa' && !hidden.includes(id));
 }
 
 interface Props {
@@ -302,6 +304,14 @@ export function Preview(props: Props) {
         )}
         {props.tab === 'activity' && (
           <ActivityFeedPanel
+            projectId={props.projectId || props.state?.project.id || ''}
+            version={props.version}
+            busy={props.busy}
+            onRolledBack={props.onFilesChanged}
+          />
+        )}
+        {props.tab === 'visual-qa' && (
+          <VisualQaPanel
             projectId={props.projectId || props.state?.project.id || ''}
             version={props.version}
             busy={props.busy}
