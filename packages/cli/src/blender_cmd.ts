@@ -4,9 +4,10 @@ import { currentEnvironment } from './cli';
 import { ExitError } from './cobra';
 import { defineGroup } from './ops/cli';
 import { bool, num, str, strs } from './ops/common';
-import { defineOp, ParamError } from './ops/op';
+import { defineOp, isParamProvided, ParamError } from './ops/op';
 import './blender_workflow_cmd';
 import './blender_ext_cmd';
+import './blender_prod_cmd';
 
 defineGroup({
   path: ['blender'],
@@ -100,10 +101,10 @@ defineOp({
   cli: ['blender', 'run'],
   summary: '安全运行内置、用户 Python 或外部 blender-skills 无头任务',
   description:
-    '使用 execFile 参数数组，不经过 shell；支持 --blend/--empty、--save、--require-pass、超时与取消。内置工具为 env_report、export_glb_qa、render_batch，其余名称交给已检测的 blender-skills。',
+    '使用 execFile 参数数组，不经过 shell；支持 --blend/--empty、--save、--device/--denoise（Cycles GPU/CPU 与降噪预设，缺 GPU 时自动回退 CPU+OIDN）、--require-pass、超时与取消。内置工具为 env_report、export_glb_qa、render_batch，其余名称交给已检测的 blender-skills。',
   examples: [
     'blender_run({"tool":"env_report","empty":true})',
-    'blender_run({"script":"./tool.py","blend":"./shot.blend","require_pass":true,"tool_args":["--verbose"]})',
+    'blender_run({"script":"./tool.py","blend":"./shot.blend","device":"optix","denoise":"auto","require_pass":true,"tool_args":["--verbose"]})',
   ],
   scopes: ['cli'],
   params: {
@@ -112,6 +113,16 @@ defineOp({
     blend: { type: 'string', description: '输入 .blend 文件' },
     empty: { type: 'boolean', description: '从空场景启动，不能与 --blend 同用', default: false },
     save: { type: 'string', description: '任务完成后另存 .blend 工作副本' },
+    device: {
+      type: 'string',
+      description: 'Cycles 渲染设备预设（缺省不注入；不可用时自动回退 CPU）',
+      enum: ['auto', 'optix', 'cuda', 'metal', 'cpu'],
+    },
+    denoise: {
+      type: 'string',
+      description: 'Cycles 降噪预设（缺省不注入；OptiX 不可用时自动回退 OIDN）',
+      enum: ['auto', 'optix', 'oidn', 'off'],
+    },
     require_pass: { type: 'boolean', description: '最终结果没有 pass=true 时以退出码 3 失败', default: false },
     timeout: { type: 'integer', description: '最长执行秒数（1..3600）', default: 120 },
     tool_args: { type: 'strings', description: '置于 -- 后原样传给工具的参数', positional: 'rest', cliOnly: true },
@@ -126,6 +137,8 @@ defineOp({
         blend: str(p.blend) || undefined,
         empty: bool(p.empty),
         save: str(p.save) || undefined,
+        device: isParamProvided(p, 'device') ? (str(p.device) as blender.BlenderDevicePreset) : undefined,
+        denoise: isParamProvided(p, 'denoise') ? (str(p.denoise) as blender.BlenderDenoisePreset) : undefined,
         requirePass: bool(p.require_pass),
         timeoutMs: timeoutMs(num(p.timeout)),
         args: strs(p.tool_args),
@@ -239,9 +252,9 @@ defineOp({
   cli: ['blender', 'render'],
   summary: '离线渲染 Cycles/EEVEE/Workbench 帧并编码为 HyperFrames 镜头',
   description:
-    '按精确画布与 fps 渲染连续 PNG 帧，经 execFile 调用 FFmpeg 编码 MP4；透明模式输出 WebM。--safe-area 使用 left,right,top,bottom 画幅比例，--to-scene 必须位于当前项目内。',
+    '按精确画布与 fps 渲染连续 PNG 帧，经 execFile 调用 FFmpeg 编码 MP4；透明模式输出 WebM。支持 --device auto|optix|cuda|metal|cpu 与 --denoise auto|optix|oidn|off 配置 Cycles 硬件加速与降噪（无对应 GPU 时自动回退 CPU + OPENIMAGEDENOISE 并向 stderr 打印说明）。--safe-area 使用 left,right,top,bottom 画幅比例，--to-scene 必须位于当前项目内。',
   examples: [
-    'blender_render({"blend":"./shot.blend","out":"./frames","engine":"CYCLES","preset":"preview","res":"1920x1080","fps":30,"frames":"1-90","safe_area":"0,0.28,0.05,0.18","to_scene":"scenes/blender-shot"})',
+    'blender_render({"blend":"./shot.blend","out":"./frames","engine":"CYCLES","preset":"preview","device":"optix","denoise":"auto","res":"1920x1080","fps":30,"frames":"1-90","safe_area":"0,0.28,0.05,0.18","to_scene":"scenes/blender-shot"})',
   ],
   scopes: ['cli'],
   params: {
@@ -254,6 +267,18 @@ defineOp({
       default: 'CYCLES',
     },
     preset: { type: 'string', description: '采样质量预设', enum: ['preview', 'final', 'product'], default: 'final' },
+    device: {
+      type: 'string',
+      description: 'Cycles 计算设备预设（不可用时优雅回退 CPU）',
+      enum: ['auto', 'optix', 'cuda', 'metal', 'cpu'],
+      default: 'auto',
+    },
+    denoise: {
+      type: 'string',
+      description: 'Cycles 降噪预设（OptiX 不可用时优雅回退 OIDN）',
+      enum: ['auto', 'optix', 'oidn', 'off'],
+      default: 'auto',
+    },
     res: { type: 'string', description: '精确画布 WxH（偶数尺寸）', default: '1920x1080' },
     fps: { type: 'integer', description: '帧率（1..240）', default: 30 },
     frames: { type: 'string', description: '帧范围，例如 1-90；编码要求连续帧', default: '1' },
@@ -272,6 +297,8 @@ defineOp({
         out: str(p.out),
         engine: str(p.engine) as blender.BlenderEngine,
         preset: str(p.preset) as blender.BlenderRenderPreset,
+        device: str(p.device) as blender.BlenderDevicePreset,
+        denoise: str(p.denoise) as blender.BlenderDenoisePreset,
         width,
         height,
         fps: num(p.fps),

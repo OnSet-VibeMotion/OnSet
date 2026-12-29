@@ -2,6 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { type BlenderDetection, type DetectBlenderOptions, detectBlender } from './detect';
+import {
+  type BlenderDenoisePreset,
+  type BlenderDevicePreset,
+  parseDenoisePreset,
+  parseDevicePreset,
+} from './device-presets';
 import { defaultExecFile, type ExecFileFn, resultCode, resultError } from './exec';
 import { existingFile, outputPath, safePath } from './paths';
 import { builtinPythonSource, isBuiltinBlenderTool, userPythonSource } from './py_tools';
@@ -18,6 +24,8 @@ export interface RunBlenderOptions extends Omit<DetectBlenderOptions, 'execFileF
   disableAutoexec?: boolean;
   empty?: boolean;
   save?: string;
+  device?: BlenderDevicePreset;
+  denoise?: BlenderDenoisePreset;
   requirePass?: boolean;
   args?: readonly string[];
   timeoutMs?: number;
@@ -117,6 +125,8 @@ function scriptInvocation(
     args.push('--tool', opts.tool);
     if (opts.empty) args.push('--empty');
     if (opts.save) args.push('--save', outputPath(opts.save, '--save', '.blend'));
+    if (opts.device) args.push('--device', opts.device);
+    if (opts.denoise) args.push('--denoise', opts.denoise);
   }
   args.push(...(opts.args ?? []));
   return { file: detection.executable!, args };
@@ -173,6 +183,8 @@ export async function runBlender(opts: RunBlenderOptions): Promise<BlenderRunRes
   if (Boolean(opts.script) === Boolean(opts.tool)) throw new Error('必须且只能指定 --script 或 --tool');
   if (opts.blend && opts.empty) throw new Error('--blend 与 --empty 不能同时使用');
   if (opts.tool && !/^[a-z][a-z0-9_]*$/.test(opts.tool)) throw new Error('--tool 名称只能包含小写字母、数字和下划线');
+  if (opts.device !== undefined) parseDevicePreset(opts.device);
+  if (opts.denoise !== undefined) parseDenoisePreset(opts.denoise);
   if (
     opts.timeoutMs !== undefined &&
     (!Number.isInteger(opts.timeoutMs) || opts.timeoutMs < 1 || opts.timeoutMs > 3_600_000)
@@ -216,6 +228,7 @@ export async function runBlender(opts: RunBlenderOptions): Promise<BlenderRunRes
             existingFile(opts.script!, '--script', '.py'),
             opts.save ? outputPath(opts.save, '--save', '.blend') : undefined,
             opts.empty,
+            opts.device || opts.denoise ? { device: opts.device, denoise: opts.denoise } : undefined,
           );
       fs.writeFileSync(generated, source, { mode: 0o600 });
       invocation = scriptInvocation(opts, detection, generated);
