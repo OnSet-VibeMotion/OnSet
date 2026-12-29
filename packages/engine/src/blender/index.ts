@@ -107,6 +107,18 @@ export {
 export { type EncodeFramesOptions, encodeBlenderFrames, type RenderedFrame } from './encode';
 export { type BlenderEnv, defaultExecFile, type ExecFileFn, type ExecFileOptions, type ExecFileResult } from './exec';
 export {
+  AddonProbeSentinel,
+  type BlenderExtensionsReport,
+  type CuratedBlenderExtension,
+  CuratedBlenderExtensions,
+  type DetectBlenderExtensionsOptions,
+  type DetectedBlenderExtension,
+  detectBlenderExtensions,
+  findCuratedExtension,
+  parseAddonUtilsOutput,
+  parseExtensionListOutput,
+} from './extensions';
+export {
   analyzeFlickerFrames,
   FilmFlickerAccumulator,
   type FilmScanOptions,
@@ -155,6 +167,28 @@ export {
   type SafeArea,
   safeAreaArgument,
 } from './paths';
+export {
+  assertAllowedPolyHavenUrl,
+  DefaultPolyHavenMaxBytes,
+  DefaultPolyHavenTimeoutMs,
+  defaultPolyHavenCacheDir,
+  type FetchPolyHavenOptions,
+  fetchPolyHavenAsset,
+  normalizeAssetType,
+  normalizeResolution,
+  PolyHavenAllowedHosts,
+  type PolyHavenAssetSummary,
+  type PolyHavenAssetType,
+  type PolyHavenCachedFile,
+  type PolyHavenFetchedAsset,
+  type PolyHavenFetchFn,
+  type PolyHavenManifestEntry,
+  type PolyHavenSearchResult,
+  PolyHavenUserAgent,
+  type SearchPolyHavenOptions,
+  searchPolyHavenAssets,
+  validateAssetId,
+} from './polyhaven';
 export { type BuiltinBlenderTool, BuiltinBlenderTools, isBuiltinBlenderTool } from './py_tools';
 export {
   auditBlenderRig,

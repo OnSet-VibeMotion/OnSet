@@ -77,6 +77,42 @@
         "禁止未验证 EEVEE 无头图形环境、色带闪烁与 Line Art 遮挡就批量渲染",
         "禁止引用外网运行时、复制 Three.js 或因 Blender 缺失而终止整片"
       ]
+    },
+    {
+      "slug": "blender-ink-wash",
+      "order": "03",
+      "template": "template-fallback.html",
+      "cn": "Blender 水墨宣纸渲染",
+      "en": "Blender EEVEE Ink Wash Xuan Paper",
+      "category_cn": "Blender 三维",
+      "category_en": "Blender 3D",
+      "uses": ["东方山水与意境叙事", "文化历史与诗词解说", "器物美学展示", "留白系片头与章节转场"],
+      "summary": "受 MIT 项目 yuhwanjun/blender-ink 启发的东亚水墨渲染风格：EEVEE 五阶墨色 Shader-to-RGB、程序化宣纸纤维纹理与 Grease Pencil 枯笔轮廓；无 Blender 时用共享 Three.js 水墨回退。",
+      "tags": ["blender", "eevee", "grease-pencil", "ink-wash", "xuan-paper", "npr", "three.js", "mit"],
+      "engine_contract": {
+        "required": ["threejs"],
+        "severity": "error",
+        "note": "混合 GLB 与无 Blender 回退必须使用共享 Three.js 真 3D 与选择性轮廓；直接 EEVEE/Grease Pencil 水墨帧包装须显式声明 threejs -> blender-eevee 偏离。"
+      },
+      "motion_effects": ["motion-prompt:033", "motion-prompt:016", "motion-prompt:030"],
+      "palette": {
+        "bg": "#F3EEE2",
+        "surface": "#DCD4C4",
+        "primary": "#262B2E",
+        "secondary": "#6C7D7A",
+        "accent": "#B84233",
+        "ink": "#181A1C"
+      },
+      "typography": "克制的衬线/宋韵标题与朱砂印章式小标识，置入宣纸大面积留白区，横屏右置或竖屏上置，不侵占远山与主体剪影。",
+      "composition": "远中近三层散点透视山石或器物剪影，强调留白与呼吸感；朱砂色仅作单点视觉锚点，横竖屏独立构图而非裁切。",
+      "texture": "五阶松烟墨浓淡过渡（焦、浓、重、淡、清）、程序化宣纸纤维噪点、轻微墨晕边缘与选择性 Grease Pencil 枯笔飞白轮廓。",
+      "motion_grammar": "墨层缓开、云雾沿纵深缓慢漂移、镜头轻推如展卷；全部晕染与笔触按 hf-seek 或烘焙帧确定性求值。",
+      "taboos": [
+        "禁止使用高饱和赛博霓虹或镜面塑料高光破坏宣纸哑光肌理",
+        "禁止铺满画面不留白、用等粗矢量线替代轻重干湿墨线",
+        "禁止在宣纸噪点或飞白中使用 Math.random() 造成帧间闪烁",
+        "禁止引用外网运行时、复制第二份 Three.js 或因缺 Blender 阻断出片"
+      ]
     }
   ]
 }

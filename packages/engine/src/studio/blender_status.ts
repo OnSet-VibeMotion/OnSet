@@ -1,9 +1,15 @@
 /** Optional Blender discovery for the desktop; deliberately independent of the CLI adapter. */
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {
+  type BlenderExtensionsReport,
+  CuratedBlenderExtensions,
+  detectBlenderExtensions,
+  parseBlenderVersion,
+} from '../blender';
 import { lookPath, MissingToolError } from '../envutil';
+import { runBoundedExecFile } from './blender_status_exec';
 import { methodNotAllowed, writeError, writeJSON } from './http';
 
 export const MinimumBlenderVersion = '4.2.0';
@@ -12,6 +18,36 @@ export interface BlenderInstallHint {
   platform: 'darwin' | 'win32' | 'linux';
   label: string;
   command: string;
+}
+
+export interface BlenderExtensionChip {
+  id: string;
+  catalog_id: string | null;
+  name: string;
+  version: string | null;
+  enabled: boolean;
+  capabilities: string[];
+  license?: string;
+  official_url?: string;
+}
+
+export interface BlenderRecommendedExtension {
+  id: string;
+  name: string;
+  capabilities: string[];
+  license: string;
+  license_notice: string;
+  official_url: string;
+  install_command: string;
+  summary: string;
+}
+
+export interface BlenderExtensionsStatus {
+  installed: boolean;
+  probe_method: 'extension-cli' | 'addon-utils' | 'none';
+  detected: BlenderExtensionChip[];
+  missing_recommended: BlenderRecommendedExtension[];
+  capabilities: string[];
 }
 
 export interface BlenderStatus {
@@ -31,6 +67,7 @@ export interface BlenderStatus {
   skills_command: 'npx @el4cteo/blender-skills --project .';
   skills_url: 'https://github.com/EL4CTEO/blender-skills';
   fallback: 'threejs-cinema-pbr';
+  extensions: BlenderExtensionsStatus;
 }
 
 export interface BlenderProbeOptions {
@@ -41,6 +78,10 @@ export interface BlenderProbeOptions {
   exists?: (file: string) => boolean;
   list?: (directory: string) => string[];
   run?: (executable: string) => Promise<string>;
+  probeExtensions?: (
+    executable: string,
+    version: string | null,
+  ) => Promise<BlenderExtensionsReport | BlenderExtensionsStatus>;
   timeoutMs?: number;
   killGraceMs?: number;
 }
@@ -64,50 +105,20 @@ function versionAtLeast(version: string, minimum = MinimumBlenderVersion): boole
   return true;
 }
 
-function runVersion(executable: string, timeoutMs = 8_000, killGraceMs = 1_000): Promise<string> {
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    let timedOut = false;
-    let terminateTimer: NodeJS.Timeout | undefined;
-    let killTimer: NodeJS.Timeout | undefined;
-    const finish = (error: Error | null, output = '') => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(terminateTimer);
-      clearTimeout(killTimer);
-      if (error) reject(error);
-      else resolve(output);
-    };
-    const child = execFile(
-      executable,
-      ['--version'],
-      { windowsHide: true, maxBuffer: 64 * 1024 },
-      (error, out, err) => {
-        const timeout =
-          timedOut && error
-            ? Object.assign(new Error(`Blender --version exceeded ${timeoutMs}ms`), { code: 'ETIMEDOUT' })
-            : null;
-        finish(timeout ?? error, `${out}\n${err}`);
-      },
-    );
-    const kill = (signal: NodeJS.Signals) => {
-      try {
-        child.kill(signal);
-      } catch {
-        // The bounded rejection below still runs if the child exited between checks.
-      }
-    };
-    terminateTimer = setTimeout(() => {
-      timedOut = true;
-      kill('SIGTERM');
-      killTimer = setTimeout(() => {
-        kill('SIGKILL');
-        finish(
-          Object.assign(new Error(`Blender --version exceeded ${timeoutMs + killGraceMs}ms`), { code: 'ETIMEDOUT' }),
-        );
-      }, killGraceMs);
-    }, timeoutMs);
+async function runVersion(executable: string, timeoutMs = 8_000, killGraceMs = 1_000): Promise<string> {
+  const result = await runBoundedExecFile(executable, ['--version'], {
+    timeoutMs,
+    killGraceMs,
+    maxBuffer: 64 * 1024,
   });
+  if (result.error === 'ETIMEDOUT') {
+    throw Object.assign(new Error(`Blender --version exceeded ${timeoutMs}ms`), { code: 'ETIMEDOUT' });
+  }
+  if ((result.code ?? 0) !== 0) {
+    const code = result.error && /^[A-Z0-9_]+$/.test(result.error) ? result.error : undefined;
+    throw Object.assign(new Error(result.error || result.stderr.trim() || `exit ${result.code}`), code ? { code } : {});
+  }
+  return `${result.stdout}\n${result.stderr}`;
 }
 
 function candidates(options: BlenderProbeOptions): { file: string; source: NonNullable<BlenderStatus['source']> }[] {
@@ -145,6 +156,54 @@ function candidates(options: BlenderProbeOptions): { file: string; source: NonNu
   return all.filter((item, index) => all.findIndex((other) => other.file === item.file) === index);
 }
 
+function defaultExtensionsStatus(installed = false): BlenderExtensionsStatus {
+  return {
+    installed,
+    probe_method: 'none',
+    detected: [],
+    missing_recommended: CuratedBlenderExtensions.filter((e) => e.recommended).map((e) => ({
+      id: e.id,
+      name: e.name,
+      capabilities: [...e.capabilities],
+      license: e.license,
+      license_notice: e.licenseNotice,
+      official_url: e.officialUrl,
+      install_command: e.installCommand,
+      summary: e.summary,
+    })),
+    capabilities: [],
+  };
+}
+
+function normalizeExtensionsStatus(input: BlenderExtensionsReport | BlenderExtensionsStatus): BlenderExtensionsStatus {
+  if ('probe_method' in input) return input;
+  return {
+    installed: input.installed,
+    probe_method: input.probeMethod,
+    detected: input.detected.map((item) => ({
+      id: item.id,
+      catalog_id: item.catalogId,
+      name: item.name,
+      version: item.version,
+      enabled: item.enabled,
+      capabilities: [...item.capabilities],
+      ...(item.license ? { license: item.license } : {}),
+      ...(item.officialUrl ? { official_url: item.officialUrl } : {}),
+    })),
+    missing_recommended: input.missingRecommended.map((e) => ({
+      id: e.id,
+      name: e.name,
+      capabilities: [...e.capabilities],
+      license: e.license,
+      license_notice: e.licenseNotice,
+      official_url: e.officialUrl,
+      install_command: e.installCommand,
+      summary: e.summary,
+    })),
+    capabilities: [...input.capabilities],
+  };
+}
+
 function baseStatus(options: BlenderProbeOptions): BlenderStatus {
   return {
     state: 'missing',
@@ -163,6 +222,7 @@ function baseStatus(options: BlenderProbeOptions): BlenderStatus {
     skills_command: 'npx @el4cteo/blender-skills --project .',
     skills_url: 'https://github.com/EL4CTEO/blender-skills',
     fallback: 'threejs-cinema-pbr',
+    extensions: defaultExtensionsStatus(false),
   };
 }
 
@@ -202,6 +262,7 @@ export async function probeBlender(options: BlenderProbeOptions = {}): Promise<B
     status.source = candidate.source;
     if (!match) {
       status.state = 'unsupported';
+      status.extensions = defaultExtensionsStatus(true);
       status.message = '找到了 Blender，但无法识别版本。请安装 4.2 或更新版本，或用 BLENDER_EXE 指定程序。';
       unsupported ??= { ...status };
       continue;
@@ -212,7 +273,40 @@ export async function probeBlender(options: BlenderProbeOptions = {}): Promise<B
     status.message = status.supported
       ? `Blender ${status.version} 已就绪；它是可选项，不影响其他制作功能。`
       : `Blender ${status.version} 低于支持的 ${MinimumBlenderVersion}；请升级，或继续使用 Three.js 回退。`;
-    if (status.supported) return status;
+    if (status.supported) {
+      if (options.probeExtensions) {
+        try {
+          status.extensions = normalizeExtensionsStatus(await options.probeExtensions(executable, status.version));
+        } catch {
+          status.extensions = defaultExtensionsStatus(true);
+        }
+      } else if (!options.run) {
+        try {
+          const parsed = parseBlenderVersion(`Blender ${status.version}`);
+          const report = await detectBlenderExtensions({
+            env,
+            platform,
+            timeoutMs: options.timeoutMs ?? 15_000,
+            execFileFn: (file, args, execOpts) =>
+              runBoundedExecFile(file, args, { ...execOpts, killGraceMs: options.killGraceMs ?? 1_000 }),
+            detection: {
+              installed: true,
+              executable,
+              version: parsed,
+              supported: true,
+              installHint: '',
+            },
+          });
+          status.extensions = normalizeExtensionsStatus(report);
+        } catch {
+          status.extensions = defaultExtensionsStatus(true);
+        }
+      } else {
+        status.extensions = defaultExtensionsStatus(true);
+      }
+      return status;
+    }
+    status.extensions = defaultExtensionsStatus(true);
     unsupported ??= { ...status };
   }
   if (unsupported) return unsupported;
@@ -248,5 +342,17 @@ export async function blenderStatusAPI(request: Request): Promise<Response> {
     return writeJSON(200, await getBlenderStatus(refresh));
   } catch (error) {
     return writeError(500, 'blender_probe_failed', error instanceof Error ? error.message : String(error));
+  }
+}
+
+/** GET /api/setup/blender/extensions; returns detected extensions and official install hints. */
+export async function blenderExtensionsAPI(request: Request): Promise<Response> {
+  if (request.method !== 'GET') return methodNotAllowed('GET');
+  try {
+    const refresh = new URL(request.url).searchParams.get('refresh') === '1';
+    const status = await getBlenderStatus(refresh);
+    return writeJSON(200, status.extensions ?? defaultExtensionsStatus(status.installed));
+  } catch (error) {
+    return writeError(500, 'blender_extensions_probe_failed', error instanceof Error ? error.message : String(error));
   }
 }

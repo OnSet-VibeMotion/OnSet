@@ -230,7 +230,38 @@ describe('standalone Blender probe', () => {
       run: async () => 'unknown output',
     });
     expect(unknown).toMatchObject({ state: 'unsupported', installed: true, supported: false, version: null });
+    expect(unknown.extensions).toMatchObject({ installed: true, probe_method: 'none', detected: [] });
+
+    const outdated = await probeBlender({
+      env: { BLENDER_EXE: '/old/blender' },
+      run: async () => 'Blender 3.6.0',
+    });
+    expect(outdated).toMatchObject({ state: 'unsupported', installed: true, supported: false, version: '3.6.0' });
+    expect(outdated.extensions).toMatchObject({ installed: true, probe_method: 'none', detected: [] });
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'force-kills SIGTERM-ignoring extension probes and degrades to unknown extension status',
+    async () => {
+      const executable = path.join(tempDir(), 'stuck-ext-blender');
+      fs.writeFileSync(
+        executable,
+        [
+          '#!/usr/bin/env node',
+          'if (process.argv.includes("--version")) { console.log("Blender 4.4.0"); process.exit(0); }',
+          'process.on("SIGTERM", () => {});',
+          'setInterval(() => {}, 1000);',
+        ].join('\n'),
+        { mode: 0o755 },
+      );
+
+      const started = Date.now();
+      const status = await probeBlender({ env: { BLENDER_EXE: executable }, timeoutMs: 700, killGraceMs: 100 });
+      expect(Date.now() - started).toBeLessThan(4_500);
+      expect(status).toMatchObject({ state: 'installed', installed: true, supported: true, version: '4.4.0' });
+      expect(status.extensions).toMatchObject({ installed: true, probe_method: 'none', detected: [] });
+    },
+  );
 });
 
 describe('GET /api/setup/blender', () => {
@@ -275,5 +306,67 @@ describe('GET /api/setup/blender', () => {
     const response = await studioRequest(studio, 'GET', '/api/setup/blender');
     expect(response.status).toBe(500);
     expect(response.body).toMatchObject({ code: 'blender_probe_failed', message: 'probe test failure' });
+  });
+
+  it('exposes detected extensions and official install hints on /api/setup/blender/extensions', async () => {
+    const installed = await probeBlender({
+      env: { BLENDER_EXE: 'b' },
+      run: async () => 'Blender 4.4.0',
+      probeExtensions: async () => ({
+        installed: true,
+        probe_method: 'extension-cli',
+        detected: [
+          {
+            id: 'vrm_format',
+            catalog_id: 'vrm',
+            name: 'VRM Add-on for Blender',
+            version: '2.20.80',
+            enabled: true,
+            capabilities: ['vrm-avatar', 'spring-bone'],
+            license: 'MIT',
+            official_url: 'https://extensions.blender.org/add-ons/vrm-format/',
+          },
+        ],
+        missing_recommended: [
+          {
+            id: 'camera_shakify',
+            name: 'Camera Shakify',
+            capabilities: ['handheld-camera'],
+            license: 'GPL-3.0-or-later',
+            license_notice: 'Read-only runtime detection only.',
+            official_url: 'https://extensions.blender.org/add-ons/camera-shakify/',
+            install_command: 'blender --command extension install camera_shakify',
+            summary: 'Handheld camera presets.',
+          },
+        ],
+        capabilities: ['spring-bone', 'vrm-avatar'],
+      }),
+    });
+    const missing = await probeBlender({
+      env: {},
+      platform: 'linux',
+      exists: () => false,
+      run: async () => {
+        throw launchError('ENOENT');
+      },
+    });
+    setBlenderStatusProbeForTesting(vi.fn().mockResolvedValueOnce(installed).mockResolvedValueOnce(missing));
+    const studio = startStudio({ configPath: path.join(tempDir(), 'projects.json') });
+
+    const ext = await studioRequest(studio, 'GET', '/api/setup/blender/extensions');
+    expect(ext.status).toBe(200);
+    expect(ext.body.probe_method).toBe('extension-cli');
+    expect(ext.body.detected[0]).toMatchObject({ catalog_id: 'vrm', version: '2.20.80' });
+    expect(ext.body.missing_recommended[0]).toMatchObject({
+      id: 'camera_shakify',
+      install_command: 'blender --command extension install camera_shakify',
+    });
+
+    const refreshed = await studioRequest(studio, 'GET', '/api/setup/blender/extensions?refresh=1');
+    expect(refreshed.status).toBe(200);
+    expect(refreshed.body.installed).toBe(false);
+    expect(refreshed.body.detected).toEqual([]);
+    expect(refreshed.body.missing_recommended.length).toBeGreaterThan(0);
+    expect((await studioRequest(studio, 'POST', '/api/setup/blender/extensions')).status).toBe(405);
   });
 });

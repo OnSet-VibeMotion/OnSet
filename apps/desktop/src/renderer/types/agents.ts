@@ -198,6 +198,37 @@ export interface SetupStatus {
   task?: SetupTask;
 }
 
+/** GET /api/setup/blender/extensions：已检测的 Blender 扩展与官方安装指引。 */
+export interface BlenderExtensionChip {
+  id: string;
+  catalog_id: string | null;
+  name: string;
+  version: string | null;
+  enabled: boolean;
+  capabilities: string[];
+  license?: string;
+  official_url?: string;
+}
+
+export interface BlenderRecommendedExtension {
+  id: string;
+  name: string;
+  capabilities: string[];
+  license: string;
+  license_notice: string;
+  official_url: string;
+  install_command: string;
+  summary: string;
+}
+
+export interface BlenderExtensionsStatus {
+  installed: boolean;
+  probe_method: 'extension-cli' | 'addon-utils' | 'none';
+  detected: BlenderExtensionChip[];
+  missing_recommended: BlenderRecommendedExtension[];
+  capabilities: string[];
+}
+
 /** GET /api/setup/blender：可选 3D 后端，不参与必需项 ready 计数。 */
 export interface BlenderStatus {
   state: 'installed' | 'missing' | 'unsupported';
@@ -216,6 +247,7 @@ export interface BlenderStatus {
   skills_command: string;
   skills_url: string;
   fallback: 'threejs-cinema-pbr';
+  extensions?: BlenderExtensionsStatus;
 }
 
 /** /api/settings 的一项：全局值、这个项目的值、现在实际用的值与它的来历。 */

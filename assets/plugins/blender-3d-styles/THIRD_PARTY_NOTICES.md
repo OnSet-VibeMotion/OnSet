@@ -51,6 +51,30 @@ The following upstream projects were used only as high-level mechanism reference
 - License: MIT; Copyright (c) 2026 Viettranx.
 - Scope: projected visualization labels and interactive 3D explanation concepts.
 
+### yuhwanjun/blender-ink
+
+- Upstream: https://github.com/yuhwanjun/blender-ink
+- License: MIT, copyright the upstream contributors.
+- Scope: East Asian ink wash Grease Pencil, EEVEE tonal ramp, and procedural xuan paper concepts for `blender-ink-wash`.
+
+### Somiona/OpenVibeModel
+
+- Upstream: https://github.com/Somiona/OpenVibeModel
+- License: MIT, copyright the upstream contributors.
+- Scope: clean quad-mesh character topology rules and cheek/jawline turn-check concepts documented in `specialists/quad-mesh-character.md`.
+
+### saturday06/VRM-Addon-for-Blender
+
+- Upstream: https://github.com/saturday06/VRM-Addon-for-Blender
+- License: MIT, copyright the upstream contributors.
+- Scope: VRM 1.0/0.x import/export, BlendShape viseme, and SpringBone pipeline concepts documented in `specialists/vrm-avatar-pipeline.md`. The add-on itself is detected read-only when user-installed and is not bundled.
+
+### Poly Haven (CC0-1.0)
+
+- Catalog: https://polyhaven.com / https://api.polyhaven.com
+- License: CC0-1.0 (public domain dedication).
+- Scope: optional runtime asset search and content-addressed local cache client only; no Poly Haven assets are bundled or redistributed in OnSet.
+
 ## OnSet shared runtimes
 
 The fallback templates import the single shared `three@0.187.0` bundle, `onset-fx`, and the Wave 14 Cinema PBR `stage` runtime from OnSet's offline runtime pool. They do not bundle another Three.js copy, download a CDN script, or require Blender to render. `assets/runtime/cutaway-callouts.js` likewise receives the host's existing THREE namespace and contains no Three.js bundle, imports, network requests, or new dependencies.

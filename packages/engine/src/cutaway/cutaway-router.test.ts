@@ -63,10 +63,10 @@ describe('mechanism spec validation and deterministic backend routing', () => {
 });
 
 describe('on-demand specialist index and clean-room notices', () => {
-  it('ships exactly eight complete, existing guides outside the original four-guide manifest', () => {
+  it('ships ten complete, existing guides outside the original four-guide manifest', () => {
     const results = searchBlenderSpecialists();
-    expect(results).toHaveLength(8);
-    expect(new Set(results.map((entry) => entry.id)).size).toBe(8);
+    expect(results).toHaveLength(10);
+    expect(new Set(results.map((entry) => entry.id)).size).toBe(10);
     const plugin = path.dirname(specialistIndexPath());
     for (const entry of results) {
       expect(entry.file).toMatch(/^specialists\/[a-z0-9-]+\.md$/);
@@ -80,6 +80,8 @@ describe('on-demand specialist index and clean-room notices', () => {
     expect(searchBlenderSpecialists('anisotropic').map((entry) => entry.id)).toEqual(['realistic-product-shaders']);
     expect(searchBlenderSpecialists('85mm')[0]?.id).toBe('camera-lens-blocking');
     expect(searchBlenderSpecialists('god-rays')[0]?.id).toBe('cinema-three-point-volumetric');
+    expect(searchBlenderSpecialists('quad-mesh')[0]?.id).toBe('quad-mesh-character');
+    expect(searchBlenderSpecialists('vrm')[0]?.id).toBe('vrm-avatar-pipeline');
     expect(searchBlenderSpecialists('no-such-recipe')).toEqual([]);
     expect(searchBlenderSpecialists('wrist')[0]).not.toHaveProperty('content');
   });
