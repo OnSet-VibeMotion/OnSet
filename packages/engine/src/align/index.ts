@@ -10,6 +10,28 @@ export {
   sortedLabels,
   writeJSON,
 } from './build';
+export type {
+  ChunkAlignInput,
+  ChunkAlignItem,
+  ChunkedAlignPlan,
+  ChunkMode,
+  MergeChunkAlignResult,
+  MergedAlignItem,
+  PlannedAlignChunk,
+  PlanSilenceChunksOptions,
+  PronunciationRuleLike,
+} from './chunked_align';
+export {
+  applyPronunciationToScript,
+  DefaultChunkMaxSeconds,
+  DefaultChunkMinSeconds,
+  DefaultChunkTargetSeconds,
+  DefaultChunkTriggerSeconds,
+  mergeChunkAlignments,
+  partitionTextForChunks,
+  planSilenceChunks,
+  shouldAutoChunk,
+} from './chunked_align';
 export type { Cue } from './cue';
 export { formatSRT, MaxCueUnits, writeSRT } from './cue';
 export type { Item, Segment } from './evidence';
@@ -32,6 +54,7 @@ export {
   loadScript,
   ParseError,
   parseScript,
+  retokenizeScript,
   Script,
   stripVocalEvents,
   VocalEvents,
@@ -41,3 +64,12 @@ export type { Token } from './token';
 export { tokenize } from './token';
 export type { DisplayCueAlignment, DisplayCueInput, ViewBlock, ViewNode, ViewStats } from './view';
 export { alignDisplayCues, view } from './view';
+export type { AudioChunkSlice, Pcm16WavInfo, RmsFramesResult, SilenceSplitOptions } from './wav_pcm';
+export {
+  computeRmsFrames,
+  findQuietSplitPoints,
+  parsePcm16Wav,
+  readPcm16WavHeader,
+  slicePcm16Wav,
+  writePcm16WavSlice,
+} from './wav_pcm';

@@ -6,6 +6,7 @@ import { envMap } from '@onset/engine/envutil';
 import * as mediaprobe from '@onset/engine/mediaprobe';
 import { newScene, sceneCanvas } from '@onset/engine/scene';
 import { readCues } from '@onset/engine/srt';
+import * as voice from '@onset/engine/voice';
 import * as voicecheck from '@onset/engine/voicecheck';
 import {
   type AutoChunk,
@@ -29,8 +30,9 @@ import {
   runSingleAlignment,
   sealVerifiedCandidate,
 } from './align_run_exec';
+import { resolveAlignChunkPlan } from './align_run_plan';
 import { bool, num, projectRoot, str } from './ops/common';
-import type { Op } from './ops/op';
+import { isParamProvided, type Op } from './ops/op';
 import {
   loadWindowsAlignmentSegments,
   verifyWindowsAlignmentSegments,
@@ -80,6 +82,26 @@ export function alignRunOperation(legacyWindows = false): Op {
         default: AutoChunkMaxSeconds,
         description: `长配音自动切段的单段目标上限（秒，默认 ${AutoChunkMaxSeconds}；0 关闭自动切段）`,
       },
+      chunk: {
+        type: 'string',
+        enum: ['auto', 'on', 'off'],
+        default: 'auto',
+        cliOnly: true,
+        description:
+          '长音频分段对齐模式：auto（默认，超过 45 秒自动按静音切分）、on（强制按静音切分）、off（关闭切分，保留传统单次整片对齐）',
+      },
+      chunk_seconds: {
+        type: 'number',
+        default: align.DefaultChunkTargetSeconds,
+        cliOnly: true,
+        description: '自动分段对齐的单段目标时长（秒，默认 22，在 15–28 秒静音谷值切分；范围 5..300）',
+      },
+      pronunciation: {
+        type: 'string',
+        cliOnly: true,
+        description:
+          '可选发音词典 JSON 路径（缺省自动读取项目根目录 pronunciation.json）：对齐匹配朗读文本，字幕与时间轴保留原文显示',
+      },
       retry: { type: 'boolean', description: '修复原因后显式重试失败输入' },
       publish: { type: 'boolean', description: '首次生成时写入规范路径，已有文件保持原样' },
       timeout_seconds: { type: 'number', default: 180, description: '单次模型调用超时（10–600 秒）' },
@@ -101,7 +123,13 @@ export function alignRunOperation(legacyWindows = false): Op {
       const model = provider === 'evidence' ? '' : localAlignmentModel(env, modelSpec);
       const runner = provider === 'evidence' ? null : alignmentRunner(provider, env);
       const fps = sceneCanvas(newScene({ directory: root })).fps;
-      const script = align.loadProjectScript(root, scriptFile);
+      let script = align.loadProjectScript(root, scriptFile);
+      const explicitDict = str(p.pronunciation) ? inputPath(root, str(p.pronunciation)) : undefined;
+      const pronunciationDict = voice.discoverPronunciationDictionary(root, explicitDict);
+      if (pronunciationDict && pronunciationDict.entries.length > 0) {
+        script = align.applyPronunciationToScript(script, pronunciationDict.entries);
+      }
+      const pronunciationSHA = pronunciationDict?.source ? sha(pronunciationDict.source) : null;
       const text = provider === 'funasr' ? normalizeWindowsAlignmentText(script.alignText()) : script.alignText();
       if (!text.trim()) throw Error('终稿没有任何朗读内容');
       const segmentFile = str(p.segments_manifest) ? inputPath(root, str(p.segments_manifest)) : null;
@@ -117,26 +145,31 @@ export function alignRunOperation(legacyWindows = false): Op {
       if (!Number.isFinite(seconds) || seconds < 10 || seconds > 600) {
         throw Error('timeout_seconds 必须在 10..600 秒之间');
       }
-      const maxChunkRaw = p.max_chunk_seconds === undefined ? AutoChunkMaxSeconds : num(p.max_chunk_seconds);
-      if (!Number.isFinite(maxChunkRaw) || (maxChunkRaw !== 0 && (maxChunkRaw < 1 || maxChunkRaw > 600))) {
-        throw Error('max_chunk_seconds 必须是 0 或 1..600 秒之间');
-      }
-      const thresholdEnv = Number(env.ONSET_ALIGN_AUTO_CHUNK_THRESHOLD_SECONDS ?? '');
-      const autoChunkThreshold =
-        Number.isFinite(thresholdEnv) && thresholdEnv > 0 ? thresholdEnv : AutoChunkThresholdSeconds;
+      const maxChunkProvided = isParamProvided(p, 'max_chunk_seconds');
+      const maxChunkRaw = maxChunkProvided ? num(p.max_chunk_seconds) : AutoChunkMaxSeconds;
+      const chunkSecondsProvided = isParamProvided(p, 'chunk_seconds');
+      const chunkSecondsRaw = chunkSecondsProvided ? num(p.chunk_seconds) : align.DefaultChunkTargetSeconds;
       const audioSHA = sha(audio);
-      const chainProbe = runner && !segments && maxChunkRaw > 0 ? mediaprobe.newToolchain(env).probe(audio) : null;
+      const chain = mediaprobe.newToolchain(env);
+      const chainProbe = runner && !segments ? chain.probe(audio) : null;
       const autoPlan =
         runner && !segments && chainProbe && Number.isFinite(chainProbe.duration_seconds)
-          ? planTTSAutoChunks(
+          ? await resolveAlignChunkPlan({
               audio,
               audioSHA,
-              script.alignText(),
-              chainProbe.duration_seconds,
-              provider as 'funasr' | 'mlx',
+              scriptAlignText: script.alignText(),
+              modelText: text,
+              actualDuration: chainProbe.duration_seconds,
+              provider: provider as 'funasr' | 'mlx',
+              chunkModeRaw: str(p.chunk) || 'auto',
+              chunkSecondsRaw,
+              chunkSecondsProvided,
               maxChunkRaw,
-              autoChunkThreshold,
-            )
+              maxChunkProvided,
+              thresholdEnvRaw: env.ONSET_ALIGN_AUTO_CHUNK_THRESHOLD_SECONDS ?? '',
+              chain,
+              signal: ctx.signal,
+            })
           : null;
       const { inputs, digest, base, existingTimeline, adjust } = buildAlignmentFingerprint({
         root,
@@ -152,6 +185,7 @@ export function alignRunOperation(legacyWindows = false): Op {
         evidenceSHA,
         segments,
         segmentsManifestSHA,
+        pronunciationSHA,
         autoPlan,
         maxChunkSeconds: maxChunkRaw,
       });
@@ -175,7 +209,9 @@ export function alignRunOperation(legacyWindows = false): Op {
               : segments
                 ? '对齐：核对原始分段拼接后逐段对齐\n'
                 : autoPlan
-                  ? `对齐：长配音自动按 TTS 段落切为 ${autoPlan.chunks.length} 段执行 ${provider} 本地模型对齐，完成后合并并独立校验\n`
+                  ? autoPlan.source === 'pcm-silence'
+                    ? `对齐：长配音自动按静音谷值切为 ${autoPlan.chunks.length} 段执行 ${provider} 本地模型对齐，完成后按采样偏移合并并独立校验\n`
+                    : `对齐：长配音自动按 TTS 段落切为 ${autoPlan.chunks.length} 段执行 ${provider} 本地模型对齐，完成后合并并独立校验\n`
                   : `对齐：${provider} 本地模型，完成后独立校验\n`,
           );
           const wav = path.join(attempt, 'voice-16k.wav');
@@ -277,7 +313,7 @@ export function alignRunOperation(legacyWindows = false): Op {
               cues: result.cues.length,
               total_frames: result.report.total_frames,
               match_rate: result.report.match_rate,
-              ...(autoPlan ? { chunks: autoPlan.chunks.length } : {}),
+              ...(autoPlan ? { chunks: autoPlan.chunks.length, chunk_source: autoPlan.source } : {}),
             },
             paths: { align: raw, srt, phrases, report, audio_check: checkFile },
             extraHashFiles: segments

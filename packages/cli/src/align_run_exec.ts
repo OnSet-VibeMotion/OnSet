@@ -8,7 +8,7 @@ import { formatFixed } from '@onset/engine/gofmt';
 import { marshalIndent } from '@onset/engine/gojson';
 import type * as mediaprobe from '@onset/engine/mediaprobe';
 import { start } from '@onset/engine/procgroup';
-import { type AutoChunk, inputPath, roundMs, sha, writeJsonFile } from './align_run_chunks';
+import { type AutoChunk, inputPath, sha, writeJsonFile } from './align_run_chunks';
 
 /** 读取并校验候选目录内已通过独立校验的 verified.json；若产物被改过则报错。 */
 export function loadVerifiedCandidate(base: string, manifest: string, digest: string): Record<string, any> | null {
@@ -94,10 +94,13 @@ export interface ChunkRunOptions {
   signal: AbortSignal;
 }
 
-/** 按 TTS 段落边界逐段切音并调用本地模型对齐，最后按段起始偏移合并字级时间轴。 */
+/** 按 TTS 段落边界或静音谷值逐段无损切音并调用本地模型对齐，最后按精确采样偏移合并字级时间轴。 */
 export async function runChunkedAlignment(opts: ChunkRunOptions): Promise<void> {
   if (opts.provider === 'funasr') fs.writeFileSync(opts.scriptPath, opts.source);
-  const merged: Array<{ text: string; start: number; end: number }> = [];
+  const wavBuf = fs.existsSync(opts.wav) ? fs.readFileSync(opts.wav) : null;
+  const wavInfo = wavBuf ? align.parsePcm16Wav(wavBuf) : null;
+  const rate = wavInfo?.sampleRate ?? 16000;
+  const chunkResults: align.ChunkAlignInput[] = [];
   const log = fs.openSync(path.join(opts.attempt, 'python.log'), 'wx');
   try {
     for (const chunk of opts.chunks) {
@@ -105,25 +108,35 @@ export async function runChunkedAlignment(opts: ChunkRunOptions): Promise<void> 
       const tag = String(chunk.index + 1).padStart(3, '0');
       const chunkWav = path.join(opts.attempt, `chunk-${tag}.wav`);
       const chunkOut = path.join(opts.attempt, `chunk-${tag}.json`);
-      await opts.chain.transcode(
-        chunkWav,
-        [
-          '-ss',
-          formatFixed(chunk.start, 6),
-          '-t',
-          formatFixed(chunk.end - chunk.start, 6),
-          '-i',
-          opts.wav,
-          '-vn',
-          '-ac',
-          '1',
-          '-ar',
-          '16000',
-          '-c:a',
-          'pcm_s16le',
-        ],
-        opts.signal,
-      );
+      const sliceStart =
+        chunk.startSample !== undefined && chunk.sampleRate === rate
+          ? chunk.startSample
+          : Math.round(chunk.start * rate);
+      const sliceEnd =
+        chunk.endSample !== undefined && chunk.sampleRate === rate ? chunk.endSample : Math.round(chunk.end * rate);
+      if (wavBuf && wavInfo) {
+        align.writePcm16WavSlice(wavBuf, wavInfo, sliceStart, sliceEnd, chunkWav);
+      } else {
+        await opts.chain.transcode(
+          chunkWav,
+          [
+            '-ss',
+            formatFixed(chunk.start, 6),
+            '-t',
+            formatFixed(chunk.end - chunk.start, 6),
+            '-i',
+            opts.wav,
+            '-vn',
+            '-ac',
+            '1',
+            '-ar',
+            '16000',
+            '-c:a',
+            'pcm_s16le',
+          ],
+          opts.signal,
+        );
+      }
       let args: string[];
       if (opts.provider === 'mlx') {
         args = [
@@ -153,18 +166,19 @@ export async function runChunkedAlignment(opts: ChunkRunOptions): Promise<void> 
         signal: timeoutSignal,
       });
       await child.wait();
-      for (const item of align.loadEvidence(chunkOut)) {
-        merged.push({
-          text: item.text,
-          start: roundMs(item.start + chunk.start),
-          end: roundMs(item.end + chunk.start),
-        });
-      }
+      chunkResults.push({
+        chunkIndex: chunk.index,
+        startSample: sliceStart,
+        endSample: sliceEnd,
+        sampleRate: rate,
+        items: align.loadEvidence(chunkOut),
+      });
     }
   } finally {
     fs.closeSync(log);
   }
-  writeJsonFile(opts.raw, merged);
+  const merged = align.mergeChunkAlignments(chunkResults);
+  writeJsonFile(opts.raw, merged.items);
 }
 
 export interface SingleRunOptions {

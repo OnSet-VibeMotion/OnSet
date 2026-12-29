@@ -48,10 +48,14 @@ export interface AutoChunk {
   start: number;
   end: number;
   text: string;
+  startSample?: number;
+  endSample?: number;
+  sampleRate?: number;
 }
 
 interface TTSSegmentRecord {
   text?: unknown;
+  spoken_text?: unknown;
   start_seconds?: unknown;
   duration_seconds?: unknown;
   pause_after_ms?: unknown;
@@ -150,7 +154,8 @@ export function planTTSAutoChunks(
         break;
       }
       const pauseSec = typeof raw.pause_after_ms === 'number' && raw.pause_after_ms > 0 ? raw.pause_after_ms / 1000 : 0;
-      const cleanText = align.stripVocalEvents(raw.text).trim();
+      const rawSpoken = typeof raw.spoken_text === 'string' && raw.spoken_text.trim() ? raw.spoken_text : raw.text;
+      const cleanText = align.stripVocalEvents(rawSpoken).trim();
       prevEnd = end;
       // 仅含声音事件（如单独一段 [笑]）不含朗读文字，跳过不单独成块，保留其余段的真实起止时间。
       if (!spokenSignature(cleanText)) continue;
@@ -262,7 +267,8 @@ export interface FingerprintOptions {
   evidenceSHA: string | null;
   segments: unknown | null;
   segmentsManifestSHA: string | null;
-  autoPlan: { reportSHA: string; chunks: AutoChunk[] } | null;
+  pronunciationSHA?: string | null;
+  autoPlan: { source?: 'tts-report' | 'pcm-silence'; reportSHA?: string; chunks: AutoChunk[] } | null;
   maxChunkSeconds: number;
 }
 
@@ -306,14 +312,28 @@ export function buildAlignmentFingerprint(opts: FingerprintOptions): {
     existingReview: review,
     adjust: fs.existsSync(adjust) ? sha(adjust) : null,
     checks: voicecheck.Defaults,
+    ...(opts.pronunciationSHA ? { pronunciationSHA: opts.pronunciationSHA } : {}),
   });
   const autoChunksMeta = opts.autoPlan
     ? {
-        autoChunks: {
-          reportSHA: opts.autoPlan.reportSHA,
-          chunks: opts.autoPlan.chunks.length,
-          maxChunkSeconds: opts.maxChunkSeconds,
-        },
+        autoChunks:
+          opts.autoPlan.source === 'pcm-silence'
+            ? {
+                source: 'pcm-silence',
+                boundaries: crypto
+                  .createHash('sha256')
+                  .update(
+                    JSON.stringify(opts.autoPlan.chunks.map((c) => [c.startSample ?? c.start, c.endSample ?? c.end])),
+                  )
+                  .digest('hex'),
+                chunks: opts.autoPlan.chunks.length,
+                maxChunkSeconds: opts.maxChunkSeconds,
+              }
+            : {
+                reportSHA: opts.autoPlan.reportSHA,
+                chunks: opts.autoPlan.chunks.length,
+                maxChunkSeconds: opts.maxChunkSeconds,
+              },
       }
     : {};
   if (opts.provider === 'evidence') Object.assign(inputs, { pipeline: 6, evidenceSHA: opts.evidenceSHA });

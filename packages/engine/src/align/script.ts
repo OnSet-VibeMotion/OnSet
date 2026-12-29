@@ -318,3 +318,9 @@ function tokenizeScript(s: Script): void {
     start = end;
   }
 }
+
+/** 在原地更新 piece.spoken 后重新切分朗读单元，保留原有显示文本与短语索引。 */
+export function retokenizeScript(s: Script): void {
+  s.tokens = [];
+  tokenizeScript(s);
+}
