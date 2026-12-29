@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setPolyHavenFetchForTesting } from './blender_ext_cmd';
 import { defineOp, findOp, opScopes, removeOp } from './ops/op';
 import { Buffer as OutBuffer, run, setenv, tempDir, writeExecutable } from './testutil';
@@ -66,10 +66,21 @@ describe('blender extensions and Poly Haven CLI commands', () => {
     const root = tempDir();
     setenv('BLENDER_EXE', path.join(root, 'does-not-exist'));
     setenv('PATH', '');
-    const res = await runJson(['blender', 'extensions', '--project', root]);
-    expect(res.code, res.err).toBe(0);
-    expect(res.body.data).toMatchObject({ installed: false, detected: [] });
-    expect(res.body.data.missingRecommended.length).toBeGreaterThan(0);
+    const standardRe =
+      /(?:^|[/\\])(?:Blender\.app[/\\]Contents[/\\]MacOS[/\\]Blender|usr[/\\](?:local[/\\])?bin[/\\]blender|snap[/\\]bin[/\\]blender|Blender Foundation[/\\].*blender\.exe)$/i;
+    const origExists = fs.existsSync;
+    const spy = vi.spyOn(fs, 'existsSync').mockImplementation((candidate) => {
+      if (standardRe.test(String(candidate))) return false;
+      return origExists(candidate);
+    });
+    try {
+      const res = await runJson(['blender', 'extensions', '--project', root]);
+      expect(res.code, res.err).toBe(0);
+      expect(res.body.data).toMatchObject({ installed: false, detected: [] });
+      expect(res.body.data.missingRecommended.length).toBeGreaterThan(0);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it.skipIf(process.platform === 'win32')('lists detected extensions and capability matrix', async () => {

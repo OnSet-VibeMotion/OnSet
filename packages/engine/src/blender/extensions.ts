@@ -45,18 +45,33 @@ export interface DetectBlenderExtensionsOptions extends DetectBlenderOptions {
 }
 
 const ReadOnlyAddonProbePython = [
-  'import addon_utils, json',
-  'items = []',
-  'for mod in addon_utils.modules():',
-  '  mid = getattr(mod, "__name__", "")',
-  '  info = getattr(mod, "bl_info", {}) or {}',
-  '  v = info.get("version")',
-  '  vs = ".".join(str(x) for x in v) if isinstance(v, (list, tuple)) else (str(v) if v else None)',
-  '  en = False',
-  '  try: _, en = addon_utils.check(mid)',
-  '  except Exception: pass',
-  '  items.append({"id": mid, "name": info.get("name") or mid, "version": vs, "enabled": bool(en)})',
-  `print(${JSON.stringify(AddonProbeSentinel)} + json.dumps({"addons": items}))`,
+  'import addon_utils, bpy, json, os',
+  'prefs_dir = bpy.utils.user_resource("CONFIG") or ""',
+  'pref_path = os.path.join(prefs_dir, "userpref.blend") if prefs_dir else ""',
+  'prefs_loaded = True',
+  'if pref_path and os.path.isfile(pref_path):',
+  '  try:',
+  '    bpy.ops.wm.read_userpref()',
+  '    try: bpy.context.preferences.filepaths.use_scripts_auto_execute = False',
+  '    except Exception: pass',
+  '  except Exception:',
+  '    prefs_loaded = False',
+  'if not prefs_loaded:',
+  `  print(${JSON.stringify(AddonProbeSentinel)} + json.dumps({"prefsLoaded": False, "addons": []}))`,
+  'else:',
+  '  enabled_ids = {a.module for a in getattr(bpy.context.preferences, "addons", [])}',
+  '  items = []',
+  '  for mod in addon_utils.modules(refresh=True):',
+  '    mid = getattr(mod, "__name__", "")',
+  '    info = getattr(mod, "bl_info", {}) or {}',
+  '    v = info.get("version")',
+  '    vs = ".".join(str(x) for x in v) if isinstance(v, (list, tuple)) else (str(v) if v else None)',
+  '    en = mid in enabled_ids',
+  '    if not en:',
+  '      try: _, en = addon_utils.check(mid)',
+  '      except Exception: pass',
+  '    items.append({"id": mid, "name": info.get("name") or mid, "version": vs, "enabled": bool(en)})',
+  `  print(${JSON.stringify(AddonProbeSentinel)} + json.dumps({"prefsLoaded": True, "addons": items}))`,
 ].join('\n');
 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -122,36 +137,48 @@ export function parseExtensionListOutput(stdout: string): DetectedBlenderExtensi
   return dedupe(out);
 }
 
-export function parseAddonUtilsOutput(stdout: string): DetectedBlenderExtension[] {
+function parseAddonUtilsProbe(stdout: string): { prefsLoaded: boolean; addons: DetectedBlenderExtension[] } | null {
   const lines = stdout.split(/\r?\n/);
   for (let i = lines.length - 1; i >= 0; i--) {
     const idx = lines[i]!.indexOf(AddonProbeSentinel);
     if (idx < 0) continue;
     try {
-      const addons = (JSON.parse(lines[i]!.slice(idx + AddonProbeSentinel.length)) as { addons?: unknown })?.addons;
-      if (!Array.isArray(addons)) return [];
-      return dedupe(
-        addons
-          .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object' && !Array.isArray(r)))
-          .map((r) => ({ id: typeof r.id === 'string' ? r.id.trim() : '', r }))
-          .filter(
-            ({ id }) => id !== '' && (Boolean(findCuratedExtension(id)) || id.toLowerCase().startsWith('bl_ext.')),
-          )
-          .map(({ id, r }) =>
-            enrich(
-              id,
-              typeof r.name === 'string' ? r.name : '',
-              typeof r.version === 'string' ? r.version : null,
-              r.enabled === true,
-              'addon-utils',
+      const payload = JSON.parse(lines[i]!.slice(idx + AddonProbeSentinel.length)) as {
+        prefsLoaded?: unknown;
+        addons?: unknown;
+      };
+      if (payload?.prefsLoaded === false) return { prefsLoaded: false, addons: [] };
+      const addons = payload?.addons;
+      if (!Array.isArray(addons)) return null;
+      return {
+        prefsLoaded: true,
+        addons: dedupe(
+          addons
+            .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object' && !Array.isArray(r)))
+            .map((r) => ({ id: typeof r.id === 'string' ? r.id.trim() : '', r }))
+            .filter(
+              ({ id }) => id !== '' && (Boolean(findCuratedExtension(id)) || id.toLowerCase().startsWith('bl_ext.')),
+            )
+            .map(({ id, r }) =>
+              enrich(
+                id,
+                typeof r.name === 'string' ? r.name : '',
+                typeof r.version === 'string' ? r.version : null,
+                r.enabled === true,
+                'addon-utils',
+              ),
             ),
-          ),
-      );
+        ),
+      };
     } catch {
-      return [];
+      return null;
     }
   }
-  return [];
+  return null;
+}
+
+export function parseAddonUtilsOutput(stdout: string): DetectedBlenderExtension[] {
+  return parseAddonUtilsProbe(stdout)?.addons ?? [];
 }
 
 function buildReport(
@@ -222,7 +249,18 @@ export async function detectBlenderExtensions(
     ];
     const fallback = await exec(detection.executable, args, { env, timeoutMs, signal: options.signal });
     if (resultCode(fallback) === 0) {
-      const parsed = parseAddonUtilsOutput(fallback.stdout);
+      const probed = parseAddonUtilsProbe(fallback.stdout);
+      if (probed && !probed.prefsLoaded) {
+        return buildReport(
+          detection,
+          primaryOk ? 'extension-cli' : 'none',
+          [],
+          primaryOk
+            ? 'No Blender extensions installed; showing official install instructions only.'
+            : 'Could not read Blender user preferences read-only; skipped factory-startup scan to avoid misreporting installed extensions.',
+        );
+      }
+      const parsed = probed?.addons ?? [];
       return buildReport(
         detection,
         'addon-utils',

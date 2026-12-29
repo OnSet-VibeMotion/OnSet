@@ -131,69 +131,83 @@ export function BlenderSetupCard() {
               </button>
             </div>
           </details>
-          {status.extensions && (
-            <div className="blender-ext-section" aria-label="Blender 扩展 / Extensions">
-              <div className="blender-ext-head">
-                <span>已检测扩展 / Detected Extensions</span>
-                <span className="blender-ext-count">{status.extensions.detected.length} 已安装 / installed</span>
-              </div>
-              {status.extensions.detected.length > 0 ? (
-                <ul className="blender-ext-chips">
-                  {status.extensions.detected.map((ext) => (
-                    <li
-                      key={`${ext.catalog_id ?? ext.id}`}
-                      className={`blender-ext-chip${ext.enabled ? ' enabled' : ''}`}
-                      title={ext.capabilities.length > 0 ? `${ext.id} · ${ext.capabilities.join(', ')}` : ext.id}
-                    >
-                      <span>{ext.name}</span>
-                      {ext.version && <small>v{ext.version}</small>}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="blender-ext-empty">未检测到已安装的推荐扩展 / No recommended extensions detected yet.</p>
-              )}
-              {status.extensions.missing_recommended.length > 0 && (
-                <details className="blender-ext-details">
-                  <summary>
-                    推荐扩展与官方安装命令 / Recommended Extensions ({status.extensions.missing_recommended.length})
-                  </summary>
-                  <p className="blender-ext-empty">
-                    仅只读探测，不内置 GPL 代码 / Read-only detection only; zero bundled GPL code.
-                  </p>
-                  <div className="blender-ext-list">
-                    {status.extensions.missing_recommended.map((ext) => {
-                      const target = `ext:${ext.id}`;
-                      return (
-                        <div key={ext.id} className="blender-ext-item">
-                          <div className="blender-ext-meta">
-                            <strong>{ext.name}</strong>
-                            <span className="blender-ext-license">{ext.license}</span>
-                            <a href={ext.official_url} target="_blank" rel="noreferrer">
-                              官方页 / Official
-                            </a>
-                          </div>
-                          {ext.capabilities.length > 0 && (
-                            <span className="blender-ext-caps">{ext.capabilities.join(' · ')}</span>
-                          )}
-                          <div className="blender-install-row">
-                            <code>{ext.install_command}</code>
-                            <button
-                              type="button"
-                              className="ghost"
-                              onClick={() => void copy(target, ext.install_command)}
-                            >
-                              {copied === target ? '已复制 / Copied' : '复制命令 / Copy'}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
+          {status.extensions &&
+            (() => {
+              const extUnknown = status.extensions.probe_method === 'none' && status.extensions.detected.length === 0;
+              return (
+                <div className="blender-ext-section" aria-label="Blender 扩展 / Extensions">
+                  <div className="blender-ext-head">
+                    <span>已检测扩展 / Detected Extensions</span>
+                    <span className="blender-ext-count">
+                      {extUnknown ? '探测未知 / Unknown' : `${status.extensions.detected.length} 已安装 / installed`}
+                    </span>
                   </div>
-                </details>
-              )}
-            </div>
-          )}
+                  {status.extensions.detected.length > 0 ? (
+                    <ul className="blender-ext-chips">
+                      {status.extensions.detected.map((ext) => (
+                        <li
+                          key={`${ext.catalog_id ?? ext.id}`}
+                          className={`blender-ext-chip${ext.enabled ? ' enabled' : ''}`}
+                          title={ext.capabilities.length > 0 ? `${ext.id} · ${ext.capabilities.join(', ')}` : ext.id}
+                        >
+                          <span>{ext.name}</span>
+                          {ext.version && <small>v{ext.version}</small>}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : extUnknown ? (
+                    <p className="blender-ext-empty">
+                      {status.extensions.installed
+                        ? '扩展探测失败或未执行，状态未知；请点击“重新检查”重试 / Extension probe failed or was skipped (unknown); click Recheck to retry.'
+                        : '未安装 Blender，扩展状态未知；安装后请点击“重新检查” / Blender is not installed; extension status is unknown — click Recheck after installing.'}
+                    </p>
+                  ) : (
+                    <p className="blender-ext-empty">
+                      未检测到已安装的推荐扩展 / No recommended extensions detected yet.
+                    </p>
+                  )}
+                  {status.extensions.missing_recommended.length > 0 && (
+                    <details className="blender-ext-details">
+                      <summary>
+                        推荐扩展与官方安装命令 / Recommended Extensions ({status.extensions.missing_recommended.length})
+                      </summary>
+                      <p className="blender-ext-empty">
+                        仅只读探测，不内置 GPL 代码 / Read-only detection only; zero bundled GPL code.
+                      </p>
+                      <div className="blender-ext-list">
+                        {status.extensions.missing_recommended.map((ext) => {
+                          const target = `ext:${ext.id}`;
+                          return (
+                            <div key={ext.id} className="blender-ext-item">
+                              <div className="blender-ext-meta">
+                                <strong>{ext.name}</strong>
+                                <span className="blender-ext-license">{ext.license}</span>
+                                <a href={ext.official_url} target="_blank" rel="noreferrer">
+                                  官方页 / Official
+                                </a>
+                              </div>
+                              {ext.capabilities.length > 0 && (
+                                <span className="blender-ext-caps">{ext.capabilities.join(' · ')}</span>
+                              )}
+                              <div className="blender-install-row">
+                                <code>{ext.install_command}</code>
+                                <button
+                                  type="button"
+                                  className="ghost"
+                                  onClick={() => void copy(target, ext.install_command)}
+                                >
+                                  {copied === target ? '已复制 / Copied' : '复制命令 / Copy'}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </details>
+                  )}
+                </div>
+              );
+            })()}
         </div>
       )}
       {error && (

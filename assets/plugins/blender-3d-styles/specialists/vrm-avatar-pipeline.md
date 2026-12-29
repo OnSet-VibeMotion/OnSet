@@ -16,21 +16,33 @@ If missing, install from the official Blender Extensions page (`https://extensio
 
 | Contract | VRM 1.0 (`VRMC_vrm`) | VRM 0.x (legacy) |
 |---|---|---|
-| Export forward / up | `-Z` forward, `+Y` up | `+Z` forward, `+Y` up |
+| Export forward / up | `+Z` forward, `+Y` up | `-Z` forward, `+Y` up |
 | Unit scale | `1.0` Blender unit = `1 m` | `1.0` Blender unit = `1 m` |
 | Rest pose | Clean T-pose, arms level (`±X`), thumbs forward | Clean T-pose, arms level |
 | Armature scale | Applied `(1, 1, 1)` on root & mesh | Applied `(1, 1, 1)` on root & mesh |
 
-Always normalize VRM 0.x models on import or bake a single upright transform root before retargeting so left/right limb rotations do not mirror silently.
+These are **export** coordinate axes; inside Blender itself, scenes use `+Z` up (typically `-Y` forward). Always normalize VRM 0.x models on import or bake a single upright transform root before retargeting so left/right limb rotations do not mirror silently.
 
 ## BlendShape / Expression viseme mapping
 
-Bind facial shape keys to deterministic neutral ranges `[0.0, 1.0]` matching OnSet's `StandardVisemes` and ARKit 52 naming (`packages/engine/src/character/types.ts`):
+OnSet currently has **no automatic VRM-to-OnSet expression name conversion layer**. Bind shape keys explicitly to deterministic neutral ranges `[0.0, 1.0]` using the exact names defined in `packages/engine/src/character/shape-keys.ts` (`StandardVisemes` and `Arkit52Blendshapes`):
 
-- **Speech visemes:** `aa`, `ih`, `ou`, `ee`, `oh` (map `mouthOpen` / `jawOpen` blends conservatively, capping combined jaw displacement to prevent chin clipping).
-- **Blink and gaze:** `blink`, `blinkLeft`, `blinkRight`, `lookUp`, `lookDown`, `lookLeft`, `lookRight`.
-- **Emotion presets:** `neutral`, `happy`, `angry`, `sad`, `relaxed`, `surprised`.
-- Zero all expression keys on frame `0` (T-pose / rest calibration) and verify no overlapping lip keys exceed total weight `1.0`.
+- **Speech visemes (explicit mapping):** the five VRM vowel presets (`aa`, `ih`, `ou`, `ee`, `oh`) do **not** equal all 15 `StandardVisemes` (`viseme_sil`, `viseme_PP`, `viseme_FF`, `viseme_TH`, `viseme_DD`, `viseme_kk`, `viseme_CH`, `viseme_SS`, `viseme_nn`, `viseme_RR`, `viseme_aa`, `viseme_E`, `viseme_I`, `viseme_O`, `viseme_U`). Map vowels explicitly and author or drive the remaining 10 consonant/silence visemes via ARKit weights:
+
+  | VRM expression | OnSet shape key(s) |
+  |---|---|
+  | `aa` | `viseme_aa` (or ARKit `jawOpen` / `mouthLowerDown*`) |
+  | `ih` | `viseme_I` |
+  | `ou` | `viseme_U` |
+  | `ee` | `viseme_E` |
+  | `oh` | `viseme_O` |
+  | `blink` | `eyeBlinkLeft` + `eyeBlinkRight` (composite) |
+  | `blinkLeft` / `blinkRight` | `eyeBlinkLeft` / `eyeBlinkRight` |
+  | `lookUp` / `lookDown` | `eyeLookUpLeft` + `eyeLookUpRight` / `eyeLookDownLeft` + `eyeLookDownRight` |
+  | `lookLeft` / `lookRight` | `eyeLookOutLeft` + `eyeLookInRight` / `eyeLookInLeft` + `eyeLookOutRight` |
+
+- **Emotion presets:** `neutral`, `happy`, `angry`, `sad`, `relaxed`, and `surprised` are VRM-only presets with no 1:1 `StandardVisemes` or ARKit key; map them explicitly to ARKit blends (e.g., `happy` → `mouthSmileLeft` + `mouthSmileRight`) or retain them as separate VRM clips.
+- Cap combined jaw displacement to prevent chin clipping, zero all expression keys on frame `0` (T-pose / rest calibration), and verify overlapping lip keys do not exceed total weight `1.0`.
 
 ## SpringBone secondary motion and deterministic baking
 

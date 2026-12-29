@@ -230,7 +230,38 @@ describe('standalone Blender probe', () => {
       run: async () => 'unknown output',
     });
     expect(unknown).toMatchObject({ state: 'unsupported', installed: true, supported: false, version: null });
+    expect(unknown.extensions).toMatchObject({ installed: true, probe_method: 'none', detected: [] });
+
+    const outdated = await probeBlender({
+      env: { BLENDER_EXE: '/old/blender' },
+      run: async () => 'Blender 3.6.0',
+    });
+    expect(outdated).toMatchObject({ state: 'unsupported', installed: true, supported: false, version: '3.6.0' });
+    expect(outdated.extensions).toMatchObject({ installed: true, probe_method: 'none', detected: [] });
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'force-kills SIGTERM-ignoring extension probes and degrades to unknown extension status',
+    async () => {
+      const executable = path.join(tempDir(), 'stuck-ext-blender');
+      fs.writeFileSync(
+        executable,
+        [
+          '#!/usr/bin/env node',
+          'if (process.argv.includes("--version")) { console.log("Blender 4.4.0"); process.exit(0); }',
+          'process.on("SIGTERM", () => {});',
+          'setInterval(() => {}, 1000);',
+        ].join('\n'),
+        { mode: 0o755 },
+      );
+
+      const started = Date.now();
+      const status = await probeBlender({ env: { BLENDER_EXE: executable }, timeoutMs: 700, killGraceMs: 100 });
+      expect(Date.now() - started).toBeLessThan(4_500);
+      expect(status).toMatchObject({ state: 'installed', installed: true, supported: true, version: '4.4.0' });
+      expect(status.extensions).toMatchObject({ installed: true, probe_method: 'none', detected: [] });
+    },
+  );
 });
 
 describe('GET /api/setup/blender', () => {

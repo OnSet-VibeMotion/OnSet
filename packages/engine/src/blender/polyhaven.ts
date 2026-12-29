@@ -9,12 +9,21 @@ import { atomicWrite } from '../fsutil';
 import { compareBytes, marshalIndent } from '../gojson';
 import { absolutePath, inside } from './paths';
 import {
+  assertNoSymlinkAncestors,
+  assertNotSymlink,
+  readBytesBounded,
+  readJsonBounded,
+  withAllowedResponse,
+  withManifestLock,
+} from './polyhaven-fetch';
+import {
   assertAllowedPolyHavenUrl,
   DefaultPolyHavenMaxBytes,
   DefaultPolyHavenTimeoutMs,
   defaultPolyHavenCacheDir,
   type FetchPolyHavenOptions,
   normalizeAssetType,
+  normalizeFormatPref,
   normalizeResolution,
   PolyHavenAllowedHosts,
   type PolyHavenAssetSummary,
@@ -26,6 +35,7 @@ import {
   type PolyHavenSearchResult,
   PolyHavenUserAgent,
   type SearchPolyHavenOptions,
+  sanitizeRelativePath,
   validateAssetId,
 } from './polyhaven-types';
 
@@ -50,9 +60,8 @@ export {
   validateAssetId,
 };
 
-const MaxRedirects = 3;
 const apiTypeMap: Record<PolyHavenAssetType, string> = { hdri: 'hdris', texture: 'textures', model: 'models' };
-const safeExts = new Set(['.hdr', '.exr', '.glb', '.blend', '.gltf', '.jpg', '.jpeg', '.png']);
+const safeExts = new Set(['.hdr', '.exr', '.glb', '.blend', '.gltf', '.bin', '.jpg', '.jpeg', '.png']);
 const skipTexKeys = new Set(['blend', 'gltf', 'glb', 'mtlx', 'usd']);
 const asRec = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 const digest = (algo: 'sha256' | 'md5', b: Uint8Array) => crypto.createHash(algo).update(b).digest('hex');
@@ -68,44 +77,13 @@ interface RemoteCandidate {
   format: string;
   url: string;
   md5?: string;
+  relativePath?: string;
 }
 
-async function fetchAllowed(
-  rawUrl: string,
-  accept: string,
-  opts: Pick<SearchPolyHavenOptions, 'fetchFn' | 'timeoutMs' | 'userAgent' | 'signal'>,
-) {
-  const impl = opts.fetchFn ?? ((input, init) => fetch(input, init));
-  const ms = opts.timeoutMs ?? DefaultPolyHavenTimeoutMs;
-  const ctrl = new AbortController();
-  const onAbort = () => ctrl.abort(opts.signal?.reason);
-  if (opts.signal?.aborted) ctrl.abort(opts.signal.reason);
-  else opts.signal?.addEventListener('abort', onAbort, { once: true });
-  const timer = setTimeout(() => ctrl.abort(new Error(`Poly Haven request timed out after ${ms}ms`)), ms);
-  try {
-    let url = assertAllowedPolyHavenUrl(rawUrl).toString();
-    for (let i = 0; i <= MaxRedirects; i++) {
-      const response = await impl(url, {
-        method: 'GET',
-        redirect: 'manual',
-        signal: ctrl.signal,
-        headers: { 'User-Agent': opts.userAgent ?? PolyHavenUserAgent, Accept: accept },
-      });
-      if (response.url) assertAllowedPolyHavenUrl(response.url);
-      if (response.status >= 300 && response.status < 400) {
-        const loc = response.headers.get('location');
-        if (!loc || i === MaxRedirects) throw new Error(`Invalid or excessive Poly Haven redirect: ${url}`);
-        url = assertAllowedPolyHavenUrl(new URL(loc, url).toString()).toString();
-        continue;
-      }
-      if (!response.ok) throw new Error(`Poly Haven HTTP ${response.status} for ${url}`);
-      return { response, finalUrl: response.url || url };
-    }
-    throw new Error(`Poly Haven redirect limit exceeded: ${rawUrl}`);
-  } finally {
-    clearTimeout(timer);
-    opts.signal?.removeEventListener('abort', onAbort);
-  }
+function primaryRelativeName(url: string, format: string): string {
+  const base = path.posix.basename(new URL(url).pathname);
+  if (base && base !== '.' && base !== '..' && !base.includes('\\') && !base.includes('\0')) return base;
+  return `model${extFor(format, url)}`;
 }
 
 export async function searchPolyHavenAssets(
@@ -116,12 +94,14 @@ export async function searchPolyHavenAssets(
   const limit = options.limit ?? 10;
   if (!Number.isInteger(limit) || limit < 1 || limit > 100)
     throw new Error('limit must be an integer between 1 and 100');
-  const { response } = await fetchAllowed(
-    `https://api.polyhaven.com/assets?t=${apiTypeMap[type]}`,
-    'application/json',
-    options,
+  const raw = asRec(
+    await withAllowedResponse(
+      `https://api.polyhaven.com/assets?t=${apiTypeMap[type]}`,
+      'application/json',
+      options,
+      ({ response, finalUrl, signal }) => readJsonBounded(response, signal, finalUrl),
+    ),
   );
-  const raw = asRec(await response.json());
   if (!raw) throw new Error('Poly Haven assets response must be a JSON object');
   const tokens = query
     .toLowerCase()
@@ -169,11 +149,40 @@ export async function searchPolyHavenAssets(
   return { query, type, totalMatched: scored.length, items: scored.slice(0, limit).map((r) => r.summary) };
 }
 
+function parseIncludes(entry: Record<string, unknown>, id: string): RemoteCandidate[] {
+  if (entry.include === undefined || entry.include === null) return [];
+  const inc = asRec(entry.include);
+  if (!inc) throw new Error(`Poly Haven model ${id} has invalid include dependency map`);
+  const deps: RemoteCandidate[] = [];
+  for (const relRaw of Object.keys(inc).sort(compareBytes)) {
+    const rel = sanitizeRelativePath(relRaw);
+    const dep = asRec(inc[relRaw]);
+    if (!dep || typeof dep.url !== 'string') {
+      throw new Error(`Poly Haven model ${id} include dependency "${relRaw}" is missing a valid url`);
+    }
+    assertAllowedPolyHavenUrl(dep.url);
+    deps.push({
+      role: `include:${rel}`,
+      format: path.posix.extname(rel),
+      url: dep.url,
+      relativePath: rel,
+      ...(typeof dep.md5 === 'string' ? { md5: dep.md5 } : {}),
+    });
+  }
+  return deps;
+}
+
 function pickFmt(bucket: Record<string, unknown>, order: readonly string[]) {
   for (const format of order) {
     const e = asRec(bucket[format]);
-    if (e && typeof e.url === 'string')
-      return { format, url: e.url, ...(typeof e.md5 === 'string' ? { md5: e.md5 } : {}) };
+    if (e && typeof e.url === 'string') {
+      return {
+        format,
+        url: e.url,
+        ...(typeof e.md5 === 'string' ? { md5: e.md5 } : {}),
+        raw: e,
+      };
+    }
   }
   return null;
 }
@@ -183,20 +192,34 @@ function selectRemoteFiles(
   id: string,
   type: PolyHavenAssetType,
   res: string,
-  fmt?: string,
+  pref?: string,
 ): RemoteCandidate[] {
-  const pref = fmt?.trim().toLowerCase();
   if (type === 'hdri') {
     const b = asRec(asRec(doc.hdri)?.[res]);
     const p = b ? pickFmt(b, pref ? [pref, 'hdr', 'exr'] : ['hdr', 'exr']) : null;
     if (!p) throw new Error(`Poly Haven HDRI ${id} has no supported format at ${res}`);
-    return [{ role: 'hdri', ...p }];
+    return [{ role: 'hdri', format: p.format, url: p.url, ...(p.md5 ? { md5: p.md5 } : {}) }];
   }
   if (type === 'model') {
     for (const c of pref ? [pref, 'glb', 'blend', 'gltf'] : ['glb', 'blend', 'gltf']) {
       const b = asRec(asRec(doc[c])?.[res]);
       const p = b ? pickFmt(b, [c]) : null;
-      if (p) return [{ role: 'model', ...p }];
+      if (!p) continue;
+      const deps = parseIncludes(p.raw, id);
+      const primaryRel = deps.length > 0 ? primaryRelativeName(p.url, p.format) : undefined;
+      if (primaryRel && deps.some((d) => d.relativePath === primaryRel)) {
+        throw new Error(`Poly Haven model ${id} include dependency collides with primary file ${primaryRel}`);
+      }
+      return [
+        {
+          role: 'model',
+          format: p.format,
+          url: p.url,
+          ...(p.md5 ? { md5: p.md5 } : {}),
+          ...(primaryRel ? { relativePath: primaryRel } : {}),
+        },
+        ...deps,
+      ];
     }
     throw new Error(`Poly Haven model ${id} has no supported format at ${res}`);
   }
@@ -207,15 +230,10 @@ function selectRemoteFiles(
     .flatMap((role) => {
       const b = asRec(asRec(doc[role])?.[res]);
       const p = b ? pickFmt(b, order) : null;
-      return p ? [{ role, ...p }] : [];
+      return p ? [{ role, format: p.format, url: p.url, ...(p.md5 ? { md5: p.md5 } : {}) }] : [];
     });
   if (out.length === 0) throw new Error(`Poly Haven texture ${id} has no maps at ${res}`);
   return out;
-}
-
-function assertNotSymlink(file: string, label: string): void {
-  if (fs.existsSync(file) && fs.lstatSync(file).isSymbolicLink())
-    throw new Error(`${label} cannot be a symlink: ${file}`);
 }
 
 function resolveCachePaths(rawDir: string) {
@@ -249,13 +267,15 @@ function extFor(format: string, url: string): string {
 
 const hitValid = (entry: PolyHavenManifestEntry, dir: string) =>
   entry.files.length > 0 &&
-  entry.files.every(
-    (f) =>
-      inside(dir, f.objectPath) &&
-      fs.existsSync(f.objectPath) &&
-      !fs.lstatSync(f.objectPath).isSymbolicLink() &&
-      digest('sha256', fs.readFileSync(f.objectPath)) === f.sha256,
-  );
+  entry.files.every((f) => {
+    if (!inside(dir, f.objectPath) || !fs.existsSync(f.objectPath)) return false;
+    try {
+      assertNoSymlinkAncestors(dir, f.objectPath);
+    } catch {
+      return false;
+    }
+    return digest('sha256', fs.readFileSync(f.objectPath)) === f.sha256;
+  });
 
 const toResult = (
   entry: PolyHavenManifestEntry,
@@ -282,44 +302,66 @@ export async function fetchPolyHavenAsset(id: string, options: FetchPolyHavenOpt
   const assetId = validateAssetId(id);
   const type = normalizeAssetType(options.type);
   const resolution = normalizeResolution(options.resolution);
+  const formatPref = normalizeFormatPref(options.format);
   const maxBytes = options.maxBytes ?? DefaultPolyHavenMaxBytes;
   const { cacheDir, objectsDir, manifestPath } = resolveCachePaths(options.cacheDir || defaultPolyHavenCacheDir());
-  const manifest = readManifest(manifestPath);
-  const key = `${type}:${assetId}:${resolution}`;
-  const existing = manifest.entries[key];
+  const key = formatPref ? `${type}:${assetId}:${resolution}:${formatPref}` : `${type}:${assetId}:${resolution}`;
+  const existing = readManifest(manifestPath).entries[key];
   if (!options.force && existing && hitValid(existing, cacheDir))
     return toResult(existing, true, cacheDir, manifestPath);
 
-  const { response: metaResp } = await fetchAllowed(
-    `https://api.polyhaven.com/files/${assetId}`,
-    'application/json',
-    options,
+  const doc = asRec(
+    await withAllowedResponse(
+      `https://api.polyhaven.com/files/${assetId}`,
+      'application/json',
+      options,
+      ({ response, finalUrl, signal }) => readJsonBounded(response, signal, finalUrl),
+    ),
   );
-  const doc = asRec(await metaResp.json());
   if (!doc) throw new Error(`Poly Haven files response for ${assetId} must be a JSON object`);
-  const candidates = selectRemoteFiles(doc, assetId, type, resolution, options.format);
+  const candidates = selectRemoteFiles(doc, assetId, type, resolution, formatPref);
   for (const c of candidates) assertAllowedPolyHavenUrl(c.url);
-  const files: PolyHavenCachedFile[] = [];
+  const isModelBundle = type === 'model' && candidates.some((c) => Boolean(c.relativePath));
+
+  const downloaded: { c: RemoteCandidate; bytes: Uint8Array; sha: string; finalUrl: string }[] = [];
+  let totalBytes = 0;
   for (const c of candidates) {
-    const { response, finalUrl } = await fetchAllowed(c.url, '*/*', options);
-    const declared = Number(response.headers.get('content-length') ?? '0');
-    if (Number.isFinite(declared) && declared > maxBytes)
-      throw new Error(`Poly Haven download exceeds maxBytes: ${finalUrl}`);
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength > maxBytes) throw new Error(`Poly Haven download exceeds maxBytes: ${finalUrl}`);
-    if (c.md5 && digest('md5', bytes) !== c.md5.toLowerCase())
+    const remaining = maxBytes - totalBytes;
+    const result = await withAllowedResponse(c.url, '*/*', options, async ({ response, finalUrl, signal }) => ({
+      bytes: await readBytesBounded(response, Math.max(0, remaining), signal, finalUrl),
+      finalUrl,
+    }));
+    if (c.md5 && digest('md5', result.bytes) !== c.md5.toLowerCase())
       throw new Error(`Poly Haven MD5 checksum mismatch for ${assetId}/${c.role}`);
-    const sha = digest('sha256', bytes);
-    const filename = `${sha}${extFor(c.format, finalUrl)}`;
-    const objectPath = path.join(objectsDir, filename);
-    if (!fs.existsSync(objectPath) || digest('sha256', fs.readFileSync(objectPath)) !== sha)
-      atomicWrite(objectPath, bytes, 0o644);
-    files.push({ role: c.role, filename, sha256: sha, bytes: bytes.byteLength, sourceUrl: finalUrl, objectPath });
+    totalBytes += result.bytes.byteLength;
+    downloaded.push({ c, bytes: result.bytes, sha: digest('sha256', result.bytes), finalUrl: result.finalUrl });
   }
+
   const sha256 =
-    files.length === 1
-      ? files[0]!.sha256
-      : digest('sha256', Buffer.from(files.map((f) => `${f.role}:${f.sha256}\n`).join(''), 'utf8'));
+    downloaded.length === 1
+      ? downloaded[0]!.sha
+      : digest('sha256', Buffer.from(downloaded.map((d) => `${d.c.role}:${d.sha}\n`).join(''), 'utf8'));
+  const files: PolyHavenCachedFile[] = [];
+  const bundleDir = isModelBundle ? path.join(objectsDir, 'bundles', sha256) : undefined;
+  for (const d of downloaded) {
+    const rel = d.c.relativePath;
+    const filename = rel ? rel : `${d.sha}${extFor(d.c.format, d.finalUrl)}`;
+    const objectPath = bundleDir && rel ? path.join(bundleDir, ...rel.split('/')) : path.join(objectsDir, filename);
+    assertNoSymlinkAncestors(cacheDir, objectPath);
+    fs.mkdirSync(path.dirname(objectPath), { recursive: true });
+    if (!fs.existsSync(objectPath) || digest('sha256', fs.readFileSync(objectPath)) !== d.sha)
+      atomicWrite(objectPath, d.bytes, 0o644);
+    files.push({
+      role: d.c.role,
+      filename,
+      ...(rel ? { relativePath: rel } : {}),
+      sha256: d.sha,
+      bytes: d.bytes.byteLength,
+      sourceUrl: d.finalUrl,
+      objectPath,
+    });
+  }
+
   const fetchedAt = (options.now ?? (() => new Date()))().toISOString();
   const entry: PolyHavenManifestEntry = {
     key,
@@ -332,8 +374,11 @@ export async function fetchPolyHavenAsset(id: string, options: FetchPolyHavenOpt
     fetchedAt,
     files,
   };
-  manifest.updatedAt = fetchedAt;
-  manifest.entries[key] = entry;
-  atomicWrite(manifestPath, `${marshalIndent(manifest, '  ', false)}\n`, 0o644);
+  await withManifestLock(`${manifestPath}.lock`, options.signal, () => {
+    const latest = readManifest(manifestPath);
+    latest.updatedAt = fetchedAt;
+    latest.entries[key] = entry;
+    atomicWrite(manifestPath, `${marshalIndent(latest, '  ', false)}\n`, 0o644);
+  });
   return toResult(entry, false, cacheDir, manifestPath);
 }

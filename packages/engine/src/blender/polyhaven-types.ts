@@ -31,6 +31,7 @@ export interface PolyHavenSearchResult {
 export interface PolyHavenCachedFile {
   role: string;
   filename: string;
+  relativePath?: string;
   sha256: string;
   bytes: number;
   sourceUrl: string;
@@ -121,4 +122,28 @@ export function normalizeResolution(raw?: string): string {
 
 export function defaultPolyHavenCacheDir(env: Record<string, string | undefined> = process.env): string {
   return path.join(env.HOME || env.USERPROFILE || os.homedir(), '.onset', 'cache', 'polyhaven');
+}
+
+export function normalizeFormatPref(raw?: string): string | undefined {
+  if (raw === undefined) return undefined;
+  const cleaned = raw.trim().toLowerCase().replace(/^\./, '');
+  if (!cleaned) return undefined;
+  if (!/^[a-z0-9]{1,16}$/.test(cleaned)) throw new Error(`Unsupported Poly Haven format: ${raw}`);
+  return cleaned;
+}
+
+export function sanitizeRelativePath(raw: string): string {
+  if (!raw || raw.includes('\0') || raw.includes('\\') || raw.endsWith('/')) {
+    throw new Error(`Unsafe Poly Haven relative dependency path: ${raw}`);
+  }
+  if (raw.startsWith('/') || /^[a-zA-Z]:/.test(raw)) {
+    throw new Error(`Absolute Poly Haven relative dependency path rejected: ${raw}`);
+  }
+  const parts = raw.split('/');
+  for (const part of parts) {
+    if (!part || part === '.' || part === '..') {
+      throw new Error(`Unsafe Poly Haven relative dependency path: ${raw}`);
+    }
+  }
+  return parts.join('/');
 }

@@ -209,4 +209,30 @@ describe('detectBlenderExtensions runtime bridge', () => {
     expect(report.missingRecommended).toHaveLength(6);
     expect(report.note).toContain('official install instructions');
   });
+
+  it('loads userpref.blend read-only and skips factory-startup scan when user prefs cannot be loaded', async () => {
+    let seenPython = '';
+    const execFileFn = vi.fn<ExecFileFn>(async (_file, args) => {
+      if (args[0] === '--version') return { stdout: 'Blender 4.3.0\n', stderr: '', code: 0 };
+      if (args[0] === '--command') return { stdout: '', stderr: 'extension command unavailable', code: 1 };
+      seenPython = args[args.indexOf('--python-expr') + 1] ?? '';
+      return {
+        stdout: `${AddonProbeSentinel}${JSON.stringify({ prefsLoaded: false, addons: [] })}\n`,
+        stderr: '',
+        code: 0,
+      };
+    });
+
+    const report = await detectBlenderExtensions({
+      env: { BLENDER_EXE: '/opt/blender' },
+      platform: 'linux',
+      execFileFn,
+    });
+    expect(seenPython).toContain('wm.read_userpref()');
+    expect(seenPython).toContain('use_scripts_auto_execute = False');
+    expect(report.installed).toBe(true);
+    expect(report.probeMethod).toBe('none');
+    expect(report.detected).toEqual([]);
+    expect(report.note).toContain('user preferences');
+  });
 });

@@ -1,5 +1,4 @@
 /** Optional Blender discovery for the desktop; deliberately independent of the CLI adapter. */
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,6 +9,7 @@ import {
   parseBlenderVersion,
 } from '../blender';
 import { lookPath, MissingToolError } from '../envutil';
+import { runBoundedExecFile } from './blender_status_exec';
 import { methodNotAllowed, writeError, writeJSON } from './http';
 
 export const MinimumBlenderVersion = '4.2.0';
@@ -105,50 +105,20 @@ function versionAtLeast(version: string, minimum = MinimumBlenderVersion): boole
   return true;
 }
 
-function runVersion(executable: string, timeoutMs = 8_000, killGraceMs = 1_000): Promise<string> {
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    let timedOut = false;
-    let terminateTimer: NodeJS.Timeout | undefined;
-    let killTimer: NodeJS.Timeout | undefined;
-    const finish = (error: Error | null, output = '') => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(terminateTimer);
-      clearTimeout(killTimer);
-      if (error) reject(error);
-      else resolve(output);
-    };
-    const child = execFile(
-      executable,
-      ['--version'],
-      { windowsHide: true, maxBuffer: 64 * 1024 },
-      (error, out, err) => {
-        const timeout =
-          timedOut && error
-            ? Object.assign(new Error(`Blender --version exceeded ${timeoutMs}ms`), { code: 'ETIMEDOUT' })
-            : null;
-        finish(timeout ?? error, `${out}\n${err}`);
-      },
-    );
-    const kill = (signal: NodeJS.Signals) => {
-      try {
-        child.kill(signal);
-      } catch {
-        // The bounded rejection below still runs if the child exited between checks.
-      }
-    };
-    terminateTimer = setTimeout(() => {
-      timedOut = true;
-      kill('SIGTERM');
-      killTimer = setTimeout(() => {
-        kill('SIGKILL');
-        finish(
-          Object.assign(new Error(`Blender --version exceeded ${timeoutMs + killGraceMs}ms`), { code: 'ETIMEDOUT' }),
-        );
-      }, killGraceMs);
-    }, timeoutMs);
+async function runVersion(executable: string, timeoutMs = 8_000, killGraceMs = 1_000): Promise<string> {
+  const result = await runBoundedExecFile(executable, ['--version'], {
+    timeoutMs,
+    killGraceMs,
+    maxBuffer: 64 * 1024,
   });
+  if (result.error === 'ETIMEDOUT') {
+    throw Object.assign(new Error(`Blender --version exceeded ${timeoutMs}ms`), { code: 'ETIMEDOUT' });
+  }
+  if ((result.code ?? 0) !== 0) {
+    const code = result.error && /^[A-Z0-9_]+$/.test(result.error) ? result.error : undefined;
+    throw Object.assign(new Error(result.error || result.stderr.trim() || `exit ${result.code}`), code ? { code } : {});
+  }
+  return `${result.stdout}\n${result.stderr}`;
 }
 
 function candidates(options: BlenderProbeOptions): { file: string; source: NonNullable<BlenderStatus['source']> }[] {
@@ -292,6 +262,7 @@ export async function probeBlender(options: BlenderProbeOptions = {}): Promise<B
     status.source = candidate.source;
     if (!match) {
       status.state = 'unsupported';
+      status.extensions = defaultExtensionsStatus(true);
       status.message = '找到了 Blender，但无法识别版本。请安装 4.2 或更新版本，或用 BLENDER_EXE 指定程序。';
       unsupported ??= { ...status };
       continue;
@@ -316,6 +287,8 @@ export async function probeBlender(options: BlenderProbeOptions = {}): Promise<B
             env,
             platform,
             timeoutMs: options.timeoutMs ?? 15_000,
+            execFileFn: (file, args, execOpts) =>
+              runBoundedExecFile(file, args, { ...execOpts, killGraceMs: options.killGraceMs ?? 1_000 }),
             detection: {
               installed: true,
               executable,
@@ -333,6 +306,7 @@ export async function probeBlender(options: BlenderProbeOptions = {}): Promise<B
       }
       return status;
     }
+    status.extensions = defaultExtensionsStatus(true);
     unsupported ??= { ...status };
   }
   if (unsupported) return unsupported;

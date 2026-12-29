@@ -247,3 +247,29 @@ test('shows bilingual empty state when no recommended extensions are detected', 
   expect(await screen.findByText(/未检测到已安装的推荐扩展/)).toBeTruthy();
   expect(screen.getByText('0 已安装 / installed')).toBeTruthy();
 });
+
+test('shows unknown probe state and recheck hint when probe_method is none with empty detected list', async () => {
+  window.onset = { desktop: true, platform: 'darwin' };
+  mockApi({
+    '/api/setup/blender': status({
+      state: 'installed',
+      installed: true,
+      supported: true,
+      version: '4.4.0',
+      extensions: {
+        installed: true,
+        probe_method: 'none',
+        detected: [],
+        missing_recommended: [],
+        capabilities: [],
+      },
+    }),
+  });
+  render(<BlenderSetupCard />);
+
+  expect(await screen.findByText('探测未知 / Unknown')).toBeTruthy();
+  expect(screen.getByText(/扩展探测失败或未执行/)).toBeTruthy();
+  expect(screen.getByRole('button', { name: '重新检查' })).toBeTruthy();
+  expect(screen.queryByText('0 已安装 / installed')).toBeNull();
+  expect(screen.queryByText(/未检测到已安装的推荐扩展/)).toBeNull();
+});

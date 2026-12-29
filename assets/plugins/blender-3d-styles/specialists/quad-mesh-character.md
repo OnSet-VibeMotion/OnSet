@@ -33,7 +33,17 @@ if obj and obj.type == "MESH":
     quad = sum(1 for f in bm.faces if len(f.verts) == 4)
     ngon = sum(1 for f in bm.faces if len(f.verts) > 4)
     poles = sum(1 for v in bm.verts if len(v.link_edges) not in (4,) and not v.is_boundary)
-    midline_err = max((abs(v.co.x) for v in bm.verts if abs(v.co.x) < 0.002), default=0.0)
+    midline_group = obj.vertex_groups.get("Midline")
+    if midline_group is not None:
+        midline_x = [
+            abs(v.co.x)
+            for v in obj.data.vertices
+            if any(g.group == midline_group.index and g.weight > 0.0 for g in v.groups)
+        ]
+    else:
+        midline_x = []
+    midline_err = round(max(midline_x), 6) if midline_x else None
+    midline_check = "checked" if midline_x else "unavailable_missing_midline_group"
     non_manifold = sum(1 for e in bm.edges if not e.is_manifold)
     bm.free()
     print(json.dumps({
@@ -43,7 +53,9 @@ if obj and obj.type == "MESH":
         "ngons": ngon,
         "interior_poles": poles,
         "non_manifold_edges": non_manifold,
-        "max_midline_drift_m": round(midline_err, 6),
+        "midline_vert_count": len(midline_x),
+        "max_midline_drift_m": midline_err,
+        "midline_check": midline_check,
     }))
 ```
 
@@ -51,7 +63,7 @@ Always open the `.blend` read-only with `--background --factory-startup --disabl
 
 ## Rigging and GLB handoff checklist
 
-- Freeze scale to `(1, 1, 1)` and orient `+Y` forward (or normalize during glTF/VRM export to `+Y` up, `-Z` forward).
+- Freeze scale to `(1, 1, 1)` in Blender internal coordinates (`+Z` up, typically `-Y` forward). During export, distinguish export coordinates explicitly: glTF 2.0 and VRM 0.x export `+Y` up, `-Z` forward; VRM 1.0 (`VRMC_vrm`) exports `+Y` up, `+Z` forward.
 - Clear custom split normals only when smoothing artifacts persist; preserve intentional hard creases on armor or hair ribbons.
 - Verify mirrored vertex-group names (`.L` / `.R`) and confirm zero unweighted vertices before running `onset blender rig-audit`.
 - Keep clean quad source mesh in a `Source_Quad` collection separate from decimated LODs so BlendShape edits never lose loop flow.
