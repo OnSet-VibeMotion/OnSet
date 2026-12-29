@@ -62,5 +62,21 @@
     "file": "specialists/golden-poses-acting.md",
     "summary": "Silhouette-first gesture keys, acting rhythm, quaternion wrist limits, and 0–5 mm contact telemetry.",
     "whenToUse": "Use for character key poses, hand/prop acting, anticipation and follow-through, or pose-contact QA repair."
+  },
+  {
+    "id": "quad-mesh-character",
+    "title": "Quad-mesh character topology and cheek/jawline turn-check",
+    "tags": ["quad-mesh", "topology", "character", "retopology", "cheek", "jawline", "turn-check", "bmesh"],
+    "file": "specialists/quad-mesh-character.md",
+    "summary": "All-quad face/joint loop invariants, pole placement, 3/4 cheek and jawline turn-check sweeps, and read-only bmesh audit.",
+    "whenToUse": "Use when modeling, retopologizing, or inspecting humanoid character meshes prior to rigging or GLB/VRM export."
+  },
+  {
+    "id": "vrm-avatar-pipeline",
+    "title": "VRM avatar pipeline and ajian-motion BVH chaining",
+    "tags": ["vrm", "vrm1", "avatar", "blendshape", "viseme", "spring-bone", "bvh", "ajian-motion", "humanoid"],
+    "file": "specialists/vrm-avatar-pipeline.md",
+    "summary": "VRM 1.0/0.x normalization, viseme/ARKit expression mapping, baked SpringBone chains, and ajian-motion-21 BVH bone mapping.",
+    "whenToUse": "Use when importing/exporting VRM avatars, mapping facial visemes, baking SpringBones, or retargeting ajian-motion BVH clips."
   }
 ]

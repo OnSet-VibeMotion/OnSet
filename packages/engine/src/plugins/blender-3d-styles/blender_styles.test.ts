@@ -55,12 +55,16 @@ function walkFiles(dir: string): string[] {
 }
 
 describe('blender-3d-styles curated MIT catalog and offline packaging', () => {
-  it('ships two differentiated styles with Three.js contracts and valid motion recommendations', () => {
+  it('ships three differentiated styles with Three.js contracts and valid motion recommendations', () => {
     const list = catalog();
     expect(list).toHaveLength(PinnedStyleCount);
-    expect(list.map((entry) => entry.slug)).toEqual(['blender-product-cycles', 'blender-npr-grease-pencil']);
-    expect(new Set(list.map((entry) => entry.cn)).size).toBe(2);
-    expect(new Set(list.map((entry) => entry.summary)).size).toBe(2);
+    expect(list.map((entry) => entry.slug)).toEqual([
+      'blender-product-cycles',
+      'blender-npr-grease-pencil',
+      'blender-ink-wash',
+    ]);
+    expect(new Set(list.map((entry) => entry.cn)).size).toBe(3);
+    expect(new Set(list.map((entry) => entry.summary)).size).toBe(3);
     for (const entry of list) {
       expect(entry.uses.length).toBeGreaterThanOrEqual(3);
       expect(entry.taboos.length).toBeGreaterThanOrEqual(4);
@@ -150,7 +154,25 @@ describe('blender-3d-styles curated MIT catalog and offline packaging', () => {
       expect([...bytes.subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff]);
       hashes.add(bytes.toString('base64'));
     }
-    expect(hashes.size).toBe(2);
+    expect(hashes.size).toBe(3);
+  });
+
+  it('ships concise Wave 21A specialist guides and clean-room third-party notices', () => {
+    const base = pluginAssetsDir();
+    for (const rel of ['specialists/quad-mesh-character.md', 'specialists/vrm-avatar-pipeline.md']) {
+      const content = fs.readFileSync(path.join(base, rel), 'utf8');
+      expect(Buffer.byteLength(content, 'utf8')).toBeGreaterThan(1000);
+      expect(content.split('\n').length).toBeLessThan(160);
+    }
+    const notices = fs.readFileSync(path.join(base, 'THIRD_PARTY_NOTICES.md'), 'utf8');
+    for (const ref of [
+      'yuhwanjun/blender-ink',
+      'Somiona/OpenVibeModel',
+      'saturday06/VRM-Addon-for-Blender',
+      'CC0-1.0',
+    ]) {
+      expect(notices).toContain(ref);
+    }
   });
 
   it('uses only deterministic offline Cinema Stage APIs in the shared fallback', () => {
@@ -183,7 +205,7 @@ describe('blender-3d-styles curated MIT catalog and offline packaging', () => {
 });
 
 describe('blender-3d-styles install and shared runtime mounting', () => {
-  function setupScene(slug: 'blender-product-cycles' | 'blender-npr-grease-pencil') {
+  function setupScene(slug: 'blender-product-cycles' | 'blender-npr-grease-pencil' | 'blender-ink-wash') {
     const project = tempDir();
     fs.writeFileSync(path.join(project, 'onset.conf'), '');
     fs.writeFileSync(
@@ -214,7 +236,7 @@ describe('blender-3d-styles install and shared runtime mounting', () => {
     return { project, sceneDir, entry, installed, mounted };
   }
 
-  it.each(['blender-product-cycles', 'blender-npr-grease-pencil'] as const)(
+  it.each(['blender-product-cycles', 'blender-npr-grease-pencil', 'blender-ink-wash'] as const)(
     'installs %s deterministically and passes scan plus the Three.js engine contract',
     (slug) => {
       const { project, sceneDir, entry, installed, mounted } = setupScene(slug);

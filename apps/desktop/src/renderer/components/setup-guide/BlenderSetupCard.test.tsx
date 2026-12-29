@@ -166,3 +166,84 @@ test('the optional card also appears on the all-ready setup screen and stays out
   await waitFor(() => expect(screen.getByText('已就绪')).toBeTruthy());
   expect(setupStatus.items).toEqual([]);
 });
+
+test('renders detected extension chips, empty state, and copyable official install hints', async () => {
+  window.onset = { desktop: true, platform: 'darwin' };
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  mockApi({
+    '/api/setup/blender': status({
+      state: 'installed',
+      installed: true,
+      supported: true,
+      version: '4.4.0',
+      extensions: {
+        installed: true,
+        probe_method: 'extension-cli',
+        detected: [
+          {
+            id: 'vrm_format',
+            catalog_id: 'vrm',
+            name: 'VRM Add-on for Blender',
+            version: '2.20.80',
+            enabled: true,
+            capabilities: ['vrm-avatar', 'spring-bone'],
+            license: 'MIT',
+            official_url: 'https://extensions.blender.org/add-ons/vrm-format/',
+          },
+        ],
+        missing_recommended: [
+          {
+            id: 'camera_shakify',
+            name: 'Camera Shakify',
+            capabilities: ['handheld-camera'],
+            license: 'GPL-3.0-or-later',
+            license_notice: 'Read-only runtime detection only.',
+            official_url: 'https://extensions.blender.org/add-ons/camera-shakify/',
+            install_command: 'blender --command extension install camera_shakify',
+            summary: 'Handheld camera presets.',
+          },
+        ],
+        capabilities: ['spring-bone', 'vrm-avatar'],
+      },
+    }),
+  });
+  render(<BlenderSetupCard />);
+
+  expect(await screen.findByText('已检测扩展 / Detected Extensions')).toBeTruthy();
+  expect(screen.getByText('VRM Add-on for Blender')).toBeTruthy();
+  expect(screen.getByText('v2.20.80')).toBeTruthy();
+  expect(screen.getByText('1 已安装 / installed')).toBeTruthy();
+
+  fireEvent.click(screen.getByText(/推荐扩展与官方安装命令/));
+  expect(screen.getByRole('link', { name: '官方页 / Official' }).getAttribute('href')).toBe(
+    'https://extensions.blender.org/add-ons/camera-shakify/',
+  );
+  expect(screen.getByText('GPL-3.0-or-later')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '复制命令 / Copy' }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith('blender --command extension install camera_shakify'));
+  expect(await screen.findByRole('button', { name: '已复制 / Copied' })).toBeTruthy();
+});
+
+test('shows bilingual empty state when no recommended extensions are detected', async () => {
+  window.onset = { desktop: true, platform: 'darwin' };
+  mockApi({
+    '/api/setup/blender': status({
+      state: 'installed',
+      installed: true,
+      supported: true,
+      version: '4.4.0',
+      extensions: {
+        installed: true,
+        probe_method: 'extension-cli',
+        detected: [],
+        missing_recommended: [],
+        capabilities: [],
+      },
+    }),
+  });
+  render(<BlenderSetupCard />);
+
+  expect(await screen.findByText(/未检测到已安装的推荐扩展/)).toBeTruthy();
+  expect(screen.getByText('0 已安装 / installed')).toBeTruthy();
+});

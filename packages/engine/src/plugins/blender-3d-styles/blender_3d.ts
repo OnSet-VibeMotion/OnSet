@@ -12,7 +12,7 @@ export const UpstreamRepo = 'EL4CTEO/blender-skills';
 export const PinnedCommit = '04fbfe6f4e93a9c9df623144e4ba64e43645a58b';
 export const PinnedVersion = 'blender-3d-styles@1.0.0';
 export const ThreeVersion = '0.187.0';
-export const PinnedStyleCount = 2;
+export const PinnedStyleCount = 3;
 export const SharedRuntimes: readonly SharedRuntimeRef[] = ['three', 'onset-fx', 'stage'];
 export const GuideFiles = [
   'guides/core-workflow.md',
@@ -31,7 +31,7 @@ export interface BlenderPalette {
 }
 
 export interface BlenderStyleEntry {
-  slug: 'blender-product-cycles' | 'blender-npr-grease-pencil';
+  slug: 'blender-product-cycles' | 'blender-npr-grease-pencil' | 'blender-ink-wash';
   order: string;
   template: 'template-fallback.html';
   cn: string;

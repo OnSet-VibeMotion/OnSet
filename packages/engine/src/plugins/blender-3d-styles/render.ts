@@ -45,6 +45,7 @@ export function renderStyleMD(entry: BlenderStyleEntry): string {
 
 export function renderSkillMD(entry: BlenderStyleEntry): string {
   const product = entry.slug === 'blender-product-cycles';
+  const inkWash = entry.slug === 'blender-ink-wash';
   return [
     `# ${entry.cn} — OnSet / HyperFrames 实现指南`,
     '',
@@ -67,7 +68,9 @@ export function renderSkillMD(entry: BlenderStyleEntry): string {
     '',
     product
       ? '本风格回退使用 `createCinemaStage`、AgX、HDRI studio-softbox、PBR 倒角主体与接触关系；可换入 GLB hero，但保留右侧/顶部标题留白。'
-      : '本风格回退使用真实 Three.js 几何、清晰 cel 色带、`EdgesGeometry` 选择轮廓与 HTML 编辑排版；可换入 GLB 建筑，但保留纸色留白与线宽层级。',
+      : inkWash
+        ? '本风格面向东亚水墨宣纸渲染（洁净室灵感源自 MIT `yuhwanjun/blender-ink`）：Blender 路线使用 EEVEE Shader-to-RGB 五阶墨色、程序化宣纸纤维纹理与 Grease Pencil 枯笔轮廓；回退模板使用共享 Three.js 多层山石剪影、选择性墨线与朱砂印章点缀。'
+        : '本风格回退使用真实 Three.js 几何、清晰 cel 色带、`EdgesGeometry` 选择轮廓与 HTML 编辑排版；可换入 GLB 建筑，但保留纸色留白与线宽层级。',
     '',
     '## HyperFrames 与引擎门禁',
     '- 使用离线 importmap：`three` → `./vendor/three/three.module.js`，`three/addons/` → `./vendor/three/addons/`，`onset-fx/` → `./vendor/onset-fx/`，`stage/` → `./vendor/stage/`。',
