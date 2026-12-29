@@ -1,4 +1,5 @@
 /** Wave 17A Blender workflow commands. CLI-only: compact MCP core remains exactly +0 B. */
+import './blender_ops_cmd';
 import * as blender from '@onset/engine/blender';
 import { currentEnvironment } from './cli';
 import { ExitError } from './cobra';
