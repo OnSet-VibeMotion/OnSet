@@ -70,6 +70,7 @@ export {
   probeBumperStreamLayout,
   stripBumperAudio,
 } from './bumper';
+export * from './bumper_meta';
 export { contactSheetImages, contactSheetPadding, cropImage } from './contact';
 export type {
   ContactSheetOptions,
@@ -304,6 +305,7 @@ export {
   encodeRawRgbaVideoFromPipe,
   encodeRawRgbVideoFromPipe,
 } from './raw_encode';
+export * from './review_preview';
 export type { RgbFrame } from './rgb_frames';
 export { decodeRgbFrames, extractExactPngs } from './rgb_frames';
 export type { AlphaBBox, PngAlphaReport, RgbaImage } from './rgba_image';

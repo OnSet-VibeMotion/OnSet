@@ -5,8 +5,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { marshalIndent } from '@onset/engine/gojson';
-import { currentEnvironment, noArgs } from './cli';
+import { currentEnvironment, noArgs, Version } from './cli';
 import { Command, type Out, type Ref, ref } from './cobra';
+import { type SkillSyncReport, syncOnsetSkill } from './skill_sync';
 
 const ShimMarker = 'onset-cli-shim';
 
@@ -199,6 +200,7 @@ export function newInstallCliCommand(stdout: Out, stderr: Out, jsonMode: Ref<boo
   const target = ref('');
   const force = ref(false);
   const dryRun = ref(false);
+  const skillSync = ref(true);
   const cmd = new Command({
     use: 'install-cli',
     args: noArgs,
@@ -207,7 +209,7 @@ export function newInstallCliCommand(stdout: Out, stderr: Out, jsonMode: Ref<boo
 指向本机已构建或随客户端打包的 onset.cjs，方便终端用户与外部 AI Agent（Claude Code / Codex / Antigravity）直接调用。
 
 默认保护同名非 onset 文件：若目标路径已存在且不是 onset 写入的脚本，必须显式传 --force 才覆盖。
-安装完成后会自动检查目标目录是否已在 PATH 中，未加入时给出配置命令。`,
+安装完成后会自动检查目标目录是否已在 PATH 中，未加入时给出配置命令，并自动将内置 onset-cli Skill 同步到已存在的外部 Agent 目录（传 --no-skill-sync 关闭）。`,
     example: `  # 安装到默认目录 ~/.local/bin/onset
   onset install-cli
 
@@ -217,19 +219,52 @@ export function newInstallCliCommand(stdout: Out, stderr: Out, jsonMode: Ref<boo
   # 安装到自定义目录并指向指定 onset.cjs
   onset install-cli --dir /usr/local/bin --target /Applications/片场.app/Contents/Resources/cli/onset.cjs`,
     runE: () => {
+      const env = currentEnvironment();
       const result = installCliShim({
         dir: dir.value,
         target: target.value,
         force: force.value,
         dryRun: dryRun.value,
+        env,
       });
+      let skillSyncReport: SkillSyncReport | undefined;
+      let skillSyncSkipped: string | undefined;
+      if (skillSync.value) {
+        try {
+          skillSyncReport = syncOnsetSkill({
+            targetBundle: result.target,
+            dryRun: dryRun.value,
+            env,
+            cliVersion: Version,
+          });
+        } catch (err) {
+          skillSyncSkipped = err instanceof Error ? err.message : String(err);
+        }
+      }
       if (jsonMode.value) {
-        stdout.write(marshalIndent({ ok: true, command: 'install-cli', data: result }) + '\n');
+        stdout.write(
+          marshalIndent({
+            ok: true,
+            command: 'install-cli',
+            data: {
+              ...result,
+              ...(skillSyncReport ? { skill_sync: skillSyncReport } : {}),
+              ...(skillSyncSkipped ? { skill_sync_skipped: skillSyncSkipped } : {}),
+            },
+          }) + '\n',
+        );
         return;
       }
       const action = result.dry_run ? '预览安装' : result.overwritten ? '已更新' : '已安装';
       stdout.write(`${action} onset CLI shim：${result.shim}\n`);
       stdout.write(`指向程序：${result.target}\n`);
+      if (skillSyncReport && skillSyncReport.targets.length > 0) {
+        stdout.write(
+          `Skill 同步：${skillSyncReport.summary.updated} 更新 / ${skillSyncReport.summary.in_sync} 已同步 / ${skillSyncReport.summary.drifted} 漂移（源 ${skillSyncReport.source_dir}）\n`,
+        );
+      } else if (skillSyncSkipped) {
+        stderr.write(`提示：已跳过 onset-cli Skill 自动同步（${skillSyncSkipped}）。\n`);
+      }
       if (result.in_path) {
         stdout.write(`目录 ${result.dir} 已在 PATH 中，可直接运行 onset --version 验证。\n`);
       } else {
@@ -241,5 +276,13 @@ export function newInstallCliCommand(stdout: Out, stderr: Out, jsonMode: Ref<boo
   cmd.flags().stringVar(target, 'target', '', '指向的 onset.cjs 路径（默认自动探测当前运行文件或仓库 dist）');
   cmd.flags().boolVar(force, 'force', false, '目标路径已有非 onset 文件时强制覆盖');
   cmd.flags().boolVar(dryRun, 'dry-run', false, '仅预览安装路径与 PATH 检查结果，不写入文件');
+  cmd
+    .flags()
+    .boolVar(
+      skillSync,
+      'skill-sync',
+      true,
+      '安装后自动将内置 onset-cli Skill 同步到已存在的外部 Agent 目录（--no-skill-sync 关闭）',
+    );
   return cmd;
 }

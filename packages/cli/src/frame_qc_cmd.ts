@@ -3,6 +3,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import * as brandbumper from '@onset/engine/brandbumper';
 import * as mediaprobe from '@onset/engine/mediaprobe';
 import * as review from '@onset/engine/review';
 import * as scene from '@onset/engine/scene';
@@ -84,6 +85,24 @@ defineOp({
       default: mediaprobe.DefaultFreezeSeconds,
     },
     check_audio: { type: 'boolean', description: '是否执行音轨 EBU R128 真峰值削波与静音检查', default: true },
+    ignore_bumper: {
+      type: 'boolean',
+      cliOnly: true,
+      description: '自动忽略已登记的官方品牌片头/片尾区间（避免黑底片尾误报 black fail）',
+      default: true,
+    },
+    ignore_head_ms: {
+      type: 'number',
+      cliOnly: true,
+      description: '忽略视频片头前 N 毫秒的画面告警（毫秒）',
+      default: 0,
+    },
+    ignore_tail_ms: {
+      type: 'number',
+      cliOnly: true,
+      description: '忽略视频片尾后 N 毫秒的画面告警（毫秒）',
+      default: 0,
+    },
     strict: { type: 'boolean', description: 'verdict 为 fail 时以非零状态失败', default: false },
   },
   run: async (p, { out, signal }) => {
@@ -123,6 +142,24 @@ defineOp({
       outPath = path.join(outArg, 'frame-qc.json');
     }
 
+    const ignoreBumper = p.ignore_bumper !== false;
+    const ignoredRanges: mediaprobe.IgnoredFrameRange[] = [];
+    if (ignoreBumper && inProject(rootDir)) {
+      const receipt = brandbumper.matchingBumperReceipt(rootDir, video);
+      if (receipt) {
+        const total = receipt.intro_frames + receipt.main_frames + receipt.outro_frames;
+        const resolvedFps = fps > 0 ? fps : receipt.fps;
+        ignoredRanges.push(
+          ...mediaprobe.buildBumperIgnoredRanges({
+            introFrames: receipt.intro_frames,
+            outroFrames: receipt.outro_frames,
+            totalFrames: total,
+            fps: resolvedFps,
+          }),
+        );
+      }
+    }
+
     const report = await mediaprobe.runFrameQC(toolchain, {
       video,
       fps: fps > 0 ? fps : undefined,
@@ -130,6 +167,10 @@ defineOp({
       scanWidth: num(p.width) || mediaprobe.DefaultFrameQCWidth,
       freezeSeconds: num(p.freeze_seconds) || mediaprobe.DefaultFreezeSeconds,
       checkAudio: p.check_audio !== false,
+      ignoreBumper,
+      ignoreHeadMs: num(p.ignore_head_ms),
+      ignoreTailMs: num(p.ignore_tail_ms),
+      ...(ignoredRanges.length > 0 ? { ignoredRanges } : {}),
       outPath,
       signal,
     });
@@ -137,6 +178,10 @@ defineOp({
     out.write(
       `全流帧检完成：verdict=${report.verdict}（fail ${report.summary.fail_count} / warn ${report.summary.warn_count} / info ${report.summary.info_count}），共扫描 ${report.total_frames} 帧\n`,
     );
+    if (report.ignored_ranges && report.ignored_ranges.length > 0) {
+      const tags = report.ignored_ranges.map((r) => `${r.reason}[${r.start_frame}-${r.end_frame}]`).join(', ');
+      out.write(`已忽略区间：${tags}\n`);
+    }
     for (const issue of report.issues) {
       const sceneTag = issue.scene_id ? `[${issue.scene_id}] ` : '';
       out.write(`  - [${issue.severity}] ${sceneTag}${issue.message}\n`);
