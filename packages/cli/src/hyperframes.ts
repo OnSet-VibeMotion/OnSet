@@ -15,6 +15,7 @@ import { windowsRenderMetrics } from '@onset/engine/windowsruntime';
 import { currentEnvironment } from './cli';
 import { ExitError } from './cobra';
 import { RenderAdvice, SnapshotAdvice, SnapshotMaxWidth, shouldShrinkSnapshot, snapshotStills } from './hfsnapshot';
+import { runHyperFramesRender } from './hyperframes_render';
 import { str, strs } from './ops/common';
 import { defineOp, ParamError } from './ops/op';
 
@@ -45,6 +46,7 @@ CLI 是前置资源，在客户端工具准备页装在用户级目录（默认 
     ` 指定），所有项目共用。这里只用不装：没装好就报错，请用户在客户端工具准备页安装。
 
 调用 HyperFrames 一律经这个工具，不要用 npx：npx 会在渲染途中现下载，网络不好时整次渲染白跑。
+render 子命令另支持 --gpu auto|off|vulkan|egl|metal（或环境变量 ONSET_RENDER_GPU）、--shared-dir <目录>（可重复）、--skip-preflight、--no-render-lock 与全局渲染队列锁。
 子命令自己的用法：hyperframes({"subcommand": "<子命令>", "args": ["--help"]})。`,
   examples: [
     'hyperframes({"subcommand": "lint"})',
@@ -65,12 +67,13 @@ CLI 是前置资源，在客户端工具准备页装在用户级目录（默认 
     if (sub !== '') argv = [sub, ...argv];
     if (argv.length === 0) throw new ParamError('hyperframes 要给 subcommand，例如 {"subcommand": "lint"}');
     const env = currentEnvironment();
-    argv = renderBudgetArgs(argv, env);
     // 封面顺序硬约束（仅客户端会话）：整片编排流程里 covers/ 的制作要等成片出来；纯终端 CLI 不拦。
     if (argv[0] !== 'docs' && (env[studioview.ViewInboxEnv] ?? '') !== '') {
       const root = scene.findProjectRoot(process.cwd());
       if (root && touchesCovers(argv, root)) assertCoverAfterFilm(root);
     }
+    if (argv[0] === 'render') return runHyperFramesRender(argv, env, { out, err, signal });
+    argv = renderBudgetArgs(argv, env);
     const dir = hyperframes.requireCLI(env);
     const spec = hyperframes.cliCommandFor(dir, env, argv);
     return new Promise<void>((resolve, reject) => {

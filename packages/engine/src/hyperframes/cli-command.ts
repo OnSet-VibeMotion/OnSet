@@ -1,12 +1,16 @@
 // HyperFrames CLI 的缓存定位、就绪检查与命令构造。
 import fs from 'node:fs';
 import path from 'node:path';
+import { marshal } from '../gojson';
 import { missing } from '../prereq';
 import { bundled, nodeCommand } from '../toolpath';
 import { BrowserEnv, browserFor, HyperFramesBrowserEnv } from './browser';
 import { BrowserAppArgEnv, BrowserHookEnv, writeBootScript } from './browserhook';
 import { defaultCacheDir } from './cache';
 import { PinnedVersion } from './constants';
+import type { ResolvedGpuPlan } from './gpu-args';
+import { writeRenderHook } from './render-hook';
+import { type SharedMountConfig, SharedMountsEnv } from './shared-mount';
 
 /**
  * 渲染器与编排工具调用 CLI 的写法。提示词、锁定文件与安全模式的放行列表
@@ -82,16 +86,32 @@ export function cliEntry(dir: string): string {
   }
 }
 
+/** Optional Wave 22A preload hook configuration (omitted by callers that want verbatim legacy args). */
+export interface CLICommandOptions {
+  gpuPlan?: ResolvedGpuPlan;
+  sharedMount?: SharedMountConfig;
+}
+
 /**
  * 构造运行缓存里 CLI 的命令；args 原样传给它。
  *
  * CLI 用 onset 自己的运行时启动（toolpath.nodeCommand），不经它的 `#!/usr/bin/env node`：客户端用户的机器上
  * 未必有 Node，有的话版本也未必够。浏览器、ffmpeg、ffprobe 也在这里指给它：客户端自带的优先。
  */
-export function cliCommandFor(dir: string, env: Record<string, string>, args: string[]): CLICommandSpec {
+export function cliCommandFor(
+  dir: string,
+  env: Record<string, string>,
+  args: string[],
+  options?: CLICommandOptions,
+): CLICommandSpec {
   const out = { ...env };
   // Windows 的 experimental drawElement 路径会校准后回退；沿用客户端已经选择的稳定截图路径。
   if (process.platform === 'win32') out.PRODUCER_EXPERIMENTAL_FAST_CAPTURE ??= 'false';
+  const hasMounts = Boolean(
+    options?.sharedMount && (options.sharedMount.mounts.length > 0 || options.sharedMount.poolDir !== ''),
+  );
+  if (options?.gpuPlan) Object.assign(out, options.gpuPlan.env);
+  if (hasMounts && options?.sharedMount) out[SharedMountsEnv] = marshal(options.sharedMount, { escapeHTML: false });
   const browser = browserFor(env);
   if (browser !== '') out[HyperFramesBrowserEnv] = browser;
   for (const [tool, key] of [
@@ -103,11 +123,15 @@ export function cliCommandFor(dir: string, env: Record<string, string>, args: st
   }
   const entry = cliEntry(dir);
   if (entry === '') return { file: cliBinary(dir), args: [...args], env: out };
+  const preloadArgs = options?.gpuPlan || hasMounts ? ['--require', writeRenderHook(dir)] : [];
   // 借用客户端浏览器而不能用包装脚本时（Windows）：经引导脚本启动，由它接管启动浏览器的那一下（见 browserhook.ts）。
   // 用户自己指定了 HYPERFRAMES_BROWSER_PATH 时不接管。
   if (env[BrowserHookEnv] === '1' && browser !== '' && browser === env[BrowserEnv]) {
     const { boot, standIn } = writeBootScript(dir);
-    const command = nodeCommand(boot, [entry, ...args]);
+    const command =
+      preloadArgs.length > 0
+        ? nodeCommand(preloadArgs[0]!, [preloadArgs[1]!, boot, entry, ...args])
+        : nodeCommand(boot, [entry, ...args]);
     return {
       file: command.file,
       args: command.args,
@@ -122,6 +146,7 @@ export function cliCommandFor(dir: string, env: Record<string, string>, args: st
       },
     };
   }
-  const command = nodeCommand(entry, args);
+  const command =
+    preloadArgs.length > 0 ? nodeCommand(preloadArgs[0]!, [preloadArgs[1]!, entry, ...args]) : nodeCommand(entry, args);
   return { file: command.file, args: command.args, env: { ...out, ...command.env } };
 }
