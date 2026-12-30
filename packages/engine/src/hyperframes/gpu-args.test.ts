@@ -139,8 +139,18 @@ describe('hyperframes gpu-args', () => {
     expect(isGpuStartupFailure('vkCreateInstance failed: libvulkan.so.1 missing', '', 1)).toBe(true);
     expect(isGpuStartupFailure('WebGL context lost during startup', '', 1)).toBe(true);
     expect(isGpuStartupFailure('', '', 139)).toBe(true);
-    expect(isGpuStartupFailure('', '', null)).toBe(true);
+    expect(isGpuStartupFailure('GPU process crashed', '', null, 'SIGSEGV')).toBe(true);
 
+    // Signal exits without GPU startup evidence must propagate without SwiftShader retry.
+    expect(isGpuStartupFailure('', '', null)).toBe(false);
+    expect(isGpuStartupFailure('', '', null, 'SIGTERM')).toBe(false);
+    expect(isGpuStartupFailure('', '', null, 'SIGINT')).toBe(false);
+
+    // Ordinary paths/names in stdout must not trigger retries on unrelated failures.
+    expect(isGpuStartupFailure('ENOSPC: no space left on device', 'Scene: /tmp/vulkan/index.html', 1)).toBe(false);
+    expect(isGpuStartupFailure('Error: ENOENT', 'Loaded metal.glb and angle.png via chrome-headless-shell', 1)).toBe(
+      false,
+    );
     expect(isGpuStartupFailure('Unknown option: --bogus', '', 1)).toBe(false);
     expect(isGpuStartupFailure('SyntaxError: Unexpected token', '', 1)).toBe(false);
     expect(isGpuStartupFailure('ENOSPC: no space left on device', '', 1)).toBe(false);

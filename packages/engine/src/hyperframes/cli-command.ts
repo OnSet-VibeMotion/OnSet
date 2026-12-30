@@ -1,6 +1,7 @@
 // HyperFrames CLI 的缓存定位、就绪检查与命令构造。
 import fs from 'node:fs';
 import path from 'node:path';
+import { marshal } from '../gojson';
 import { missing } from '../prereq';
 import { bundled, nodeCommand } from '../toolpath';
 import { BrowserEnv, browserFor, HyperFramesBrowserEnv } from './browser';
@@ -110,7 +111,7 @@ export function cliCommandFor(
     options?.sharedMount && (options.sharedMount.mounts.length > 0 || options.sharedMount.poolDir !== ''),
   );
   if (options?.gpuPlan) Object.assign(out, options.gpuPlan.env);
-  if (hasMounts && options?.sharedMount) out[SharedMountsEnv] = JSON.stringify(options.sharedMount);
+  if (hasMounts && options?.sharedMount) out[SharedMountsEnv] = marshal(options.sharedMount, { escapeHTML: false });
   const browser = browserFor(env);
   if (browser !== '') out[HyperFramesBrowserEnv] = browser;
   for (const [tool, key] of [

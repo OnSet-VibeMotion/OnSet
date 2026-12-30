@@ -109,4 +109,133 @@ console.log(url);
     );
     expect(preflightHyperFramesScene(unposRoot).errors.map((e) => e.code)).toContain('unpositioned-stage-root');
   });
+
+  it('handles regex literals containing /*, mounted script URLs, and HTML strings inside scripts', () => {
+    const regexDir = tempDir();
+    fs.writeFileSync(
+      path.join(regexDir, 'index.html'),
+      `<div id="stage" data-composition-id="main" data-duration="3" style="position: relative"></div>
+<script>
+const re = /[/*]/;
+window.__timelines['main'] = { re };
+</script>`,
+    );
+    expect(preflightHyperFramesScene(regexDir).ok).toBe(true);
+
+    const project = tempDir();
+    fs.writeFileSync(path.join(project, 'onset.conf'), 'ORCHESTRATOR=codex\nRENDERER=claude\n');
+    const vendor = path.join(project, 'vendor');
+    const mountedScene = path.join(project, 'scenes', 'shot-a');
+    fs.mkdirSync(vendor, { recursive: true });
+    fs.mkdirSync(mountedScene, { recursive: true });
+    fs.writeFileSync(path.join(vendor, 'anim.js'), `window.__timelines['main'] = {};`);
+    for (const src of ['/vendor/anim.js', '/_shared/vendor/anim.js']) {
+      fs.writeFileSync(
+        path.join(mountedScene, 'index.html'),
+        `<div id="stage" data-composition-id="main" data-duration="3" style="position: relative"></div>
+<script src="${src}"></script>`,
+      );
+      const res = preflightHyperFramesScene(mountedScene);
+      expect(res.ok, `${src}: ${formatPreflightReport(res)}`).toBe(true);
+    }
+
+    const scriptHtmlDir = tempDir();
+    fs.writeFileSync(
+      path.join(scriptHtmlDir, 'index.html'),
+      `<script>const markup = '<div data-composition-id="unused"></div>';</script>
+<div id="stage" data-composition-id="real" data-duration="4" style="position: relative"></div>
+<script>window.__timelines['real'] = {};</script>`,
+    );
+    const scriptHtmlRes = preflightHyperFramesScene(scriptHtmlDir);
+    expect(scriptHtmlRes.ok, formatPreflightReport(scriptHtmlRes)).toBe(true);
+    expect(scriptHtmlRes.durationSeconds).toBe(4);
+  });
+
+  it('matches class root selectors, ignores descendant overrides, and honors CSS cascade and !important', () => {
+    const classRoot = tempDir();
+    fs.writeFileSync(
+      path.join(classRoot, 'index.html'),
+      `<style>.stage { position: relative; } .layer { position: absolute; }</style>
+<div class="stage" data-composition-id="main" data-duration="3" data-no-timeline><div class="layer">x</div></div>`,
+    );
+    expect(preflightHyperFramesScene(classRoot).ok).toBe(true);
+
+    const descOverride = tempDir();
+    fs.writeFileSync(
+      path.join(descOverride, 'index.html'),
+      `<style>#stage { position: relative; } #stage .label { position: static; } .layer { position: absolute; }</style>
+<div id="stage" data-composition-id="main" data-duration="3" data-no-timeline><div class="label layer">x</div></div>`,
+    );
+    expect(preflightHyperFramesScene(descOverride).ok).toBe(true);
+
+    const attrDesc = tempDir();
+    fs.writeFileSync(
+      path.join(attrDesc, 'index.html'),
+      `<style>[data-composition-id="main"] { position: relative; } [data-composition-id="main"] .label { position: static; } .layer { position: absolute; }</style>
+<div data-composition-id="main" data-duration="3" data-no-timeline><div class="label layer">x</div></div>`,
+    );
+    expect(preflightHyperFramesScene(attrDesc).ok).toBe(true);
+
+    const cascadeRule = tempDir();
+    fs.writeFileSync(
+      path.join(cascadeRule, 'index.html'),
+      `<style>#stage { position: static; position: relative; } .layer { position: absolute; }</style>
+<div id="stage" data-composition-id="main" data-duration="3" data-no-timeline><div class="layer">x</div></div>`,
+    );
+    expect(preflightHyperFramesScene(cascadeRule).ok).toBe(true);
+
+    const cascadeInline = tempDir();
+    fs.writeFileSync(
+      path.join(cascadeInline, 'index.html'),
+      `<style>.layer { position: absolute; }</style>
+<div id="stage" data-composition-id="main" data-duration="3" data-no-timeline style="position: static; position: relative"><div class="layer">x</div></div>`,
+    );
+    expect(preflightHyperFramesScene(cascadeInline).ok).toBe(true);
+
+    const importantRule = tempDir();
+    fs.writeFileSync(
+      path.join(importantRule, 'index.html'),
+      `<style>#stage { position: relative !important; position: static; } .layer { position: absolute; }</style>
+<div id="stage" data-composition-id="main" data-duration="3" data-no-timeline><div class="layer">x</div></div>`,
+    );
+    expect(preflightHyperFramesScene(importantRule).ok).toBe(true);
+  });
+
+  it('follows local ES module imports and downgrades incomplete scans to warnings', () => {
+    const modDir = tempDir();
+    fs.writeFileSync(
+      path.join(modDir, 'index.html'),
+      `<div id="stage" data-composition-id="main" data-duration="3" style="position: relative"></div>
+<script type="module" src="./boot.js"></script>`,
+    );
+    fs.writeFileSync(path.join(modDir, 'boot.js'), `import './timeline.js';`);
+    fs.writeFileSync(path.join(modDir, 'timeline.js'), `window.__timelines = { main: {} };`);
+    const modRes = preflightHyperFramesScene(modDir);
+    expect(modRes.ok, formatPreflightReport(modRes)).toBe(true);
+
+    const emptyModDir = tempDir();
+    fs.writeFileSync(
+      path.join(emptyModDir, 'index.html'),
+      `<div id="stage" data-composition-id="main" data-duration="3" style="position: relative"></div>
+<script type="module" src="./boot.js"></script>`,
+    );
+    fs.writeFileSync(path.join(emptyModDir, 'boot.js'), `import './empty.js';`);
+    fs.writeFileSync(path.join(emptyModDir, 'empty.js'), `export const noop = true;`);
+    const emptyModRes = preflightHyperFramesScene(emptyModDir);
+    expect(emptyModRes.ok).toBe(false);
+    expect(emptyModRes.errors.map((e) => e.code)).toContain('missing-timeline-wiring');
+
+    const remoteDir = tempDir();
+    fs.writeFileSync(
+      path.join(remoteDir, 'index.html'),
+      `<link rel="stylesheet" href="https://example.com/stage.css">
+<div id="stage" data-composition-id="main" data-duration="3"><canvas></canvas><div>hi</div></div>
+<script src="https://example.com/boot.js"></script>`,
+    );
+    const remoteRes = preflightHyperFramesScene(remoteDir);
+    expect(remoteRes.ok).toBe(true);
+    expect(remoteRes.warnings.map((w) => w.code)).toEqual(
+      expect.arrayContaining(['missing-timeline-wiring', 'unpositioned-stage-root']),
+    );
+  });
 });

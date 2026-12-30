@@ -8,11 +8,11 @@ import {
   parseAttrs,
   parsePositiveNumber,
   readBoundedExternal,
+  readBoundedScripts,
   SCRIPT_TAG_RE,
   STYLE_TAG_RE,
-  stripJsComments,
 } from './preflight_helpers';
-import { resolveSharedMounts } from './shared-mount';
+import { resolveSharedMounts, type SharedMountConfig } from './shared-mount';
 
 export interface PreflightIssue {
   severity: 'error' | 'warn';
@@ -55,18 +55,21 @@ export function resolvePreflightEntry(targetPath: string): { sceneDir: string; e
   }
 }
 
-function resolveAllowedRoots(sceneDir: string, sharedDirs?: readonly string[]): string[] {
+function resolveMountConfig(sceneDir: string, sharedDirs?: readonly string[]): SharedMountConfig {
   try {
-    const cfg = resolveSharedMounts(sceneDir, { sharedDirs, autoDetect: true });
-    return [cfg.realSceneRoot, ...cfg.mounts.map((m) => m.realPath), ...(cfg.poolDir ? [cfg.poolDir] : [])];
+    return resolveSharedMounts(sceneDir, { sharedDirs, autoDetect: true });
   } catch {
+    let realSceneRoot = sceneDir;
     try {
-      return [fs.realpathSync(sceneDir)];
+      realSceneRoot = fs.realpathSync(sceneDir);
     } catch {
-      return [sceneDir];
+      // Scene directory may not exist; caller handles missing entry.
     }
+    return { realSceneRoot, projectRoot: '', poolDir: '', mounts: [] };
   }
 }
+
+const RAW_TEXT_ELEMENT_RE = /<(textarea|title|noscript|xmp)\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/\1\s*>/gi;
 
 /** Run fast synchronous HyperFrames HTML/asset contract checks before spawning Chrome. */
 export function preflightHyperFramesScene(targetPath: string, opts: PreflightOptions = {}): PreflightResult {
@@ -98,14 +101,18 @@ export function preflightHyperFramesScene(targetPath: string, opts: PreflightOpt
     return finish();
   }
 
-  const strippedHtml = html.replace(/<!--[\s\S]*?-->/g, '');
+  const htmlNoComments = html.replace(/<!--[\s\S]*?-->/g, '');
+  const htmlNoScripts = htmlNoComments.replace(SCRIPT_TAG_RE, '');
+  const htmlForTagScan = htmlNoScripts.replace(STYLE_TAG_RE, '').replace(RAW_TEXT_ELEMENT_RE, '');
+
   let rootAttrs: Map<string, string> | null = null;
+  let rootTag = 'div';
   let hasSubCompSrc = false;
   let hasCanvas = false;
   let hasSiblingOverlayEl = false;
   let rootFound = false;
 
-  for (const match of strippedHtml.matchAll(OPENING_TAG_RE)) {
+  for (const match of htmlForTagScan.matchAll(OPENING_TAG_RE)) {
     const tag = match[1]!.toLowerCase();
     const attrs = parseAttrs(match[2]!);
     if (tag === 'canvas') hasCanvas = true;
@@ -122,6 +129,7 @@ export function preflightHyperFramesScene(targetPath: string, opts: PreflightOpt
     }
     if (!rootFound && (attrs.has('data-composition-id') || attrs.has('data-hf-inner-root'))) {
       rootFound = true;
+      rootTag = tag;
       rootAttrs = attrs;
     } else if (rootFound && ['div', 'section', 'h1', 'h2', 'h3', 'p', 'span', 'svg', 'img', 'video'].includes(tag)) {
       hasSiblingOverlayEl = true;
@@ -172,18 +180,18 @@ export function preflightHyperFramesScene(targetPath: string, opts: PreflightOpt
     }
   }
 
-  const allowedRoots = resolveAllowedRoots(sceneDir, opts.sharedDirs);
+  const mountConfig = resolveMountConfig(sceneDir, opts.sharedDirs);
   const budget = { files: 0, bytes: 0 };
   const scriptRefs: string[] = [];
   const inlineScripts: string[] = [];
-  for (const match of strippedHtml.matchAll(SCRIPT_TAG_RE)) {
+  for (const match of htmlNoComments.matchAll(SCRIPT_TAG_RE)) {
     const attrs = parseAttrs(match[1]!);
     if (attrs.has('src')) scriptRefs.push(attrs.get('src')!);
     const body = match[2]!.trim();
     if (body !== '') inlineScripts.push(body);
   }
-  const externalScripts = readBoundedExternal(scriptRefs, allowedRoots, sceneDir, budget);
-  const combinedJs = [...inlineScripts, ...externalScripts].map(stripJsComments).join('\n');
+  const scripts = readBoundedScripts(scriptRefs, inlineScripts, mountConfig, sceneDir, budget);
+  const combinedJs = scripts.strippedScripts.join('\n');
   const hasTimelineHook =
     hasSubCompSrc ||
     TIMELINE_HOOK_RE.test(combinedJs) ||
@@ -192,14 +200,24 @@ export function preflightHyperFramesScene(targetPath: string, opts: PreflightOpt
     REGISTERED_SEEK_RE.test(combinedJs) || (/\bSceneKit\b/.test(combinedJs) && /\.attach\s*\(/.test(combinedJs));
 
   if (!hasNoTimeline && !hasTimelineHook) {
-    errors.push({
-      severity: 'error',
-      code: 'missing-timeline-wiring',
-      message:
-        'No animation or seek timeline hook found (GSAP, SceneKit.attach, window.__timelines, hf-seek, or __hf).',
-      hint: 'Register window.__timelines[id] = tl (or SceneKit.attach / hf-seek), or add data-no-timeline for static/manual stages.',
-    });
-  } else if (hasNoTimeline && hasCanvas && inlineScripts.length + externalScripts.length > 0 && !hasTimelineHook) {
+    if (scripts.incomplete) {
+      warnings.push({
+        severity: 'warn',
+        code: 'missing-timeline-wiring',
+        message:
+          'No animation or seek timeline hook found in statically scanned scripts, but some script/module dependencies could not be scanned.',
+        hint: 'Ensure imported modules register window.__timelines[id] = tl (or SceneKit.attach / hf-seek), or add data-no-timeline for static stages.',
+      });
+    } else {
+      errors.push({
+        severity: 'error',
+        code: 'missing-timeline-wiring',
+        message:
+          'No animation or seek timeline hook found (GSAP, SceneKit.attach, window.__timelines, hf-seek, or __hf).',
+        hint: 'Register window.__timelines[id] = tl (or SceneKit.attach / hf-seek), or add data-no-timeline for static/manual stages.',
+      });
+    }
+  } else if (hasNoTimeline && hasCanvas && scripts.strippedScripts.length > 0 && !hasTimelineHook) {
     warnings.push({
       severity: 'warn',
       code: 'canvas-no-seek-hook',
@@ -219,20 +237,27 @@ export function preflightHyperFramesScene(targetPath: string, opts: PreflightOpt
   }
 
   const styleChunks: string[] = [];
-  for (const match of strippedHtml.matchAll(STYLE_TAG_RE)) styleChunks.push(match[1]!);
+  for (const match of htmlNoScripts.matchAll(STYLE_TAG_RE)) styleChunks.push(match[1]!);
   const cssRefs: string[] = [];
-  for (const match of strippedHtml.matchAll(LINK_TAG_RE)) {
+  for (const match of htmlForTagScan.matchAll(LINK_TAG_RE)) {
     const attrs = parseAttrs(match[1]!);
     if ((attrs.get('rel') ?? '').toLowerCase().includes('stylesheet') && attrs.has('href'))
       cssRefs.push(attrs.get('href')!);
   }
-  styleChunks.push(...readBoundedExternal(cssRefs, allowedRoots, sceneDir, budget));
+  const externalCss = readBoundedExternal(cssRefs, mountConfig, sceneDir, budget);
+  styleChunks.push(...externalCss.contents);
 
+  const rootClasses = new Set((rootAttrs.get('class') ?? '').split(/\s+/).filter(Boolean));
   const { rootPosition, hasAbsoluteOrFixedLayer } = inspectPositions(
     styleChunks.join('\n'),
     rootAttrs.get('style') ?? '',
-    rootAttrs.get('id') ?? '',
-    rootAttrs.get('data-composition-id') ?? '',
+    {
+      tag: rootTag,
+      id: rootAttrs.get('id') ?? '',
+      compId: rootAttrs.get('data-composition-id') ?? '',
+      classes: rootClasses,
+      attrs: rootAttrs,
+    },
   );
   const positionedRoot = rootPosition === 'relative' || rootPosition === 'absolute' || rootPosition === 'fixed';
 
@@ -244,12 +269,22 @@ export function preflightHyperFramesScene(targetPath: string, opts: PreflightOpt
       hint: 'Set position: relative on the composition root container.',
     });
   } else if (!positionedRoot && (hasAbsoluteOrFixedLayer || (hasCanvas && hasSiblingOverlayEl))) {
-    errors.push({
-      severity: 'error',
-      code: 'unpositioned-stage-root',
-      message: 'Stage contains absolute/fixed layers or canvas overlays, but the composition root is not positioned.',
-      hint: 'Add position: relative (or absolute) and overflow: hidden to the composition root container.',
-    });
+    if (externalCss.incomplete) {
+      warnings.push({
+        severity: 'warn',
+        code: 'unpositioned-stage-root',
+        message:
+          'Stage contains absolute/fixed layers or canvas overlays, and root positioning could not be confirmed because some stylesheets were unread.',
+        hint: 'Ensure the composition root sets position: relative (or absolute) and overflow: hidden.',
+      });
+    } else {
+      errors.push({
+        severity: 'error',
+        code: 'unpositioned-stage-root',
+        message: 'Stage contains absolute/fixed layers or canvas overlays, but the composition root is not positioned.',
+        hint: 'Add position: relative (or absolute) and overflow: hidden to the composition root container.',
+      });
+    }
   }
 
   return finish(durationSeconds, hasNoTimeline);

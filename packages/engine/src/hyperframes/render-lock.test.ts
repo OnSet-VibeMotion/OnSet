@@ -2,8 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { marshal } from '../gojson';
+import { sandboxProfile } from '../scene/sandbox';
 import {
   acquireRenderLock,
+  CLIDirEnv,
+  DefaultLockStaleMs,
   defaultRenderLockPath,
   formatLockWaitMessage,
   isPidAlive,
@@ -29,6 +33,26 @@ describe('hyperframes render-lock', () => {
     expect(defaultRenderLockPath({ [RenderLockDirEnv]: '/tmp/locks' })).toBe(
       path.join(path.resolve('/tmp/locks'), 'render.lock'),
     );
+
+    const fakeHome = tempDir();
+    const readOnlyCliDir = path.join(fakeHome, '.local', 'share', 'onset', 'hyperframes', 'cli-0.10.71');
+    const resolvedDefault = defaultRenderLockPath({ HOME: fakeHome, [CLIDirEnv]: readOnlyCliDir });
+    if (process.platform === 'win32') {
+      expect(resolvedDefault).toContain('render.lock');
+    } else {
+      const expectedCacheDir = path.join(fakeHome, '.cache', 'hyperframes');
+      expect(resolvedDefault).toBe(path.join(expectedCacheDir, 'render.lock'));
+      const profile = sandboxProfile({
+        sceneDir: path.join(fakeHome, 'proj', 'scenes', 's1'),
+        projectRoot: path.join(fakeHome, 'proj'),
+        env: { HOME: fakeHome },
+        toolStateDirs: [],
+        readDirs: [],
+      });
+      expect(profile).toContain(
+        fs.existsSync(expectedCacheDir) ? fs.realpathSync(expectedCacheDir) : path.resolve(expectedCacheDir),
+      );
+    }
 
     const lockPath = path.join(tempDir(), 'render.lock');
     const handle = await acquireRenderLock({ lockPath, shot: 'scene-001', scene: '/proj/scenes/scene-001' });
@@ -85,14 +109,17 @@ describe('hyperframes render-lock', () => {
 
     fs.writeFileSync(
       lockPath,
-      JSON.stringify({
-        pid: deadPid,
-        shot: 'crashed-shot',
-        scene: '/proj/crashed',
-        startedAt: '2026-01-01T00:00:00.000Z',
-        host: os.hostname(),
-        token: 'dead-token',
-      }) + '\n',
+      marshal(
+        {
+          pid: deadPid,
+          shot: 'crashed-shot',
+          scene: '/proj/crashed',
+          startedAt: '2026-01-01T00:00:00.000Z',
+          host: os.hostname(),
+          token: 'dead-token',
+        },
+        { escapeHTML: false },
+      ) + '\n',
     );
 
     const logsA: string[] = [];
@@ -146,9 +173,115 @@ describe('hyperframes render-lock', () => {
     // Replace lock file externally; original handle must not remove the new owner's lock.
     fs.writeFileSync(
       lockPath,
-      JSON.stringify({ pid: process.pid, shot: 'other', scene: '/other', startedAt: '', host: '', token: 'other-tok' }),
+      marshal(
+        { pid: process.pid, shot: 'other', scene: '/other', startedAt: '', host: '', token: 'other-tok' },
+        { escapeHTML: false },
+      ),
     );
     holder.release();
     expect(readRenderLockMeta(lockPath)?.meta?.token).toBe('other-tok');
+  });
+
+  it('never reclaims live local holders, remote-host locks, or live reclaim guards by age alone', async () => {
+    const lockPath = path.join(tempDir(), 'render.lock');
+    const holder = await acquireRenderLock({ lockPath, shot: 'long-render', host: 'node-a' });
+    const stat = fs.statSync(lockPath);
+    const farFuture = () => stat.mtimeMs + DefaultLockStaleMs + 60_000;
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(new Error('still-locked')), 40);
+    await expect(
+      acquireRenderLock({
+        lockPath,
+        shot: 'waiter',
+        host: 'node-a',
+        now: farFuture,
+        pollIntervalMs: 15,
+        heartbeatIntervalMs: 500,
+        signal: ac.signal,
+      }),
+    ).rejects.toThrow(/still-locked/);
+    expect(readRenderLockMeta(lockPath)?.meta?.token).toBe(holder.meta.token);
+    holder.release();
+
+    // Remote-host lock must not be reclaimed based solely on creation mtime.
+    fs.writeFileSync(
+      lockPath,
+      marshal(
+        { pid: 999999, shot: 'remote', scene: '/r', startedAt: '', host: 'other-host', token: 'remote-tok' },
+        { escapeHTML: false },
+      ) + '\n',
+    );
+    const acRemote = new AbortController();
+    setTimeout(() => acRemote.abort(new Error('remote-locked')), 40);
+    await expect(
+      acquireRenderLock({
+        lockPath,
+        shot: 'waiter-remote',
+        host: 'local-host',
+        now: farFuture,
+        pollIntervalMs: 15,
+        heartbeatIntervalMs: 500,
+        signal: acRemote.signal,
+      }),
+    ).rejects.toThrow(/remote-locked/);
+    expect(readRenderLockMeta(lockPath)?.meta?.token).toBe('remote-tok');
+
+    // Live .reclaim guard older than 10s must not be removed; dead .reclaim guard is cleared.
+    const reclaimPath = `${lockPath}.reclaim`;
+    fs.writeFileSync(
+      reclaimPath,
+      marshal(
+        {
+          pid: process.pid,
+          shot: 'reclaim-guard',
+          scene: lockPath,
+          startedAt: '',
+          host: 'local-host',
+          token: 'g-live',
+        },
+        { escapeHTML: false },
+      ) + '\n',
+    );
+    fs.writeFileSync(
+      lockPath,
+      marshal(
+        { pid: 999999, shot: 'dead-shot', scene: '/d', startedAt: '', host: 'local-host', token: 'dead-tok' },
+        { escapeHTML: false },
+      ) + '\n',
+    );
+    const acGuard = new AbortController();
+    setTimeout(() => acGuard.abort(new Error('guard-held')), 40);
+    await expect(
+      acquireRenderLock({
+        lockPath,
+        shot: 'waiter-guard',
+        host: 'local-host',
+        now: farFuture,
+        pollIntervalMs: 15,
+        heartbeatIntervalMs: 500,
+        signal: acGuard.signal,
+      }),
+    ).rejects.toThrow(/guard-held/);
+    expect(readRenderLockMeta(reclaimPath)?.meta?.token).toBe('g-live');
+    expect(readRenderLockMeta(lockPath)?.meta?.token).toBe('dead-tok');
+
+    // Dead .reclaim guard is reclaimed safely so the dead main lock can be taken over.
+    fs.writeFileSync(
+      reclaimPath,
+      marshal(
+        { pid: 999999, shot: 'reclaim-guard', scene: lockPath, startedAt: '', host: 'local-host', token: 'g-dead' },
+        { escapeHTML: false },
+      ) + '\n',
+    );
+    const recovered = await acquireRenderLock({
+      lockPath,
+      shot: 'recovered',
+      host: 'local-host',
+      pollIntervalMs: 15,
+      heartbeatIntervalMs: 500,
+    });
+    expect(recovered.meta.shot).toBe('recovered');
+    expect(fs.existsSync(reclaimPath)).toBe(false);
+    recovered.release();
   });
 });

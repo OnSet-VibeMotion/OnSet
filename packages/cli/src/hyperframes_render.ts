@@ -171,8 +171,32 @@ export function renderStandaloneHelp(): string {
 
 interface ExecAttemptResult {
   code: number | null;
+  signal: NodeJS.Signals | null;
   stdoutTail: string;
   stderrTail: string;
+}
+
+function hasBackgroundFlag(forwardedArgs: readonly string[]): boolean {
+  for (let i = 1; i < forwardedArgs.length; i++) {
+    const arg = forwardedArgs[i]!;
+    if (arg === '--') return false;
+    if (arg === '--background') return true;
+    if (arg.startsWith('--background=')) {
+      const val = arg.slice('--background='.length).trim().toLowerCase();
+      if (val !== 'false' && val !== '0' && val !== 'no') return true;
+    }
+    if (VALUE_TAKING_UPSTREAM_FLAGS.has(arg)) i++;
+  }
+  return false;
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && (err.name === 'AbortError' || (err as NodeJS.ErrnoException).code === 'ABORT_ERR');
+}
+
+function throwForFailedResult(result: ExecAttemptResult): never {
+  if (result.code !== null) throw new ExitError(result.code, `hyperframes 退出码 ${result.code}`);
+  throw new Error(result.signal ? `signal: ${result.signal}` : 'signal: killed');
 }
 
 function runRenderSpec(
@@ -185,6 +209,8 @@ function runRenderSpec(
     const child = spawn(spec.file, spec.args, { env: spec.env, stdio: ['inherit', 'pipe', 'pipe'], signal });
     let stdoutTail = '';
     let stderrTail = '';
+    let settled = false;
+    let deferredAbortErr: Error | null = null;
     if (process.platform === 'win32') {
       child.stdout.setEncoding('utf8');
       child.stderr.setEncoding('utf8');
@@ -199,8 +225,26 @@ function runRenderSpec(
       stderrTail = (stderrTail + text).slice(-12_000);
       err.write(text);
     });
-    child.on('error', reject);
-    child.on('close', (code) => resolve({ code, stdoutTail, stderrTail }));
+    child.on('error', (error) => {
+      if (settled) return;
+      // On abort after spawn, Node emits AbortError before the child terminates; wait for `close`
+      // so the caller's render lock covers the full child shutdown window.
+      if (isAbortError(error) && child.pid !== undefined) {
+        deferredAbortErr = error;
+        return;
+      }
+      settled = true;
+      reject(error);
+    });
+    child.on('close', (code, exitSignal) => {
+      if (settled) return;
+      settled = true;
+      if (deferredAbortErr) {
+        reject(deferredAbortErr);
+        return;
+      }
+      resolve({ code, signal: exitSignal, stdoutTail, stderrTail });
+    });
   });
 }
 
@@ -234,12 +278,20 @@ export async function runHyperFramesRender(
     const dir = hyperframes.cliDir(env, hyperframes.PinnedVersion);
     if (hyperframes.cliReady(dir, hyperframes.PinnedVersion)) {
       const spec = hyperframes.cliCommandFor(dir, env, parsed.forwardedArgs);
-      await runRenderSpec(spec, ctx.out, ctx.err, ctx.signal);
+      const result = await runRenderSpec(spec, ctx.out, ctx.err, ctx.signal);
+      if (result.code !== 0) throwForFailedResult(result);
       ctx.out.write(renderHelpSection());
     } else {
       ctx.out.write(renderStandaloneHelp());
     }
     return;
+  }
+
+  const background = hasBackgroundFlag(parsed.forwardedArgs);
+  if (background && !parsed.noRenderLock) {
+    throw new ParamError(
+      '--background spawns a detached HyperFrames worker whose lifetime cannot be covered by the global render lock; omit --background to render under the lock, or pass --no-render-lock explicitly.',
+    );
   }
 
   const budgetedArgs = renderBudgetArgs(parsed.forwardedArgs, env);
@@ -294,10 +346,10 @@ export async function runHyperFramesRender(
     let result = await runRenderSpec(spec, ctx.out, ctx.err, ctx.signal);
 
     if (
-      result.code !== 0 &&
+      (result.code !== 0 || result.signal !== null) &&
       !ctx.signal.aborted &&
       gpuPlan.hardware &&
-      hyperframes.isGpuStartupFailure(result.stderrTail, result.stdoutTail, result.code)
+      hyperframes.isGpuStartupFailure(result.stderrTail, result.stdoutTail, result.code, result.signal)
     ) {
       ctx.err.write(
         `[hyperframes] GPU backend "${gpuPlan.backend}" failed during browser/WebGL startup; retrying once with SwiftShader (--gpu off)\n`,
@@ -308,12 +360,13 @@ export async function runHyperFramesRender(
     }
 
     if (result.code === 0) {
-      ctx.out.write(RenderAdvice + '\n');
-      writeWindowsMetrics(result.stdoutTail, env, ctx.out);
+      if (!background) {
+        ctx.out.write(RenderAdvice + '\n');
+        writeWindowsMetrics(result.stdoutTail, env, ctx.out);
+      }
       return;
     }
-    if (result.code !== null) throw new ExitError(result.code, `hyperframes 退出码 ${result.code}`);
-    throw new Error('signal: killed');
+    throwForFailedResult(result);
   } finally {
     lock?.release();
   }

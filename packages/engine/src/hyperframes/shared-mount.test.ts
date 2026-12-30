@@ -5,12 +5,24 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   parseSharedDirSpec,
+  readVerifiedMountedFile,
   resolveMountedAsset,
   resolveSharedMounts,
   SharedMountsEnv,
   startSharedAssetServer,
   writeRenderHook,
 } from './index';
+
+function hfExtKeyFor(absPath: string): string {
+  // Convert C:\a\b to C/a/b to match render-hook.ts and resolveHfExt drive-letter format.
+  return (
+    'hf-ext/' +
+    absPath
+      .replace(/\\/g, '/')
+      .replace(/^([A-Za-z]):\//, '$1/')
+      .replace(/^\/+/, '')
+  );
+}
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -88,8 +100,7 @@ describe('hyperframes shared-mount', () => {
       expect(r3.status).toBe(200);
       expect(await r3.text()).toContain('#ff5500');
 
-      const hfExtPath = path.join(vendor, 'three', 'three.module.js').replace(/\\/g, '/').replace(/^\/+/, '');
-      const r4 = await fetch(`${server.baseUrl}/hf-ext/${hfExtPath}`);
+      const r4 = await fetch(`${server.baseUrl}/${hfExtKeyFor(path.join(vendor, 'three', 'three.module.js'))}`);
       expect(r4.status).toBe(200);
       expect(await r4.text()).toBe('export const THREE = 1;');
 
@@ -116,6 +127,16 @@ describe('hyperframes shared-mount', () => {
     fs.symlinkSync(outside, path.join(scene, 'escape-dir'));
 
     const cfg = resolveSharedMounts(scene, { autoDetect: true });
+    // Reject sensitive mount aliases during config validation.
+    for (const badAlias of ['.env', '.env.local', '.git']) {
+      expect(() => resolveSharedMounts(scene, { sharedDirs: [`${badAlias}=${vendor}`], autoDetect: false })).toThrow(
+        /Invalid shared mount name/,
+      );
+    }
+    // Reject symlink pointing into .git directory inside an allowed root.
+    fs.mkdirSync(path.join(vendor, '.git'), { recursive: true });
+    fs.writeFileSync(path.join(vendor, '.git', 'config'), '[core]\n');
+    fs.symlinkSync(path.join(vendor, '.git'), path.join(vendor, 'public-dir'));
     const blockedUrls = [
       '/../secret.txt',
       '/vendor/../../secret.txt',
@@ -123,26 +144,49 @@ describe('hyperframes shared-mount', () => {
       '/vendor/%2e%2e/%2e%2e/secret.txt',
       '/vendor\\..\\secret.txt',
       '/vendor/three.js%00.png',
-      `/hf-ext/${secretFile.replace(/^\/+/, '')}`,
+      `/${hfExtKeyFor(secretFile)}`,
       '/escape.txt',
       '/vendor/escape.txt',
       '/escape-dir/secret.txt',
       '/.env',
       '/vendor/.env.local',
       '/.git/config',
+      '/vendor/public-dir/config',
+      `/${hfExtKeyFor(path.join(vendor, 'public-dir', 'config'))}`,
     ];
     for (const url of blockedUrls) {
       expect(resolveMountedAsset(cfg, url), `must reject ${url}`).toBeNull();
     }
+
+    // fd-bound reader rejects symlink leaf directly.
+    expect(() =>
+      readVerifiedMountedFile(cfg, {
+        requestPath: 'escape.txt',
+        realPath: path.join(scene, 'escape.txt'),
+        mountSource: 'scene',
+      }),
+    ).toThrow();
+    // fd-bound reader rejects .git segment paths directly.
+    expect(() =>
+      readVerifiedMountedFile(cfg, {
+        requestPath: 'config',
+        realPath: path.join(vendor, '.git', 'config'),
+        mountSource: 'shared',
+      }),
+    ).toThrow();
   });
 
   it('intercepts ESM http.createServer requests via node --require preload hook', () => {
     const { scene, vendor, outside } = makeProject();
+    fs.mkdirSync(path.join(vendor, '.git'), { recursive: true });
+    fs.writeFileSync(path.join(vendor, '.git', 'config'), '[core]\n');
+    fs.symlinkSync(path.join(vendor, '.git'), path.join(vendor, 'public-dir'));
     const cfg = resolveSharedMounts(scene, { autoDetect: true });
     const hook = writeRenderHook(tempDir());
     const script = path.join(tempDir(), 'srv.mjs');
-    const hfExtKey = 'hf-ext/' + path.join(vendor, 'three', 'three.module.js').replace(/^\/+/, '');
-    const outsideKey = 'hf-ext/' + path.join(outside, 'secret.txt').replace(/^\/+/, '');
+    const hfExtKey = hfExtKeyFor(path.join(vendor, 'three', 'three.module.js'));
+    const outsideKey = hfExtKeyFor(path.join(outside, 'secret.txt'));
+    const gitAliasKey = 'vendor/public-dir/config';
     fs.writeFileSync(
       script,
       `import http from 'node:http';
@@ -154,6 +198,7 @@ const results = {
   vendor: await get('/vendor/three/three.module.js'),
   hfExt: await get('/' + ${JSON.stringify(hfExtKey)}),
   blocked: await get('/' + ${JSON.stringify(outsideKey)}),
+  gitAlias: await get('/' + ${JSON.stringify(gitAliasKey)}),
   scene: await get('/index.html'),
   upstream: await get('/healthz'),
 };
@@ -170,7 +215,21 @@ process.stdout.write(JSON.stringify(results));
     expect(res.vendor).toEqual([200, 'export const THREE = 1;']);
     expect(res.hfExt).toEqual([200, 'export const THREE = 1;']);
     expect(res.blocked![0]).toBe(404);
+    expect(res.gitAlias![0]).toBe(404);
     expect(res.scene).toEqual([200, 'UPSTREAM']);
     expect(res.upstream).toEqual([200, 'UPSTREAM']);
+  });
+
+  it('writes fallback render hook inside a private 0700 temp directory when target dir is not writable', () => {
+    const fileAsDir = path.join(tempDir(), 'not-a-dir');
+    fs.writeFileSync(fileAsDir, 'blocking file');
+    const hookPath = writeRenderHook(fileAsDir);
+    const parent = path.dirname(hookPath);
+    expect(parent).not.toBe(os.tmpdir());
+    expect(path.basename(parent)).toMatch(/^onset-render-hook-/);
+    if (process.platform !== 'win32') {
+      expect(fs.statSync(parent).mode & 0o777).toBe(0o700);
+      expect(fs.statSync(hookPath).mode & 0o777).toBe(0o600);
+    }
   });
 });

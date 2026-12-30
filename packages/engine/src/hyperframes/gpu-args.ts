@@ -1,6 +1,7 @@
 // Hardware GPU WebGL backend selection, Chrome flag rewriting, and startup failure classification.
 import fs from 'node:fs';
 import path from 'node:path';
+import { marshal } from '../gojson';
 
 /** User/environment override for HyperFrames GPU WebGL mode (`auto|off|vulkan|egl|metal`). */
 export const RenderGpuEnv = 'ONSET_RENDER_GPU';
@@ -154,7 +155,7 @@ export function resolveGpuPlan(mode: GpuMode, probe?: HostGpuProbe): ResolvedGpu
     chromeArgs,
     env: {
       [RenderGpuBackendEnv]: detected.backend,
-      [RenderGpuChromeArgsEnv]: JSON.stringify(chromeArgs),
+      [RenderGpuChromeArgsEnv]: marshal(chromeArgs, { escapeHTML: false }),
       PRODUCER_BROWSER_GPU_MODE: hardware ? 'hardware' : 'software',
       PRODUCER_DISABLE_GPU: hardware ? 'false' : 'true',
     },
@@ -228,14 +229,40 @@ export function rewriteChromeGpuArgs(existingArgs: readonly string[], backend: R
   return out;
 }
 
-const GPU_FAILURE_RE =
-  /gpu[\s_-]?(?:process|crash|sandbox|compositor)|failed to launch the browser|browser launch|targetcloseerror|target closed|browser disconnected|protocol error|webgl|vulkan|vkcreateinstance|libvulkan|libegl|libgl\b|\begl\b|\bangle\b|\bglx\b|\bozone\b|\bgbm\b|\bnvidia\b|xid|\bmetal\b|\bd3d11\b|\bdxgi\b|chrome-headless-shell|chrome exited|bootstrap_check_in|swiftshader|software_fallback/i;
+const GPU_FAILURE_RE = new RegExp(
+  [
+    String.raw`failed to launch the browser(?:\s+process)?`,
+    String.raw`browser(?:\s+process)?\s+(?:launch\s+failed|failed to (?:start|launch)|disconnected|exited|crashed)`,
+    String.raw`targetcloseerror|target\s+closed`,
+    String.raw`protocol error\s*\([^)]*(?:target|browser|page|webgl|gpu|frame)[^)]*\)`,
+    String.raw`gpu[\s_-]?(?:process|sandbox|compositor)\s+(?:exited|crashed|failed|is not usable|isn't usable|launch failed|terminated|aborted|killed)`,
+    String.raw`gpu[\s_-]?crash|failed to (?:initialize|create)\s+(?:gpu|gl|egl|vulkan|angle|webgl|direct3d|d3d11|metal|dxgi)`,
+    String.raw`webgl(?:\s*(?:1|2|context))?\s*(?:is\s+not\s+available|unavailable|not\s+supported|context\s+lost|lost|creation\s+failed|failed|error|initialization\s+failed)`,
+    String.raw`(?:failed to create|error creating)\s+(?:a\s+)?webgl`,
+    String.raw`vkcreateinstance|vk_error_`,
+    String.raw`(?:^|[\s:(\[])vulkan[\s_-]?(?:init(?:ialization)?|instance|device|driver)\s+(?:failed|error|missing|unavailable|not found)`,
+    String.raw`lib(?:vulkan|egl|gl)\.so[^\n]*(?:cannot open|no such file|not found|missing|failed)`,
+    String.raw`(?:^|[\s:(\[])(?:egl|glx|angle|ozone|gbm|dxgi|d3d11|metal)(?:[\s_-]+(?:init(?:ialization)?|display|context|surface|device|backend|swapchain|driver))?[\s:_-]+(?:failed|error|lost|unavailable|not\s+supported|unsupported|missing|crashed)`,
+    String.raw`(?:cannot|could not|unable to|failed to)\s+(?:open|load|initialize|create)\s+(?:lib(?:vulkan|egl|gl)|egl|glx|vulkan|angle|gbm|ozone|d3d11|dxgi|metal|dri|render node)`,
+    String.raw`bootstrap_check_in[^\n]*(?:failed|error|permission|denied)`,
+    String.raw`chrome(?:[- ]headless[- ]shell)?\s+(?:exited|crashed|failed to start|terminated)`,
+    String.raw`software_fallback|nvidia[\s_-]?xid|\bxid\s+\d+`,
+  ].join('|'),
+  'i',
+);
 
 const CRASH_EXIT_CODES = new Set([133, 134, 139]);
 
 /** Return true when a failed render matches a browser/GPU/WebGL startup failure eligible for SwiftShader retry. */
-export function isGpuStartupFailure(stderr: string, stdout: string, exitCode: number | null): boolean {
+export function isGpuStartupFailure(
+  stderr: string,
+  stdout: string,
+  exitCode: number | null,
+  _exitSignal?: NodeJS.Signals | null,
+): boolean {
   if (exitCode === 0) return false;
-  if (exitCode === null || CRASH_EXIT_CODES.has(exitCode)) return true;
-  return GPU_FAILURE_RE.test(`${stderr}\n${stdout}`);
+  const combined = `${stderr}\n${stdout}`;
+  if (exitCode === null) return GPU_FAILURE_RE.test(combined);
+  if (CRASH_EXIT_CODES.has(exitCode)) return true;
+  return GPU_FAILURE_RE.test(combined);
 }

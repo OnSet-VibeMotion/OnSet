@@ -6,8 +6,6 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { marshal } from '../gojson';
 import { abortReason } from '../procgroup';
-import { defaultCacheDir } from './cache';
-import { CLIDirEnv } from './cli-command';
 import type { Writer } from './progress';
 import { errorText } from './util';
 
@@ -19,7 +17,6 @@ export const DefaultLockHeartbeatMs = 10_000;
 export const DefaultLockPollMs = 250;
 export const DefaultLockStaleMs = 2 * 60 * 60 * 1000;
 const DEFAULT_CORRUPT_GRACE_MS = 5_000;
-const RECLAIM_GUARD_STALE_MS = 10_000;
 
 export interface RenderLockMeta {
   pid: number;
@@ -65,16 +62,24 @@ export function isPidAlive(pid: number): boolean {
   }
 }
 
-/** Resolve the global render lock file path from env overrides or cache directory. */
+/** Resolve the global render lock file path from env overrides or the sandbox-writable HyperFrames cache directory. */
 export function defaultRenderLockPath(env: Record<string, string | undefined>): string {
   const explicitFile = (env[RenderLockPathEnv] ?? '').trim();
   if (explicitFile !== '') return path.resolve(explicitFile);
   const explicitDir = (env[RenderLockDirEnv] ?? '').trim();
   if (explicitDir !== '') return path.join(path.resolve(explicitDir), 'render.lock');
-  const cliDirOverride = (env[CLIDirEnv] ?? '').trim();
-  if (cliDirOverride !== '') return path.join(path.dirname(path.resolve(cliDirOverride)), 'render.lock');
-  const cacheDir = defaultCacheDir(env);
-  if (cacheDir !== '') return path.join(cacheDir, 'render.lock');
+  if (process.platform === 'win32') {
+    const localAppData = (env.LOCALAPPDATA ?? '').trim();
+    if (localAppData !== '') return path.join(path.resolve(localAppData), 'hyperframes', 'render.lock');
+  } else {
+    const home = (env.HOME ?? '').trim();
+    if (process.platform === 'darwin' && home !== '') {
+      return path.join(home, '.cache', 'hyperframes', 'render.lock');
+    }
+    const xdgCache = (env.XDG_CACHE_HOME ?? '').trim();
+    if (xdgCache !== '') return path.join(path.resolve(xdgCache), 'hyperframes', 'render.lock');
+    if (home !== '') return path.join(home, '.cache', 'hyperframes', 'render.lock');
+  }
   return path.join(os.tmpdir(), 'onset-hyperframes-render.lock');
 }
 
@@ -164,27 +169,60 @@ function tryCreateLock(lockPath: string, payload: string, token: string): boolea
   }
 }
 
+function isConfirmedDeadLocalOwner(
+  meta: RenderLockMeta | null,
+  host: string,
+  checkAlive: (pid: number) => boolean,
+): boolean {
+  return Boolean(meta && (!meta.host || meta.host === host) && meta.pid > 0 && !checkAlive(meta.pid));
+}
+
+function tryRemoveIfOwned(filePath: string, token: string): void {
+  try {
+    const current = readRenderLockMeta(filePath);
+    if (current?.meta?.token === token) fs.rmSync(filePath, { force: true });
+  } catch {
+    // Already removed or unreadable on teardown.
+  }
+}
+
 function tryReclaimStaleLock(
   lockPath: string,
   inspected: { meta: RenderLockMeta | null; mtimeMs: number; raw: string },
   reason: string,
+  host: string,
   nowMs: number,
+  corruptGraceMs: number,
+  checkAlive: (pid: number) => boolean,
   stderr?: Writer,
 ): boolean {
   const reclaimPath = `${lockPath}.reclaim`;
-  let fd: number;
-  try {
-    fd = fs.openSync(reclaimPath, 'wx', 0o644);
-    fs.writeSync(fd, `${process.pid}\n`);
-    fs.closeSync(fd);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
-      try {
-        if (nowMs - fs.statSync(reclaimPath).mtimeMs > RECLAIM_GUARD_STALE_MS) {
+  const reclaimToken = crypto.randomBytes(12).toString('hex');
+  const reclaimPayload =
+    marshal(
+      {
+        pid: process.pid,
+        shot: 'reclaim-guard',
+        scene: lockPath,
+        startedAt: new Date(nowMs).toISOString(),
+        host,
+        token: reclaimToken,
+      },
+      { escapeHTML: false },
+    ) + '\n';
+
+  if (!tryCreateLock(reclaimPath, reclaimPayload, reclaimToken)) {
+    // Only clear a guard lock when its owner is confirmed dead (or truly corrupt past grace);
+    // never evict a live or paused reclaimer based solely on elapsed time.
+    const guard = readRenderLockMeta(reclaimPath);
+    if (guard) {
+      const deadOwner = isConfirmedDeadLocalOwner(guard.meta, host, checkAlive);
+      const corruptGuard = !guard.meta && nowMs - guard.mtimeMs > corruptGraceMs;
+      if (deadOwner || corruptGuard) {
+        const currentGuard = readRenderLockMeta(reclaimPath);
+        if (currentGuard && currentGuard.raw === guard.raw && currentGuard.mtimeMs === guard.mtimeMs) {
           fs.rmSync(reclaimPath, { force: true });
         }
-      } catch {
-        // Another waiter already cleared it.
       }
     }
     return false;
@@ -199,7 +237,7 @@ function tryReclaimStaleLock(
     stderr?.write(`[hyperframes] reclaimed stale render lock (${reason}, pid=${pidText}, shot=${shotText})\n`);
     return true;
   } finally {
-    fs.rmSync(reclaimPath, { force: true });
+    tryRemoveIfOwned(reclaimPath, reclaimToken);
   }
 }
 
@@ -207,16 +245,15 @@ function staleReason(
   inspected: { meta: RenderLockMeta | null; mtimeMs: number },
   host: string,
   nowMs: number,
-  staleTimeoutMs: number,
   corruptGraceMs: number,
   checkAlive: (pid: number) => boolean,
 ): string | null {
   const { meta, mtimeMs } = inspected;
-  if (meta && (!meta.host || meta.host === host) && meta.pid > 0 && !checkAlive(meta.pid)) {
-    return 'dead pid';
+  if (meta && (!meta.host || meta.host === host) && meta.pid > 0) {
+    return checkAlive(meta.pid) ? null : 'dead pid';
   }
   if (!meta && nowMs - mtimeMs > corruptGraceMs) return 'corrupt lock';
-  if (nowMs - mtimeMs > staleTimeoutMs) return 'expired lock';
+  // Alive local holders and remote/unverified-liveness locks cannot be reclaimed from creation age alone.
   return null;
 }
 
@@ -229,7 +266,6 @@ export async function acquireRenderLock(opts: RenderLockOptions = {}): Promise<R
   const host = opts.host || os.hostname();
   const heartbeatIntervalMs = opts.heartbeatIntervalMs ?? DefaultLockHeartbeatMs;
   const pollIntervalMs = opts.pollIntervalMs ?? DefaultLockPollMs;
-  const staleTimeoutMs = opts.staleTimeoutMs ?? DefaultLockStaleMs;
   const corruptGraceMs = opts.corruptGraceMs ?? DEFAULT_CORRUPT_GRACE_MS;
   const checkAlive = opts.isPidAlive ?? isPidAlive;
   const now = opts.now ?? Date.now;
@@ -265,12 +301,7 @@ export async function acquireRenderLock(opts: RenderLockOptions = {}): Promise<R
         release: () => {
           if (released) return;
           released = true;
-          try {
-            const current = readRenderLockMeta(lockPath);
-            if (current?.meta?.token === token) fs.rmSync(lockPath, { force: true });
-          } catch {
-            // Lock already removed or unreadable on teardown.
-          }
+          tryRemoveIfOwned(lockPath, token);
         },
       };
     }
@@ -279,9 +310,9 @@ export async function acquireRenderLock(opts: RenderLockOptions = {}): Promise<R
     const inspected = readRenderLockMeta(lockPath);
     if (!inspected) continue;
 
-    const reason = staleReason(inspected, host, nowMs, staleTimeoutMs, corruptGraceMs, checkAlive);
+    const reason = staleReason(inspected, host, nowMs, corruptGraceMs, checkAlive);
     if (reason !== null) {
-      if (tryReclaimStaleLock(lockPath, inspected, reason, nowMs, stderr)) continue;
+      if (tryReclaimStaleLock(lockPath, inspected, reason, host, nowMs, corruptGraceMs, checkAlive, stderr)) continue;
     }
 
     contended = true;

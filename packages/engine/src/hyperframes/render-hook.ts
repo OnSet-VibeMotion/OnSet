@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { atomicWrite } from '../fsutil';
 
 export const renderHookFileName = 'onset-render-hook.cjs';
 
@@ -123,6 +124,7 @@ if (sharedMountsRaw) {
     if (mountCfg.poolDir) allowedRoots.push(mountCfg.poolDir);
     const inAny = (target) => allowedRoots.some((r) => isInside(r, target));
     const unsafeSeg = (s) => s.split('/').some((seg) => seg === '..' || blockedRe.test(seg));
+    const hasBlockedReal = (p) => String(p).split(/[\\\\/]+/).some((seg) => seg !== '' && blockedRe.test(seg));
     const verifyBase = (baseRoot, relPath) => {
       if (!relPath || relPath.includes('\\0') || relPath.includes('\\\\') || unsafeSeg(relPath)) return null;
       const cand = path.resolve(baseRoot, relPath);
@@ -131,11 +133,16 @@ if (sharedMountsRaw) {
       let walk = baseRoot;
       for (const part of parts.slice(0, -1)) {
         walk = path.join(walk, part);
-        try { if (fs.lstatSync(walk).isSymbolicLink() && !inAny(fs.realpathSync(walk))) return null; } catch { return null; }
+        try {
+          if (fs.lstatSync(walk).isSymbolicLink()) {
+            const realWalk = fs.realpathSync(walk);
+            if (hasBlockedReal(realWalk) || !inAny(realWalk)) return null;
+          }
+        } catch { return null; }
       }
       try {
         const real = fs.realpathSync(cand);
-        if (blockedRe.test(path.basename(real)) || !inAny(real) || !fs.statSync(real).isFile()) return null;
+        if (hasBlockedReal(real) || !inAny(real) || !fs.statSync(real).isFile()) return null;
         return real;
       } catch { return null; }
     };
@@ -166,7 +173,7 @@ if (sharedMountsRaw) {
         const abs = process.platform === 'win32' && /^[A-Za-z]\\//.test(rest) ? rest[0] + ':/' + rest.slice(2) : '/' + rest.replace(/^\\/+/, '');
         try {
           const real = fs.realpathSync(abs);
-          if (blockedRe.test(path.basename(real)) || !inAny(real) || !fs.statSync(real).isFile()) return { deny: true };
+          if (hasBlockedReal(real) || !inAny(real) || !fs.statSync(real).isFile()) return { deny: true };
           return { real, requestPath: rest };
         } catch { return { deny: true }; }
       }
@@ -203,18 +210,42 @@ if (sharedMountsRaw) {
       }
       return null;
     };
+    const noSymlinkChain = (root, targetPath, opened) => {
+      if (!isInside(root, targetPath)) return false;
+      const parts = path.relative(root, targetPath).split(path.sep).filter(Boolean);
+      if (parts.length === 0) return false;
+      let walk = root;
+      for (let i = 0; i < parts.length; i++) {
+        walk = path.join(walk, parts[i]);
+        let st;
+        try { st = fs.lstatSync(walk, { bigint: true }); } catch { return false; }
+        if (st.isSymbolicLink()) return false;
+        if (i === parts.length - 1 && (!st.isFile() || st.dev !== opened.dev || st.ino !== opened.ino)) return false;
+      }
+      return true;
+    };
     const serveTarget = (req, res, target) => {
       if (target.deny) { res.writeHead(404).end(); return true; }
       try {
-        const expected = fs.statSync(target.real, { bigint: true });
-        if (!expected.isFile()) { res.writeHead(404).end(); return true; }
-        const fd = fs.openSync(target.real, fs.constants.O_RDONLY);
+        if (hasBlockedReal(target.real)) { res.writeHead(403).end(); return true; }
+        const expected = fs.lstatSync(target.real, { bigint: true });
+        if (expected.isSymbolicLink() || !expected.isFile()) { res.writeHead(403).end(); return true; }
+        const openFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+        const fd = fs.openSync(target.real, openFlags);
         try {
           const opened = fs.fstatSync(fd, { bigint: true });
           if (!opened.isFile() || opened.dev !== expected.dev || opened.ino !== expected.ino) {
             res.writeHead(403).end(); return true;
           }
-          if (!inAny(fs.realpathSync(target.real))) { res.writeHead(403).end(); return true; }
+          if (process.platform === 'linux') {
+            const fdPath = fs.readlinkSync('/proc/self/fd/' + fd);
+            if (fdPath.endsWith(' (deleted)') || hasBlockedReal(fdPath) || !inAny(fdPath)) {
+              res.writeHead(403).end(); return true;
+            }
+          }
+          if (!allowedRoots.some((root) => noSymlinkChain(root, target.real, opened))) {
+            res.writeHead(403).end(); return true;
+          }
           const body = fs.readFileSync(fd);
           const ext = path.extname(target.requestPath).toLowerCase();
           res.writeHead(200, {
@@ -225,7 +256,11 @@ if (sharedMountsRaw) {
           if (req.method === 'HEAD') res.end(); else res.end(body);
           return true;
         } finally { fs.closeSync(fd); }
-      } catch { res.writeHead(404).end(); return true; }
+      } catch (err) {
+        const code = err && err.code;
+        res.writeHead(code === 'ELOOP' || code === 'EACCES' || code === 'EPERM' ? 403 : 404).end();
+        return true;
+      }
     };
     const origCreateServer = http.createServer;
     http.createServer = function createServer() {
@@ -247,31 +282,52 @@ if (sharedMountsRaw) {
 if (patched) syncBuiltinESMExports();
 `;
 
-function writeIfChanged(file: string, body: string): void {
-  let existing = '';
+let privateTempHookDir = '';
+
+function writeHookIfChanged(file: string, mode: number): void {
   try {
-    existing = fs.readFileSync(file, 'utf8');
+    const st = fs.lstatSync(file);
+    if (!st.isSymbolicLink() && st.isFile() && fs.readFileSync(file, 'utf8') === renderHookScript) return;
   } catch {
-    existing = '';
+    // Missing or unreadable; replace atomically below.
   }
-  if (existing === body) return;
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, body, { mode: 0o644 });
-  fs.renameSync(tmp, file);
+  atomicWrite(file, renderHookScript, mode);
 }
 
-/** Write the preload hook into `dir` (falling back to `os.tmpdir()` if `dir` is not writable). */
-export function writeRenderHook(dir: string): string {
-  const candidates = [path.join(dir, renderHookFileName), path.join(os.tmpdir(), renderHookFileName)];
-  let lastErr: unknown;
-  for (const file of candidates) {
+function ensurePrivateTempHookPath(): string {
+  if (privateTempHookDir !== '') {
     try {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      writeIfChanged(file, renderHookScript);
-      return file;
-    } catch (err) {
-      lastErr = err;
+      const st = fs.lstatSync(privateTempHookDir);
+      const uidOk = typeof process.getuid !== 'function' || st.uid === process.getuid();
+      const modeOk = process.platform === 'win32' || (st.mode & 0o077) === 0;
+      if (!st.isSymbolicLink() && st.isDirectory() && uidOk && modeOk) {
+        return path.join(privateTempHookDir, renderHookFileName);
+      }
+    } catch {
+      // Recreate below if removed.
     }
+    privateTempHookDir = '';
   }
-  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'onset-render-hook-'));
+  try {
+    fs.chmodSync(dir, 0o700);
+  } catch {
+    // Best-effort on Windows filesystems.
+  }
+  privateTempHookDir = dir;
+  return path.join(dir, renderHookFileName);
+}
+
+/** Write the preload hook into `dir`, falling back to a private 0700 temp directory when `dir` is not writable. */
+export function writeRenderHook(dir: string): string {
+  const primary = path.join(dir, renderHookFileName);
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    writeHookIfChanged(primary, 0o644);
+    return primary;
+  } catch {
+    const fallback = ensurePrivateTempHookPath();
+    atomicWrite(fallback, renderHookScript, 0o600);
+    return fallback;
+  }
 }

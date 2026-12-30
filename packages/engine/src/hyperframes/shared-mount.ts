@@ -2,6 +2,18 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import {
+  BLOCKED_SEGMENT_RE,
+  hasBlockedRealSegment,
+  hasUnsafeSegment,
+  isInside,
+  isInsideAny,
+  mountedMimeType,
+  readFileWithinRoots,
+  verifyInsideRoots,
+} from './shared-mount-guard';
+
+export { isInside, mountedMimeType };
 
 /** JSON-serialized `SharedMountConfig` passed to the HyperFrames preload hook (`render-hook.ts`). */
 export const SharedMountsEnv = 'ONSET_HYPERFRAMES_SHARED_MOUNTS';
@@ -41,46 +53,8 @@ export interface SharedAssetServer {
 }
 
 const MOUNT_NAME_RE = /^[A-Za-z0-9._-]+$/;
-const BLOCKED_SEGMENT_RE = /^(?:\.env(?:$|\.)|\.git$)/i;
 const WINDOWS_DRIVE_PREFIX_RE = /^[A-Za-z]:[\\/]/;
 const EXPLICIT_ALIAS_RE = /^([A-Za-z0-9._-]+)=(.+)$/;
-
-const MIME_TYPES: Record<string, string> = {
-  '.html': 'text/html; charset=utf-8',
-  '.htm': 'text/html; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
-  '.mjs': 'application/javascript; charset=utf-8',
-  '.cjs': 'application/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-  '.ttf': 'font/ttf',
-  '.otf': 'font/otf',
-  '.wasm': 'application/wasm',
-  '.glb': 'model/gltf-binary',
-  '.gltf': 'model/gltf+json',
-  '.hdr': 'application/octet-stream',
-  '.bin': 'application/octet-stream',
-  '.glsl': 'text/plain; charset=utf-8',
-  '.vert': 'text/plain; charset=utf-8',
-  '.frag': 'text/plain; charset=utf-8',
-};
-
-/** Return true when `candidate` is equal to or strictly inside `root` (path-segment safe). */
-export function isInside(root: string, candidate: string): boolean {
-  const rel = path.relative(root, candidate);
-  return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
-}
-
-function isInsideAny(roots: readonly string[], candidate: string): boolean {
-  return roots.some((root) => isInside(root, candidate));
-}
 
 function allowedRootsOf(config: SharedMountConfig): string[] {
   const roots = [config.realSceneRoot, ...config.mounts.map((m) => m.realPath)];
@@ -152,7 +126,7 @@ export function resolveSharedMounts(sceneDir: string, options: ResolveSharedMoun
     if (!stat.isDirectory()) throw new Error(`--shared-dir is not a directory: ${rawSpec}`);
     const realPath = fs.realpathSync(resolved);
     const name = parsed.name ?? path.basename(realPath);
-    if (!MOUNT_NAME_RE.test(name) || name === '.' || name === '..') {
+    if (!MOUNT_NAME_RE.test(name) || name === '.' || name === '..' || BLOCKED_SEGMENT_RE.test(name)) {
       throw new Error(`Invalid shared mount name "${name}" for ${rawSpec}`);
     }
     const existing = byName.get(name);
@@ -188,43 +162,6 @@ export function resolveSharedMounts(sceneDir: string, options: ResolveSharedMoun
   };
 }
 
-function hasUnsafeSegment(rawPath: string): boolean {
-  const parts = rawPath.split('/');
-  return parts.some((seg) => seg === '..' || BLOCKED_SEGMENT_RE.test(seg));
-}
-
-function verifyInsideRoots(baseRoot: string, relPath: string, allowedRoots: readonly string[]): string | null {
-  if (relPath === '' || relPath.includes('\0') || relPath.includes('\\') || hasUnsafeSegment(relPath)) return null;
-  const candidate = path.resolve(baseRoot, relPath);
-  if (!isInside(baseRoot, candidate)) return null;
-  const relParts = path.relative(baseRoot, candidate).split(path.sep).filter(Boolean);
-  let walk = baseRoot;
-  for (const part of relParts.slice(0, -1)) {
-    walk = path.join(walk, part);
-    try {
-      if (fs.lstatSync(walk).isSymbolicLink()) {
-        const realWalk = fs.realpathSync(walk);
-        if (!isInsideAny(allowedRoots, realWalk)) return null;
-      }
-    } catch {
-      return null;
-    }
-  }
-  let real: string;
-  try {
-    real = fs.realpathSync(candidate);
-  } catch {
-    return null;
-  }
-  if (BLOCKED_SEGMENT_RE.test(path.basename(real))) return null;
-  if (!isInsideAny(allowedRoots, real)) return null;
-  try {
-    return fs.statSync(real).isFile() ? real : null;
-  } catch {
-    return null;
-  }
-}
-
 function resolveHfExt(rest: string, allowedRoots: readonly string[]): ResolvedMountedAsset | null {
   if (rest === '' || rest.includes('\0') || rest.includes('\\') || hasUnsafeSegment(rest)) return null;
   const absCandidate =
@@ -237,7 +174,7 @@ function resolveHfExt(rest: string, allowedRoots: readonly string[]): ResolvedMo
   } catch {
     return null;
   }
-  if (BLOCKED_SEGMENT_RE.test(path.basename(real))) return null;
+  if (hasBlockedRealSegment(real)) return null;
   if (!isInsideAny(allowedRoots, real)) return null;
   try {
     return fs.statSync(real).isFile() ? { requestPath: rest, realPath: real, mountSource: 'hf-ext' } : null;
@@ -296,29 +233,9 @@ export function resolveMountedAsset(config: SharedMountConfig, urlPath: string):
   return null;
 }
 
-/** TOCTOU-safe read: verify file identity on open fd and confirm realpath stays within allowed roots. */
+/** TOCTOU-safe read: bind boundary validation directly to the opened file descriptor. */
 export function readVerifiedMountedFile(config: SharedMountConfig, target: ResolvedMountedAsset): Buffer {
-  const allowedRoots = allowedRootsOf(config);
-  const expected = fs.statSync(target.realPath, { bigint: true });
-  if (!expected.isFile()) throw Object.assign(new Error('not a regular file'), { code: 'ENOENT' });
-  const fd = fs.openSync(target.realPath, fs.constants.O_RDONLY);
-  try {
-    const opened = fs.fstatSync(fd, { bigint: true });
-    if (!opened.isFile() || opened.dev !== expected.dev || opened.ino !== expected.ino) {
-      throw Object.assign(new Error('file identity changed during open'), { code: 'EACCES' });
-    }
-    const rechecked = fs.realpathSync(target.realPath);
-    if (!isInsideAny(allowedRoots, rechecked)) {
-      throw Object.assign(new Error('file escaped allowed roots'), { code: 'EACCES' });
-    }
-    return fs.readFileSync(fd);
-  } finally {
-    fs.closeSync(fd);
-  }
-}
-
-export function mountedMimeType(requestPath: string): string {
-  return MIME_TYPES[path.extname(requestPath).toLowerCase()] ?? 'application/octet-stream';
+  return readFileWithinRoots(target.realPath, allowedRootsOf(config));
 }
 
 /** Start a loopback-only read-only HTTP server exposing scene files and mounted shared roots. */
@@ -348,7 +265,7 @@ export async function startSharedAssetServer(
       else res.end(body);
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code;
-      const status = code === 'EACCES' || code === 'EPERM' ? 403 : code === 'ENOENT' ? 404 : 500;
+      const status = code === 'EACCES' || code === 'EPERM' || code === 'ELOOP' ? 403 : code === 'ENOENT' ? 404 : 500;
       res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(req.method === 'HEAD' ? undefined : `asset read error (${code ?? 'IO'})`);
     }

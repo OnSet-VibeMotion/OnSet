@@ -4,6 +4,7 @@ import path from 'node:path';
 import * as hyperframes from '@onset/engine/hyperframes';
 import { describe, expect, it } from 'vitest';
 import { execute } from './cli';
+import { runHyperFramesRender } from './hyperframes_render';
 import { Buffer, setenv, tempDir } from './testutil';
 import { describeToolCatalog } from './toolsmcp';
 
@@ -20,7 +21,15 @@ function writeScene(dir: string, html?: string): string {
 }
 
 /** Create a fake HyperFrames Node CLI entry recording env, args, and optionally failing first GPU attempt. */
-function makeFakeRenderCLI(opts: { failGpuOnce?: boolean; failNonGpu?: boolean } = {}) {
+function makeFakeRenderCLI(
+  opts: {
+    failGpuOnce?: boolean;
+    failNonGpu?: boolean;
+    helpExitCode?: number;
+    killSelfSignal?: NodeJS.Signals;
+    delayShutdownMs?: number;
+  } = {},
+) {
   const dir = tempDir();
   const logFile = path.join(dir, 'invocations.jsonl');
   const pkg = path.join(dir, 'node_modules', 'hyperframes');
@@ -45,7 +54,20 @@ fs.appendFileSync(logPath, JSON.stringify({
 }) + '\\n');
 if (args.includes('--help') || args.includes('-h')) {
   console.log('UPSTREAM RENDER HELP');
-  process.exit(0);
+  process.exit(${opts.helpExitCode ?? 0});
+}
+if (${opts.delayShutdownMs ?? 0} > 0) {
+  process.on('SIGTERM', () => {
+    setTimeout(() => process.exit(0), ${opts.delayShutdownMs ?? 0});
+  });
+  console.log('READY');
+  setTimeout(() => process.exit(0), 5000);
+  return;
+}
+if (${JSON.stringify(opts.killSelfSignal ?? '')} !== '') {
+  process.kill(process.pid, ${JSON.stringify(opts.killSelfSignal ?? 'SIGTERM')});
+  setTimeout(() => {}, 1000);
+  return;
 }
 if (${Boolean(opts.failGpuOnce)} && count === 0) {
   console.error('Failed to launch the browser process: Vulkan vkCreateInstance error');
@@ -204,5 +226,94 @@ describe('onset hyperframes render (Wave 22A)', () => {
     const hf = compact.exposed.find((t) => t.name === 'hyperframes')!;
     expect(Object.keys(hf.inputSchema.properties ?? {})).toEqual(['subcommand', 'args', 'wait_seconds']);
     expect(hf.description).toBe('检查镜头合成与预览帧；渲染请派发镜头任务');
+  });
+
+  it('propagates upstream --help exit code, guards --background with lock, and does not retry SIGTERM', async () => {
+    const failingHelp = makeFakeRenderCLI({ helpExitCode: 2 });
+    setenv(hyperframes.CLIDirEnv, failingHelp.dir);
+    const helpRes = await runSplit(['hyperframes', 'render', '--help']);
+    expect(helpRes.code).toBe(2);
+
+    const fake = makeFakeRenderCLI();
+    const lockDir = tempDir();
+    setenv(hyperframes.CLIDirEnv, fake.dir);
+    setenv(hyperframes.RenderLockDirEnv, lockDir);
+    const scene = writeScene(path.join(tempDir(), 'bg-shot'));
+    const blockedBg = await runSplit(['hyperframes', 'render', scene, '--background', '--gpu', 'off']);
+    expect(blockedBg.code).toBe(1);
+    expect(blockedBg.stderr).toContain('--no-render-lock');
+    expect(fake.readLog()).toHaveLength(0);
+
+    const allowedBg = await runSplit([
+      'hyperframes',
+      'render',
+      scene,
+      '--background',
+      '--no-render-lock',
+      '--gpu',
+      'off',
+    ]);
+    expect(allowedBg.code, allowedBg.stderr).toBe(0);
+    expect(fake.readLog()).toHaveLength(1);
+    expect(fake.readLog()[0]!.args).toContain('--background');
+    expect(allowedBg.stdout).not.toContain('渲染完成后');
+
+    if (process.platform !== 'win32') {
+      const sigTermCli = makeFakeRenderCLI({ killSelfSignal: 'SIGTERM' });
+      setenv(hyperframes.CLIDirEnv, sigTermCli.dir);
+      const termRes = await runSplit(['hyperframes', 'render', scene, '--gpu', 'vulkan']);
+      expect(termRes.code).not.toBe(0);
+      expect(termRes.stderr).not.toContain('retrying once with SwiftShader');
+      expect(sigTermCli.readLog()).toHaveLength(1);
+    }
+  });
+
+  it('holds the render lock until an aborted child finishes closing and uses sandbox-writable default lock', async () => {
+    const scene = writeScene(path.join(tempDir(), 'abort-shot'));
+    const fakeHome = tempDir();
+    const lockDir = tempDir();
+    const lockPath = path.join(lockDir, 'render.lock');
+
+    // Default lock path uses ~/.cache/hyperframes (writable in sandbox) even when CLIDirEnv points elsewhere.
+    const defaultLock = hyperframes.defaultRenderLockPath({
+      HOME: fakeHome,
+      [hyperframes.CLIDirEnv]: path.join(fakeHome, '.local', 'share', 'onset', 'hyperframes', 'cli-0.10.71'),
+    });
+    if (process.platform !== 'win32') {
+      expect(defaultLock).toBe(path.join(fakeHome, '.cache', 'hyperframes', 'render.lock'));
+    }
+
+    if (process.platform !== 'win32') {
+      const slow = makeFakeRenderCLI({ delayShutdownMs: 250 });
+      const ac = new AbortController();
+      let lockExistedAt100ms = false;
+      const errBuf = new Buffer();
+      const outBuf = {
+        write: (chunk: string) => {
+          if (chunk.includes('READY')) {
+            ac.abort(new Error('user-cancel'));
+            setTimeout(() => {
+              lockExistedAt100ms = fs.existsSync(lockPath);
+            }, 100);
+          }
+        },
+      };
+      const started = Date.now();
+      await expect(
+        runHyperFramesRender(
+          ['render', scene, '--gpu', 'off'],
+          {
+            ...process.env,
+            [hyperframes.CLIDirEnv]: slow.dir,
+            [hyperframes.RenderLockDirEnv]: lockDir,
+          } as Record<string, string>,
+          { out: outBuf, err: errBuf, signal: ac.signal },
+        ),
+      ).rejects.toThrow();
+      const elapsed = Date.now() - started;
+      expect(lockExistedAt100ms).toBe(true);
+      expect(elapsed).toBeGreaterThanOrEqual(200);
+      expect(fs.existsSync(lockPath)).toBe(false);
+    }
   });
 });
