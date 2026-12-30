@@ -1,3 +1,10 @@
+import {
+  type BlenderDenoisePreset,
+  type BlenderDevicePreset,
+  buildCyclesDevicePrologue,
+  cyclesDeviceHelperPython,
+} from './device-presets';
+
 export const BuiltinBlenderTools = ['env_report', 'export_glb_qa', 'render_batch'] as const;
 export type BuiltinBlenderTool = (typeof BuiltinBlenderTools)[number];
 
@@ -191,6 +198,8 @@ def render_batch(argv):
     parser.add_argument("--frames", default="1")
     parser.add_argument("--transparent", action="store_true")
     parser.add_argument("--safe-area", default="")
+    parser.add_argument("--device", choices=["auto", "optix", "cuda", "metal", "cpu"], default="auto")
+    parser.add_argument("--denoise", choices=["auto", "optix", "oidn", "off"], default="auto")
     args = parser.parse_args(argv)
     scene = bpy.context.scene
     if not scene.camera:
@@ -204,9 +213,10 @@ def render_batch(argv):
     samples = args.samples or {"preview": 16, "final": 128, "product": 192}[args.preset]
     if samples < 1:
         raise ValueError("samples must be positive")
+    cycles_device = None
     if args.engine == "CYCLES":
         scene.cycles.samples = samples
-        scene.cycles.use_denoising = True
+        cycles_device = _onset_configure_cycles_device(args.device, args.denoise)
     elif hasattr(scene, "eevee") and hasattr(scene.eevee, "taa_render_samples"):
         scene.eevee.taa_render_samples = samples
     apply_safe_area(scene.camera, args.safe_area)
@@ -222,7 +232,7 @@ def render_batch(argv):
         bpy.ops.render.render(write_still=True)
         elapsed = time.perf_counter() - frame_started
         outputs.append({"frame": number, "path": filename, "sec_per_image": elapsed})
-    return {
+    report = {
         "ok": True,
         "tool": "render_batch",
         "engine": args.engine,
@@ -234,6 +244,9 @@ def render_batch(argv):
         "frame_numbers": [item["frame"] for item in outputs],
         "elapsed_seconds": time.perf_counter() - started,
     }
+    if cycles_device is not None:
+        report["cycles_device"] = cycles_device
+    return report
 
 
 TOOLS = {"env_report": env_report, "export_glb_qa": export_glb_qa, "render_batch": render_batch}
@@ -245,9 +258,18 @@ def main():
     parser.add_argument("--tool", choices=sorted(TOOLS), required=True)
     parser.add_argument("--empty", action="store_true")
     parser.add_argument("--save", default="")
+    parser.add_argument("--device", default="")
+    parser.add_argument("--denoise", default="")
     args, rest = parser.parse_known_args(argv)
     if args.empty:
         bpy.ops.wm.read_factory_settings(use_empty=True)
+    if args.tool == "render_batch":
+        if args.device and not any(a == "--device" or a.startswith("--device=") for a in rest):
+            rest = ["--device", args.device] + rest
+        if args.denoise and not any(a == "--denoise" or a.startswith("--denoise=") for a in rest):
+            rest = ["--denoise", args.denoise] + rest
+    elif args.device or args.denoise:
+        _onset_configure_cycles_device(args.device or "auto", args.denoise or "auto")
     result = TOOLS[args.tool](rest)
     if args.save:
         saved = os.path.abspath(args.save)
@@ -265,11 +287,20 @@ except Exception as exc:
 `;
 
 export function builtinPythonSource(): string {
-  return `${PythonTools.trim()}\n`;
+  return `${cyclesDeviceHelperPython()}\n${PythonTools.trim()}\n`;
 }
 
-export function userPythonSource(script: string, save?: string, empty = false): string {
-  const source = `import runpy\nimport bpy\nimport json\n${empty ? 'bpy.ops.wm.read_factory_settings(use_empty=True)\n' : ''}runpy.run_path(${JSON.stringify(script)}, run_name="__main__")\n`;
+export function userPythonSource(
+  script: string,
+  save?: string,
+  empty = false,
+  preset?: { device?: BlenderDevicePreset; denoise?: BlenderDenoisePreset },
+): string {
+  const devicePrologue =
+    preset?.device || preset?.denoise
+      ? buildCyclesDevicePrologue({ device: preset.device ?? 'auto', denoise: preset.denoise ?? 'auto' })
+      : '';
+  const source = `import runpy\nimport bpy\nimport json\n${empty ? 'bpy.ops.wm.read_factory_settings(use_empty=True)\n' : ''}${devicePrologue}runpy.run_path(${JSON.stringify(script)}, run_name="__main__")\n`;
   if (!save) return source;
   return `${source}saved = ${JSON.stringify(save)}\nbpy.ops.wm.save_as_mainfile(filepath=saved)\nprint("ONSET_BLENDER_JSON:" + json.dumps({"ok": True, "saved": saved}), flush=True)\n`;
 }

@@ -2,6 +2,8 @@
  * Clean-room type definitions and bounds for declarative Blender JSON ops.
  * Workflow inspired by sixtysevenlf/dsh-blender-plugin (BSD-3-Clause); no source copied.
  */
+import type { BlenderDenoisePreset, BlenderDevicePreset } from './device-presets';
+
 export const BlenderOpSchemaVersion = 1;
 export const BlenderOpFamilies = [
   'scene',
@@ -56,6 +58,8 @@ export type BlenderOp =
       frame_end?: number;
       samples?: number;
       transparent?: boolean;
+      device?: BlenderDevicePreset;
+      denoise?: BlenderDenoisePreset;
     }
   | {
       op: 'mesh.primitive';

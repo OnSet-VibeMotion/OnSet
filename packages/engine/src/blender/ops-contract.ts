@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { compareBytes } from '../gojson';
+import { BlenderDenoisePresets, BlenderDevicePresets } from './device-presets';
 import {
   type ArmatureBoneSpec,
   Axes,
@@ -155,6 +156,8 @@ const OpSchemas: Record<BlenderOp['op'], Schema> = {
     frame_end: [fNum(1, 100_000, true)],
     samples: [fNum(1, 4096, true)],
     transparent: [fBool],
+    device: [fEnum(BlenderDevicePresets)],
+    denoise: [fEnum(BlenderDenoisePresets)],
   },
   'mesh.primitive': {
     name: [sName, true],

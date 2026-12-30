@@ -27,6 +27,7 @@ export interface AssetLibraryEntry {
   tags: string[];
   boundsMm?: AssetBoundsMm;
   polyCount?: number;
+  metadata?: Record<string, string | number | boolean>;
   created_at: string;
   updated_at: string;
 }
@@ -39,6 +40,7 @@ export interface AddAssetOptions extends AssetLibraryOptions {
   tags?: readonly string[];
   boundsMm?: AssetBoundsMm;
   polyCount?: number;
+  metadata?: Record<string, string | number | boolean>;
 }
 export interface ListAssetsOptions extends AssetLibraryOptions {
   tag?: string;
@@ -77,7 +79,29 @@ const cloneEntry = (e: AssetLibraryEntry): AssetLibraryEntry => ({
   ...e,
   tags: [...e.tags],
   ...(e.boundsMm ? { boundsMm: { ...e.boundsMm } } : {}),
+  ...(e.metadata ? { metadata: { ...e.metadata } } : {}),
 });
+function cleanMetadata(
+  meta?: Record<string, string | number | boolean>,
+): Record<string, string | number | boolean> | undefined {
+  if (!meta) return undefined;
+  const out: Record<string, string | number | boolean> = {};
+  for (const key of Object.keys(meta).sort(compareBytes)) {
+    const val = meta[key];
+    if (typeof val === 'string') {
+      if (val.includes('\0')) throw new Error(`metadata.${key} 不能包含 NUL 字节`);
+      out[key] = val;
+    } else if (typeof val === 'number') {
+      if (!Number.isFinite(val)) throw new Error(`metadata.${key} 必须是有限数字`);
+      out[key] = val;
+    } else if (typeof val === 'boolean') {
+      out[key] = val;
+    } else {
+      throw new Error(`metadata.${key} 必须是字符串、有限数字或布尔值`);
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
 
 function assertNotSymlink(target: string, label: string): void {
   if (fs.lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink())
@@ -191,6 +215,7 @@ export function addAsset(filePath: string, options: AddAssetOptions): AssetLibra
   if (options.polyCount !== undefined && (!Number.isSafeInteger(options.polyCount) || options.polyCount < 0)) {
     throw new Error('polyCount 必须是非负整数');
   }
+  const metadata = cleanMetadata(options.metadata);
   const digest = sha256(bytes);
   const store = storePaths(options, true)!;
   const index = readIndex(store);
@@ -219,6 +244,7 @@ export function addAsset(filePath: string, options: AddAssetOptions): AssetLibra
     ...((options.polyCount ?? existing?.polyCount) !== undefined
       ? { polyCount: options.polyCount ?? existing?.polyCount }
       : {}),
+    ...((metadata ?? existing?.metadata) ? { metadata: metadata ?? existing?.metadata } : {}),
     created_at: existing?.created_at ?? now,
     updated_at: now,
   };

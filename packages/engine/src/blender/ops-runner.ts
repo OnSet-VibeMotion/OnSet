@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { type BlenderCheckpoint, type RestoreCheckpointResult, restoreCheckpoint, saveCheckpoint } from './checkpoint';
 import type { BlenderDaemonClient } from './daemon';
+import type { BlenderDenoisePreset, BlenderDevicePreset } from './device-presets';
 import {
   type BlenderOpBatch,
   type BlenderOpDryRunPlan,
@@ -23,6 +24,8 @@ export interface RunBlenderOpsOptions {
   blend?: string;
   out?: string;
   dryRun?: boolean;
+  device?: BlenderDevicePreset;
+  denoise?: BlenderDenoisePreset;
   checkpoint?: boolean;
   checkpointWorkDir?: string;
   checkpointLabel?: string;
@@ -170,7 +173,12 @@ export async function runBlenderOps(
   if (options.dryRun) {
     if (options.blend) outputPath(options.blend, 'blend', '.blend');
     if (options.out) outputPath(options.out, 'out', '.blend');
-    const source = compileOpBatchScript(batch, { mode: 'standalone', outBlendPath: options.out });
+    const source = compileOpBatchScript(batch, {
+      mode: 'standalone',
+      outBlendPath: options.out,
+      device: options.device,
+      denoise: options.denoise,
+    });
     return {
       ok: true,
       dry_run: true,
@@ -206,7 +214,13 @@ export async function runBlenderOps(
       : { rolledBack: false };
 
   if (options.daemon) {
-    const code = compileOpBatchScript(batch, { mode: 'daemon', openBlendPath: blendPath, outBlendPath: outPath });
+    const code = compileOpBatchScript(batch, {
+      mode: 'daemon',
+      openBlendPath: blendPath,
+      outBlendPath: outPath,
+      device: options.device,
+      denoise: options.denoise,
+    });
     try {
       const resp = await options.daemon.request<Record<string, unknown>>(
         { op: 'exec', code },
@@ -252,9 +266,16 @@ export async function runBlenderOps(
   const temporary = fs.mkdtempSync(path.join(options.tempRoot ?? os.tmpdir(), 'onset-blender-ops-'));
   const scriptPath = path.join(temporary, 'ops.py');
   try {
-    fs.writeFileSync(scriptPath, compileOpBatchScript(batch, { mode: 'standalone', outBlendPath: outPath }), {
-      mode: 0o600,
-    });
+    fs.writeFileSync(
+      scriptPath,
+      compileOpBatchScript(batch, {
+        mode: 'standalone',
+        outBlendPath: outPath,
+        device: options.device,
+        denoise: options.denoise,
+      }),
+      { mode: 0o600 },
+    );
     const run = options.runner ?? runBlender;
     const result = await run({
       script: scriptPath,

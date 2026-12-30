@@ -3,12 +3,21 @@
  * Workflow inspired by sixtysevenlf/dsh-blender-plugin (BSD-3-Clause); no source copied.
  */
 import { marshal } from '../gojson';
+import {
+  type BlenderDenoisePreset,
+  type BlenderDevicePreset,
+  cyclesDeviceHelperPython,
+  parseDenoisePreset,
+  parseDevicePreset,
+} from './device-presets';
 import { type BlenderOpBatch, validateOpBatch } from './ops-contract';
 
 export interface CompileOpScriptOptions {
   mode?: 'standalone' | 'daemon';
   outBlendPath?: string;
   openBlendPath?: string;
+  device?: BlenderDevicePreset;
+  denoise?: BlenderDenoisePreset;
 }
 
 const OpWorkerBody = String.raw`import bmesh
@@ -127,6 +136,8 @@ def _apply_op(op, outputs):
             if hasattr(scene, "eevee") and hasattr(scene.eevee, "taa_render_samples"):
                 scene.eevee.taa_render_samples = int(op["samples"])
         _copy_attrs(scene.render, op, (("transparent", "film_transparent", bool),))
+        if "device" in op or "denoise" in op:
+            _onset_configure_cycles_device(op.get("device", "auto"), op.get("denoise", "auto"))
         return {"configured": True}
     if kind == "mesh.primitive":
         return _create_primitive(op)
@@ -289,6 +300,8 @@ def _run_onset_ops(payload):
             steps.append({"index": idx, "op": op["op"], "detail": _apply_op(op, outputs)})
         except Exception as exc:
             raise RuntimeError(json.dumps({"failed_index": idx, "failed_op": op["op"], "message": str(exc)})) from exc
+    if payload.get("device") or payload.get("denoise"):
+        _onset_configure_cycles_device(payload.get("device", "auto"), payload.get("denoise", "auto"))
     saved = None
     if payload.get("out_blend"):
         out_blend = os.path.abspath(payload["out_blend"])
@@ -301,11 +314,15 @@ def _run_onset_ops(payload):
 export function compileOpBatchScript(batch: BlenderOpBatch, options: CompileOpScriptOptions = {}): string {
   const validated = validateOpBatch(batch);
   const mode = options.mode ?? 'standalone';
+  const device = options.device !== undefined ? parseDevicePreset(options.device) : undefined;
+  const denoise = options.denoise !== undefined ? parseDenoisePreset(options.denoise) : undefined;
   const payload = {
     version: validated.version,
     ops: validated.ops,
     ...(options.outBlendPath ? { out_blend: options.outBlendPath } : {}),
     ...(mode === 'daemon' && options.openBlendPath ? { open_blend: options.openBlendPath } : {}),
+    ...(device !== undefined ? { device } : {}),
+    ...(denoise !== undefined ? { denoise } : {}),
   };
   const payloadLiteral = JSON.stringify(marshal(payload, { escapeHTML: false }));
   const trailer =
@@ -328,5 +345,5 @@ export function compileOpBatchScript(batch: BlenderOpBatch, options: CompileOpSc
           '    sys.exit(1)',
           '',
         ].join('\n');
-  return `${OpWorkerBody}\n${trailer}`;
+  return `${OpWorkerBody}\n${cyclesDeviceHelperPython()}\n${trailer}`;
 }

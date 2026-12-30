@@ -88,6 +88,18 @@ export {
   parseBlenderVersion,
 } from './detect';
 export {
+  type BlenderDenoisePreset,
+  BlenderDenoisePresets,
+  type BlenderDevicePreset,
+  type BlenderDevicePresetConfig,
+  BlenderDevicePresets,
+  buildCyclesDevicePrologue,
+  cyclesDeviceHelperPython,
+  normalizeDevicePresetConfig,
+  parseDenoisePreset,
+  parseDevicePreset,
+} from './device-presets';
+export {
   compareDreamImages,
   DefaultDreamLoopIterations,
   DefaultDreamLoopScore,
@@ -127,6 +139,49 @@ export {
   type FlickerFrame,
   scanFilmFlicker,
 } from './film-scan';
+export {
+  Image3dApiKeyEnv,
+  Image3dCmdEnv,
+  type Image3dRequestFormat,
+  Image3dUrlEnv,
+  type ImageTo3dOptions,
+  type ImageTo3dResult,
+  type ImageTo3dSuccessResult,
+  type ImageTo3dUnconfiguredResult,
+  runImageTo3d,
+} from './image-to-3d';
+export {
+  assertImage3dEndpointUrl,
+  buildImage3dCommandArgv,
+  buildImage3dSetupGuide,
+  DefaultImage3dMaxBytes,
+  DefaultImage3dTimeoutMs,
+  GlbJsonChunkType,
+  GlbMagic,
+  type GlbValidationResult,
+  GlbVersion,
+  type ImageTo3dSetupGuide,
+  image3dNormalizePythonSource,
+  imageMimeType,
+  readBoundedResponseBytes,
+  SupportedImageExts,
+  sanitizeEndpointForMetadata,
+  splitArgvTemplate,
+  validateGlbBuffer,
+  validateGlbFile,
+} from './image-to-3d-helpers';
+export {
+  type AssembleBlenderOptions,
+  type AssembleManifest,
+  type AssembleShotEntry,
+  assembleBlenderShots,
+  type BlenderAssembleDryRunResult,
+  type BlenderAssemblePlan,
+  type BlenderAssembleResult,
+  type BurnSubtitlesArgs,
+  planBlenderAssembly,
+  resolveAssembleInputs,
+} from './multishot-assemble';
 export {
   type ArmatureBoneSpec,
   type BlenderOp,
@@ -232,6 +287,20 @@ export {
   verifyShotLockReceipt,
 } from './shot-lock';
 export { ShotLockCropTags, shotLockPythonSource } from './shot-lock-script';
+export {
+  type AssSubtitleLayout,
+  type AssSubtitleOptions,
+  type CinemaSubtitleCue,
+  computeSubtitleLayout,
+  escapeAssText,
+  escapeFfmpegAssPath,
+  formatAssTime,
+  generateAssSubtitles,
+  loadSubtitleCues,
+  parseSubtitleCues,
+  wrapSubtitleText,
+  writeAssSubtitles,
+} from './subtitles-ass';
 export {
   type CanonicalViewportView,
   CanonicalViewportViews,
