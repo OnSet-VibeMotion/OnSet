@@ -1,4 +1,5 @@
 // FFmpeg 全流帧检的 stderr 增量解析与视频告警构造。
+import { type IgnoredFrameRange, isFrameInRanges, subtractFrameRanges } from './bumper_meta';
 import {
   clampFrame,
   type EdgeFrameResult,
@@ -124,29 +125,33 @@ export interface VideoAnalyzeParams {
   flashNeighborTolerance: number;
   flatRangeThreshold: number;
   minEdgeFrames: number;
+  ignoredRanges?: readonly IgnoredFrameRange[];
 }
 
 /** 汇总全部视频类检测结果（黑场、单帧闪烁、平场/空白帧、边缘贴边、静止段）。 */
 export function buildVideoIssues(params: VideoAnalyzeParams): FrameQCIssue[] {
   const { fps, totalFrames } = params;
+  const ignored = params.ignoredRanges ?? [];
   const issues: FrameQCIssue[] = [];
   const skip = new Set<number>();
 
   for (const item of params.blacks) {
     const startFrame = clampFrame(goRound(item.startSeconds * fps), totalFrames);
     const endFrame = clampFrame(Math.max(startFrame, goRound(item.endSeconds * fps) - 1), totalFrames);
-    const count = endFrame - startFrame + 1;
     for (let f = startFrame; f <= endFrame; f++) skip.add(f);
-    issues.push(
-      makeIssue(params, {
-        kind: 'black',
-        severity: count >= 2 ? 'fail' : 'warn',
-        startFrame,
-        endFrame,
-        message: `检测到黑场（第 ${startFrame}–${endFrame} 帧，共 ${count} 帧 / ${formatFixed(count / fps, 3)}s）`,
-        metrics: { frame_count: count },
-      }),
-    );
+    for (const [subStart, subEnd] of subtractFrameRanges(startFrame, endFrame, ignored)) {
+      const count = subEnd - subStart + 1;
+      issues.push(
+        makeIssue(params, {
+          kind: 'black',
+          severity: count >= 2 ? 'fail' : 'warn',
+          startFrame: subStart,
+          endFrame: subEnd,
+          message: `检测到黑场（第 ${subStart}–${subEnd} 帧，共 ${count} 帧 / ${formatFixed(count / fps, 3)}s）`,
+          metrics: { frame_count: count },
+        }),
+      );
+    }
   }
 
   for (let i = 1; i + 1 < params.frames.length; i++) {
@@ -189,7 +194,7 @@ export function buildVideoIssues(params: VideoAnalyzeParams): FrameQCIssue[] {
     blankLast = -1;
   };
   for (const f of params.frames) {
-    if (!skip.has(f.frame) && f.ymax - f.ymin <= params.flatRangeThreshold) {
+    if (!skip.has(f.frame) && !isFrameInRanges(f.frame, ignored) && f.ymax - f.ymin <= params.flatRangeThreshold) {
       if (blankStart < 0) blankStart = f.frame;
       else if (f.frame > blankLast + 1) {
         flushBlank();
@@ -230,7 +235,7 @@ export function buildVideoIssues(params: VideoAnalyzeParams): FrameQCIssue[] {
     };
     for (let i = 0; i < params.edges.length; i++) {
       const m = params.edges[i][edge];
-      if (!skip.has(i) && m.clipped) {
+      if (!skip.has(i) && !isFrameInRanges(i, ignored) && m.clipped) {
         if (runStart < 0) runStart = i;
         runLast = i;
         if (m.maxGrad > peakGrad) peakGrad = m.maxGrad;
@@ -248,19 +253,22 @@ export function buildVideoIssues(params: VideoAnalyzeParams): FrameQCIssue[] {
     if (item.durationSeconds < params.freezeSeconds - 1e-3) continue;
     const startFrame = clampFrame(goRound(item.startSeconds * fps), totalFrames);
     const endFrame = clampFrame(Math.max(startFrame, goRound(item.endSeconds * fps) - 1), totalFrames);
-    const severity: FrameQCSeverity =
-      item.durationSeconds >= failSec ? 'fail' : item.durationSeconds >= warnSec ? 'warn' : 'info';
-    issues.push(
-      makeIssue(params, {
-        kind: 'freeze',
-        severity,
-        startFrame,
-        endFrame,
-        durationSeconds: item.durationSeconds,
-        message: `检测到${severity === 'info' ? '短暂停留' : '长静止段'}（第 ${startFrame}–${endFrame} 帧，时长 ${formatFixed(item.durationSeconds, 2)}s，阈值 ${formatFixed(params.freezeSeconds, 2)}s）`,
-        metrics: { freeze_seconds: round3(item.durationSeconds) },
-      }),
-    );
+    for (const [subStart, subEnd] of subtractFrameRanges(startFrame, endFrame, ignored)) {
+      const subDuration = (subEnd - subStart + 1) / fps;
+      if (subDuration < params.freezeSeconds - 1e-3) continue;
+      const severity: FrameQCSeverity = subDuration >= failSec ? 'fail' : subDuration >= warnSec ? 'warn' : 'info';
+      issues.push(
+        makeIssue(params, {
+          kind: 'freeze',
+          severity,
+          startFrame: subStart,
+          endFrame: subEnd,
+          durationSeconds: subDuration,
+          message: `检测到${severity === 'info' ? '短暂停留' : '长静止段'}（第 ${subStart}–${subEnd} 帧，时长 ${formatFixed(subDuration, 2)}s，阈值 ${formatFixed(params.freezeSeconds, 2)}s）`,
+          metrics: { freeze_seconds: round3(subDuration) },
+        }),
+      );
+    }
   }
   return issues;
 }

@@ -7,11 +7,14 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import * as mediaprobe from '@onset/engine/mediaprobe';
 import * as publishbundle from '@onset/engine/publishbundle';
 import * as studio from '@onset/engine/studio';
+import { currentEnvironment } from './cli';
 import { defineGroup } from './ops/cli';
 import { bool, str } from './ops/common';
 import { defineOp, isParamProvided, ParamError } from './ops/op';
+import { maybeExportReviewPreview, ReviewPreviewCliParams } from './review_preview_cli';
 
 defineGroup({
   path: ['publish'],
@@ -63,8 +66,9 @@ defineOp({
     bilibili_title: { type: 'string', description: 'B 站专用标题' },
     out: { type: 'string', description: '输出路径（默认当前目录下 <名称>.onset-publish.zip）' },
     dir: { type: 'boolean', description: '导出为未压缩便携目录而非 ZIP', default: false },
+    ...ReviewPreviewCliParams,
   },
-  run: (p, { out }) => {
+  run: async (p, { out, signal }) => {
     const projectDir = str(p.project).trim();
     const videoPath = str(p.video).trim();
     if (projectDir && videoPath) throw new ParamError('--project 与 --video 不能同时指定');
@@ -89,7 +93,35 @@ defineOp({
         `  标题：${res.title}\n` +
         `  视频：${res.video_path}（sha256: ${res.video_sha256.slice(0, 12)}…）\n`,
     );
-    return { data: res };
+    let preview: mediaprobe.ReviewPreviewResult | null = null;
+    if (bool(p.preview)) {
+      let srcVideo = videoPath;
+      if (!srcVideo && res.mode === 'dir') {
+        srcVideo = path.join(res.bundle_path, res.video_path);
+      } else if (!srcVideo && resolvedProject) {
+        const candidates: string[] = [];
+        const publishMd = path.join(resolvedProject, 'publish.md');
+        if (fs.existsSync(publishMd)) {
+          try {
+            const parsed = publishbundle.parsePublishDraft(fs.readFileSync(publishMd, 'utf8'), publishMd);
+            if (parsed.video.path) candidates.push(parsed.video.path);
+          } catch {
+            // 回退至标准成片候选路径
+          }
+        }
+        candidates.push('final.mp4', 'production/audio/candidate.mp4');
+        const hit = candidates.find((rel) => fs.existsSync(path.join(resolvedProject, rel)));
+        if (hit) srcVideo = path.join(resolvedProject, hit);
+      }
+      if (!srcVideo || !fs.existsSync(srcVideo)) {
+        throw new Error('导出复查预览失败：无法定位打包所用的源视频文件');
+      }
+      preview = await maybeExportReviewPreview(mediaprobe.newToolchain(currentEnvironment()), srcVideo, p, out, {
+        defaultOutDir: path.dirname(res.bundle_path),
+        signal,
+      });
+    }
+    return { data: preview ? { ...res, preview } : res };
   },
 });
 

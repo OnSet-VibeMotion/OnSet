@@ -23,6 +23,7 @@ import './media_frames';
 import { canvasFromProject, parseCanvas } from './media_parse';
 import { bool, num, str } from './ops/common';
 import { defineOp, isParamProvided } from './ops/op';
+import { maybeExportReviewPreview, ReviewPreviewCliParams } from './review_preview_cli';
 import './validate_video_cmd';
 
 export { parseCanvas, parseRegion, parseStrip, parseTimePoints } from './media_parse';
@@ -96,6 +97,7 @@ dry_run 只打印分析结果，不写任何文件，用于拼接前确认。
     brand_title: { type: 'string', cliOnly: true, description: '自定义品牌名称' },
     brand_tagline: { type: 'string', cliOnly: true, description: '自定义品牌副标题或网址' },
     brand_accent: { type: 'string', cliOnly: true, description: '自定义品牌强调色（#RRGGBB）' },
+    ...ReviewPreviewCliParams,
   },
   run: async (p, { out, signal }) => {
     const outPath = str(p.out);
@@ -250,6 +252,15 @@ dry_run 只打印分析结果，不写任何文件，用于拼接前确认。
         if (!report.ok) {
           throw new Error(`带品牌标识的拼接产物不符合预期：${outPath}\n  - ${(report.problems ?? []).join('\n  - ')}`);
         }
+        mediaprobe.writeBumperSidecar(outPath, {
+          video_sha256: brandbumper.sha256FileSync(outPath),
+          fps: target.fps,
+          intro_frames: stitched.introFrames,
+          outro_frames: stitched.outroFrames,
+          main_frames: stitched.mainFrames,
+          total_frames: stitched.totalFrames,
+        });
+        const preview = await maybeExportReviewPreview(toolchain, outPath, p, out, { signal });
         const tags = [bumpers.brandIntro ? '片头' : '', bumpers.brandOutro ? '片尾' : ''].filter(Boolean).join('+');
         const strictErr = strictSeams ? strictSeamsError(seamAnalysis, reportPath) : null;
         writeConcatReceipt({
@@ -285,6 +296,7 @@ dry_run 只打印分析结果，不写任何文件，用于拼接前确认。
             intro_frames: stitched.introFrames,
             outro_frames: stitched.outroFrames,
             bumper_cache_hits: stitched.cacheHits,
+            ...(preview ? { preview } : {}),
           },
         };
       } finally {
@@ -319,6 +331,7 @@ dry_run 只打印分析结果，不写任何文件，用于拼接前确认。
       ok: !strictErr,
     });
     if (strictErr) throw new Error(strictErr);
+    const preview = await maybeExportReviewPreview(toolchain, outPath, p, out, { signal });
     if ((bumpers.brandIntro || bumpers.brandOutro) && isProjectSilentMaster) {
       out.write('提示：静音母版保持纯正片时间轴以供混音对齐，已开启的品牌片头/片尾将在混音或成片拼装阶段自动加入\n');
     }
@@ -336,6 +349,7 @@ dry_run 只打印分析结果，不写任何文件，用于拼接前确认。
         seams_checked: seamAnalysis.seamsChecked,
         unverified_handoffs: seamAnalysis.unverifiedHandoffs,
         report_path: reportPath,
+        ...(preview ? { preview } : {}),
       },
     };
   },

@@ -71,7 +71,12 @@ describe.skipIf(!hasFfmpeg)('clone plan real reference workflow', () => {
     expect(parseClonePlan(JSON.parse(fs.readFileSync(first.clonePlanPath, 'utf8')))).toEqual(first.plan);
     const markdown = fs.readFileSync(first.cloneMDPath, 'utf8');
     expect(markdown).toContain('Anti-Cheesy Transition Contract');
+    expect(markdown).toContain('Narrative-Beat Visual Turn Contract (`cues.json`)');
+    expect(markdown).toContain('linear shot progress bar');
     expect(markdown).toContain('onset mimic diff');
+    const videoMd = fs.readFileSync(path.join(probeDir, 'VIDEO.md'), 'utf8');
+    expect(videoMd).toContain('Narrative-beat visual turns (`cues.json`)');
+    expect(videoMd).toContain('rigid linear progress bar');
     expect(fs.readdirSync(outDir).filter((file) => /\.(mp4|png)$/i.test(file))).toEqual([]);
 
     const firstJson = fs.readFileSync(first.clonePlanPath, 'utf8');

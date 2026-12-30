@@ -20,6 +20,7 @@ import { defineOp } from './ops/op';
 import { registerReviewArgusCommands } from './review_argus_cmd';
 import { registerSceneLintCommand } from './review_lint_cmd';
 import { registerReviewPoseCommands } from './review_pose_cmd';
+import { maybeExportReviewPreview, ReviewPreviewCliParams } from './review_preview_cli';
 
 defineOp({
   name: 'review',
@@ -79,6 +80,7 @@ production/silent-master.mp4）：客户端的成片页与制作路线只认这�
     every: { type: 'number', description: '没给 scenes 时联系表的取帧间隔（秒）', default: review.DefaultEvery },
     per_sheet: { type: 'integer', description: '每张联系表的最大格数，超出分页', default: review.DefaultTilesPerSheet },
     thumb_width: { type: 'integer', description: '联系表缩略图宽度（像素）', default: review.DefaultThumbWidth },
+    ...ReviewPreviewCliParams,
   },
   run: async (p, { out, signal }) => {
     const video = str(p.video);
@@ -254,8 +256,10 @@ production/silent-master.mp4）：客户端的成片页与制作路线只认这�
     }
     if (!videoChanged) recordCheckFindings(out, rootDir, planned, broken);
     if (!report.ok) throw new Error(`整片复查未通过：${video}\n  - ${(report.problems ?? []).join('\n  - ')}`);
+    const preview = await maybeExportReviewPreview(toolchain, video, p, out, { defaultOutDir: outDir, signal });
     out.write('机器检查通过；请逐页打开联系表做视觉复查\n');
-    return { data: review.reportToJSON(report) };
+    const jsonData = review.reportToJSON(report) as Record<string, unknown>;
+    return { data: preview ? { ...jsonData, preview } : jsonData };
   },
 });
 /** reviewLoudnessTarget 从项目根的 frame.md 读成片响度目标；无文件时不比对，读不出时显式报错。 */
