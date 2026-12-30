@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { atomicWrite } from '../fsutil';
 import { marshalIndent } from '../gojson';
+import { buildHeadTailIgnoredRanges, type IgnoredFrameRange, readBumperMetaForVideo } from './bumper_meta';
 import { buildVideoIssues, VideoLogParser } from './frame_qc_parse';
 import {
   analyzeEdgeFrame,
@@ -98,6 +99,14 @@ export interface FrameQCOptions {
   audioClipPeakDB?: number;
   /** 音轨局部长静音段告警阈值（秒），默认 3.0。 */
   silenceMinSeconds?: number;
+  /** 检测到官方品牌片头/片尾元数据时自动忽略对应区间（默认 true）。 */
+  ignoreBumper?: boolean;
+  /** 忽略片头前 N 毫秒（默认 0）。 */
+  ignoreHeadMs?: number;
+  /** 忽略片尾后 N 毫秒（默认 0）。 */
+  ignoreTailMs?: number;
+  /** 显式附加忽略帧区间（例如来自项目级 production/brand-bumpers.json）。 */
+  ignoredRanges?: readonly IgnoredFrameRange[];
   /** 报告输出路径（如 frame-qc.json）；提供时原子落盘。 */
   outPath?: string;
   signal?: AbortSignal;
@@ -279,6 +288,21 @@ export async function runFrameQC(t: Toolchain, opts: FrameQCOptions): Promise<Fr
   const durationSeconds = totalFrames > 0 ? goRound((totalFrames / fps) * 1000) / 1000 : media.video.duration_seconds;
   parser.finish(durationSeconds, freezeSeconds);
 
+  const videoSha256 = hashFileSha256(opts.video);
+  const ignoredRanges: IgnoredFrameRange[] = [...(opts.ignoredRanges ?? [])];
+  if (opts.ignoreBumper !== false) {
+    const bumperMeta = readBumperMetaForVideo(opts.video, videoSha256);
+    if (bumperMeta) ignoredRanges.push(...bumperMeta.ranges);
+  }
+  ignoredRanges.push(
+    ...buildHeadTailIgnoredRanges({
+      ignoreHeadMs: opts.ignoreHeadMs,
+      ignoreTailMs: opts.ignoreTailMs,
+      totalFrames,
+      fps,
+    }),
+  );
+
   const issues: FrameQCIssue[] = buildVideoIssues({
     fps,
     totalFrames,
@@ -294,6 +318,7 @@ export async function runFrameQC(t: Toolchain, opts: FrameQCOptions): Promise<Fr
     flashNeighborTolerance,
     flatRangeThreshold,
     minEdgeFrames,
+    ignoredRanges,
   });
 
   let audioSummary: FrameQCAudioSummary | undefined;
@@ -329,7 +354,6 @@ export async function runFrameQC(t: Toolchain, opts: FrameQCOptions): Promise<Fr
 
   issues.sort((a, b) => a.start_frame - b.start_frame || a.end_frame - b.end_frame || a.kind.localeCompare(b.kind));
   const summary = summarizeFrameQC(issues);
-  const videoSha256 = hashFileSha256(opts.video);
   const report: FrameQCReport = {
     schema_version: FrameQCSchemaVersion,
     path: opts.video,
@@ -340,6 +364,7 @@ export async function runFrameQC(t: Toolchain, opts: FrameQCOptions): Promise<Fr
     scan_width: scanWidth,
     verdict: summary.verdict,
     summary,
+    ...(ignoredRanges.length > 0 ? { ignored_ranges: ignoredRanges } : {}),
     ...(audioSummary ? { audio: audioSummary } : {}),
     issues,
   };

@@ -2,15 +2,15 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { allOps } from './ops/op';
+import { allOps, opScopes } from './ops/op';
 import { Buffer, hasFfmpeg, run, setenv, tempDir } from './testutil';
 import { describeTools, prepareCall } from './toolsmcp';
 
 describe('voice ops', () => {
   it('gives the orchestrator list, get, save and default, but no way to delete a voice', () => {
     const names = allOps()
-      .map((op) => op.name)
-      .filter((name) => name.startsWith('voice_'));
+      .filter((op) => op.name.startsWith('voice_') && opScopes(op).includes('orchestrator'))
+      .map((op) => op.name);
     expect(names.sort()).toEqual([
       'voice_catalog',
       'voice_default',
@@ -20,6 +20,8 @@ describe('voice ops', () => {
       'voice_save',
       'voice_synthesize',
     ]);
+    const verifyOp = allOps().find((op) => op.name === 'voice_verify_pronunciation');
+    expect(verifyOp?.scopes).toEqual(['cli']);
   });
 
   it('voice_get without a default voice says how to get one', async () => {

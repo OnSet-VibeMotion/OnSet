@@ -7,10 +7,22 @@ import { newToolchain } from '../mediaprobe';
 import { MissingError } from '../prereq';
 import { modelReady } from '../toolinstall';
 import { generateTake } from './adapters';
+import { normalizeBreezeText } from './breeze_text';
+import {
+  computeChunkCacheKey,
+  parseChunkIndexSelection,
+  planSynthesisChunks,
+  readCachedChunk,
+  sha256File,
+  writeCachedChunk,
+} from './chunk_cache';
 import { designStatus } from './design';
 import { defaultDir } from './dir';
 import { defaultName, get } from './library';
-import { normalizeSegmentAudio, SegmentTailFadeSeconds } from './tail';
+import type { PronunciationDictionary } from './pronunciation';
+import { preparePauseWavs, validateSynthesisOptions } from './synthesis_helpers';
+import { normalizeSegmentAudio, SegmentTailFadeSeconds, type TailInspection } from './tail';
+import { canStitchAsPcm16, DefaultStitchFadeMs, stitchPcm16Wavs } from './wav_stitch';
 
 export { SegmentTailFadeSeconds };
 
@@ -33,11 +45,21 @@ export interface SynthesisOptions {
   speed?: number;
   instruction?: string;
   pronunciation?: string[];
+  /** 可选发音词典（仅改送入 TTS 的朗读文本，报告与字幕保留 display 原文）。 */
+  pronunciationDict?: PronunciationDictionary | null;
   ssml?: boolean;
   /** 段落（单换行）之间插入的静音停顿毫秒数；缺省为 DefaultParagraphPauseMs（650），0 表示关闭分段补静音。 */
   paragraphPauseMs?: number;
   /** 章节（空行 `\n\n`）之间插入的静音停顿毫秒数；缺省为 DefaultChapterPauseMs（1300，paragraphPauseMs=0 且未显式指定时跟随关闭）。 */
   chapterPauseMs?: number;
+  /** 单块字符上限（Breeze 默认 180；0 关闭段内切分）。 */
+  maxChunkChars?: number;
+  /** 可选分块缓存目录，用于中断后断点续传。 */
+  cacheDir?: string;
+  /** true 时跳过读取缓存（仍可写入缓存供后续续传）。 */
+  noCache?: boolean;
+  /** 指定仅重合成的 1-based 分块编号，其余分块命中缓存时直接复用。 */
+  reSynthChunks?: number[];
   env: Record<string, string>;
   signal?: AbortSignal;
   progress?: (message: string) => void;
@@ -52,123 +74,21 @@ export interface SynthesisResult {
   duration_seconds: number;
   alignment?: string;
   warnings?: string[];
+  chunks_total?: number;
+  chunks_cached?: number;
+  chunks_synthesized?: number;
+  pronunciation_rules_applied?: number;
 }
 
 const json = (file: string, value: unknown) => fs.writeFileSync(file, marshalIndent(value) + '\n');
 const roundSec = (value: number) => Math.round(value * 1_000_000) / 1_000_000;
 
-/** 腾讯上限按字符保守处理，优先在标点后切，绝不删掉或重复任何字符。 */
-function tencentParts(text: string): string[] {
-  const chars = [...text];
-  const parts: string[] = [];
-  for (let at = 0; at < chars.length; ) {
-    let end = Math.min(at + 150, chars.length);
-    if (end < chars.length) {
-      for (let i = end - 1; i > at; i--) {
-        if (/[。！？!?；;，,\n]/u.test(chars[i])) {
-          end = i + 1;
-          break;
-        }
-      }
-    }
-    parts.push(chars.slice(at, end).join(''));
-    at = end;
-  }
-  return parts;
-}
-
-/** 按段落与章节空行拆成待合成片段：单换行插段间停顿，空行（# 章节边界）插章间停顿；腾讯在段内再按 150 字切。 */
-function buildChunks(
-  providerId: string,
-  text: string,
-  paragraphPauseMs: number,
-  chapterPauseMs: number,
-  ssml: boolean,
-): { text: string; pauseAfterMs: number; kind?: 'paragraph' | 'chapter' }[] {
-  if (!ssml && (paragraphPauseMs > 0 || chapterPauseMs > 0)) {
-    const lines = text.replaceAll('\r\n', '\n').split('\n');
-    const paragraphs: { text: string; afterBlank: boolean }[] = [];
-    let sawBlank = false;
-    for (const raw of lines) {
-      const trimmed = raw.trim();
-      if (trimmed === '') {
-        if (paragraphs.length > 0) sawBlank = true;
-        continue;
-      }
-      paragraphs.push({ text: trimmed, afterBlank: paragraphs.length > 0 && sawBlank });
-      sawBlank = false;
-    }
-    if (paragraphs.length > 1) {
-      const chunks: { text: string; pauseAfterMs: number; kind?: 'paragraph' | 'chapter' }[] = [];
-      let anyPause = false;
-      paragraphs.forEach((para, idx) => {
-        const next = paragraphs[idx + 1];
-        const boundaryKind = next ? (next.afterBlank ? 'chapter' : 'paragraph') : undefined;
-        const boundaryPause =
-          boundaryKind === 'chapter' ? chapterPauseMs : boundaryKind === 'paragraph' ? paragraphPauseMs : 0;
-        if (boundaryPause > 0) anyPause = true;
-        const sub = providerId === 'tencent' ? tencentParts(para.text) : [para.text];
-        sub.forEach((part, subIdx) => {
-          const isLastSub = subIdx === sub.length - 1;
-          chunks.push({
-            text: part,
-            pauseAfterMs: isLastSub ? boundaryPause : 0,
-            ...(isLastSub && boundaryPause > 0 && boundaryKind ? { kind: boundaryKind } : {}),
-          });
-        });
-      });
-      if (anyPause) return chunks;
-    }
-  }
-  const parts = providerId === 'tencent' ? tencentParts(text) : [text];
-  return parts.map((part) => ({ text: part, pauseAfterMs: 0 }));
-}
-
-function validate(opts: SynthesisOptions): void {
-  if (!TTSProviders.some((p) => p.id === opts.provider))
-    throw new Error(`配音服务 ${opts.provider} 不由内置合成器处理，请调用该插件登记的配音工具`);
-  if (!opts.text.trim()) throw new Error('配音文稿不能为空');
-  if (opts.text.includes('\0')) throw new Error('配音文稿不能包含 NUL');
-  if (path.extname(opts.output).toLowerCase() !== '.wav') throw new Error('output 必须是 .wav 文件');
-  if (opts.speed !== undefined) {
-    let min = 0.5,
-      max = 2;
-    if (opts.provider === 'tencent') {
-      min = -2;
-      max = 6;
-    } else if (opts.provider === 'elevenlabs') {
-      min = 0.7;
-      max = 1.2;
-    }
-    if (!Number.isFinite(opts.speed) || opts.speed < min || opts.speed > max)
-      throw new Error(`speed 必须在 ${min}..${max} 之间`);
-    if (opts.provider === 'breeze' || opts.provider === 'mlx')
-      throw new Error('本地配音模型不支持 speed，请用 instruction 指导语速');
-  }
-  if (opts.paragraphPauseMs !== undefined) {
-    if (
-      !Number.isFinite(opts.paragraphPauseMs) ||
-      opts.paragraphPauseMs < 0 ||
-      opts.paragraphPauseMs > MaxParagraphPauseMs
-    ) {
-      throw new Error(`paragraph_pause_ms 必须在 0..${MaxParagraphPauseMs} 之间`);
-    }
-  }
-  if (opts.chapterPauseMs !== undefined) {
-    if (!Number.isFinite(opts.chapterPauseMs) || opts.chapterPauseMs < 0 || opts.chapterPauseMs > MaxChapterPauseMs) {
-      throw new Error(`chapter_pause_ms 必须在 0..${MaxChapterPauseMs} 之间`);
-    }
-  }
-  if (opts.instruction && !['breeze', 'bailian', 'mlx'].includes(opts.provider))
-    throw new Error(`${opts.provider} 不支持 instruction`);
-  if (opts.pronunciation?.length && opts.provider !== 'minimax')
-    throw new Error('pronunciation 只适用于 MiniMax；其他服务请用终稿的朗读标记');
-  if (opts.ssml && opts.provider !== 'bailian') throw new Error('ssml 只适用于百炼');
-}
-
 /** 不覆盖任何已有 take；原始音频、服务响应、文本与参数保存在同名 .tts 目录。 */
 export async function synthesize(opts: SynthesisOptions): Promise<SynthesisResult> {
-  validate(opts);
+  validateSynthesisOptions(opts, {
+    maxParagraphPauseMs: MaxParagraphPauseMs,
+    maxChapterPauseMs: MaxChapterPauseMs,
+  });
   opts.signal?.throwIfAborted();
   const provider = TTSProviders.find((p) => p.id === opts.provider)!;
   const output = path.resolve(opts.output);
@@ -190,7 +110,6 @@ export async function synthesize(opts: SynthesisOptions): Promise<SynthesisResul
   if (provider.model && !modelReady(provider.model, opts.env)) throw new MissingError(provider.name + ' 模型');
 
   fs.mkdirSync(path.dirname(output), { recursive: true });
-  // 同一路径只能有一个生成任务，防止两个请求同时检查到「尚不存在」。
   const lock = sources + '.lock';
   try {
     fs.mkdirSync(lock);
@@ -210,59 +129,111 @@ export async function synthesize(opts: SynthesisOptions): Promise<SynthesisResul
     const chapterPauseMs = Math.round(
       opts.chapterPauseMs !== undefined ? opts.chapterPauseMs : paragraphPauseMs === 0 ? 0 : DefaultChapterPauseMs,
     );
-    const chunks = buildChunks(provider.id, opts.text, paragraphPauseMs, chapterPauseMs, opts.ssml === true);
-    const pauseCache = new Map<number, { rel: string; duration: number }>();
-    for (const chunk of chunks) {
-      if (chunk.pauseAfterMs <= 0 || pauseCache.has(chunk.pauseAfterMs)) continue;
-      const pauseSamples = Math.max(1, Math.round((chunk.pauseAfterMs / 1000) * 48000));
-      const rel = `pause-${chunk.pauseAfterMs}ms.wav`;
-      await tc.transcode(
-        path.join(work, rel),
-        [
-          '-f',
-          'lavfi',
-          '-i',
-          'anullsrc=r=48000:cl=stereo',
-          '-af',
-          `atrim=end_sample=${pauseSamples}`,
-          '-vn',
-          '-ac',
-          '2',
-          '-ar',
-          '48000',
-          '-c:a',
-          'pcm_s16le',
-        ],
-        opts.signal,
-      );
-      pauseCache.set(chunk.pauseAfterMs, { rel, duration: pauseSamples / 48000 });
-    }
+    const chunks = planSynthesisChunks(provider.id, opts.text, {
+      paragraphPauseMs,
+      chapterPauseMs,
+      ssml: opts.ssml === true,
+      maxChunkChars: opts.maxChunkChars,
+      dict: opts.pronunciationDict,
+    });
+    const reSynthSet = parseChunkIndexSelection(opts.reSynthChunks);
+    const refAudioSha256 = reference?.audio && fs.existsSync(reference.audio) ? sha256File(reference.audio) : undefined;
+    const providerModel = provider.model
+      ? `${provider.model.repo}@${provider.model.files[0]?.sha256.slice(0, 12) ?? ''}`
+      : provider.id;
+    const pauseCache = await preparePauseWavs(tc, work, chunks, opts.signal);
     const segments: {
       audio: string;
       text: string;
+      spoken_text?: string;
       start_seconds: number;
       duration_seconds: number;
       pause_after_ms?: number;
+      cached?: boolean;
       abrupt_tail?: boolean;
       tail_silence_ms?: number;
       tail_50ms_db?: number;
     }[] = [];
+    const segWavPaths: string[] = [];
+    const stitchInputs: { wavPath: string; pauseAfterMs: number }[] = [];
     const abruptSegments: number[] = [];
     const concatEntries: string[] = [];
     const mergedAlignment: { text: string; start: number; end: number }[] = [];
     let hasAlignment = false;
+    let chunksCached = 0;
+    let chunksSynthesized = 0;
+    let rulesAppliedCount = 0;
     let elapsed = 0;
     let alignment: string | undefined;
-    for (const [index, chunk] of chunks.entries()) {
+
+    for (const chunk of chunks) {
       opts.signal?.throwIfAborted();
-      opts.progress?.(`正在生成配音（${provider.name}，${index + 1}/${chunks.length}）`);
-      const dir = path.join(work, String(index + 1).padStart(3, '0'));
+      rulesAppliedCount += chunk.applied.reduce((acc, item) => acc + item.count, 0);
+      const dir = path.join(work, String(chunk.index).padStart(3, '0'));
       fs.mkdirSync(dir);
-      const take = await generateTake({ ...opts, env }, provider, voice, reference, dir, chunk.text);
-      const raw = take.raw;
-      if (take.alignment) {
+      const audio = path.join(dir, 'audio.wav');
+      const effectiveSpoken = provider.id === 'breeze' ? normalizeBreezeText(chunk.spokenText) : chunk.spokenText;
+      const cacheKey = opts.cacheDir
+        ? computeChunkCacheKey({
+            provider: provider.id,
+            model: providerModel,
+            voice,
+            refAudioSha256,
+            refText: reference?.text,
+            spokenText: effectiveSpoken,
+            speed: opts.speed,
+            instruction: opts.instruction,
+            pronunciation: opts.pronunciation,
+            ssml: opts.ssml,
+            fadeMs: DefaultStitchFadeMs,
+          })
+        : '';
+      const cacheHit =
+        opts.cacheDir && !opts.noCache && !reSynthSet.has(chunk.index)
+          ? readCachedChunk(opts.cacheDir, cacheKey)
+          : null;
+
+      let duration: number;
+      let tail: TailInspection | undefined;
+      let segAlignment: { text: string; start: number; end: number }[] | undefined;
+
+      if (cacheHit) {
+        chunksCached++;
+        opts.progress?.(`复用配音缓存（${provider.name}，${chunk.index}/${chunks.length}）`);
+        fs.writeFileSync(path.join(dir, 'text.txt'), chunk.displayText);
+        if (chunk.spokenText !== chunk.displayText) fs.writeFileSync(path.join(dir, 'spoken.txt'), chunk.spokenText);
+        fs.copyFileSync(cacheHit.wavPath, audio);
+        duration = cacheHit.meta.duration_seconds;
+        tail = cacheHit.meta.tail;
+        segAlignment = cacheHit.meta.alignment;
+      } else {
+        chunksSynthesized++;
+        opts.progress?.(`正在生成配音（${provider.name}，${chunk.index}/${chunks.length}）`);
+        const take = await generateTake(
+          { ...opts, env },
+          provider,
+          voice,
+          reference,
+          dir,
+          chunk.spokenText,
+          chunk.displayText,
+        );
+        segAlignment = take.alignment;
+        const normalized = await normalizeSegmentAudio(tc, take.raw, audio, opts.signal);
+        duration = normalized.duration;
+        tail = normalized.tail;
+        if (opts.cacheDir && cacheKey) {
+          writeCachedChunk(opts.cacheDir, cacheKey, audio, {
+            duration_seconds: duration,
+            tail,
+            alignment: segAlignment,
+          });
+        }
+      }
+
+      if (segAlignment) {
         hasAlignment = true;
-        for (const item of take.alignment) {
+        for (const item of segAlignment) {
           mergedAlignment.push({
             text: item.text,
             start: roundSec(elapsed + item.start),
@@ -270,16 +241,18 @@ export async function synthesize(opts: SynthesisOptions): Promise<SynthesisResul
           });
         }
       }
-      const audio = path.join(dir, 'audio.wav');
-      const { duration, tail } = await normalizeSegmentAudio(tc, raw, audio, opts.signal);
-      if (tail?.abrupt) abruptSegments.push(index + 1);
+      if (tail?.abrupt) abruptSegments.push(chunk.index);
       const relAudio = path.relative(work, audio).split(path.sep).join('/');
+      segWavPaths.push(audio);
+      stitchInputs.push({ wavPath: audio, pauseAfterMs: chunk.pauseAfterMs });
       segments.push({
         audio: relAudio,
-        text: chunk.text,
+        text: chunk.displayText,
+        ...(chunk.spokenText !== chunk.displayText ? { spoken_text: chunk.spokenText } : {}),
         start_seconds: roundSec(elapsed),
         duration_seconds: duration,
         ...(chunk.pauseAfterMs > 0 ? { pause_after_ms: chunk.pauseAfterMs } : {}),
+        ...(cacheHit ? { cached: true } : {}),
         ...(tail?.abrupt
           ? { abrupt_tail: true, tail_silence_ms: tail.tailSilenceMs, tail_50ms_db: tail.tail50msDb }
           : {}),
@@ -304,9 +277,11 @@ export async function synthesize(opts: SynthesisOptions): Promise<SynthesisResul
     }
     opts.progress?.('正在整理配音产物');
     const final = path.join(work, 'audio.wav');
-    if (concatEntries.length === 1) fs.copyFileSync(path.join(work, segments[0].audio), final);
-    else {
-      fs.writeFileSync(path.join(work, 'concat.txt'), concatEntries.join('\n') + '\n');
+    if (concatEntries.length > 1) fs.writeFileSync(path.join(work, 'concat.txt'), concatEntries.join('\n') + '\n');
+    if (segments.length === 1) fs.copyFileSync(segWavPaths[0], final);
+    else if (canStitchAsPcm16(segWavPaths)) {
+      stitchPcm16Wavs(stitchInputs, final, { fadeMs: DefaultStitchFadeMs });
+    } else {
       await tc.transcode(
         final,
         ['-f', 'concat', '-safe', '1', '-i', path.join(work, 'concat.txt'), '-c:a', 'pcm_s16le'],
@@ -325,6 +300,10 @@ export async function synthesize(opts: SynthesisOptions): Promise<SynthesisResul
       duration_seconds: duration,
       ...(alignment ? { alignment } : {}),
       ...(warnings.length > 0 ? { warnings } : {}),
+      ...(chunks.length > 1 || opts.cacheDir
+        ? { chunks_total: chunks.length, chunks_cached: chunksCached, chunks_synthesized: chunksSynthesized }
+        : {}),
+      ...(rulesAppliedCount > 0 ? { pronunciation_rules_applied: rulesAppliedCount } : {}),
     };
     json(path.join(work, 'report.json'), {
       ...result,
@@ -334,13 +313,13 @@ export async function synthesize(opts: SynthesisOptions): Promise<SynthesisResul
       speed: opts.speed,
       instruction: opts.instruction,
       pronunciation: opts.pronunciation,
+      ...(opts.pronunciationDict?.source ? { pronunciation_dict: opts.pronunciationDict.source } : {}),
       ssml: opts.ssml,
       paragraph_pause_ms: hasParaPause ? paragraphPauseMs : 0,
       chapter_pause_ms: hasChapterPause ? chapterPauseMs : 0,
       segments,
     });
     opts.signal?.throwIfAborted();
-    // 再检查一次，保护并发调用期间出现的产物；WAV 用独占复制发布。
     if (fs.existsSync(sources)) throw new Error('配音产物已存在：' + sources);
     fs.renameSync(work, sources);
     publishedSources = true;

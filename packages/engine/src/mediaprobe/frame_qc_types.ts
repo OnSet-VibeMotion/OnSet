@@ -1,4 +1,5 @@
 // FFmpeg 全流帧检（frame_qc）的类型、常量、边缘分析、镜头映射、音轨解析与汇总。
+import type { IgnoredFrameRange } from './bumper_meta';
 import { formatFixed, goRound } from './gofmt';
 import { SilenceFloorDB } from './loudness';
 
@@ -82,6 +83,8 @@ export interface FrameQCReport {
   verdict: FrameQCVerdict;
   summary: FrameQCSummary;
   audio?: FrameQCAudioSummary;
+  /** 本次帧检自动或显式排除的帧区间（官方品牌片头/片尾、--ignore-head-ms / --ignore-tail-ms）。 */
+  ignored_ranges?: IgnoredFrameRange[];
   issues: FrameQCIssue[];
 }
 
@@ -115,22 +118,28 @@ function measureStrip(buf: Buffer, base: number, stdTh = 18, rangeTh = 50, gradT
   let max = 0;
   let sum = 0;
   let maxGrad = 0;
+  let maxRowGrad = 0;
+  const colSums = new Float64Array(EdgeStripWidth);
   for (let y = 0; y < EdgeStripThickness; y++) {
     const row = base + y * EdgeStripWidth;
+    let rowGrad = 0;
     for (let x = 0; x < EdgeStripWidth; x++) {
       const v = buf[row + x];
+      colSums[x] += v;
       if (v < min) min = v;
       if (v > max) max = v;
       sum += v;
       if (x > 0) {
         const g = Math.abs(v - buf[row + x - 1]);
         if (g > maxGrad) maxGrad = g;
+        if (g > rowGrad) rowGrad = g;
       }
       if (y > 0) {
         const g = Math.abs(v - buf[row - EdgeStripWidth + x]);
         if (g > maxGrad) maxGrad = g;
       }
     }
+    if (rowGrad > maxRowGrad) maxRowGrad = rowGrad;
   }
   const mean = sum / EdgeStripBytes;
   let variance = 0;
@@ -140,7 +149,34 @@ function measureStrip(buf: Buffer, base: number, stdTh = 18, rangeTh = 50, gradT
   }
   const stddev = Math.sqrt(variance / EdgeStripBytes);
   const range = max - min;
-  return { stddev, range, maxGrad, clipped: stddev >= stdTh && range >= rangeTh && maxGrad >= gradTh };
+
+  // 行间一致性与局部阶跃检测：过滤满幅暖纸渐变/纹理底噪，保留真实裁切文字与前景块。
+  let colSumMean = 0;
+  let maxColGrad = 0;
+  let sharpColSteps = 0;
+  for (let x = 0; x < EdgeStripWidth; x++) {
+    const cm = colSums[x] / EdgeStripThickness;
+    colSums[x] = cm;
+    colSumMean += cm;
+    if (x > 0) {
+      const cg = Math.abs(cm - colSums[x - 1]);
+      if (cg > maxColGrad) maxColGrad = cg;
+      if (cg >= gradTh) sharpColSteps++;
+    }
+  }
+  const colMeanAvg = colSumMean / EdgeStripWidth;
+  let colVar = 0;
+  for (let x = 0; x < EdgeStripWidth; x++) {
+    const d = colSums[x] - colMeanAvg;
+    colVar += d * d;
+  }
+  const colMeanStd = Math.sqrt(colVar / EdgeStripWidth);
+  const coherent = colMeanStd >= stddev * 0.6;
+  const strongStep = maxColGrad >= 40 || (maxColGrad >= 28 && sharpColSteps >= 2);
+  const grazingStroke = maxColGrad >= 38 && maxRowGrad >= 95 && sharpColSteps >= 2;
+  const clipped =
+    stddev >= stdTh && range >= rangeTh && maxGrad >= gradTh && ((coherent && strongStep) || grazingStroke);
+  return { stddev, range, maxGrad, clipped };
 }
 
 /** 分析单帧 120×16 灰度边缘拼接图（top / bottom / left / right 各 120×4）。 */

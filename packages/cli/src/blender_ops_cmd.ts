@@ -40,13 +40,23 @@ defineOp({
   cli: ['blender', 'ops'],
   summary: '校验或执行声明式 Blender JSON 批处理操作（支持 dry-run 与自动回滚检查点）',
   description:
-    '严格校验 BlenderOpBatch JSON（覆盖 scene/mesh/transform/material/light/camera/modifier/rig/animation/export，禁止任意原始代码注入）。--dry-run 仅校验并生成执行计划（无需安装 Blender）；--checkpoint 在执行前保存 .blend 快照并在失败时自动回滚验证。未安装 Blender 时返回结构化 unavailable JSON。',
-  examples: ['blender_ops({"ops":"./ops.json","dry_run":true})'],
+    '严格校验 BlenderOpBatch JSON（覆盖 scene/mesh/transform/material/light/camera/modifier/rig/animation/export，禁止任意原始代码注入）。支持 --device/--denoise 预设（缺 GPU 时自动回退 CPU+OIDN）；--dry-run 仅校验并生成执行计划（无需安装 Blender）；--checkpoint 在执行前保存 .blend 快照并在失败时自动回滚验证。未安装 Blender 时返回结构化 unavailable JSON。',
+  examples: ['blender_ops({"ops":"./ops.json","device":"optix","denoise":"auto","dry_run":true})'],
   scopes: ['cli'],
   params: {
     ops: { type: 'string', description: '声明式 BlenderOpBatch JSON 文件路径', required: true, positional: 0 },
     blend: { type: 'string', description: '可选输入 .blend 文件路径' },
     out: { type: 'string', description: '可选输出 .blend 文件路径' },
+    device: {
+      type: 'string',
+      description: '可选 Cycles 渲染设备预设（保存前写入场景；不可用时回退 CPU）',
+      enum: ['auto', 'optix', 'cuda', 'metal', 'cpu'],
+    },
+    denoise: {
+      type: 'string',
+      description: '可选 Cycles 降噪预设（OptiX 不可用时回退 OIDN）',
+      enum: ['auto', 'optix', 'oidn', 'off'],
+    },
     dry_run: { type: 'boolean', description: '仅做契约校验并输出执行计划，不启动 Blender', default: false },
     checkpoint: { type: 'boolean', description: '执行前保存事务性快照并在失败时自动回滚', default: false },
     timeout: { type: 'integer', description: '最长执行秒数（1..3600）', default: 120 },
@@ -59,6 +69,8 @@ defineOp({
     const result = await blender.runBlenderOps(str(p.ops), {
       blend: str(p.blend) || undefined,
       out: str(p.out) || undefined,
+      device: isParamProvided(p, 'device') ? (str(p.device) as blender.BlenderDevicePreset) : undefined,
+      denoise: isParamProvided(p, 'denoise') ? (str(p.denoise) as blender.BlenderDenoisePreset) : undefined,
       dryRun: bool(p.dry_run),
       checkpoint: bool(p.checkpoint),
       env: currentEnvironment(),

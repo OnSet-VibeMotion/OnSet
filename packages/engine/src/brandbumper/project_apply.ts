@@ -5,7 +5,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { envMap } from '../envutil';
-import { newToolchain, probeBumperStreamLayout, type Toolchain } from '../mediaprobe';
+import {
+  newToolchain,
+  probeBumperStreamLayout,
+  removeBumperSidecar,
+  type Toolchain,
+  writeBumperSidecar,
+} from '../mediaprobe';
 import { rejectSymlinkPath } from '../project';
 import { contained } from '../scene';
 import { cleanSourceNameFor, recoverPendingCommitUnlocked, resolveContainedCleanSource } from './clean_source';
@@ -195,6 +201,18 @@ export async function applyProjectBrandBumpers(opts: ApplyProjectBumpersOptions)
         else delete commitStore.targets[normRel];
         delete commitStore.pending[normRel];
         writeReceiptStore(realRoot, commitStore);
+        if (nextReceipt) {
+          writeBumperSidecar(targetAbs, {
+            video_sha256: outSha,
+            fps: nextReceipt.fps,
+            intro_frames: nextReceipt.intro_frames,
+            outro_frames: nextReceipt.outro_frames,
+            main_frames: nextReceipt.main_frames,
+            total_frames: result.totalFrames,
+          });
+        } else {
+          removeBumperSidecar(targetAbs);
+        }
       } catch (commitErr) {
         let rollbackOk = false;
         try {

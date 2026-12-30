@@ -4,6 +4,12 @@ import { atomicWrite } from '../fsutil';
 import { formatG } from '../gofmt';
 import { marshalIndent } from '../gojson';
 import type { BlenderDetection } from './detect';
+import {
+  type BlenderDenoisePreset,
+  type BlenderDevicePreset,
+  parseDenoisePreset,
+  parseDevicePreset,
+} from './device-presets';
 import { encodeBlenderFrames, type RenderedFrame } from './encode';
 import type { BlenderEnv, ExecFileFn } from './exec';
 import {
@@ -195,6 +201,8 @@ export interface RenderBlenderSceneOptions extends BlenderBridgeCommon {
   out: string;
   engine?: BlenderEngine;
   preset?: BlenderRenderPreset;
+  device?: BlenderDevicePreset;
+  denoise?: BlenderDenoisePreset;
   width: number;
   height: number;
   fps?: number;
@@ -235,6 +243,8 @@ export async function renderBlenderToScene(opts: RenderBlenderSceneOptions): Pro
   const engine = opts.engine ?? 'CYCLES';
   const preset = opts.preset ?? 'final';
   const fps = opts.fps ?? 30;
+  const device = opts.device !== undefined ? parseDevicePreset(opts.device) : undefined;
+  const denoise = opts.denoise !== undefined ? parseDenoisePreset(opts.denoise) : undefined;
   if (!['CYCLES', 'BLENDER_EEVEE', 'BLENDER_WORKBENCH'].includes(engine))
     throw new Error(`不支持 Blender 引擎：${engine}`);
   if (!['preview', 'final', 'product'].includes(preset)) throw new Error(`不支持渲染预设：${preset}`);
@@ -267,6 +277,8 @@ export async function renderBlenderToScene(opts: RenderBlenderSceneOptions): Pro
   if (opts.samples) args.push('--samples', String(opts.samples));
   if (opts.transparent) args.push('--transparent');
   if (safeArea) args.push('--safe-area', safeAreaArgument(safeArea));
+  if (device !== undefined) args.push('--device', device);
+  if (denoise !== undefined) args.push('--denoise', denoise);
   const result = await invoke(opts, { tool: 'render_batch', blend: opts.blend, args });
   const frames = renderedFrames(result, outDir, expected);
   const output = sceneDir
@@ -286,7 +298,22 @@ export async function renderBlenderToScene(opts: RenderBlenderSceneOptions): Pro
   const manifestPath = path.join(outDir, 'render-manifest.json');
   atomicWrite(
     manifestPath,
-    `${marshalIndent({ schema_version: 1, kind: 'onset-blender-render', engine, preset, fps, width: opts.width, height: opts.height, transparent: Boolean(opts.transparent), safe_area: safeArea, video: videoPath, frames })}\n`,
+    `${marshalIndent({
+      schema_version: 1,
+      kind: 'onset-blender-render',
+      engine,
+      preset,
+      device: device ?? 'auto',
+      denoise: denoise ?? 'auto',
+      ...(result.data?.cycles_device ? { cycles_device: result.data.cycles_device } : {}),
+      fps,
+      width: opts.width,
+      height: opts.height,
+      transparent: Boolean(opts.transparent),
+      safe_area: safeArea,
+      video: videoPath,
+      frames,
+    })}\n`,
   );
   const scene = sceneDir
     ? writeBlenderScene({
