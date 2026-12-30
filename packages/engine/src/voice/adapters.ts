@@ -28,10 +28,13 @@ export async function generateTake(
   reference: VoiceEntry | undefined,
   dir: string,
   text: string,
+  displayText = text,
 ): Promise<{ raw: string; alignment?: AlignmentItem[] }> {
   const env = opts.env;
   let alignment: AlignmentItem[] | undefined;
-  fs.writeFileSync(path.join(dir, 'text.txt'), text);
+  fs.writeFileSync(path.join(dir, 'text.txt'), displayText);
+  const ttsTextFile = text === displayText ? path.join(dir, 'text.txt') : path.join(dir, 'spoken.txt');
+  if (text !== displayText) fs.writeFileSync(ttsTextFile, text);
   const raw = path.join(dir, provider.id === 'edge' || provider.id === 'elevenlabs' ? 'raw.mp3' : 'raw.wav');
   const args: string[] = [];
   switch (provider.id) {
@@ -40,7 +43,7 @@ export async function generateTake(
         'speech',
         'synthesize',
         '--text-file',
-        path.join(dir, 'text.txt'),
+        ttsTextFile,
         '--voice',
         voice,
         '--model',
@@ -68,7 +71,7 @@ export async function generateTake(
         'speech',
         'synthesize',
         '--text-file',
-        path.join(dir, 'text.txt'),
+        ttsTextFile,
         '--voice',
         voice,
         '--model',
@@ -96,7 +99,7 @@ export async function generateTake(
         voice,
         `--rate=${percent >= 0 ? '+' : ''}${percent}%`,
         '-f',
-        path.join(dir, 'text.txt'),
+        ttsTextFile,
         '--write-media',
         raw,
         '--write-subtitles',
@@ -154,8 +157,8 @@ export async function generateTake(
       if (provider.model) args.push('--model', modelDir(provider.model, env));
       else if (provider.id === 'mlx') throw new MissingError('MLX 配音模型');
       if (isNativeBreeze) {
-        const textFile = spokenText === text ? path.join(dir, 'text.txt') : path.join(dir, 'spoken.txt');
-        if (spokenText !== text) fs.writeFileSync(textFile, spokenText);
+        const textFile = spokenText === displayText ? path.join(dir, 'text.txt') : path.join(dir, 'spoken.txt');
+        if (spokenText !== displayText) fs.writeFileSync(textFile, spokenText);
         args.push('--text_file', textFile);
       } else {
         args.push('--text', spokenText);

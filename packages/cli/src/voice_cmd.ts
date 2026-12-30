@@ -11,6 +11,7 @@ import * as voice from '@onset/engine/voice';
 import { defineGroup } from './ops/cli';
 import { bool, num, projectRoot, str, strs } from './ops/common';
 import { defineOp, isParamProvided, ParamError } from './ops/op';
+import { printPostSynthesisAsrVerify, resolvePronunciationInputs, runPostSynthesisAsrVerify } from './voice_verify_cmd';
 
 function libraryDir(): string {
   const dir = voice.defaultDir(envMap());
@@ -69,7 +70,43 @@ ElevenLabs 返回 alignment 路径，可交给 align_build；其他服务需继�
       description: '可选语速数值：通常为倍率；腾讯为 -2..6（0 正常）；Breeze 和 MLX 不支持，改用 instruction',
     },
     instruction: { type: 'string', description: 'Breeze、MLX 或百炼的语气指导，不用于更换 Breeze 音色' },
-    pronunciation: { type: 'strings', description: 'MiniMax 发音替换，每项为 原文/读法，如 2025年/二零二五年' },
+    pronunciation: {
+      type: 'strings',
+      description:
+        'MiniMax 发音替换，每项为 原文/读法，如 2025年/二零二五年；也支持传入项目内 pronunciation.json 路径作为发音词典（缺省自动读取根目录 pronunciation.json）',
+    },
+    chunk_chars: {
+      type: 'integer',
+      cliOnly: true,
+      description: `单块最大字符数（Breeze 默认 ${voice.DefaultBreezeMaxChunkChars}；0 关闭段内按句切分）`,
+    },
+    cache_dir: {
+      type: 'string',
+      cliOnly: true,
+      description: `分块缓存目录（项目内相对路径，默认 ${voice.DefaultChunkCacheRelDir}）`,
+    },
+    no_cache: {
+      type: 'boolean',
+      default: false,
+      cliOnly: true,
+      description: '跳过读取已有分块缓存并强制重新合成',
+    },
+    re_synth_chunk: {
+      type: 'strings',
+      cliOnly: true,
+      description: '仅重合成指定的 1-based 分块编号（如 3 或 2,5），其余分块继续复用缓存',
+    },
+    verify_asr: {
+      type: 'boolean',
+      default: false,
+      cliOnly: true,
+      description: '合成完成后执行轻量级专有名词 ASR/对齐抽查，标记疑似误读分块',
+    },
+    asr: {
+      type: 'string',
+      cliOnly: true,
+      description: '配合 verify_asr 使用的 ASR/对齐时间戳文件路径（可选）',
+    },
     ssml: { type: 'boolean', description: '仅百炼：文稿使用 SSML' },
     paragraph_pause_ms: {
       type: 'integer',
@@ -88,6 +125,17 @@ ElevenLabs 返回 alignment 路径，可交给 align_build；其他服务需继�
     const text = str(p.text_file) ? fs.readFileSync(projectFile(root, str(p.text_file)), 'utf8') : str(p.text);
     const paragraphPauseMs = num(p.paragraph_pause_ms);
     const chapterPauseMs = isParamProvided(p, 'chapter_pause_ms') ? num(p.chapter_pause_ms) : undefined;
+    const { dictionary: pronunciationDict, inlineRules } = resolvePronunciationInputs(
+      root,
+      strs(p.pronunciation),
+      projectFile,
+    );
+    const cacheDir = str(p.cache_dir)
+      ? projectFile(root, str(p.cache_dir))
+      : path.join(root, voice.DefaultChunkCacheRelDir);
+    const reSynthRaw = strs(p.re_synth_chunk);
+    const reSynthChunks = reSynthRaw.length > 0 ? [...voice.parseChunkIndexSelection(reSynthRaw)] : undefined;
+    const maxChunkChars = isParamProvided(p, 'chunk_chars') ? num(p.chunk_chars) : undefined;
     const result = await voice.synthesize({
       provider: cfg.ttsProvider,
       text,
@@ -95,17 +143,31 @@ ElevenLabs 返回 alignment 路径，可交给 align_build；其他服务需继�
       output: projectFile(root, str(p.output)),
       ...(str(p.speed) ? { speed: Number(str(p.speed)) } : {}),
       instruction: str(p.instruction),
-      pronunciation: strs(p.pronunciation),
+      pronunciation: inlineRules,
+      pronunciationDict,
       ssml: bool(p.ssml),
       paragraphPauseMs,
       ...(chapterPauseMs !== undefined ? { chapterPauseMs } : {}),
+      ...(maxChunkChars !== undefined ? { maxChunkChars } : {}),
+      cacheDir,
+      noCache: bool(p.no_cache),
+      ...(reSynthChunks ? { reSynthChunks } : {}),
       env: { ...envMap(), ...cfg.overlay },
       signal,
       progress: (message) => out.write(message + '\n'),
     });
     out.write(`配音已生成：${result.audio}\n生成报告：${result.report}\n`);
     for (const warning of result.warnings ?? []) out.write(`警告：${warning}\n`);
-    return { data: result };
+    let asrVerification: ReturnType<typeof runPostSynthesisAsrVerify> | undefined;
+    if (bool(p.verify_asr)) {
+      asrVerification = runPostSynthesisAsrVerify(root, result, {
+        asrPath: str(p.asr) || undefined,
+        dict: pronunciationDict,
+        projectFileFn: projectFile,
+      });
+      printPostSynthesisAsrVerify(out, asrVerification);
+    }
+    return { data: asrVerification ? { ...result, asr_verification: asrVerification } : result };
   },
 });
 
