@@ -1,0 +1,14 @@
+clip2rig clean-room attribution
+
+The modules in this directory are an independent clean-room implementation
+inspired by the following Apache-2.0 project. No upstream source code, model
+weights, or assets were copied.
+
+https://github.com/LuuHung247/clip2rig
+Apache License, Version 2.0
+https://www.apache.org/licenses/LICENSE-2.0
+
+Copyright notices in the upstream project remain with that project.
+This tree implements cross-cut person continuity, observed/inferred/occluded
+joint tags, and a 1px camera reprojection drift gate from the published idea
+only.

@@ -61,6 +61,7 @@ import './scene_cues';
 import './series_cmd';
 import './series_manage_cmd';
 import './sfx_cmd';
+import './story25d_cmd';
 import './shot_cmd';
 import './skill_sync_cmd';
 import './smear_probe_cmd';
