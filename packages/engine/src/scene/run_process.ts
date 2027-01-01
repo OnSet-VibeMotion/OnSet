@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { KindError, KindSession, KindText, KindToolCall, newParser } from '../agentrun';
 import * as director from '../director';
-import { lookPath } from '../envutil';
 import * as hyperframes from '../hyperframes';
 import { ExitError, type Started, start } from '../procgroup';
 import {
@@ -11,6 +10,7 @@ import {
   extractUserMessages,
   type Invocation,
   newUsage,
+  resolveAgentCommand,
   type Usage,
   usageAdd,
   usageEmpty,
@@ -42,7 +42,7 @@ export function buildConfine(params: ConfineParams): (command: Invocation) => In
   const { s, renderer, projectRoot, osSandbox, baseEnv, childEnv, cliEnv, resolvedSkills } = params;
   return (command: Invocation): Invocation => {
     const argv = command.argv;
-    argv[0] = lookPath(argv[0], baseEnv.PATH ?? '');
+    argv[0] = resolveAgentCommand(argv[0]!, baseEnv.PATH ?? '', baseEnv);
     if (!osSandbox) return { ...command, argv };
     const home = childEnv.HOME ?? baseEnv.HOME ?? '';
     const own = rendererHome(renderer, home);

@@ -11,6 +11,7 @@ import {
   timestamp,
   writeAttempt,
 } from './attempt';
+import { stageGrokMcp } from './grokmcp';
 import { acquireSceneLease } from './lease';
 import { fingerprint, type Inputs, RecordSchemaRenderContract, writeRecord } from './record';
 import { prepareResources } from './resources';
@@ -114,6 +115,13 @@ export function stageRendererWorkspace(
   }
   if (renderer === 'agy' && toolsServer) {
     const unstageMcp = stageAgyMcp(sceneDir, toolsServer);
+    return () => {
+      unstageMcp();
+      unstageSkills();
+    };
+  }
+  if (renderer === 'grok' && toolsServer) {
+    const unstageMcp = stageGrokMcp(sceneDir, toolsServer);
     return () => {
       unstageMcp();
       unstageSkills();

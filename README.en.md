@@ -11,9 +11,9 @@
 OnSet (片场, "film set") now ships in two forms sharing the same TypeScript engine and deterministic operation registry:
 
 - **Desktop App (OnSet Studio, macOS & Windows)**: Say what you want in a chat, and an agent works like a film crew—writing the script, recording the voice-over, timing the subtitles, planning the shots, rendering the motion-graphics scenes in parallel, cutting them together, making covers, and getting the film ready to publish, stopping to ask you whenever a decision is yours. Hand it an article or narration script, or start from nothing; it also supports beat-synced films with no voice-over, in vertical or landscape.
-- **Standalone CLI ([`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli), Node.js 22.19+)**: Published on npm for terminal users, CI pipelines, and external AI agents (Claude Code, Codex, Antigravity, OpenCode, etc.). It exposes an Agent-First CLI (global `--json` / `--input-json` / `@file`, one-call `ops list/schema` introspection), autonomous end-to-end CLI production (`prompt guide --mode cli` + `scene run-all --skip-pilot-gate`), and a stdio MCP tool server (`onset studio tools-mcp`). See the [CLI README](packages/cli/README.md) and the [Agent Skill runbook](skills/onset-cli/SKILL.md).
+- **Standalone CLI ([`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli), Node.js 22.19+)**: Published on npm for terminal users, CI pipelines, and external AI agents (Claude Code, Codex, Antigravity, OpenCode, Grok, etc.). It exposes an Agent-First CLI (global `--json` / `--input-json` / `@file`, one-call `ops list/schema` introspection), autonomous end-to-end CLI production (`prompt guide --mode cli` + `scene run-all --skip-pilot-gate`), and a stdio MCP tool server (`onset studio tools-mcp`). See the [CLI README](packages/cli/README.md) and the [Agent Skill runbook](skills/onset-cli/SKILL.md).
 
-Inside the desktop app, an AI orchestrator of your choice does the production: Codex, Claude Code, Qoder (China or international edition), CodeBuddy, OpenCode, MiniMax Code, Antigravity CLI, or the built-in Producer ("制作人"). You tell it what you want in the chat and make the calls at each checkpoint. Project prompts, publishing templates, and skills ship inside both the desktop app and the standalone CLI. The HyperFrames skills are installed into the project at a pinned official release, so a project is self-contained: copy the directory to another machine with OnSet Studio or `@onset-vibemotion/cli` installed and carry on.
+Inside the desktop app, an AI orchestrator of your choice does the production: Codex, Claude Code, Qoder (China or international edition), CodeBuddy, OpenCode, MiniMax Code, Antigravity CLI, xAI Grok, or the built-in Producer ("制作人"). You tell it what you want in the chat and make the calls at each checkpoint. Project prompts, publishing templates, and skills ship inside both the desktop app and the standalone CLI. The HyperFrames skills are installed into the project at a pinned official release, so a project is self-contained: copy the directory to another machine with OnSet Studio or `@onset-vibemotion/cli` installed and carry on.
 
 ## Install
 
@@ -29,7 +29,7 @@ The new macOS release workflow requires code signing and Apple notarization. For
 Desktop requirements:
 
 - macOS (Apple Silicon or Intel) or Windows x64
-- At least one logged-in CLI among Codex, Claude Code, Qoder (China or international edition), CodeBuddy, OpenCode, MiniMax Code (`mcode`), and Antigravity CLI (`agy`) — or use the built-in Producer ("制作人") with a custom model service
+- At least one logged-in CLI among Codex, Claude Code, Qoder (China or international edition), CodeBuddy, OpenCode, MiniMax Code (`mcode`), Antigravity CLI (`agy`), and xAI Grok (`grok`) — or use the built-in Producer ("制作人") with a custom model service
 - Voice defaults to the local Breeze TTS 2 on Apple Silicon (offline, no account; the setup page downloads its ~4.6 GB model once). Intel Macs default to MiniMax, which needs an account. Either can be changed in Settings
 
 You do not need to install Node.js, Python, FFmpeg, Git, or Homebrew. The Chromium used for rendering and the runtime both ship with the client. Everything else is downloaded with one click on the first launch, from "Assemble your crew" on the home page. It comes in four groups (picture, editing, voice, subtitles), takes a few minutes, and is shared by every project afterwards. An existing FFmpeg on the machine is used as is.
@@ -245,7 +245,7 @@ A command outside the allowlist is not simply refused. A card appears above the 
 Every orchestrator asks this way:
 
 - claude and qoder (both editions) go through an approval service.
-- codebuddy, opencode, codex, MiniMax Code, and Antigravity CLI switch to a two-way protocol (`codebuddy --acp`, `opencode acp`, `codex app-server`, `mcode acp`, `agy acp`). MiniMax Code reports no token counts over ACP, so its orchestrator turns are recorded with usage unknown.
+- codebuddy, opencode, codex, MiniMax Code, Antigravity CLI, and Grok switch to a two-way protocol (`codebuddy --acp`, `opencode acp`, `codex app-server`, `mcode acp`, `agy acp`, `grok agent`). MiniMax Code reports no token counts over ACP, so its orchestrator turns are recorded with usage unknown.
 
 opencode and codebuddy end the turn after a denial. The chat says so, and you can tell it to try another way.
 
@@ -345,7 +345,7 @@ To add a step to the production flow (for example, automatic publishing), write 
 
 ## External AI Agents (CLI & MCP)
 
-Outside the desktop app, external AI agents (Claude Code, Codex, Antigravity, OpenCode, etc.) and automation scripts can use the standalone CLI ([`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli)) or attach the stdio MCP tool server to run the full workflow from project creation through rendering, QA, and delivery.
+Outside the desktop app, external AI agents (Claude Code, Codex, Antigravity, OpenCode, Grok, etc.) and automation scripts can use the standalone CLI ([`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli)) or attach the stdio MCP tool server to run the full workflow from project creation through rendering, QA, and delivery.
 
 - npm package: [`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli)
 - CLI guide: [`packages/cli/README.md`](packages/cli/README.md)
@@ -372,7 +372,7 @@ Outside the desktop app, external AI agents (Claude Code, Codex, Antigravity, Op
 
 #### Autonomous production & `onset-cli` Skill integration
 
-Equip your external AI agent (Claude Code, Codex, Antigravity, etc.) with [`skills/onset-cli/SKILL.md`](skills/onset-cli/SKILL.md) (also shipped inside the `@onset-vibemotion/cli` npm package). In pure CLI mode, the agent aligns once up front (topic, canvas, visual style, voice) and runs end-to-end to `final.mp4` without mid-pipeline pauses:
+Equip your external AI agent (Claude Code, Codex, Antigravity, Grok, etc.) with [`skills/onset-cli/SKILL.md`](skills/onset-cli/SKILL.md) (also shipped inside the `@onset-vibemotion/cli` npm package). In pure CLI mode, the agent aligns once up front (topic, canvas, visual style, voice) and runs end-to-end to `final.mp4` without mid-pipeline pauses:
 
 ```bash
 # Install (choose one): npm / npx / GitHub Releases offline .tgz / source build

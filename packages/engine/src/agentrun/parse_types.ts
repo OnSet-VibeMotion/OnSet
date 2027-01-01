@@ -173,11 +173,11 @@ export function planFromTodos(input: unknown): PlanItem[] {
   return plan;
 }
 
-const RoutedOnsetToolPattern = /^(?:mcp__onset__|mcp_onset_|onset[._])?(?:tool_call|onset_call)$/;
+const RoutedOnsetToolPattern = /^(?:mcp__onset__|mcp_onset_|onset__|onset[._])?(?:tool_call|onset_call)$/;
 
 /**
  * 把经 tool_call / onset_call 路由调用的 onset 扩展工具拆回真实操作名 mcp__onset__<op> 与参数对象，
- * 保证全 9 家编排后端与内置制作人在客户端时间线、状态栏、中文动词与进度归类上 100% 透明一致。
+ * 保证全 10 家编排后端与内置制作人在客户端时间线、状态栏、中文动词与进度归类上 100% 透明一致。
  */
 export function unwrapOnsetToolCall(name: string, input: unknown): { tool: string; input: unknown } {
   if (!RoutedOnsetToolPattern.test(name)) return { tool: name, input };

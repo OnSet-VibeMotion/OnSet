@@ -1,5 +1,6 @@
-import { qoderBinary } from './tools';
+import { parseGrokModels } from './grok';
 import { CodexFastTier } from './options';
+import { qoderBinary } from './tools';
 
 /**
  * 各家工具能选哪些模型：客户端的模型下拉框用。列表来自工具自己（登录账号、配置的服务商决定能用什么），
@@ -61,6 +62,9 @@ export function modelListCommand(tool: string): string[] | null {
       return ['mcode', 'acp'];
     case 'agy':
       return ['agy', 'models'];
+    case 'grok':
+      // 没有 --format。`grok models` 打纯文本。
+      return ['grok', 'models'];
     case 'claude':
     case 'director':
       return null;
@@ -98,9 +102,13 @@ export function parseModelList(tool: string, stdout: string): ModelOption[] {
         if (typeof r.slug !== 'string' || r.slug === '') continue;
         if (r.visibility !== undefined && r.visibility !== 'list') continue;
         const levels = Array.isArray(r.supported_reasoning_levels)
-          ? r.supported_reasoning_levels.map((l) => (l && typeof l === 'object' ? (l as Record<string, unknown>).effort : undefined)).filter((e): e is string => typeof e === 'string' && /^[a-z]+$/.test(e))
+          ? r.supported_reasoning_levels
+              .map((l) => (l && typeof l === 'object' ? (l as Record<string, unknown>).effort : undefined))
+              .filter((e): e is string => typeof e === 'string' && /^[a-z]+$/.test(e))
           : [];
-        const tiers = Array.isArray(r.service_tiers) ? r.service_tiers.map((t) => (t && typeof t === 'object' ? (t as Record<string, unknown>).id : undefined)) : undefined;
+        const tiers = Array.isArray(r.service_tiers)
+          ? r.service_tiers.map((t) => (t && typeof t === 'object' ? (t as Record<string, unknown>).id : undefined))
+          : undefined;
         out.push({
           id: r.slug,
           label: typeof r.display_name === 'string' && r.display_name !== '' ? r.display_name : r.slug,
@@ -145,6 +153,8 @@ export function parseModelList(tool: string, stdout: string): ModelOption[] {
       );
     case 'agy':
       return parseAgyModels(stdout);
+    case 'grok':
+      return parseGrokModels(stdout);
     default:
       throw new Error(`未知工具：${tool}`);
   }
@@ -175,7 +185,13 @@ function parseAgyModels(stdout: string): ModelOption[] {
     const suffix = agyEffortSuffix.exec(id);
     const labelSuffix = agyLabelEffort.exec(label);
     if (suffix && labelSuffix) {
-      rows.push({ id, label, base: id.slice(0, -suffix[0].length), baseLabel: label.slice(0, -labelSuffix[0].length), effort: suffix[1]! });
+      rows.push({
+        id,
+        label,
+        base: id.slice(0, -suffix[0].length),
+        baseLabel: label.slice(0, -labelSuffix[0].length),
+        effort: suffix[1]!,
+      });
     } else {
       rows.push({ id, label, base: '', baseLabel: '', effort: '' });
     }

@@ -63,15 +63,32 @@ const effortLabels: Record<string, string> = {
 };
 
 function effort(values: string[], hint: string, extra: Partial<AgentOptionSpec> = {}): AgentOptionSpec {
-  return { key: 'effort', label: '推理强度', hint, kind: 'choice', choices: values.map((value) => ({ value, label: effortLabels[value] ?? value })), ...extra };
+  return {
+    key: 'effort',
+    label: '推理强度',
+    hint,
+    kind: 'choice',
+    choices: values.map((value) => ({ value, label: effortLabels[value] ?? value })),
+    ...extra,
+  };
 }
 
 function repairEffort(values: string[], extra: Partial<AgentOptionSpec> = {}): AgentOptionSpec {
-  return effort(values, '局部返修与修接缝的首次调用使用；留空沿用普通强度', { key: 'repair_effort', label: '局部返修推理强度', rendererOnly: true, ...extra });
+  return effort(values, '局部返修与修接缝的首次调用使用；留空沿用普通强度', {
+    key: 'repair_effort',
+    label: '局部返修推理强度',
+    rendererOnly: true,
+    ...extra,
+  });
 }
 
 function simpleEffort(values: string[], extra: Partial<AgentOptionSpec> = {}): AgentOptionSpec {
-  return effort(values, '简单镜头（短文字/标题卡等低复杂度镜头）自动降档使用；留空沿用普通强度', { key: 'simple_effort', label: '简单镜头推理强度', rendererOnly: true, ...extra });
+  return effort(values, '简单镜头（短文字/标题卡等低复杂度镜头）自动降档使用；留空沿用普通强度', {
+    key: 'simple_effort',
+    label: '简单镜头推理强度',
+    rendererOnly: true,
+    ...extra,
+  });
 }
 
 function fast(hint: string): AgentOptionSpec {
@@ -135,7 +152,9 @@ export function agentOptionSpecs(tool: string): AgentOptionSpec[] {
     case 'opencode': {
       const levels = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
       return [
-        effort(levels, '附在模型名后（provider/model#high），要先选模型；不是每个模型都有这些档位', { requiresModel: true }),
+        effort(levels, '附在模型名后（provider/model#high），要先选模型；不是每个模型都有这些档位', {
+          requiresModel: true,
+        }),
         repairEffort(levels, { requiresModel: true }),
         simpleEffort(levels, { requiresModel: true }),
       ];
@@ -158,6 +177,15 @@ export function agentOptionSpecs(tool: string): AgentOptionSpec[] {
         simpleEffort(levels, { perModel: true }),
       ];
     }
+    case 'grok': {
+      // grok 1.0.122：--reasoning-effort none|minimal|low|medium|high|xhigh|max。
+      const levels = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+      return [
+        effort(levels, '越高想得越久、越费额度；不选用 Grok 自己的默认'),
+        repairEffort(levels),
+        simpleEffort(levels),
+      ];
+    }
     case 'director': {
       const levels = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
       return [
@@ -165,9 +193,15 @@ export function agentOptionSpecs(tool: string): AgentOptionSpec[] {
         { ...repairEffort(levels), label: '局部返修思考强度' },
         { ...simpleEffort(levels), label: '简单镜头思考强度' },
         {
-          key: 'compact_at', label: '旧预览整理阈值', kind: 'number',
+          key: 'compact_at',
+          label: '旧预览整理阈值',
+          kind: 'number',
           hint: '超过阈值时移出较早的预览与检查附图（保留结论与路径）；留空默认开启（渲染 64K / 编排 96K），选关闭则停用，最小 32,000 Token',
-          presets: [{ value: '64000', label: '64K' }, { value: '96000', label: '96K' }, { value: 'off', label: '关闭' }],
+          presets: [
+            { value: '64000', label: '64K' },
+            { value: '96000', label: '96K' },
+            { value: 'off', label: '关闭' },
+          ],
         },
       ];
     }
@@ -236,7 +270,8 @@ export function validateAgentOptions(tool: string, text: string): string {
       case 'choice':
         // codex 的档位按模型变（新模型会多出新档位），只查写法。
         // codex、qoder 的档位按模型变（新模型会多出新档位），只查写法。
-        if (!spec.perModel && !spec.choices?.some((c) => c.value === value)) return `${spec.label}只能是 ${spec.choices?.map((c) => c.value).join(' ')}`;
+        if (!spec.perModel && !spec.choices?.some((c) => c.value === value))
+          return `${spec.label}只能是 ${spec.choices?.map((c) => c.value).join(' ')}`;
         if (!/^[a-z]+$/.test(value)) return `${spec.label}写法不对：${value}`;
         break;
     }
@@ -268,9 +303,14 @@ export function optionArgs(tool: string, options: AgentOptions): string[] {
     case 'mcode':
     case 'agy':
       return o.effort ? ['--effort', o.effort] : [];
+    case 'grok':
+      return o.effort ? ['--reasoning-effort', o.effort] : [];
     case 'qoder':
     case 'qoder-intl':
-      return [...(o.effort ? ['--reasoning-effort', o.effort] : []), ...(o.context ? ['--context-window', o.context] : [])];
+      return [
+        ...(o.effort ? ['--reasoning-effort', o.effort] : []),
+        ...(o.context ? ['--context-window', o.context] : []),
+      ];
     default:
       return [];
   }
@@ -298,7 +338,11 @@ export function claudeOptionSettings(options: AgentOptions): Record<string, unkn
  * 显式设置了阶段强度（repair_effort / simple_effort）时用阶段档位替换已有 #变体；
  * 未显式设置阶段强度时保留模型名里已有 #变体优先于普通 effort 的规则。
  */
-export function opencodeModel(model: string, options: AgentOptions, stage: 'full' | 'repair' | 'simple' = 'full'): string {
+export function opencodeModel(
+  model: string,
+  options: AgentOptions,
+  stage: 'full' | 'repair' | 'simple' = 'full',
+): string {
   if (model === '') return model;
   const o = effectiveOptions('opencode', options);
   const explicitStage = stage === 'repair' ? o.repair_effort : stage === 'simple' ? o.simple_effort : undefined;

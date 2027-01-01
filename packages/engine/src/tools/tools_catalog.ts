@@ -17,6 +17,7 @@ export const ValidTools: ReadonlySet<string> = new Set([
   'opencode',
   'mcode',
   'agy',
+  'grok',
   'director',
 ]);
 
@@ -32,6 +33,7 @@ export const ValidRenderers: ReadonlySet<string> = new Set([
   'opencode',
   'mcode',
   'agy',
+  'grok',
   'director',
 ]);
 
@@ -54,7 +56,7 @@ export const DirectorTool = DirectorToolName;
 
 /** 按 claude 系 stream-json 解析的工具：制作人照这个格式输出，见 director。 */
 export function claudeLikeStream(tool: string): boolean {
-  return tool === 'claude' || isQoder(tool) || tool === 'codebuddy' || tool === DirectorTool;
+  return tool === 'claude' || isQoder(tool) || tool === 'codebuddy' || tool === 'grok' || tool === DirectorTool;
 }
 
 /**
@@ -100,7 +102,7 @@ export function longSessionEnv(tool: string, env: Record<string, string | undefi
  * codex 与 opencode 不能，它们的 id 要从输出流的第一条事件里读。
  */
 export function presetSessionID(tool: string): boolean {
-  return tool === 'claude' || isQoder(tool) || tool === 'codebuddy';
+  return tool === 'claude' || isQoder(tool) || tool === 'codebuddy' || tool === 'grok';
 }
 
 export interface Invocation {
@@ -126,6 +128,7 @@ export function projectRulesFilename(tool: string): string {
     case 'opencode':
     case 'mcode':
     case 'agy':
+    case 'grok':
     case 'director':
       return 'AGENTS.md';
     case 'claude':
@@ -165,6 +168,7 @@ export function extractUserMessages(tool: string, line: string): string[] {
     case 'qoder':
     case 'qoder-intl':
     case 'codebuddy':
+    case 'grok':
     case 'director': {
       const content = asObject(event.message)?.content;
       if (event.type === 'assistant' && Array.isArray(content)) {

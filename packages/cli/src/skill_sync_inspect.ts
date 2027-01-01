@@ -5,6 +5,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
+/** xAI Grok CLI 的用户目录。技能同步到 ~/.grok/skills/onset-cli，且只在该目录已经存在时写入。 */
+export const GrokAgentHome = '.grok';
+
 export const SkillDirName = 'onset-cli';
 export const SkillFileName = 'SKILL.md';
 export const SkillSyncMarkerFile = '.onset-skill-sync.json';

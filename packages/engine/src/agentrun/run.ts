@@ -1,12 +1,38 @@
 import crypto from 'node:crypto';
+import { MissingToolError } from '../envutil';
+import { abortReason, DefaultGrace, ExitError as ProcessExitError, start } from '../procgroup';
+import {
+  type AgentOptions,
+  detectModel,
+  interactiveInvocation,
+  longSessionEnv,
+  type McpServer,
+  newUsage,
+  type OrchestratorAccess,
+  orchestratorInvocation,
+  type PermissionPrompt,
+  presetSessionID,
+  resolveAgentCommand,
+  type SessionTotal,
+  type Usage,
+  usageEmpty,
+} from '../tools';
 import { withWindowsInstructions } from '../windowsruntime';
-import { MissingToolError, lookPath as envLookPath } from '../envutil';
-import { DefaultGrace, ExitError as ProcessExitError, abortReason, start } from '../procgroup';
-import { detectModel, interactiveInvocation, longSessionEnv, type McpServer, newUsage, orchestratorInvocation, presetSessionID, usageEmpty, type OrchestratorAccess, type PermissionPrompt, type Usage, type AgentOptions, type SessionTotal } from '../tools';
 import { runACP } from './acp';
 import { runCodexApp } from './codexapp';
 import type { AskPermission } from './interactive';
-import { KindDone, KindSession, KindText, KindThinking, KindToolCall, KindToolResult, KindUsage, newParser, type Event, type PlanItem } from './parse';
+import {
+  type Event,
+  KindDone,
+  KindSession,
+  KindText,
+  KindThinking,
+  KindToolCall,
+  KindToolResult,
+  KindUsage,
+  newParser,
+  type PlanItem,
+} from './parse';
 
 /** 一次编排调用。 */
 export interface Spec {
@@ -176,13 +202,26 @@ function asError(err: unknown): Error {
  * signal 取消时整组终止，error 是取消原因（对应 ctx.Err()）。
  */
 export async function run(spec: Spec, emit: (event: Event) => void, signal?: AbortSignal): Promise<Outcome> {
-  if (process.platform === 'win32' && spec.toolsServer?.name === 'onset') spec = { ...spec, prompt: withWindowsInstructions(spec.prompt, 'orchestrator') };
+  if (process.platform === 'win32' && spec.toolsServer?.name === 'onset')
+    spec = { ...spec, prompt: withWindowsInstructions(spec.prompt, 'orchestrator') };
   if (spec.ask) {
     const base = spec.env ?? (process.env as Record<string, string>);
-    const inter = interactiveInvocation(spec.tool, { unsafe: spec.unsafe, access: spec.access, toolsServer: spec.toolsServer, model: spec.model, options: spec.options }, base);
+    const inter = interactiveInvocation(
+      spec.tool,
+      {
+        unsafe: spec.unsafe,
+        access: spec.access,
+        toolsServer: spec.toolsServer,
+        model: spec.model,
+        options: spec.options,
+      },
+      base,
+    );
     if (inter) {
       const env = { ...base, ...inter.env };
-      return inter.protocol === 'acp' ? runACP(spec, emit, signal, inter.argv, env) : runCodexApp(spec, emit, signal, inter.argv, env);
+      return inter.protocol === 'acp'
+        ? runACP(spec, emit, signal, inter.argv, env)
+        : runCodexApp(spec, emit, signal, inter.argv, env);
     }
   }
   let parser;
@@ -193,23 +232,33 @@ export async function run(spec: Spec, emit: (event: Event) => void, signal?: Abo
     parser = newParser(spec.tool);
     if (spec.resume && spec.plan) parser.seedPlan(spec.plan);
     if (spec.resume && spec.baseline !== undefined) parser.seedBaseline(spec.baseline);
-    ({ argv, stdin, env: extraEnv = {} } = orchestratorInvocation(spec.tool, {
-      workdir: spec.workdir,
-      prompt: spec.prompt,
-      unsafe: spec.unsafe,
-      sessionID: spec.sessionID,
-      resume: spec.resume,
-      access: spec.access,
-      permissionPrompt: spec.permissionPrompt,
-      toolsServer: spec.toolsServer,
-      model: spec.model,
-      options: spec.options,
-    }, spec.env ?? (process.env as Record<string, string>)));
+    ({
+      argv,
+      stdin,
+      env: extraEnv = {},
+    } = orchestratorInvocation(
+      spec.tool,
+      {
+        workdir: spec.workdir,
+        prompt: spec.prompt,
+        unsafe: spec.unsafe,
+        sessionID: spec.sessionID,
+        resume: spec.resume,
+        access: spec.access,
+        permissionPrompt: spec.permissionPrompt,
+        toolsServer: spec.toolsServer,
+        model: spec.model,
+        options: spec.options,
+      },
+      spec.env ?? (process.env as Record<string, string>),
+    ));
     if (spec.longSession) extraEnv = { ...longSessionEnv(spec.tool, spec.env ?? process.env), ...extraEnv };
   } catch (err) {
     return { result: emptyResult(), error: asError(err) };
   }
-  const lookPath = spec.lookPath ?? ((name: string) => envLookPath(name, (spec.env ?? process.env).PATH ?? ''));
+  const lookPath =
+    spec.lookPath ??
+    ((name: string) => resolveAgentCommand(name, (spec.env ?? process.env).PATH ?? '', spec.env ?? process.env));
   let binary: string;
   try {
     binary = lookPath(argv[0]);
@@ -223,7 +272,10 @@ export async function run(spec: Spec, emit: (event: Event) => void, signal?: Abo
       argv.slice(1),
       {
         cwd: spec.workdir || undefined,
-        env: Object.keys(extraEnv).length > 0 ? { ...(spec.env ?? (process.env as Record<string, string>)), ...extraEnv } : spec.env,
+        env:
+          Object.keys(extraEnv).length > 0
+            ? { ...(spec.env ?? (process.env as Record<string, string>)), ...extraEnv }
+            : spec.env,
         stdio: [stdin !== '' ? 'pipe' : 'ignore', 'pipe', 'pipe'],
         signal,
       },
@@ -255,7 +307,12 @@ export async function run(spec: Spec, emit: (event: Event) => void, signal?: Abo
     spec.raw?.write(line + '\n');
     if (result.model === '') result.model = detectModel(spec.tool, line);
     for (const event of parser.parse(line)) {
-      if (event.kind === KindText || event.kind === KindThinking || event.kind === KindToolCall || event.kind === KindToolResult) {
+      if (
+        event.kind === KindText ||
+        event.kind === KindThinking ||
+        event.kind === KindToolCall ||
+        event.kind === KindToolResult
+      ) {
         result.produced = true;
       }
       emit(event);

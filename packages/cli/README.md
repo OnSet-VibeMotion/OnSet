@@ -85,11 +85,11 @@ cp production/audio/candidate.mp4 .final.mp4.tmp && mv .final.mp4.tmp final.mp4
 onset validate video final.mp4 --audio --check-frame-zero --json
 ```
 
-This package bundles the full built-in `assets/` and the `onset-cli` Agent Skill runbook at `skills/onset-cli/SKILL.md` (for Claude Code, Codex, Antigravity, OpenCode, and other external AI agents).
+This package bundles the full built-in `assets/` and the `onset-cli` Agent Skill runbook at `skills/onset-cli/SKILL.md` (for Claude Code, Codex, Antigravity, OpenCode, Grok, and other external AI agents).
 
 ## MCP Tool Server (`tools-mcp`)
 
-Attach OnSet as a stdio MCP server in Claude Code, Codex, Antigravity, OpenCode, or other MCP-compatible agents:
+Attach OnSet as a stdio MCP server in Claude Code, Codex, Antigravity, OpenCode, Grok, or other MCP-compatible agents:
 
 ```json
 {

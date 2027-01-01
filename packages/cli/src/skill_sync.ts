@@ -1,6 +1,6 @@
 /**
  * 跨 Agent 的 onset-cli Skill 自动同步工具。
- * 检测本机已存在的 Agent 目录（~/.codex、~/.claude、~/.gemini、~/.agents），
+ * 检测本机已存在的 Agent 目录（~/.codex、~/.claude、~/.gemini、~/.agents、~/.grok），
  * 将 <agent-dir>/skills/onset-cli 维护为指向当前 @onset-vibemotion/cli 内置 skills/onset-cli 的受管软链（Windows 或权限受限自动回退受管副本）。
  */
 import fs from 'node:fs';
@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   copySkillDir,
+  GrokAgentHome,
   inspectSkillTarget,
   isSkillSourceDir,
   SkillDirName,
@@ -24,7 +25,7 @@ import {
 export type { SkillLinkKind, SkillSyncMarker, SkillSyncMode, SkillSyncStatus, SkillSyncTargetResult };
 export { SkillDirName, SkillFileName, SkillSyncMarkerFile };
 
-export const DefaultAgentHomes = ['.codex', '.claude', '.gemini', '.agents'] as const;
+export const DefaultAgentHomes = ['.codex', '.claude', '.gemini', '.agents', GrokAgentHome] as const;
 export const SkillSyncHomeEnv = 'ONSET_SKILL_SYNC_HOME';
 export const SkillSyncSourceEnv = 'ONSET_SKILL_SYNC_SOURCE';
 export const SkillSyncAgentsEnv = 'ONSET_SKILL_SYNC_AGENTS';

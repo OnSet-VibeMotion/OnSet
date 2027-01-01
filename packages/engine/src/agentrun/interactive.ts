@@ -5,10 +5,19 @@
  * 只在客户端里、安全模式下用：那里有人能回答审批。onset run（终端）与 --unsafe 仍走一次性的
  * exec / stream-json，见 run.ts。
  */
-import { MissingToolError, lookPath as envLookPath } from '../envutil';
-import { DefaultGrace, ExitError as ProcessExitError, abortReason, killTree, start } from '../procgroup';
-import { newUsage, usageEmpty } from '../tools';
-import { KindDone, KindSession, KindText, KindThinking, KindToolCall, KindToolResult, KindUsage, type Event } from './parse';
+import { MissingToolError } from '../envutil';
+import { abortReason, DefaultGrace, killTree, ExitError as ProcessExitError, start } from '../procgroup';
+import { newUsage, resolveAgentCommand, usageEmpty } from '../tools';
+import {
+  type Event,
+  KindDone,
+  KindSession,
+  KindText,
+  KindThinking,
+  KindToolCall,
+  KindToolResult,
+  KindUsage,
+} from './parse';
 import { RPCPeer } from './rpc';
 import type { Outcome, Result, Spec } from './run';
 import { ExitError, TailBuffer } from './run';
@@ -62,8 +71,17 @@ export async function runInteractive(
   env: Record<string, string> | undefined,
   drive: (ctx: DriveContext) => Promise<void>,
 ): Promise<Outcome> {
-  const empty: Result = { sessionID: '', usage: newUsage(), model: '', exitCode: 0, started: false, produced: false, stderr: '' };
-  const lookPath = spec.lookPath ?? ((name: string) => envLookPath(name, (env ?? process.env).PATH ?? ''));
+  const empty: Result = {
+    sessionID: '',
+    usage: newUsage(),
+    model: '',
+    exitCode: 0,
+    started: false,
+    produced: false,
+    stderr: '',
+  };
+  const lookPath =
+    spec.lookPath ?? ((name: string) => resolveAgentCommand(name, (env ?? process.env).PATH ?? '', env ?? process.env));
   let binary: string;
   try {
     binary = lookPath(argv[0]);
@@ -72,7 +90,12 @@ export async function runInteractive(
   }
   let started;
   try {
-    started = await start(binary, argv.slice(1), { cwd: spec.workdir || undefined, env, stdio: ['pipe', 'pipe', 'pipe'], signal }, DefaultGrace);
+    started = await start(
+      binary,
+      argv.slice(1),
+      { cwd: spec.workdir || undefined, env, stdio: ['pipe', 'pipe', 'pipe'], signal },
+      DefaultGrace,
+    );
   } catch (err) {
     const cause = err instanceof Error ? err : new Error(String(err));
     return { result: empty, error: new Error(`启动编排工具：${cause.message}`, { cause }) };
@@ -81,7 +104,10 @@ export async function runInteractive(
   const result: Result = { ...empty, started: true };
   const stderr = new TailBuffer(stderrTail);
   child.stderr!.on('data', (chunk: Buffer) => stderr.write(chunk));
-  const peer = new RPCPeer(child.stdin!, spec.raw ? (dir, line) => spec.raw!.write((dir === 'out' ? '> ' : '') + line + '\n') : undefined);
+  const peer = new RPCPeer(
+    child.stdin!,
+    spec.raw ? (dir, line) => spec.raw!.write((dir === 'out' ? '> ' : '') + line + '\n') : undefined,
+  );
   let pending = '';
   child.stdout!.setEncoding('utf8');
   child.stdout!.on('data', (chunk: string) => {
@@ -109,11 +135,20 @@ export async function runInteractive(
 
   const wrappedEmit = (event: Event) => {
     if (event.kind === KindSession) result.sessionID = event.session_id ?? result.sessionID;
-    if (event.kind === KindText || event.kind === KindThinking || event.kind === KindToolCall || event.kind === KindToolResult) result.produced = true;
+    if (
+      event.kind === KindText ||
+      event.kind === KindThinking ||
+      event.kind === KindToolCall ||
+      event.kind === KindToolResult
+    )
+      result.produced = true;
     emit(event);
   };
   const decide = async (toolName: string, input: unknown): Promise<PermissionAnswer> => {
-    const command = toolName === 'Bash' && input && typeof input === 'object' ? String((input as { command?: unknown }).command ?? '') : '';
+    const command =
+      toolName === 'Bash' && input && typeof input === 'object'
+        ? String((input as { command?: unknown }).command ?? '')
+        : '';
     if (command !== '' && commandAllowed(command, spec.access?.commands ?? [])) return { decision: 'allow' };
     if (!spec.ask) return { decision: 'deny', message: '安全模式下不能运行这条命令，也没有人能批准它。' };
     return spec.ask(toolName, input);

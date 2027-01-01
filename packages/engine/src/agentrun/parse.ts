@@ -7,6 +7,7 @@
 import { accumulateUsage, newUsage, type SessionTotal, type Usage, ValidTools } from '../tools';
 import { BackgroundTasks, CompactionStatus, parseClaudeLike, TaskBoard } from './parse_claude';
 import { parseCodex } from './parse_codex';
+import { parseGrok } from './parse_grok';
 import { normalizeAgyTool, parseAgy, parseMcode, parseOpencode } from './parse_other';
 import {
   type BackgroundTask,
@@ -122,6 +123,14 @@ export class Parser {
       case 'agy':
         events = parseAgy(e, this.agyText, this.agyCalls);
         break;
+      case 'grok': {
+        events = parseGrok(e, this.tasks);
+        const background = this.backgroundTasks.parse(e);
+        if (background) events.push(background);
+        const compact = this.compaction.parse(e);
+        if (compact) events.push(compact);
+        break;
+      }
       default: {
         events = parseClaudeLike(e, this.tasks);
         const background = this.backgroundTasks.parse(e);

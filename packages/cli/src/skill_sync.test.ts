@@ -37,6 +37,7 @@ describe('cross-agent onset-cli skill sync', () => {
     const check1 = syncOnsetSkill({ sourceDir: srcV1, homeDir: home, checkOnly: true, cliVersion: '2.19.2' });
     expect(check1.summary).toMatchObject({ total: 2, missing: 1, unmanaged: 1, updated: 0, in_sync: 0 });
     expect(fs.existsSync(path.join(home, '.gemini'))).toBe(false);
+    expect(fs.existsSync(path.join(home, '.grok'))).toBe(false);
 
     // 2. Sync installs symlink for .codex, leaves unmanaged .claude untouched, preserves unrelated skill
     const synced1 = syncOnsetSkill({ sourceDir: srcV1, homeDir: home, cliVersion: '2.19.2' });
@@ -146,5 +147,18 @@ describe('cross-agent onset-cli skill sync', () => {
     // Exact +0 B MCP Core delta guard
     const tools = describeTools('orchestrator');
     expect(tools.map((t) => t.name)).not.toContain('skill_sync');
+  });
+
+  it('syncs onset-cli into an existing ~/.grok and does not create the directory', () => {
+    const root = tempDir();
+    const home = path.join(root, 'home');
+    const src = makeFakeSkillSource(path.join(root, 'pkg'), '# onset-cli grok\n');
+    fs.mkdirSync(path.join(home, '.grok'), { recursive: true });
+    const synced = syncOnsetSkill({ sourceDir: src, homeDir: home, cliVersion: '2.19.4' });
+    expect(synced.summary).toMatchObject({ total: 1, updated: 1 });
+    const target = path.join(home, '.grok', 'skills', 'onset-cli');
+    expect(fs.lstatSync(target).isSymbolicLink()).toBe(true);
+    expect(fs.realpathSync(target)).toBe(fs.realpathSync(src));
+    expect(fs.existsSync(path.join(home, '.codex'))).toBe(false);
   });
 });

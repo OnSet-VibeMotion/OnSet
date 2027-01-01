@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { envMap } from '../envutil';
-import { stageAgyMcp, stageMcodeMcp } from '../scene';
+import { stageAgyMcp, stageGrokMcp, stageMcodeMcp } from '../scene';
 import { onsetToolsServer, rendererEnv, rendererInvocation } from '../tools';
 import { KindError, KindText, KindToolCall, newSessionID, run } from './index';
 
@@ -148,7 +148,9 @@ describe('RealToolsMCP', () => {
           ? stageAgyMcp(project, access.toolsServer)
           : tool === 'mcode'
             ? stageMcodeMcp(project, access.toolsServer)
-            : () => {};
+            : tool === 'grok'
+              ? stageGrokMcp(project, access.toolsServer)
+              : () => {};
       let ran;
       try {
         ran = spawnSync(argv[0], argv.slice(1), {

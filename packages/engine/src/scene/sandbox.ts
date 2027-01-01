@@ -111,7 +111,9 @@ export function sandboxProfile(p: SandboxPaths): string {
     ...(home ? homeConfigFiles.map((f) => path.join(home, f)) : []),
   ]);
   // 家目录根上的状态文件按前缀放行（~/.claude.json 写的时候先写 ~/.claude.json.tmp.… 再改名）。
-  const stateFiles = (p.toolStateFiles ?? []).filter((f) => f !== '').map((f) => `  (regex #"^${regexQuote(path.join(home || path.dirname(f), path.basename(f)))}")`);
+  const stateFiles = (p.toolStateFiles ?? [])
+    .filter((f) => f !== '')
+    .map((f) => `  (regex #"^${regexQuote(path.join(home || path.dirname(f), path.basename(f)))}")`);
   const secrets = unique([data ? path.join(data, 'agent') : '', p.env.ONSET_AGENT_DIR ?? '']);
   const lines = [
     '(version 1)',
@@ -123,21 +125,38 @@ export function sandboxProfile(p: SandboxPaths): string {
     '  (regex #"^/dev/"))',
   ];
   if (home) {
-    lines.push(`(deny file-read-data (subpath ${quote(home)}))`, '(allow file-read-data', ...readable.map((d) => `  (subpath ${quote(d)})`), ...stateFiles, ')');
+    lines.push(
+      `(deny file-read-data (subpath ${quote(home)}))`,
+      '(allow file-read-data',
+      ...readable.map((d) => `  (subpath ${quote(d)})`),
+      ...stateFiles,
+      ')',
+    );
   }
   // 渲染工具的用户级技能、插件与全局配置：同时禁止读写，既不进入技能列表，也防止渲染器篡改 hooks.json / mcp_config.json。
   const hidden = unique(p.hiddenDirs ?? []);
-  if (hidden.length > 0) lines.push('(deny file-read-data file-write*', ...hidden.map((d) => `  (subpath ${quote(d)})`), ')');
+  if (hidden.length > 0)
+    lines.push('(deny file-read-data file-write*', ...hidden.map((d) => `  (subpath ${quote(d)})`), ')');
   if (p.isolatedProject) {
     // 即使项目位于可写的临时目录、工具目录里，也要最后收紧；真实路径同时挡住绕向其他选手的软链接。
     lines.push(`(deny file-read-data file-write* (subpath ${quote(real(p.projectRoot))}))`);
-    lines.push('(allow file-read-data', ...unique([p.sceneDir, ...p.isolatedProject.readDirs]).map(d => `  (subpath ${quote(d)})`),
-      ...unique(p.isolatedProject.readFiles).map(f => `  (literal ${quote(f)})`), ')');
+    lines.push(
+      '(allow file-read-data',
+      ...unique([p.sceneDir, ...p.isolatedProject.readDirs]).map((d) => `  (subpath ${quote(d)})`),
+      ...unique(p.isolatedProject.readFiles).map((f) => `  (literal ${quote(f)})`),
+      ')',
+    );
     lines.push(`(allow file-write* (subpath ${quote(real(p.sceneDir))}))`);
   }
   // 凭据最后收回。读要写成 file-read-data：Seatbelt 里同一路径上更具体的操作压过 file-read*，
   // 写成 file-read* 的话前面放开项目目录的 allow file-read-data 照样让 .env 读得到（实测）。
-  lines.push('(deny file-read-data file-write*', '  (regex #"/\\.env$")', '  (regex #"/\\.env\\.[^/]*$")', ...secrets.map((d) => `  (subpath ${quote(d)})`), ')');
+  lines.push(
+    '(deny file-read-data file-write*',
+    '  (regex #"/\\.env$")',
+    '  (regex #"/\\.env\\.[^/]*$")',
+    ...secrets.map((d) => `  (subpath ${quote(d)})`),
+    ')',
+  );
   return lines.join('\n') + '\n';
 }
 
@@ -158,25 +177,46 @@ export function rendererHome(tool: string, home: string): RendererHome {
   const agents = h('.agents', 'skills');
   switch (tool) {
     case 'claude':
-      return { state: [h('.claude')], files: [h('.claude.json')], hidden: [h('.claude', 'skills'), h('.claude', 'plugins'), agents] };
+      return {
+        state: [h('.claude')],
+        files: [h('.claude.json')],
+        hidden: [h('.claude', 'skills'), h('.claude', 'plugins'), agents],
+      };
     case 'codex':
       return { state: [h('.codex')], files: [], hidden: [h('.codex', 'skills'), h('.codex', 'plugins'), agents] };
     case 'codebuddy':
-      return { state: [h('.codebuddy')], files: [h('.codebuddy.json')], hidden: [h('.codebuddy', 'skills'), h('.codebuddy', 'plugins'), agents] };
+      return {
+        state: [h('.codebuddy')],
+        files: [h('.codebuddy.json')],
+        hidden: [h('.codebuddy', 'skills'), h('.codebuddy', 'plugins'), agents],
+      };
     case 'opencode':
       return {
-        state: [h('.local', 'share', 'opencode'), h('.local', 'state', 'opencode'), h('.cache', 'opencode'), h('.config', 'opencode')],
+        state: [
+          h('.local', 'share', 'opencode'),
+          h('.local', 'state', 'opencode'),
+          h('.cache', 'opencode'),
+          h('.config', 'opencode'),
+        ],
         files: [],
         hidden: [h('.config', 'opencode', 'skills'), h('.config', 'opencode', 'skill'), h('.claude', 'skills'), agents],
       };
     // mcode 的数据目录 ~/.minimax 放登录态、会话、sqlite 与后台任务日志，要写；用户级技能与插件藏起来，.builtin-skills 是它自带的，
     // 照常可读。启动时对数据目录本身加锁（同级的 ~/.minimax.lock），写不了就报 agent_name_conflict_migration_failed:lock（0.6.12 实测）。
     case 'mcode':
-      return { state: [h('.minimax')], files: [h('.minimax.lock')], hidden: [h('.minimax', 'skills'), h('.minimax', 'plugins'), agents] };
+      return {
+        state: [h('.minimax')],
+        files: [h('.minimax.lock')],
+        hidden: [h('.minimax', 'skills'), h('.minimax', 'plugins'), agents],
+      };
     // 国内版的状态在 ~/.qoder-cn，国际版在 ~/.qoder；两版共用 .qoder/skills 的写法，两边都放行、都藏技能。
     case 'qoder':
     case 'qoder-intl':
-      return { state: [h('.qoder-cn'), h('.qoder')], files: [], hidden: [h('.qoder-cn', 'skills'), h('.qoder', 'skills'), agents] };
+      return {
+        state: [h('.qoder-cn'), h('.qoder')],
+        files: [],
+        hidden: [h('.qoder-cn', 'skills'), h('.qoder', 'skills'), agents],
+      };
     // Antigravity CLI（agy，1.5.13 实测）：状态、会话、日志与 MCP schema 缓存在 ~/.gemini/antigravity-cli，
     // 全局配置与默认项目注册在 ~/.gemini/config（启动会话会原子写 ~/.gemini/config/projects/default-cli-project.json.*.tmp）；
     // 隐藏用户级技能、插件、全局 mcp_config.json 与 hooks.json，避免渲染器带上用户的个人 MCP、hooks 与技能。
@@ -193,6 +233,9 @@ export function rendererHome(tool: string, home: string): RendererHome {
           agents,
         ],
       };
+    // grok 的登录态与会话在 ~/.grok（auth.json 要能读）。用户级技能藏起来，镜头技能由 stageRendererSkills 链进镜头目录。
+    case 'grok':
+      return { state: [h('.grok')], files: [], hidden: [h('.grok', 'skills'), agents] };
     default:
       return { state: [], files: [], hidden: [] };
   }

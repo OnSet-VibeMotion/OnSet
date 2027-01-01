@@ -3,13 +3,21 @@
  * agentChoice 的校验、sessionConfig 与 overrideAgents 在 sessions.ts（会话与任务都要用，放一处免得循环导入）。
  */
 import * as agentrun from '../agentrun';
-import * as director from '../director';
 import * as config from '../config';
+import * as director from '../director';
 import { envMap, lookPath } from '../envutil';
 import * as procgroup from '../procgroup';
 import * as tools from '../tools';
 import { DecodeError, decodeJSON, fieldString, goMap, methodNotAllowed, writeError, writeJSON } from './http';
-import { emit, kindNotice, sessionMetaJSON, updateMeta, validateChoice, type AgentChoice, type Session } from './sessions';
+import {
+  type AgentChoice,
+  emit,
+  kindNotice,
+  type Session,
+  sessionMetaJSON,
+  updateMeta,
+  validateChoice,
+} from './sessions';
 import type { Server } from './studio';
 
 /**
@@ -19,12 +27,17 @@ import type { Server } from './studio';
 export const agentOrder: readonly { id: string; label: string; installURL: string }[] = [
   { id: 'claude', label: 'Claude Code', installURL: 'https://code.claude.com/docs/en/setup' },
   { id: 'codex', label: 'Codex', installURL: 'https://developers.openai.com/codex/cli' },
-  { id: 'qoder', label: 'Qoder（国内版）', installURL: 'https://help.aliyun.com/zh/lingma/qoder-cli-cn-get-started-quickly' },
+  {
+    id: 'qoder',
+    label: 'Qoder（国内版）',
+    installURL: 'https://help.aliyun.com/zh/lingma/qoder-cli-cn-get-started-quickly',
+  },
   { id: 'qoder-intl', label: 'Qoder（国际版）', installURL: 'https://docs.qoder.com/cli/quick-start' },
   { id: 'codebuddy', label: 'CodeBuddy', installURL: 'https://www.codebuddy.cn/docs/cli/installation' },
   { id: 'opencode', label: 'OpenCode', installURL: 'https://opencode.ai/docs/' },
   { id: 'mcode', label: 'MiniMax Code', installURL: 'https://www.npmjs.com/package/@minimax-ai/code' },
   { id: 'agy', label: 'Antigravity', installURL: 'https://antigravity.google/docs/getting-started' },
+  { id: 'grok', label: 'Grok', installURL: 'https://x.ai/cli' },
   { id: 'director', label: '制作人', installURL: '' },
 ];
 
@@ -65,28 +78,50 @@ interface AgentInfo {
 /** executable 从调用矩阵取工具的命令名，不在这里另写一份。 */
 export function executable(tool: string): string {
   try {
-    const { argv } = tools.orchestratorInvocation(tool, { workdir: '.', prompt: '-', sessionID: agentrun.newSessionID(tool) });
+    const { argv } = tools.orchestratorInvocation(tool, {
+      workdir: '.',
+      prompt: '-',
+      sessionID: agentrun.newSessionID(tool),
+    });
     return argv.length > 0 ? argv[0] : tool;
   } catch {
     return tool;
   }
 }
 
-/** agentsAPI 列出五家工具在本机是否装好，以及项目配置里的默认选择。 */
+/** agentsAPI 列出各家工具在本机是否装好，以及项目配置里的默认选择。 */
 export function agentsAPI(s: Server, request: Request): Response {
   if (request.method !== 'GET') return methodNotAllowed('GET');
-  const pathValue = envMap().PATH ?? '';
+  const env = envMap();
+  const pathValue = env.PATH ?? '';
   const agents: AgentInfo[] = agentOrder.map((a) => {
     const renderer = tools.ValidRenderers.has(a.id);
     if (a.id === director.Tool) {
       // 制作人随客户端下发，不用装；「装好」指配了一套在用的模型服务。
-      const ready = director.hasService(director.defaultDir(envMap()));
-      return { id: a.id, label: a.label, command: 'onset studio agent', installed: ready, renderer, option_specs: tools.agentOptionSpecs(a.id), ...(ready ? {} : { hint: '先在设置里配置一个模型服务' }) };
+      const ready = director.hasService(director.defaultDir(env));
+      return {
+        id: a.id,
+        label: a.label,
+        command: 'onset studio agent',
+        installed: ready,
+        renderer,
+        option_specs: tools.agentOptionSpecs(a.id),
+        ...(ready ? {} : { hint: '先在设置里配置一个模型服务' }),
+      };
     }
-    const info: AgentInfo = { id: a.id, label: a.label, command: executable(a.id), installed: false, renderer, install_url: a.installURL, option_specs: tools.agentOptionSpecs(a.id) };
+    const info: AgentInfo = {
+      id: a.id,
+      label: a.label,
+      command: executable(a.id),
+      installed: false,
+      renderer,
+      install_url: a.installURL,
+      option_specs: tools.agentOptionSpecs(a.id),
+    };
     try {
-      info.path = lookPath(info.command, pathValue);
+      info.path = a.id === 'grok' ? tools.resolveGrokBinary(pathValue, env) : lookPath(info.command, pathValue);
       info.installed = true;
+      if (a.id === 'grok' && !tools.grokAuthenticated(env)) info.hint = tools.GrokAuthHint;
     } catch {
       // 没装。
     }
@@ -94,7 +129,16 @@ export function agentsAPI(s: Server, request: Request): Response {
   });
   // 不看项目时的渲染工具（环境变量 > 全局设置 > 默认）：新建的项目跟着它，首页与首次引导据此判断渲染工具装没装。
   const globalRenderer = config.describeSettings('', envMap()).find((r) => r.key === 'RENDERER')?.effective ?? '';
-  const result: Record<string, unknown> = { agents, orchestrator: '', renderer: '', orchestrator_model: '', renderer_model: '', orchestrator_options: '', renderer_options: '', global_renderer: globalRenderer };
+  const result: Record<string, unknown> = {
+    agents,
+    orchestrator: '',
+    renderer: '',
+    orchestrator_model: '',
+    renderer_model: '',
+    orchestrator_options: '',
+    renderer_options: '',
+    global_renderer: globalRenderer,
+  };
   try {
     const p = s.currentProject();
     try {
@@ -129,7 +173,11 @@ export async function switchSessionAgents(request: Request, sess: Session): Prom
   }
   try {
     const cfg = config.load(sess.project, null);
-    validateChoice({ ...choice, tool: choice.tool || sess.meta.tool || cfg.orchestrator, renderer: choice.renderer || sess.meta.renderer || cfg.renderer });
+    validateChoice({
+      ...choice,
+      tool: choice.tool || sess.meta.tool || cfg.orchestrator,
+      renderer: choice.renderer || sess.meta.renderer || cfg.renderer,
+    });
   } catch (err) {
     return writeError(400, 'invalid_agent', (err as Error).message);
   }
@@ -153,11 +201,20 @@ export async function switchSessionAgents(request: Request, sess: Session): Prom
     else if (rendererSwitched) meta.renderer_options = undefined;
     if (switched) meta.cli_session_id = undefined;
   });
-  if (switched) emit(sess, '', { kind: kindNotice, text: '对话改用 ' + choice.tool + '，下一轮会带上之前的对话记录开新会话' });
+  if (switched)
+    emit(sess, '', { kind: kindNotice, text: '对话改用 ' + choice.tool + '，下一轮会带上之前的对话记录开新会话' });
   // 同一家工具换模型：CLI 会话照样续接，续接时带上新模型（各家的 --model / -c model 对 resume 同样生效）。
-  else if (modelChanged) emit(sess, '', { kind: kindNotice, text: choice.model ? '编排模型改为 ' + choice.model + '，下一轮起生效' : '编排模型改为跟随设置，下一轮起生效' });
+  else if (modelChanged)
+    emit(sess, '', {
+      kind: kindNotice,
+      text: choice.model ? '编排模型改为 ' + choice.model + '，下一轮起生效' : '编排模型改为跟随设置，下一轮起生效',
+    });
   // 选项同理：codex、claude 续接时带上新的推理强度与快速模式照样生效。
-  else if (optionsChanged) emit(sess, '', { kind: kindNotice, text: choice.options ? '编排选项改为 ' + choice.options + '，下一轮起生效' : '编排选项改为跟随设置，下一轮起生效' });
+  else if (optionsChanged)
+    emit(sess, '', {
+      kind: kindNotice,
+      text: choice.options ? '编排选项改为 ' + choice.options + '，下一轮起生效' : '编排选项改为跟随设置，下一轮起生效',
+    });
   return writeJSON(200, sessionMetaJSON(sess.meta));
 }
 
@@ -171,7 +228,11 @@ const modelListTimeout = 30_000;
 /** 跑 argv 收 stdout；超时、非零退出照样返回已收到的输出（codebuddy --help 之类的命令退出码不可靠）。 */
 async function captureOutput(binary: string, args: string[], env: Record<string, string>): Promise<string> {
   const chunks: Buffer[] = [];
-  const started = await procgroup.start(binary, args, { env, stdio: ['ignore', 'pipe', 'ignore'], signal: AbortSignal.timeout(modelListTimeout) });
+  const started = await procgroup.start(binary, args, {
+    env,
+    stdio: ['ignore', 'pipe', 'ignore'],
+    signal: AbortSignal.timeout(modelListTimeout),
+  });
   started.child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk));
   try {
     await started.wait();
@@ -192,7 +253,8 @@ export async function agentModelsAPI(request: Request, rest: string): Promise<Re
   const tool = match[1]!;
   const refresh = new URL(request.url).searchParams.get('refresh') === '1';
   const cached = modelCache.get(tool);
-  if (cached && !refresh && Date.now() - cached.at < modelCacheTTL) return writeJSON(200, goMap({ tool, models: cached.models }));
+  if (cached && !refresh && Date.now() - cached.at < modelCacheTTL)
+    return writeJSON(200, goMap({ tool, models: cached.models }));
   const argv = tools.modelListCommand(tool);
   let models: tools.ModelOption[];
   if (tool === director.Tool) {
@@ -201,11 +263,19 @@ export async function agentModelsAPI(request: Request, rest: string): Promise<Re
     if (!service) return writeJSON(200, goMap({ tool, models: [], error: '还没有配置模型服务' }));
     const key = [service.id, service.base_url, service.model].join('|');
     const hit = directorModelCache.get(key);
-    if (hit && !refresh && Date.now() - hit.at < modelCacheTTL) return writeJSON(200, goMap({ tool, models: hit.models }));
+    if (hit && !refresh && Date.now() - hit.at < modelCacheTTL)
+      return writeJSON(200, goMap({ tool, models: hit.models }));
     try {
       models = (await director.listServiceModels(service)).map((id) => ({ id, label: id }));
     } catch (err) {
-      return writeJSON(200, goMap({ tool, models: [], error: '没能从模型服务读出模型列表：' + (err as Error).message + '，可以直接填模型名' }));
+      return writeJSON(
+        200,
+        goMap({
+          tool,
+          models: [],
+          error: '没能从模型服务读出模型列表：' + (err as Error).message + '，可以直接填模型名',
+        }),
+      );
     }
     directorModelCache.set(key, { at: Date.now(), models });
     return writeJSON(200, goMap({ tool, models }));
@@ -226,7 +296,15 @@ export async function agentModelsAPI(request: Request, rest: string): Promise<Re
       models = await tools.fetchQoderModels(tool, binary, env);
     } catch (err) {
       models = tools.parseModelList(tool, await captureOutput(binary, argv.slice(1), env).catch(() => ''));
-      if (models.length === 0) return writeJSON(200, goMap({ tool, models: [], error: '没能从 ' + argv[0] + ' 读出模型列表（' + (err as Error).message + '），可以直接填模型名' }));
+      if (models.length === 0)
+        return writeJSON(
+          200,
+          goMap({
+            tool,
+            models: [],
+            error: '没能从 ' + argv[0] + ' 读出模型列表（' + (err as Error).message + '），可以直接填模型名',
+          }),
+        );
     }
   } else if (tool === 'mcode') {
     // mcode 的模型表只在 ACP 会话选项里给，见 tools/mcodemodels.ts。
@@ -240,23 +318,41 @@ export async function agentModelsAPI(request: Request, rest: string): Promise<Re
     try {
       models = await tools.fetchMcodeModels(binary, env);
     } catch (err) {
-      return writeJSON(200, goMap({ tool, models: [], error: '没能从 mcode 读出模型列表（' + (err as Error).message + '），可以直接填「服务商/模型」' }));
+      return writeJSON(
+        200,
+        goMap({
+          tool,
+          models: [],
+          error: '没能从 mcode 读出模型列表（' + (err as Error).message + '），可以直接填「服务商/模型」',
+        }),
+      );
     }
-    if (models.length === 0) return writeJSON(200, goMap({ tool, models: [], error: '没能从 mcode 读出模型列表，可以直接填「服务商/模型」' }));
+    if (models.length === 0)
+      return writeJSON(200, goMap({ tool, models: [], error: '没能从 mcode 读出模型列表，可以直接填「服务商/模型」' }));
   } else {
     const env = envMap() as Record<string, string>;
-    let binary: string;
+    let binary = '';
     try {
-      binary = lookPath(argv[0]!, env.PATH ?? '');
+      binary = tool === 'grok' ? tools.resolveGrokBinary(env.PATH ?? '', env) : lookPath(argv[0]!, env.PATH ?? '');
     } catch {
-      return writeJSON(200, goMap({ tool, models: [], error: `找不到 ${argv[0]}，可以直接填模型名` }));
+      if (tool !== 'grok')
+        return writeJSON(200, goMap({ tool, models: [], error: `找不到 ${argv[0]}，可以直接填模型名` }));
     }
     try {
-      models = tools.parseModelList(tool, await captureOutput(binary, argv.slice(1), env));
+      models =
+        binary === ''
+          ? tools.parseModelList(tool, '')
+          : tools.parseModelList(tool, await captureOutput(binary, argv.slice(1), env));
     } catch (err) {
-      return writeJSON(200, goMap({ tool, models: [], error: '没能列出模型：' + (err as Error).message }));
+      if (tool !== 'grok')
+        return writeJSON(200, goMap({ tool, models: [], error: '没能列出模型：' + (err as Error).message }));
+      models = tools.parseModelList(tool, '');
     }
-    if (models.length === 0) return writeJSON(200, goMap({ tool, models: [], error: '没能从 ' + argv.join(' ') + ' 读出模型列表，可以直接填模型名' }));
+    if (models.length === 0)
+      return writeJSON(
+        200,
+        goMap({ tool, models: [], error: '没能从 ' + argv.join(' ') + ' 读出模型列表，可以直接填模型名' }),
+      );
   }
   modelCache.set(tool, { at: Date.now(), models });
   return writeJSON(200, goMap({ tool, models }));

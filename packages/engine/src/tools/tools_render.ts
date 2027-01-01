@@ -10,6 +10,7 @@ import {
 } from '../director';
 import { onsetCommand } from '../envutil';
 import { marshal } from '../gojson';
+import { grokHeadlessArgv } from './grok';
 import {
   type AgentOptions,
   claudeOptionSettings,
@@ -258,6 +259,18 @@ export function rendererInvocation(
       const resume = session?.resume ? ['--conversation', session.id] : [];
       return ['agy', '-p', prompt, ...mode, ...m, ...resume, '--output-format', 'stream-json'];
     }
+    case 'grok':
+      // 工具服务不在命令行上，由 stageGrokMcp 写进镜头目录的 .grok/config.toml；--trust 才会加载它。
+      return grokHeadlessArgv({
+        modelArgs: m,
+        prompt,
+        unsafe,
+        unfiltered: access.unfiltered,
+        commands: access.commands,
+        mcp: Boolean(server),
+        sessionID: session?.id,
+        resume: session?.resume,
+      });
     case 'director':
       return directorCommand().argv;
     default:

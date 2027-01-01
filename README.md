@@ -11,9 +11,9 @@
 片场现已同时提供两种形态，共享同一套 TypeScript 引擎与确定性制作操作表：
 
 - **桌面端应用（OnSet Studio，macOS / Windows）**：你在对话里说想做什么，智能体像一个剧组那样替你写稿、配音、对字幕、拆分镜、并发渲染动画镜头、拼接、出封面与发布，遇到要你拍板的地方停下来问你。手里有文章或口播稿可以直接丢给它，没有也行；也能做没有配音、画面踩着音乐节拍走的卡点片，竖屏、横屏都可以。
-- **独立 CLI（[`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli)，Node.js 22.19+）**：已上线 npm，面向终端用户、CI 流水线与外部 AI Agent（Claude Code、Codex、Antigravity、OpenCode 等），提供 Agent-First 命令行（全局 `--json` / `--input-json` / `@file`、`ops list/schema` 自省）、纯 CLI 自主闭环制片（`prompt guide --mode cli` + `scene run-all --skip-pilot-gate`）与 stdio MCP 工具服务（`onset studio tools-mcp`）。详见 [CLI 文档](packages/cli/README.md) 与 [Agent Skill 手册](skills/onset-cli/SKILL.md)。
+- **独立 CLI（[`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli)，Node.js 22.19+）**：已上线 npm，面向终端用户、CI 流水线与外部 AI Agent（Claude Code、Codex、Antigravity、OpenCode、Grok 等），提供 Agent-First 命令行（全局 `--json` / `--input-json` / `@file`、`ops list/schema` 自省）、纯 CLI 自主闭环制片（`prompt guide --mode cli` + `scene run-all --skip-pilot-gate`）与 stdio MCP 工具服务（`onset studio tools-mcp`）。详见 [CLI 文档](packages/cli/README.md) 与 [Agent Skill 手册](skills/onset-cli/SKILL.md)。
 
-桌面端内由你选的 AI 编排工具（Codex、Claude Code、Qoder（国内版或国际版）、CodeBuddy、OpenCode、MiniMax Code、Antigravity CLI 或内置「制作人」）完成制作，你通过对话告诉它要什么、在关卡上拍板。项目 Prompt、发布模板与技能随客户端和独立 CLI 一并内置，HyperFrames 技能按固定官方版本装进项目，项目因此自包含——整个目录拷到另一台装了片场桌面端或独立 CLI 的机器上就能接着做。
+桌面端内由你选的 AI 编排工具（Codex、Claude Code、Qoder（国内版或国际版）、CodeBuddy、OpenCode、MiniMax Code、Antigravity CLI、xAI Grok 或内置「制作人」）完成制作，你通过对话告诉它要什么、在关卡上拍板。项目 Prompt、发布模板与技能随客户端和独立 CLI 一并内置，HyperFrames 技能按固定官方版本装进项目，项目因此自包含——整个目录拷到另一台装了片场桌面端或独立 CLI 的机器上就能接着做。
 
 ## 安装
 
@@ -29,7 +29,7 @@
 桌面端运行需要：
 
 - macOS（Apple Silicon 或 Intel）或 Windows x64
-- Codex、Claude Code、Qoder（国内版或国际版）、CodeBuddy、OpenCode、MiniMax Code（`mcode`）、Antigravity CLI（`agy`）中至少一个已登录的 CLI（或直接使用内置「制作人」配置自定义模型服务）
+- Codex、Claude Code、Qoder（国内版或国际版）、CodeBuddy、OpenCode、MiniMax Code（`mcode`）、Antigravity CLI（`agy`）、xAI Grok（`grok`）中至少一个已登录的 CLI（或直接使用内置「制作人」配置自定义模型服务）
 - 配音默认用本机的 Breeze TTS 2（Apple Silicon，离线、不用账号，第一次在安装页下载约 4.6 GB 的模型）；Intel Mac 默认 MiniMax，要它的账号。都能在「设置」里换
 
 不需要另外装 Node.js、Python、FFmpeg、Git 或 Homebrew：渲染用的 Chromium 与运行时都是客户端自带的，其余工具在第一次打开时由首页的「召集你的摄制组」一键下载（画面、剪辑、配音、字幕四组，约几分钟），之后所有项目共用。机器上已经有 FFmpeg 的直接用现成的。GitHub 下载慢时在安装页的「网络」里填代理，断了重试会接着下。节拍分析环境、整片风格库这类动辄上 GB 的资源放在「以后可能用到」里，用到时再装。
@@ -147,7 +147,7 @@ onset setup --json
 
 编排工具与渲染器限制在项目工作区：只被放行文件编辑、制作工具和一组常用命令（只读查看、文本处理、工作区内的复制移动、下载字体与授权素材的 `curl`、跑脚本的 `python3` / `node`，以及当前对齐工具的命令），`.env` 禁读。`sh` / `bash`、`rm`、改权限与安装命令不在其中。
 
-白名单外的命令不会直接被拒：对话框上方弹出卡片问你，可以允许这一次、以后都允许（记进这个项目的 `production/studio/permissions.json`）、以后都不用问，或拒绝。「以后都不用问」打开设置里的「自动批准」：之后不再弹卡片、直接允许，对话里留一行「已自动允许」记下跑了什么；自动批准可以全局开，也可以只给某个项目开，在设置里随时关掉。工具自己的沙箱（例如 codex 的 workspace-write）照旧生效。这几家编排工具都会这样问：claude、qoder（国内版与国际版）经一个审批服务；codebuddy、opencode、codex、MiniMax Code、Antigravity CLI 改用双向协议（`codebuddy --acp`、`opencode acp`、`codex app-server`、`mcode acp`、`agy acp`）。MiniMax Code 的 ACP 不报 token，它编排的那几轮用量记为未读到。opencode 与 codebuddy 被拒后会直接结束这一轮，对话里会说明，可以告诉它换个做法再继续。还要固定放行别的命令就写进项目配置的 `ORCHESTRATOR_ALLOW_COMMANDS`（逗号分隔的命令前缀，如 `uv run, pnpm, magick`）。放行解释器意味着脚本能做任何事，安全模式防的是误操作和越界命令，不可信的输入仍不要交给编排工具。
+白名单外的命令不会直接被拒：对话框上方弹出卡片问你，可以允许这一次、以后都允许（记进这个项目的 `production/studio/permissions.json`）、以后都不用问，或拒绝。「以后都不用问」打开设置里的「自动批准」：之后不再弹卡片、直接允许，对话里留一行「已自动允许」记下跑了什么；自动批准可以全局开，也可以只给某个项目开，在设置里随时关掉。工具自己的沙箱（例如 codex 的 workspace-write）照旧生效。这几家编排工具都会这样问：claude、qoder（国内版与国际版）经一个审批服务；codebuddy、opencode、codex、MiniMax Code、Antigravity CLI、Grok 改用双向协议（`codebuddy --acp`、`opencode acp`、`codex app-server`、`mcode acp`、`agy acp`、`grok agent`）。MiniMax Code 的 ACP 不报 token，它编排的那几轮用量记为未读到。opencode 与 codebuddy 被拒后会直接结束这一轮，对话里会说明，可以告诉它换个做法再继续。还要固定放行别的命令就写进项目配置的 `ORCHESTRATOR_ALLOW_COMMANDS`（逗号分隔的命令前缀，如 `uv run, pnpm, magick`）。放行解释器意味着脚本能做任何事，安全模式防的是误操作和越界命令，不可信的输入仍不要交给编排工具。
 
 ## 用量
 
@@ -210,7 +210,7 @@ onset setup --json
 
 ## 外部 AI Agent 接入（CLI 与 MCP）
 
-除了桌面客户端，外部 AI Agent（Claude Code、Codex、Antigravity、OpenCode 等）和自动化脚本可以直接使用独立 CLI（[`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli)）或挂载 MCP 工具服务完成从建项、写稿、配音、对齐、分镜、渲染、质检到交付的全流程。
+除了桌面客户端，外部 AI Agent（Claude Code、Codex、Antigravity、OpenCode、Grok 等）和自动化脚本可以直接使用独立 CLI（[`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli)）或挂载 MCP 工具服务完成从建项、写稿、配音、对齐、分镜、渲染、质检到交付的全流程。
 
 - npm 包：[`@onset-vibemotion/cli`](https://www.npmjs.com/package/@onset-vibemotion/cli)
 - CLI 文档：[`packages/cli/README.md`](packages/cli/README.md)
@@ -237,7 +237,7 @@ onset setup --json
 
 #### 常用操作与 AI Agent 自主制片
 
-外部 AI Agent（如 Claude Code、Codex、Antigravity）装入 [`skills/onset-cli/SKILL.md`](skills/onset-cli/SKILL.md)（npm 包安装目录内自带同一份 `skills/onset-cli/SKILL.md`）后，即可在纯 CLI 模式下「开片一次对齐（题材、画幅、风格、音色），后续全自动闭环出片」：
+外部 AI Agent（如 Claude Code、Codex、Antigravity、Grok）装入 [`skills/onset-cli/SKILL.md`](skills/onset-cli/SKILL.md)（npm 包安装目录内自带同一份 `skills/onset-cli/SKILL.md`）后，即可在纯 CLI 模式下「开片一次对齐（题材、画幅、风格、音色），后续全自动闭环出片」：
 
 ```bash
 # 安装（任选其一）：npm / npx / GitHub Releases 离线 .tgz / 源码构建
@@ -272,7 +272,7 @@ onset presenter remap --segments-json @segments.json --cues-json @cues.json --js
 
 ### 方式二：MCP 工具服务（stdio）
 
-在支持 MCP 的客户端（Claude Code、Codex、Antigravity、OpenCode 等）中配置（默认静态紧凑模式，核心工具直出 + `tool_search` / `tool_call` + `job_wait`）：
+在支持 MCP 的客户端（Claude Code、Codex、Antigravity、OpenCode、Grok 等）中配置（默认静态紧凑模式，核心工具直出 + `tool_search` / `tool_call` + `job_wait`）：
 
 ```json
 {
