@@ -8,12 +8,15 @@ import { defineOp, isParamProvided, ParamError } from './ops/op';
 import './blender_workflow_cmd';
 import './blender_ext_cmd';
 import './blender_prod_cmd';
+import './blender_audit_cameras_cmd';
+import './blender_lightmap_cmd';
+import './blender_simready_cmd';
 
 defineGroup({
   path: ['blender'],
   summary: '可选 Blender 3D 资产与离线镜头桥接',
   description:
-    '检测本机 Blender 4.2+ 与 @el4cteo/blender-skills，安全运行无头 Python 工具，导出经过重新导入 QA 的 GLB，或把 Cycles/EEVEE/Workbench PNG 序列编码为 HyperFrames 镜头。未安装 Blender 不影响其他工作流。',
+    '检测本机 Blender 4.2+ 与 @el4cteo/blender-skills，安全运行无头 Python 工具，导出经过重新导入 QA 的 GLB，或把 Cycles/EEVEE/Workbench PNG 序列编码为 HyperFrames 镜头。audit-cameras 在渲染前做相机净空射线检查，bake-lightmaps 烘焙日光/电灯双光照贴图，simready 检索本地 GLB 预算目录。未安装 Blender 不影响其他工作流。',
 });
 
 function timeoutMs(seconds: number): number {
@@ -252,7 +255,7 @@ defineOp({
   cli: ['blender', 'render'],
   summary: '离线渲染 Cycles/EEVEE/Workbench 帧并编码为 HyperFrames 镜头',
   description:
-    '按精确画布与 fps 渲染连续 PNG 帧，经 execFile 调用 FFmpeg 编码 MP4；透明模式输出 WebM。支持 --device auto|optix|cuda|metal|cpu 与 --denoise auto|optix|oidn|off 配置 Cycles 硬件加速与降噪（无对应 GPU 时自动回退 CPU + OPENIMAGEDENOISE 并向 stderr 打印说明）。--safe-area 使用 left,right,top,bottom 画幅比例，--to-scene 必须位于当前项目内。',
+    '按精确画布与 fps 渲染连续 PNG 帧，经 execFile 调用 FFmpeg 编码 MP4；透明模式输出 WebM。支持 --device auto|optix|cuda|metal|cpu、--denoise auto|optix|oidn|off 与 --vram-profile auto|8gb|16gb。8gb 档打开自适应采样、安全分块、关闭 persistent data，并限制光线反弹与贴图尺寸；无对应 GPU 时自动回退 CPU + OPENIMAGEDENOISE 并向 stderr 打印说明。--safe-area 使用 left,right,top,bottom 画幅比例，--to-scene 必须位于当前项目内。',
   examples: [
     'blender_render({"blend":"./shot.blend","out":"./frames","engine":"CYCLES","preset":"preview","device":"optix","denoise":"auto","res":"1920x1080","fps":30,"frames":"1-90","safe_area":"0,0.28,0.05,0.18","to_scene":"scenes/blender-shot"})',
   ],
@@ -279,6 +282,12 @@ defineOp({
       enum: ['auto', 'optix', 'oidn', 'off'],
       default: 'auto',
     },
+    vram_profile: {
+      type: 'string',
+      description: 'Cycles 显存档位。8gb 限制反弹、贴图与分块并关闭 persistent data',
+      enum: ['auto', '8gb', '16gb'],
+      default: 'auto',
+    },
     res: { type: 'string', description: '精确画布 WxH（偶数尺寸）', default: '1920x1080' },
     fps: { type: 'integer', description: '帧率（1..240）', default: 30 },
     frames: { type: 'string', description: '帧范围，例如 1-90；编码要求连续帧', default: '1' },
@@ -299,6 +308,7 @@ defineOp({
         preset: str(p.preset) as blender.BlenderRenderPreset,
         device: str(p.device) as blender.BlenderDevicePreset,
         denoise: str(p.denoise) as blender.BlenderDenoisePreset,
+        vramProfile: str(p.vram_profile) as blender.BlenderVramProfile,
         width,
         height,
         fps: num(p.fps),

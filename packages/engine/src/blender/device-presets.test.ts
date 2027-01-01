@@ -8,9 +8,11 @@ import type { BlenderDetection } from './detect';
 import {
   buildCyclesDevicePrologue,
   cyclesDeviceHelperPython,
+  LowVram8GbBudget,
   normalizeDevicePresetConfig,
   parseDenoisePreset,
   parseDevicePreset,
+  parseVramProfile,
 } from './device-presets';
 import { compileOpBatchScript } from './ops-script';
 import { builtinPythonSource, userPythonSource } from './py_tools';
@@ -123,8 +125,14 @@ describe('Blender GPU device and denoiser presets', () => {
 
     const builtin = builtinPythonSource();
     expect(builtin).toContain('_onset_configure_cycles_device');
+    expect(builtin).toContain('_onset_apply_vram_profile');
     expect(builtin).toContain('--device');
     expect(builtin).toContain('--denoise');
+    expect(builtin).toContain('--vram-profile');
+    expect(builtin).toContain('use_adaptive_sampling');
+    expect(builtin).toContain('use_persistent_data');
+    expect(builtin).toContain(String(LowVram8GbBudget.tileSize));
+    expect(builtin).toContain(LowVram8GbBudget.textureLimit);
 
     const wrapped = userPythonSource('/tmp/s.py', undefined, true, { device: 'metal', denoise: 'oidn' });
     expect(wrapped).toContain('_onset_configure_cycles_device("metal", "oidn")');
@@ -253,5 +261,98 @@ describe('Blender GPU device and denoiser presets', () => {
     expect(seenBridgeArgs.slice(-4)).toEqual(['--device', 'optix', '--denoise', 'optix']);
     const manifest = JSON.parse(fs.readFileSync(rendered.manifestPath, 'utf8'));
     expect(manifest).toMatchObject({ device: 'optix', denoise: 'optix', cycles_device: { backend: 'OPTIX' } });
+  });
+
+  it('parses the 8GB profile and forwards it on the render command', async () => {
+    expect(parseVramProfile(' 8GB ')).toBe('8gb');
+    expect(parseVramProfile()).toBe('auto');
+    expect(() => parseVramProfile('4gb')).toThrow(/--vram-profile/);
+    const root = tempDir();
+    const blend = path.join(root, 'shot.blend');
+    const outDir = path.join(root, 'frames');
+    fs.writeFileSync(blend, 'blend');
+    let seen: readonly string[] = [];
+    const rendered = await renderBlenderToScene({
+      blend,
+      out: outDir,
+      width: 64,
+      height: 48,
+      fps: 30,
+      frames: '1',
+      vramProfile: '8gb',
+      runnerFn: async (opts) => {
+        seen = opts.args ?? [];
+        fs.mkdirSync(outDir, { recursive: true });
+        const frame = path.join(outDir, 'frame-000001.png');
+        fs.writeFileSync(frame, 'png');
+        return {
+          ok: true,
+          code: 0,
+          data: {
+            ok: true,
+            outputs: [{ frame: 1, path: frame }],
+            vram_profile: { profile: '8gb', tile_size: LowVram8GbBudget.tileSize, persistent_data: false },
+          },
+          stdout: '',
+          stderr: '',
+          executable: '/mock/blender',
+        };
+      },
+      execFileFn: async (_file, args) => {
+        fs.writeFileSync(args.at(-1)!, 'mp4');
+        return { stdout: '', stderr: '' };
+      },
+    });
+    expect(seen.slice(-2)).toEqual(['--vram-profile', '8gb']);
+    const manifest = JSON.parse(fs.readFileSync(rendered.manifestPath, 'utf8'));
+    expect(manifest.vram_profile).toBe('8gb');
+    expect(manifest.cycles_vram).toMatchObject({ profile: '8gb', persistent_data: false });
+  });
+
+  it.skipIf(!hasPython3)('applies the 8GB ceilings on a fake Cycles scene', () => {
+    const harness = `
+import json, types
+class Box:
+    pass
+cycles = Box()
+cycles.use_adaptive_sampling = False
+cycles.adaptive_threshold = 0.0
+cycles.adaptive_min_samples = 0
+cycles.max_bounces = 0
+cycles.diffuse_bounces = 0
+cycles.glossy_bounces = 0
+cycles.transmission_bounces = 0
+cycles.volume_bounces = 0
+cycles.transparent_max_bounces = 0
+cycles.texture_limit = "OFF"
+cycles.use_tiling = False
+cycles.tile_size = 0
+render = Box()
+render.use_persistent_data = True
+bpy = types.ModuleType("bpy")
+bpy.context = types.SimpleNamespace(scene=types.SimpleNamespace(cycles=cycles, render=render))
+import sys
+sys.modules["bpy"] = bpy
+${cyclesDeviceHelperPython()}
+print(json.dumps(_onset_apply_vram_profile("8gb")))
+print(json.dumps({"persistent": render.use_persistent_data, "tile": getattr(cycles, "tile_size", None), "bounces": cycles.max_bounces, "limit": cycles.texture_limit, "adaptive": cycles.use_adaptive_sampling}))
+`;
+    const proc = spawnSync(pythonBin, ['-c', harness], { encoding: 'utf8' });
+    expect(proc.status, proc.stderr).toBe(0);
+    const [appliedLine, sceneLine] = proc.stdout.trim().split('\n');
+    expect(JSON.parse(appliedLine!)).toMatchObject({
+      profile: '8gb',
+      tile_size: 256,
+      texture_limit: '1024',
+      persistent_data: false,
+      denoiser_pairing: 'optix-or-oidn',
+    });
+    expect(JSON.parse(sceneLine!)).toMatchObject({
+      persistent: false,
+      tile: 256,
+      bounces: 8,
+      limit: '1024',
+      adaptive: true,
+    });
   });
 });

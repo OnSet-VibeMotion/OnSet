@@ -159,7 +159,7 @@ describe('pose/cutaway review registration and compact MCP +0 B budget', () => {
     expect(result.body.data).toMatchObject({ count: 1, results: [{ id: 'realistic-product-shaders' }] });
     expect(result.body.data.results[0]).not.toHaveProperty('content');
     const all = await runJson(['review', 'blender-specialists']);
-    expect(all.body.data.count).toBe(10);
+    expect(all.body.data.count).toBe(11);
     const stdout = new Buffer();
     const code = await run(['review', 'blender-specialists', '--query', 'god-rays'], stdout, stdout);
     expect(code, stdout.text).toBe(0);

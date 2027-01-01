@@ -200,6 +200,7 @@ def render_batch(argv):
     parser.add_argument("--safe-area", default="")
     parser.add_argument("--device", choices=["auto", "optix", "cuda", "metal", "cpu"], default="auto")
     parser.add_argument("--denoise", choices=["auto", "optix", "oidn", "off"], default="auto")
+    parser.add_argument("--vram-profile", choices=["auto", "8gb", "16gb"], default="auto")
     args = parser.parse_args(argv)
     scene = bpy.context.scene
     if not scene.camera:
@@ -214,9 +215,11 @@ def render_batch(argv):
     if samples < 1:
         raise ValueError("samples must be positive")
     cycles_device = None
+    vram_profile = None
     if args.engine == "CYCLES":
         scene.cycles.samples = samples
         cycles_device = _onset_configure_cycles_device(args.device, args.denoise)
+        vram_profile = _onset_apply_vram_profile(args.vram_profile)
     elif hasattr(scene, "eevee") and hasattr(scene.eevee, "taa_render_samples"):
         scene.eevee.taa_render_samples = samples
     apply_safe_area(scene.camera, args.safe_area)
@@ -246,6 +249,8 @@ def render_batch(argv):
     }
     if cycles_device is not None:
         report["cycles_device"] = cycles_device
+    if vram_profile is not None:
+        report["vram_profile"] = vram_profile
     return report
 
 

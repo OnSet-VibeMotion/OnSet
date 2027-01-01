@@ -10,6 +10,20 @@ export type BlenderDevicePreset = (typeof BlenderDevicePresets)[number];
 export const BlenderDenoisePresets = ['auto', 'optix', 'oidn', 'off'] as const;
 export type BlenderDenoisePreset = (typeof BlenderDenoisePresets)[number];
 
+export const BlenderVramProfiles = ['auto', '8gb', '16gb'] as const;
+export type BlenderVramProfile = (typeof BlenderVramProfiles)[number];
+
+/** Cycles knobs applied for an 8GB GPU. 16GB uses the same switches with higher ceilings. */
+export const LowVram8GbBudget = {
+  adaptiveSampling: true,
+  adaptiveThreshold: 0.01,
+  maxBounces: 8,
+  tileSize: 256,
+  textureLimit: '1024',
+  persistentData: false,
+  denoiserPairing: 'optix-or-oidn',
+} as const;
+
 export interface BlenderDevicePresetConfig {
   device: BlenderDevicePreset;
   denoise: BlenderDenoisePreset;
@@ -22,6 +36,13 @@ export function parseDevicePreset(value?: string): BlenderDevicePreset {
     return normalized as BlenderDevicePreset;
   }
   throw new Error(`不支持的 --device 预设：${value}（可选：${BlenderDevicePresets.join(' | ')}）`);
+}
+
+export function parseVramProfile(value?: string): BlenderVramProfile {
+  const normalized = (value ?? '').trim().toLowerCase();
+  if (!normalized) return 'auto';
+  if ((BlenderVramProfiles as readonly string[]).includes(normalized)) return normalized as BlenderVramProfile;
+  throw new Error(`不支持的 --vram-profile 预设：${value}（可选：${BlenderVramProfiles.join(' | ')}）`);
 }
 
 export function parseDenoisePreset(value?: string): BlenderDenoisePreset {
@@ -177,8 +198,106 @@ def _onset_configure_cycles_device(device_mode="auto", denoise_mode="auto"):
     }
 `;
 
+const CyclesVramHelperPython = String.raw`
+def _onset_apply_vram_profile(profile="auto"):
+    import bpy
+
+    req = (profile or "auto").strip().lower()
+    if req not in ("auto", "8gb", "16gb"):
+        raise ValueError("unsupported Cycles vram profile: " + req)
+    scene = bpy.context.scene
+    cycles = getattr(scene, "cycles", None)
+    applied = {
+        "profile": req,
+        "applied": req != "auto",
+        "adaptive_sampling": None,
+        "tile_size": None,
+        "use_tiling": None,
+        "persistent_data": None,
+        "max_bounces": None,
+        "texture_limit": None,
+        "denoiser_pairing": "optix-or-oidn" if req == "8gb" else None,
+        "changes": [],
+    }
+    if req == "auto" or cycles is None:
+        return applied
+    if req == "8gb":
+        budget = {
+            "use_adaptive_sampling": True,
+            "adaptive_threshold": 0.01,
+            "adaptive_min_samples": 0,
+            "max_bounces": 8,
+            "diffuse_bounces": 3,
+            "glossy_bounces": 3,
+            "transmission_bounces": 4,
+            "volume_bounces": 1,
+            "transparent_max_bounces": 8,
+            "texture_limit": "1024",
+        }
+        tile_size = 256
+        persistent = False
+    else:
+        budget = {
+            "use_adaptive_sampling": True,
+            "adaptive_threshold": 0.005,
+            "adaptive_min_samples": 0,
+            "max_bounces": 12,
+            "diffuse_bounces": 4,
+            "glossy_bounces": 4,
+            "transmission_bounces": 8,
+            "volume_bounces": 2,
+            "transparent_max_bounces": 12,
+            "texture_limit": "2048",
+        }
+        tile_size = 512
+        persistent = None
+    for key, value in budget.items():
+        if hasattr(cycles, key):
+            try:
+                setattr(cycles, key, value)
+                applied["changes"].append(key)
+            except Exception:
+                pass
+    applied["adaptive_sampling"] = True
+    applied["max_bounces"] = budget["max_bounces"]
+    applied["texture_limit"] = budget["texture_limit"]
+    tiling_on = False
+    if hasattr(cycles, "use_tiling"):
+        try:
+            cycles.use_tiling = True
+            tiling_on = True
+            applied["changes"].append("use_tiling")
+        except Exception:
+            pass
+    if hasattr(cycles, "use_auto_tile"):
+        try:
+            cycles.use_auto_tile = True
+            tiling_on = True
+            applied["changes"].append("use_auto_tile")
+        except Exception:
+            pass
+    if hasattr(cycles, "tile_size"):
+        try:
+            cycles.tile_size = tile_size
+            applied["changes"].append("tile_size")
+        except Exception:
+            pass
+    applied["use_tiling"] = tiling_on
+    applied["tile_size"] = tile_size
+    render = getattr(scene, "render", None)
+    if req == "8gb" and render is not None and hasattr(render, "use_persistent_data"):
+        try:
+            render.use_persistent_data = False
+            persistent = False
+            applied["changes"].append("use_persistent_data")
+        except Exception:
+            pass
+    applied["persistent_data"] = persistent
+    return applied
+`;
+
 export function cyclesDeviceHelperPython(): string {
-  return `${CyclesDeviceHelperPython.trim()}\n`;
+  return `${CyclesDeviceHelperPython.trim()}\n\n${CyclesVramHelperPython.trim()}\n`;
 }
 
 export function buildCyclesDevicePrologue(opts?: {
