@@ -105,6 +105,28 @@ export {
 export { renderPaperPreset } from './presets_paper';
 export { type PresetRenderOptions, renderUiPreset, type StereoBuffer } from './presets_ui';
 export {
+  anticipationCurve,
+  DefaultPeakCeiling,
+  ImpactFlashFrames,
+  impactFlash,
+  impactRecoil,
+  PsychoBitDepth,
+  PsychoChannels,
+  PsychoSampleRate,
+  resolveSevenStemTimeline,
+  type SevenStemName,
+  SevenStemNames,
+  type SevenStemOptions,
+  type SevenStemResult,
+  synthesizeSevenStemSfx,
+  TremorHzMax,
+  TremorHzMin,
+  VacuumHoldMaxSec,
+  VacuumHoldMinSec,
+  vacuumHoldWindow,
+  volumePreservingScales,
+} from './psychoacoustic';
+export {
   applyRoomReverb,
   applyRoomReverbInPlace,
   extendSpansForRoom,

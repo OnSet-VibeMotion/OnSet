@@ -1,5 +1,6 @@
 export { analyzePcm } from './audio';
 export { generateArtifacts } from './burst';
+export * from './clip2rig';
 export { createClonePlan } from './clone_plan';
 export { parseClonePlan } from './clone_schema';
 export type {
