@@ -1,0 +1,13 @@
+story25d clean-room attribution
+
+The modules in this directory are an independent clean-room implementation
+inspired by the following Apache-2.0 project. No upstream source code, artwork,
+or scene files were copied.
+
+https://github.com/Clara-Vale-Studio/2.5d-story-animation
+Apache License, Version 2.0
+https://www.apache.org/licenses/LICENSE-2.0
+
+Copyright notices in the upstream project remain with that project.
+This tree compiles precomputed joint tracks, parallax plates, and multi-track
+cues into a deterministic Canvas2D HyperFrames bundle.
