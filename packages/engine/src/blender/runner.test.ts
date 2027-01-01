@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { BlenderDetection } from './detect';
+import { type BlenderDetection, BlenderSkipGpuEnv } from './detect';
 import type { ExecFileFn } from './exec';
 import { builtinPythonSource } from './py_tools';
 import { parseBlenderJson, type RunBlenderOptions, runBlender } from './runner';
@@ -48,6 +48,19 @@ describe('secure built-in and user-script execution', () => {
     });
     const result = await runBlender(options({ execFileFn: exec }));
     expect(result).toMatchObject({ ok: true, code: 0, data: { tool: 'env_report' } });
+    expect(exec.mock.calls[0]?.[2].env?.[BlenderSkipGpuEnv]).toBeUndefined();
+
+    const skipped = vi.fn<ExecFileFn>(async (_file, _args, opts) => {
+      expect(opts.env?.[BlenderSkipGpuEnv]).toBe('1');
+      return { stdout: json({ ok: true }), stderr: '' };
+    });
+    await runBlender(options({ execFileFn: skipped, skipGpu: true, env: { [BlenderSkipGpuEnv]: '0' } }));
+
+    const passed = vi.fn<ExecFileFn>(async (_file, _args, opts) => {
+      expect(opts.env?.[BlenderSkipGpuEnv]).toBe('0');
+      return { stdout: json({ ok: true }), stderr: '' };
+    });
+    await runBlender(options({ execFileFn: passed, env: { KEEP: '1', [BlenderSkipGpuEnv]: '0' } }));
     expect(seenArgs.slice(0, 4)).toEqual(['--background', '--factory-startup', '--python-exit-code', '1']);
     expect(seenArgs.at(-1)).toBe('--empty');
     expect(generated).not.toBe('');

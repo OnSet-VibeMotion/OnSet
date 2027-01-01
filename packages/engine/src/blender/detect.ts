@@ -3,6 +3,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { type BlenderEnv, defaultExecFile, type ExecFileFn, resultCode } from './exec';
 
+/** Recommended `@el4cteo/blender-skills` release verified on Blender 5.3.1 CI. */
+export const RecommendedBlenderSkillsVersion = '2.1.4';
+
+/**
+ * blender-skills skips Cycles GPU enumeration when this is `1`
+ * (`env_report` and other headless probes). That avoids a native crash on machines
+ * without a graphics context.
+ */
+export const BlenderSkipGpuEnv = 'BAS_SKIP_GPU';
+
 export interface BlenderVersion {
   major: number;
   minor: number;
@@ -26,6 +36,24 @@ export interface DetectBlenderOptions {
   existsSyncFn?: (file: string) => boolean;
   readdirSyncFn?: (dir: string) => string[];
   projectDir?: string;
+  /**
+   * Headless probe GPU policy. `true` sets `BAS_SKIP_GPU=1`. `false` strips it.
+   * Omit to pass through a caller-supplied `BAS_SKIP_GPU` unchanged.
+   * `detectBlender` defaults this to `true`: `--version` does not enumerate GPUs.
+   */
+  skipGpu?: boolean;
+}
+
+/** Copy `env`, then apply the skip-GPU option without mutating the caller's object. */
+export function blenderChildEnv(env: BlenderEnv, skipGpu?: boolean): BlenderEnv {
+  if (skipGpu === true) return { ...env, [BlenderSkipGpuEnv]: '1' };
+  if (skipGpu === false) {
+    if (env[BlenderSkipGpuEnv] === undefined) return env;
+    const next = { ...env };
+    delete next[BlenderSkipGpuEnv];
+    return next;
+  }
+  return env;
 }
 
 export function parseBlenderVersion(output: string): BlenderVersion | null {
@@ -43,7 +71,7 @@ export function blenderVersionSupported(version: BlenderVersion): boolean {
 
 export function blenderInstallHint(platform: NodeJS.Platform = process.platform): string {
   const target = platform === 'darwin' ? 'macOS' : platform === 'win32' ? 'Windows' : 'Linux';
-  return `未检测到 Blender 4.2+；请从 https://www.blender.org/download/ 安装 ${target} 版，或将 BLENDER_EXE 设为 Blender 可执行文件的绝对路径。Blender 为可选依赖，不影响其他 OnSet 工作流。`;
+  return `未检测到 Blender 4.2+；请从 https://www.blender.org/download/ 安装 ${target} 版，或将 BLENDER_EXE 设为 Blender 可执行文件的绝对路径。可选的 @el4cteo/blender-skills 建议 ${RecommendedBlenderSkillsVersion}（Blender 5.3.x）。无 GPU 的无头探测可设 ${BlenderSkipGpuEnv}=1。Blender 为可选依赖，不影响其他 OnSet 工作流。`;
 }
 
 function homeOf(env: BlenderEnv, platform: NodeJS.Platform): string {
@@ -130,7 +158,7 @@ function candidates(opts: DetectBlenderOptions, env: BlenderEnv, platform: NodeJ
 
 /** Detection is deliberately total: a missing or broken optional Blender never blocks other work. */
 export async function detectBlender(opts: DetectBlenderOptions = {}): Promise<BlenderDetection> {
-  const env = opts.env ?? process.env;
+  const env = blenderChildEnv(opts.env ?? process.env, opts.skipGpu ?? true);
   const platform = opts.platform ?? process.platform;
   const exec = opts.execFileFn ?? defaultExecFile;
   const exists = opts.existsSyncFn ?? fs.existsSync;

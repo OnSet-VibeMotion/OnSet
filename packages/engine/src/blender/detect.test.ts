@@ -2,7 +2,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { blenderVersionSupported, detectBlender, parseBlenderVersion } from './detect';
+import {
+  BlenderSkipGpuEnv,
+  blenderVersionSupported,
+  detectBlender,
+  parseBlenderVersion,
+  RecommendedBlenderSkillsVersion,
+} from './detect';
 import type { ExecFileFn } from './exec';
 
 const dirs: string[] = [];
@@ -20,17 +26,19 @@ function versionExec(output = 'Blender 5.3.0\nbuild hash: abc'): ExecFileFn {
 }
 
 describe('Blender version parsing and support policy', () => {
-  it('parses semver and supports 4.2 LTS, 5.2 LTS, and newer major versions', () => {
-    for (const raw of ['4.2.0', '4.2.13', '5.2.0', '5.3.1', '6.0.0']) {
+  it('parses semver and supports 4.2 LTS, 5.2 LTS, 5.3.x, and newer major versions', () => {
+    for (const raw of ['4.2.0', '4.2.13', '5.2.0', '5.3.0', '5.3.1', '5.3.2', '6.0.0']) {
       const parsed = parseBlenderVersion(`Blender ${raw}`)!;
       expect(parsed.raw).toBe(raw);
       expect(blenderVersionSupported(parsed)).toBe(true);
     }
     expect(parseBlenderVersion('Blender 4.2')?.raw).toBe('4.2.0');
+    expect(parseBlenderVersion('Blender 5.3.1\nbuild date: 2026-12-16')?.patch).toBe(1);
     for (const raw of ['3.6.0', '4.0.0', '4.1.9']) {
       expect(blenderVersionSupported(parseBlenderVersion(`Blender ${raw}`)!)).toBe(false);
     }
     expect(parseBlenderVersion('not blender')).toBeNull();
+    expect(RecommendedBlenderSkillsVersion).toBe('2.1.4');
   });
 });
 
@@ -47,6 +55,8 @@ describe('cross-platform Blender and external skills discovery', () => {
     expect(result).toMatchObject({ installed: false, executable: null, version: null, supported: false });
     expect(result.installHint).toContain('BLENDER_EXE');
     expect(result.installHint).toContain('可选依赖');
+    expect(result.installHint).toContain(RecommendedBlenderSkillsVersion);
+    expect(result.installHint).toContain(BlenderSkipGpuEnv);
     expect(exec).not.toHaveBeenCalled();
   });
 
@@ -66,7 +76,34 @@ describe('cross-platform Blender and external skills discovery', () => {
     });
     expect(result).toMatchObject({ installed: true, executable, supported: true, externalSkillsPath: skill });
     expect(result.version).toMatchObject({ major: 5, minor: 3, patch: 0, raw: '5.3.0' });
-    expect(exec).toHaveBeenCalledWith(executable, ['--version'], expect.objectContaining({ timeoutMs: 10_000 }));
+    expect(exec).toHaveBeenCalledWith(
+      executable,
+      ['--version'],
+      expect.objectContaining({ timeoutMs: 10_000, env: expect.objectContaining({ [BlenderSkipGpuEnv]: '1' }) }),
+    );
+  });
+
+  it('passes BAS_SKIP_GPU through and can force the headless probe to enumerate GPUs', async () => {
+    const root = tempDir();
+    const executable = path.join(root, 'blender');
+    fs.writeFileSync(executable, '');
+    const passed = vi.fn<ExecFileFn>(async () => ({ stdout: 'Blender 5.3.1', stderr: '', code: 0 }));
+    await detectBlender({
+      env: { BLENDER_EXE: executable, PATH: '', [BlenderSkipGpuEnv]: '0' },
+      platform: 'linux',
+      skipGpu: false,
+      execFileFn: passed,
+    });
+    expect(passed.mock.calls[0]?.[2].env?.[BlenderSkipGpuEnv]).toBeUndefined();
+
+    const forced = vi.fn<ExecFileFn>(async () => ({ stdout: 'Blender 5.3.1', stderr: '', code: 0 }));
+    await detectBlender({
+      env: { BLENDER_EXE: executable, PATH: '', [BlenderSkipGpuEnv]: '0' },
+      platform: 'linux',
+      skipGpu: true,
+      execFileFn: forced,
+    });
+    expect(forced.mock.calls[0]?.[2].env?.[BlenderSkipGpuEnv]).toBe('1');
   });
 
   it('falls back to PATH and macOS home Applications deterministically', async () => {

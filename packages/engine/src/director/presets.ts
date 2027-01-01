@@ -41,7 +41,7 @@ export function piApi(protocol: Protocol): 'openai-completions' | 'anthropic-mes
 }
 
 /**
- * 预设：只用来预填表单。base URL 与模型取自 pi 1.10.0 自带的模型目录（2026-12 核对过）：预设的 base URL 与目录里
+ * 预设：只用来预填表单。base URL 与模型取自 pi 1.12.0 自带的模型目录（2026-12 按 1.10.0 核对过，1.12.0 仍沿用同一目录口径）：预设的 base URL 与目录里
  * 那家服务商一致时，pi 目录里这个模型的上下文长度、推理参数会被沿用（见 packages/cli/src/agent/pi.ts 的 serviceModel），
  * 所以改预设时要对着目录改，packages/cli/src/agent/catalog.test.ts 钉着。
  */

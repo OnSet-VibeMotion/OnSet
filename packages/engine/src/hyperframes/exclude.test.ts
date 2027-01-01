@@ -61,9 +61,9 @@ function fixtureRepo(tag: string, topSkills: string[], agentSkills: string[]): {
 }
 
 describe('upstream skill exclusion (style-sampling)', () => {
-  it('pins HyperFrames 0.10.71 metadata and excludes style-sampling by default', () => {
-    expect(PinnedVersion).toBe('0.10.71');
-    expect(PinnedSkillsCommit).toBe('1bb0d41654b286e1db86226da16dc895c3d35a6f');
+  it('pins HyperFrames 0.10.85 metadata and excludes style-sampling by default', () => {
+    expect(PinnedVersion).toBe('0.10.85');
+    expect(PinnedSkillsCommit).toBe('95e633ab88b0f741a1834702057b062b5adad968');
     expect(PinnedSkillsCount).toBe(15);
     expect(ExcludedUpstreamSkills.has('style-sampling')).toBe(true);
   });

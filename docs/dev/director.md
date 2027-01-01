@@ -2,7 +2,7 @@
 
 > 从仓库根 `AGENTS.md` 拆出的开发约定。总则、命令与各份文件的索引见根 `AGENTS.md`；文中「见「某节」」指的节都能从那份索引找到。
 
-`ORCHESTRATOR=director`（界面上叫「制作人」）是客户端自带的编排工具：不要求用户另装 claude、codex 这类 CLI，在设置页配一套模型服务（base URL 加 API key）就能做片。agent 循环用 pi（`@earendil-works/pi-coding-agent`，MIT，**钉死 1.10.0**，升级前对照它的 CHANGELOG 重跑 `packages/cli/src/agent/agent.test.ts` 与 `catalog.test.ts`）。
+`ORCHESTRATOR=director`（界面上叫「制作人」）是客户端自带的编排工具：不要求用户另装 claude、codex 这类 CLI，在设置页配一套模型服务（base URL 加 API key）就能做片。agent 循环用 pi（`@earendil-works/pi-coding-agent`，MIT，**钉死 1.12.0**，升级前对照它的 CHANGELOG 重跑 `packages/cli/src/agent/agent.test.ts` 与 `catalog.test.ts`）。
 
 制作人的图像处理依赖 Photon 的 `photon_rs_bg.wasm`。`packages/cli/build.mjs` 将它与 `onset-agent.cjs` 放在同一输出目录，客户端将整个目录作为 `cli/` 资源下发；不能只复制 JS。`agent/bundle.test.ts` 在临时目录构建并迁移产物，通过真实的 `read` 工具验证 PNG、JPEG 和超尺寸图片能传进模型上下文，不只检查文件存在。缺 WASM 时 pi 连小图也会省略，却回报工具成功；制作人的 `tool_result` 钩子把这类省略改成明确的读图失败，保留原始原因，并要求报告阻塞，不用脚本、字符画或像素统计冒充视觉验收。列目录、读写文件和查找内容优先用内置文件工具，读取 JSON 字段可用 `jq`；项目特有的数据处理仍可写脚本。
 
