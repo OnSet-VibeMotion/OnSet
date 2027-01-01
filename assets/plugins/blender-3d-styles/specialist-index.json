@@ -78,5 +78,13 @@
     "file": "specialists/vrm-avatar-pipeline.md",
     "summary": "VRM 1.0/0.x normalization, viseme/ARKit expression mapping, baked SpringBone chains, and ajian-motion-21 BVH bone mapping.",
     "whenToUse": "Use when importing/exporting VRM avatars, mapping facial visemes, baking SpringBones, or retargeting ajian-motion BVH clips."
+  },
+  {
+    "id": "low-vram-cycles-cutthrough",
+    "title": "8GB Cycles tuning and three-state cut-through",
+    "tags": ["low-vram", "8gb", "cycles-memory", "tiling", "cut-through", "clay", "wireframe", "photographer"],
+    "file": "specialists/low-vram-cycles-cutthrough.md",
+    "summary": "Adaptive 8GB Cycles memory limits, a live/beauty to clay to wireframe cut-through, and a photographer-angle critic checklist.",
+    "whenToUse": "Use before a long Cycles render on an 8GB GPU, or when a cut-through must move from beauty through clay to wireframe without a memory spike."
   }
 ]

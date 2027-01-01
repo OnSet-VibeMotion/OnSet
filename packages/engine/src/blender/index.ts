@@ -35,6 +35,16 @@ export {
   renderBlenderToScene,
 } from './bridge';
 export {
+  auditBlenderCameras,
+  type CameraRaycastAuditOptions,
+  type CameraRaycastAuditReport,
+  type CameraRaycastFinding,
+  cameraClearanceHint,
+  cameraRaycastAuditPythonSource,
+  normalizeIgnoreNames,
+  normalizeMinClearance,
+} from './camera-raycast-audit';
+export {
   type BlenderCheckpoint,
   BlenderCheckpointDirectory,
   type CheckpointStoreOptions,
@@ -93,11 +103,15 @@ export {
   type BlenderDevicePreset,
   type BlenderDevicePresetConfig,
   BlenderDevicePresets,
+  type BlenderVramProfile,
+  BlenderVramProfiles,
   buildCyclesDevicePrologue,
   cyclesDeviceHelperPython,
+  LowVram8GbBudget,
   normalizeDevicePresetConfig,
   parseDenoisePreset,
   parseDevicePreset,
+  parseVramProfile,
 } from './device-presets';
 export {
   compareDreamImages,
@@ -116,6 +130,17 @@ export {
   getDreamLoopStatus,
   initDreamLoop,
 } from './dream-loop';
+export {
+  assertLightmapMargin,
+  assertLightmapResolution,
+  bakeDualLightmaps,
+  buildDualLightmapManifest,
+  type DualLightmapManifest,
+  type DualLightmapMesh,
+  type DualLightmapOptions,
+  dualLightmapPythonSource,
+  dualLightmapThreeSnippet,
+} from './dual-lightmap-bridge';
 export { type EncodeFramesOptions, encodeBlenderFrames, type RenderedFrame } from './encode';
 export { type BlenderEnv, defaultExecFile, type ExecFileFn, type ExecFileOptions, type ExecFileResult } from './exec';
 export {
@@ -287,6 +312,31 @@ export {
   verifyShotLockReceipt,
 } from './shot-lock';
 export { ShotLockCropTags, shotLockPythonSource } from './shot-lock-script';
+export {
+  assertCatalogRelativePath,
+  assertSimReadyAssetId,
+  cacheSimReadyGlb,
+  loadSimReadyIndex,
+  renderSimReadyAttributions,
+  runSimReadyCatalog,
+  type SimReadyCacheResult,
+  type SimReadyCatalogOptions,
+  type SimReadyCatalogResult,
+  type SimReadyVerification,
+  searchSimReadyAssets,
+  verifySimReadyGlb,
+  writeSimReadyAttributions,
+} from './simready-catalog';
+export {
+  BuiltinSimReadyAssets,
+  builtinSimReadyIndex,
+  type SimReadyAssetRecord,
+  type SimReadyIndex,
+  SimReadyLicense,
+  type SimReadySearchHit,
+  type SimReadySearchQuery,
+  SimReadyWarehouseCount,
+} from './simready-types';
 export {
   type AssSubtitleLayout,
   type AssSubtitleOptions,
