@@ -15,6 +15,7 @@ import { ExitError } from './cobra';
 import { defineGroup } from './ops/cli';
 import { bool, num, str } from './ops/common';
 import { defineOp, ParamError } from './ops/op';
+import './cad_quick3d_cmd';
 
 defineGroup({
   path: ['cad'],

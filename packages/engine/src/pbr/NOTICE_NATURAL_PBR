@@ -1,0 +1,23 @@
+OnSet offline natural terrain and water cinema presets
+Copyright 2026 OnSet contributors
+
+natural-terrain-presets.ts, natural-water-presets.ts, natural-water-catalog.ts,
+and the stage runtime
+helpers assets/runtime/stage/terrain-surface.js and water-surface.js are
+clean-room OnSet code. They do not contain source from the projects below.
+
+Design attribution (surface vocabulary and cinema-preset roles only):
+  Project: maxliebscher/GroundsJS
+  License: Apache-2.0
+  Role: natural ground surfaces (snow, mud, moss, sand, flagstone, cracked
+        earth, forest leaves, wet asphalt), height/normal fields, and shared
+        footprint / tire-rut deformation.
+
+  Project: voyager-so/three-waterworks
+  License: Apache-2.0
+  Role: sky, lighting, and water presets (tropical, atlantic, storm, sunset,
+        lake) covering ocean, coast, river, and pool displacement plus
+        underwater caustic / god-ray attenuation and waterline cutaway.
+
+No upstream source code is copied, modified, or redistributed. These presets
+do not add a second three.module.js.
