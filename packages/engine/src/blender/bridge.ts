@@ -7,8 +7,10 @@ import type { BlenderDetection } from './detect';
 import {
   type BlenderDenoisePreset,
   type BlenderDevicePreset,
+  type BlenderVramProfile,
   parseDenoisePreset,
   parseDevicePreset,
+  parseVramProfile,
 } from './device-presets';
 import { encodeBlenderFrames, type RenderedFrame } from './encode';
 import type { BlenderEnv, ExecFileFn } from './exec';
@@ -203,6 +205,7 @@ export interface RenderBlenderSceneOptions extends BlenderBridgeCommon {
   preset?: BlenderRenderPreset;
   device?: BlenderDevicePreset;
   denoise?: BlenderDenoisePreset;
+  vramProfile?: BlenderVramProfile;
   width: number;
   height: number;
   fps?: number;
@@ -245,6 +248,7 @@ export async function renderBlenderToScene(opts: RenderBlenderSceneOptions): Pro
   const fps = opts.fps ?? 30;
   const device = opts.device !== undefined ? parseDevicePreset(opts.device) : undefined;
   const denoise = opts.denoise !== undefined ? parseDenoisePreset(opts.denoise) : undefined;
+  const vramProfile = opts.vramProfile !== undefined ? parseVramProfile(opts.vramProfile) : undefined;
   if (!['CYCLES', 'BLENDER_EEVEE', 'BLENDER_WORKBENCH'].includes(engine))
     throw new Error(`不支持 Blender 引擎：${engine}`);
   if (!['preview', 'final', 'product'].includes(preset)) throw new Error(`不支持渲染预设：${preset}`);
@@ -279,6 +283,7 @@ export async function renderBlenderToScene(opts: RenderBlenderSceneOptions): Pro
   if (safeArea) args.push('--safe-area', safeAreaArgument(safeArea));
   if (device !== undefined) args.push('--device', device);
   if (denoise !== undefined) args.push('--denoise', denoise);
+  if (vramProfile !== undefined) args.push('--vram-profile', vramProfile);
   const result = await invoke(opts, { tool: 'render_batch', blend: opts.blend, args });
   const frames = renderedFrames(result, outDir, expected);
   const output = sceneDir
@@ -305,7 +310,11 @@ export async function renderBlenderToScene(opts: RenderBlenderSceneOptions): Pro
       preset,
       device: device ?? 'auto',
       denoise: denoise ?? 'auto',
+      vram_profile: vramProfile ?? 'auto',
       ...(result.data?.cycles_device ? { cycles_device: result.data.cycles_device } : {}),
+      ...(result.data?.vram_profile && typeof result.data.vram_profile === 'object'
+        ? { cycles_vram: result.data.vram_profile }
+        : {}),
       fps,
       width: opts.width,
       height: opts.height,

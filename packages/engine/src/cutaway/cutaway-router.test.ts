@@ -63,10 +63,10 @@ describe('mechanism spec validation and deterministic backend routing', () => {
 });
 
 describe('on-demand specialist index and clean-room notices', () => {
-  it('ships ten complete, existing guides outside the original four-guide manifest', () => {
+  it('ships eleven complete, existing guides outside the original four-guide manifest', () => {
     const results = searchBlenderSpecialists();
-    expect(results).toHaveLength(10);
-    expect(new Set(results.map((entry) => entry.id)).size).toBe(10);
+    expect(results).toHaveLength(11);
+    expect(new Set(results.map((entry) => entry.id)).size).toBe(11);
     const plugin = path.dirname(specialistIndexPath());
     for (const entry of results) {
       expect(entry.file).toMatch(/^specialists\/[a-z0-9-]+\.md$/);
