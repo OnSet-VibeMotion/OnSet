@@ -1,0 +1,16 @@
+OnSet quick3d semantic face-selector bridge and BVH contact-graph linter
+Copyright 2026 OnSet contributors
+
+The modules quick3d-types.ts, quick3d-exec.ts, quick3d-bridge.ts, and
+bvh-contact-lint.ts are clean-room OnSet code. They do not contain source
+from the project below.
+
+Design attribution (interface only):
+  Project: quickagent-lab/quick3d
+  License: Apache-2.0
+  Role: optional external pure-Rust CLI. OnSet detects it and, when present,
+        invokes `check` and `build` (.glb / .obj / .exr plus 13 semantic face
+        selectors). The BVH AABB contact-graph linter is original TypeScript
+        and does not require that binary.
+
+No upstream source code is copied, modified, or redistributed.

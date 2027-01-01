@@ -1,0 +1,180 @@
+/**
+ * Frozen cinema water catalog. Numeric values match assets/runtime/stage/water-surface.js.
+ * Clean-room Apache-2.0 attribution: voyager-so/three-waterworks (no upstream source).
+ */
+import type {
+  WaterBodyKind,
+  WaterBodySpec,
+  WaterCutaway,
+  WaterLighting,
+  WaterPreset,
+  WaterPresetId,
+  WaterSky,
+} from './natural-water-presets';
+
+function body(
+  amplitude: number,
+  wavelength: number,
+  steepness: number,
+  speed: number,
+  angleDeg: number,
+  foam: number,
+): WaterBodySpec {
+  return Object.freeze({ amplitude, wavelength, steepness, speed, angleDeg, foam });
+}
+
+function preset(
+  id: WaterPresetId,
+  seed: number,
+  sky: WaterSky,
+  lighting: WaterLighting,
+  absorption: [number, number, number],
+  caustics: WaterPreset['caustics'],
+  godrays: WaterPreset['godrays'],
+  fresnelF0: number,
+  underwaterFog: string,
+  cutaway: WaterCutaway,
+  bodies: Record<WaterBodyKind, WaterBodySpec>,
+): WaterPreset {
+  return Object.freeze({
+    id,
+    seed,
+    sky: Object.freeze(sky),
+    lighting: Object.freeze(lighting),
+    absorption: Object.freeze(absorption),
+    caustics: Object.freeze(caustics),
+    godrays: Object.freeze(godrays),
+    fresnelF0,
+    underwaterFog,
+    cutaway: Object.freeze(cutaway),
+    bodies: Object.freeze(bodies),
+  });
+}
+
+export const WATER_PRESETS: Record<WaterPresetId, WaterPreset> = Object.freeze({
+  tropical: preset(
+    'tropical',
+    101,
+    { zenith: '#1c6fe0', horizon: '#f4e3c2', sun: '#fff3cc', elevationDeg: 64, azimuthDeg: 150, turbidity: 2.2 },
+    { key: 1.2, fill: 0.3, ibl: 0.9, ambient: '#9ec4de' },
+    [0.16, 0.045, 0.03],
+    { scale: 1.35, intensity: 0.7, speed: 0.32 },
+    { density: 0.18, intensity: 0.5 },
+    0.02,
+    '#1f8f8a',
+    {
+      waterlineSoftness: 0.045,
+      aboveRoughness: 0.06,
+      belowRoughness: 0.16,
+      meniscus: 0.012,
+      absorptionTint: '#1f8f8a',
+      depthFade: 2.4,
+    },
+    {
+      ocean: body(0.52, 16, 0.34, 1.05, 28, 0.24),
+      coast: body(0.4, 8.5, 0.58, 0.92, 12, 0.66),
+      river: body(0.07, 4.2, 0.22, 1.35, 8, 0.08),
+      pool: body(0.012, 1.5, 0.08, 0.22, 40, 0),
+    },
+  ),
+  atlantic: preset(
+    'atlantic',
+    211,
+    { zenith: '#123a86', horizon: '#c5d4e4', sun: '#f2f6fb', elevationDeg: 48, azimuthDeg: 210, turbidity: 3.4 },
+    { key: 0.95, fill: 0.34, ibl: 0.72, ambient: '#8eacc8' },
+    [0.42, 0.07, 0.04],
+    { scale: 1.1, intensity: 0.48, speed: 0.28 },
+    { density: 0.24, intensity: 0.34 },
+    0.02,
+    '#0e4f73',
+    {
+      waterlineSoftness: 0.05,
+      aboveRoughness: 0.08,
+      belowRoughness: 0.2,
+      meniscus: 0.015,
+      absorptionTint: '#0e4f73',
+      depthFade: 1.6,
+    },
+    {
+      ocean: body(0.85, 22, 0.4, 1.15, 40, 0.38),
+      coast: body(0.62, 11, 0.62, 0.98, 18, 0.72),
+      river: body(0.09, 5, 0.24, 1.2, 6, 0.1),
+      pool: body(0.015, 1.7, 0.1, 0.24, 30, 0.02),
+    },
+  ),
+  storm: preset(
+    'storm',
+    307,
+    { zenith: '#1b2433', horizon: '#6d7886', sun: '#d9dee6', elevationDeg: 18, azimuthDeg: 300, turbidity: 8.5 },
+    { key: 0.42, fill: 0.16, ibl: 0.28, ambient: '#6a7582' },
+    [0.55, 0.12, 0.08],
+    { scale: 0.8, intensity: 0.18, speed: 0.55 },
+    { density: 0.55, intensity: 0.16 },
+    0.025,
+    '#1a3344',
+    {
+      waterlineSoftness: 0.08,
+      aboveRoughness: 0.16,
+      belowRoughness: 0.34,
+      meniscus: 0.02,
+      absorptionTint: '#1a3344',
+      depthFade: 0.9,
+    },
+    {
+      ocean: body(1.65, 28, 0.72, 1.45, 12, 0.82),
+      coast: body(1.2, 13, 0.8, 1.2, 4, 0.9),
+      river: body(0.22, 6, 0.4, 1.6, 10, 0.35),
+      pool: body(0.04, 2.2, 0.2, 0.4, 22, 0.12),
+    },
+  ),
+  sunset: preset(
+    'sunset',
+    409,
+    { zenith: '#3a2a66', horizon: '#f08a5d', sun: '#ffd2a6', elevationDeg: 8, azimuthDeg: 262, turbidity: 3.1 },
+    { key: 0.78, fill: 0.22, ibl: 0.55, ambient: '#e0a07a' },
+    [0.28, 0.09, 0.05],
+    { scale: 1.2, intensity: 0.4, speed: 0.18 },
+    { density: 0.2, intensity: 0.72 },
+    0.02,
+    '#b85a48',
+    {
+      waterlineSoftness: 0.05,
+      aboveRoughness: 0.07,
+      belowRoughness: 0.18,
+      meniscus: 0.014,
+      absorptionTint: '#c45a42',
+      depthFade: 1.8,
+    },
+    {
+      ocean: body(0.48, 18, 0.3, 0.85, 70, 0.3),
+      coast: body(0.36, 9, 0.5, 0.75, 54, 0.58),
+      river: body(0.05, 4, 0.16, 0.9, 16, 0.06),
+      pool: body(0.01, 1.4, 0.06, 0.16, 48, 0),
+    },
+  ),
+  lake: preset(
+    'lake',
+    503,
+    { zenith: '#4e88c8', horizon: '#d5e6f2', sun: '#fff8ee', elevationDeg: 52, azimuthDeg: 132, turbidity: 1.8 },
+    { key: 1.05, fill: 0.36, ibl: 0.8, ambient: '#b7d0e4' },
+    [0.2, 0.05, 0.035],
+    { scale: 1.5, intensity: 0.55, speed: 0.2 },
+    { density: 0.12, intensity: 0.4 },
+    0.02,
+    '#2f7d78',
+    {
+      waterlineSoftness: 0.035,
+      aboveRoughness: 0.05,
+      belowRoughness: 0.14,
+      meniscus: 0.01,
+      absorptionTint: '#2f7d78',
+      depthFade: 2.8,
+    },
+    {
+      ocean: body(0.06, 8, 0.12, 0.45, 24, 0.04),
+      coast: body(0.05, 5, 0.18, 0.4, 14, 0.12),
+      river: body(0.03, 3.2, 0.1, 0.7, 6, 0.03),
+      pool: body(0.006, 1.2, 0.04, 0.12, 36, 0),
+    },
+  ),
+});
