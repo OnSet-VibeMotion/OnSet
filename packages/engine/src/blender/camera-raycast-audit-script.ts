@@ -17,6 +17,7 @@ export function cameraClearanceHint(
 export function cameraRaycastAuditPythonSource(): string {
   return String.raw`import bpy
 import json
+import math
 import sys
 from mathutils import Vector
 
@@ -100,6 +101,51 @@ def view_direction(camera, origin):
     return direction.normalized()
 
 
+def _sub(left, right):
+    return (left[0] - right[0], left[1] - right[1], left[2] - right[2])
+
+
+def _length(vector):
+    return math.sqrt(vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2])
+
+
+def _add_scaled(point, direction, scale):
+    return (
+        point[0] + direction[0] * scale,
+        point[1] + direction[1] * scale,
+        point[2] + direction[2] * scale,
+    )
+
+
+def blocking_hit(ray_cast, origin, direction, min_clearance, ignore, camera_name):
+    cursor = _add_scaled(origin, direction, 0.001)
+    for _step in range(64):
+        traveled = _length(_sub(cursor, origin))
+        remaining = min_clearance - traveled
+        if remaining <= 1e-5:
+            return None
+        hit, location, obj = ray_cast(cursor, direction, remaining)
+        if not hit or obj is None:
+            return None
+        distance = _length(_sub(location, origin))
+        skip = (
+            getattr(obj, "type", "") != "MESH"
+            or bool(getattr(obj, "hide_render", False))
+            or obj.name in ignore
+            or obj.name == camera_name
+        )
+        if skip:
+            advanced = _add_scaled(location, direction, 0.001)
+            if _length(_sub(advanced, origin)) <= traveled + 1e-6:
+                advanced = _add_scaled(advanced, direction, 0.001)
+            cursor = advanced
+            continue
+        if distance >= min_clearance:
+            return None
+        return obj, round(distance, 6)
+    return None
+
+
 def audit():
     min_clearance, ignore, frame_override = parse_args(argv_after_dd())
     findings = []
@@ -122,19 +168,24 @@ def audit():
             origin = evaluated.matrix_world.translation.copy()
             direction = view_direction(evaluated, origin)
             total += 1
-            hit, location, _normal, _index, obj, _matrix = scene.ray_cast(
-                depsgraph,
-                origin + direction * 0.001,
-                direction,
-                distance=max(0.0, min_clearance),
-            )
-            if not hit or obj is None or obj.type != "MESH":
+            origin_tuple = (origin.x, origin.y, origin.z)
+            direction_tuple = (direction.x, direction.y, direction.z)
+
+            def ray_cast(cursor, ray_direction, distance):
+                hit, location, _normal, _index, obj, _matrix = scene.ray_cast(
+                    depsgraph,
+                    Vector(cursor),
+                    Vector(ray_direction),
+                    distance=max(0.0, distance),
+                )
+                if not hit or location is None:
+                    return False, (0.0, 0.0, 0.0), None
+                return True, (location.x, location.y, location.z), obj
+
+            found = blocking_hit(ray_cast, origin_tuple, direction_tuple, min_clearance, ignore, camera.name)
+            if found is None:
                 continue
-            if obj.hide_render or obj.name in ignore or obj.name == camera.name:
-                continue
-            distance = round((location - origin).length, 6)
-            if distance >= min_clearance:
-                continue
+            obj, distance = found
             pullback = max(0.0, min_clearance - distance)
             findings.append(
                 {

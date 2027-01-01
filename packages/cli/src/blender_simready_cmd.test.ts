@@ -80,5 +80,16 @@ describe('SimReady catalog CLI', () => {
     expect(verified.code, verified.err).toBe(0);
     expect(verified.body.data.verification.valid).toBe(true);
     expect(fs.readFileSync(path.join(root, 'notes', 'ATTRIBUTIONS.md'), 'utf8')).toContain('CC BY 4.0');
+
+    const bad = path.join(root, 'bad.glb');
+    fs.writeFileSync(bad, 'not-a-glb');
+    const invalid = await runJson(['blender', 'simready', '--verify', bad]);
+    expect(invalid.code).toBe(1);
+    expect(invalid.body.ok).toBe(false);
+
+    const mismatch = await runJson(['blender', 'simready', '--verify', glb, '--expected-sha256', 'a'.repeat(64)]);
+    expect(mismatch.code).toBe(1);
+    expect(mismatch.body.ok).toBe(false);
+    expect(String(mismatch.body.error)).toContain('SHA-256');
   });
 });

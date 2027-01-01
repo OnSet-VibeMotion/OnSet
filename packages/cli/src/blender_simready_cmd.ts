@@ -67,8 +67,12 @@ defineOp({
       if (result.cache) out.write(`缓存：${result.cache.cachePath}\n`);
       if (result.attributions) out.write(`署名：${result.attributions.markdownPath}\n`);
       if (result.libraryEntry) out.write(`已入库：${result.libraryEntry.id}\n`);
+      if (result.verification?.valid === false) {
+        throw new ExitError(1, result.verification.reason || 'GLB 校验失败');
+      }
       return { data: result };
     } catch (error) {
+      if (error instanceof ExitError) throw error;
       throw new ExitError(1, error instanceof Error ? error.message : String(error));
     }
   },

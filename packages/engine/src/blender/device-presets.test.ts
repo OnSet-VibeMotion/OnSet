@@ -133,6 +133,8 @@ describe('Blender GPU device and denoiser presets', () => {
     expect(builtin).toContain('use_persistent_data');
     expect(builtin).toContain(String(LowVram8GbBudget.tileSize));
     expect(builtin).toContain(LowVram8GbBudget.textureLimit);
+    expect(builtin).toContain('texture_limit_render');
+    expect(builtin).toContain('use_simplify');
 
     const wrapped = userPythonSource('/tmp/s.py', undefined, true, { device: 'metal', denoise: 'oidn' });
     expect(wrapped).toContain('_onset_configure_cycles_device("metal", "oidn")');
@@ -325,25 +327,46 @@ cycles.transmission_bounces = 0
 cycles.volume_bounces = 0
 cycles.transparent_max_bounces = 0
 cycles.texture_limit = "OFF"
+cycles.texture_limit_render = "OFF"
 cycles.use_tiling = False
 cycles.tile_size = 0
 render = Box()
 render.use_persistent_data = True
+render.use_simplify = False
+render.simplify_subdivision = 0
+render.simplify_subdivision_render = 0
+render.simplify_child_particles = 0.0
+render.simplify_child_particles_render = 0.0
+render.simplify_volumes = 0.25
 bpy = types.ModuleType("bpy")
 bpy.context = types.SimpleNamespace(scene=types.SimpleNamespace(cycles=cycles, render=render))
 import sys
 sys.modules["bpy"] = bpy
 ${cyclesDeviceHelperPython()}
 print(json.dumps(_onset_apply_vram_profile("8gb")))
-print(json.dumps({"persistent": render.use_persistent_data, "tile": getattr(cycles, "tile_size", None), "bounces": cycles.max_bounces, "limit": cycles.texture_limit, "adaptive": cycles.use_adaptive_sampling}))
+print(json.dumps({"persistent": render.use_persistent_data, "tile": getattr(cycles, "tile_size", None), "bounces": cycles.max_bounces, "limit": cycles.texture_limit, "render_limit": cycles.texture_limit_render, "adaptive": cycles.use_adaptive_sampling, "simplify": render.use_simplify, "subdiv": render.simplify_subdivision_render, "particles": render.simplify_child_particles_render, "volumes": render.simplify_volumes}))
+cycles.texture_limit = "OFF"
+cycles.texture_limit_render = "OFF"
+render.use_simplify = False
+render.simplify_subdivision_render = 1
+render.simplify_child_particles = 0.2
+render.simplify_volumes = 0.25
+before = {"limit": cycles.texture_limit, "render_limit": cycles.texture_limit_render, "simplify": render.use_simplify, "subdiv": render.simplify_subdivision_render, "particles": render.simplify_child_particles, "volumes": render.simplify_volumes}
+auto = _onset_apply_vram_profile("auto")
+after_auto = {"limit": cycles.texture_limit, "render_limit": cycles.texture_limit_render, "simplify": render.use_simplify, "subdiv": render.simplify_subdivision_render, "particles": render.simplify_child_particles, "volumes": render.simplify_volumes}
+_onset_apply_vram_profile("16gb")
+sixteen = {"render_limit": cycles.texture_limit_render, "simplify": render.use_simplify, "subdiv": render.simplify_subdivision_render, "volumes": render.simplify_volumes}
+print(json.dumps({"auto_applied": auto["applied"], "before": before, "after_auto": after_auto, "sixteen": sixteen}))
 `;
     const proc = spawnSync(pythonBin, ['-c', harness], { encoding: 'utf8' });
     expect(proc.status, proc.stderr).toBe(0);
-    const [appliedLine, sceneLine] = proc.stdout.trim().split('\n');
+    const [appliedLine, sceneLine, profileLine] = proc.stdout.trim().split('\n');
     expect(JSON.parse(appliedLine!)).toMatchObject({
       profile: '8gb',
       tile_size: 256,
       texture_limit: '1024',
+      texture_limit_render: '1024',
+      use_simplify: true,
       persistent_data: false,
       denoiser_pairing: 'optix-or-oidn',
     });
@@ -352,7 +375,16 @@ print(json.dumps({"persistent": render.use_persistent_data, "tile": getattr(cycl
       tile: 256,
       bounces: 8,
       limit: '1024',
+      render_limit: '1024',
       adaptive: true,
+      simplify: true,
+      subdiv: 6,
+      particles: 1,
+      volumes: 1,
     });
+    const profiles = JSON.parse(profileLine!);
+    expect(profiles.auto_applied).toBe(false);
+    expect(profiles.after_auto).toEqual(profiles.before);
+    expect(profiles.sixteen).toMatchObject({ render_limit: '2048', simplify: true, subdiv: 6, volumes: 1 });
   });
 });

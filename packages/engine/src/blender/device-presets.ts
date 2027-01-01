@@ -20,6 +20,8 @@ export const LowVram8GbBudget = {
   maxBounces: 8,
   tileSize: 256,
   textureLimit: '1024',
+  textureLimitRender: '1024',
+  useSimplify: true,
   persistentData: false,
   denoiserPairing: 'optix-or-oidn',
 } as const;
@@ -216,6 +218,8 @@ def _onset_apply_vram_profile(profile="auto"):
         "persistent_data": None,
         "max_bounces": None,
         "texture_limit": None,
+        "texture_limit_render": None,
+        "use_simplify": None,
         "denoiser_pairing": "optix-or-oidn" if req == "8gb" else None,
         "changes": [],
     }
@@ -261,6 +265,14 @@ def _onset_apply_vram_profile(profile="auto"):
     applied["adaptive_sampling"] = True
     applied["max_bounces"] = budget["max_bounces"]
     applied["texture_limit"] = budget["texture_limit"]
+    limit = budget["texture_limit"]
+    if hasattr(cycles, "texture_limit_render"):
+        try:
+            cycles.texture_limit_render = limit
+            applied["changes"].append("texture_limit_render")
+        except Exception:
+            pass
+    applied["texture_limit_render"] = limit
     tiling_on = False
     if hasattr(cycles, "use_tiling"):
         try:
@@ -285,6 +297,26 @@ def _onset_apply_vram_profile(profile="auto"):
     applied["use_tiling"] = tiling_on
     applied["tile_size"] = tile_size
     render = getattr(scene, "render", None)
+    if render is not None and hasattr(render, "use_simplify"):
+        try:
+            render.use_simplify = True
+            applied["use_simplify"] = True
+            applied["changes"].append("use_simplify")
+        except Exception:
+            applied["use_simplify"] = False
+        for key, value in (
+            ("simplify_subdivision", 6),
+            ("simplify_subdivision_render", 6),
+            ("simplify_child_particles", 1.0),
+            ("simplify_child_particles_render", 1.0),
+            ("simplify_volumes", 1.0),
+        ):
+            if hasattr(render, key):
+                try:
+                    setattr(render, key, value)
+                    applied["changes"].append(key)
+                except Exception:
+                    pass
     if req == "8gb" and render is not None and hasattr(render, "use_persistent_data"):
         try:
             render.use_persistent_data = False

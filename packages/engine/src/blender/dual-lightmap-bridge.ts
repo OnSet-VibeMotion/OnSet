@@ -29,6 +29,7 @@ export interface DualLightmapMesh {
   mesh: string;
   daylight: string;
   electric: string;
+  uv?: string;
 }
 
 export interface DualLightmapManifest {
@@ -126,7 +127,8 @@ function meshEntry(value: unknown): DualLightmapMesh {
   if (!row || typeof row.mesh !== 'string' || typeof row.daylight !== 'string' || typeof row.electric !== 'string') {
     throw new Error('光照贴图烘焙结果缺少 mesh、daylight 或 electric');
   }
-  return { mesh: row.mesh, daylight: row.daylight, electric: row.electric };
+  const uv = typeof row.uv === 'string' && row.uv.length > 0 ? row.uv : undefined;
+  return { mesh: row.mesh, daylight: row.daylight, electric: row.electric, ...(uv ? { uv } : {}) };
 }
 
 function sha256File(file: string): string {

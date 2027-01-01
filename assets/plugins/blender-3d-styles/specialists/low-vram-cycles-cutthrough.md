@@ -12,7 +12,7 @@ Use before a long Cycles render on an 8GB GPU, and when a mechanism shot must mo
 | Tiling | `use_tiling` or `use_auto_tile`, tile `256` | tile `512` | Keep the working set inside VRAM |
 | Persistent data | off | leave unchanged | Avoid a RAM spike between frames |
 | Total bounces | `8` (diffuse/glossy `3`, transmission `4`, volume `1`) | `12` | Indirect light is the usual memory leak |
-| Texture limit | `1024` | `2048` | Cap 4K/8K maps before they land on the GPU |
+| Texture limit | viewport and final render `1024`, Simplify on | `2048`, Simplify on | Cap 4K/8K maps before the final render. Other Simplify knobs stay at full quality |
 | Denoiser | OptiX when that backend is active, otherwise OIDN | same pairing | A paired denoiser lets the sample count stay low |
 
 ```python
@@ -24,6 +24,11 @@ scene.cycles.glossy_bounces = 3
 scene.cycles.transmission_bounces = 4
 scene.cycles.volume_bounces = 1
 scene.cycles.texture_limit = '1024'
+scene.cycles.texture_limit_render = '1024'
+scene.render.use_simplify = True
+scene.render.simplify_subdivision_render = 6
+scene.render.simplify_child_particles_render = 1.0
+scene.render.simplify_volumes = 1.0
 scene.cycles.tile_size = 256
 scene.render.use_persistent_data = False
 ```

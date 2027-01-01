@@ -56,7 +56,7 @@ export interface SimReadyAttributionPaths {
 }
 
 export interface SimReadyCatalogResult {
-  ok: true;
+  ok: boolean;
   warehouseCount: typeof SimReadyWarehouseCount;
   license: typeof SimReadyLicense;
   indexed: number;
@@ -191,7 +191,9 @@ export function cacheSimReadyGlb(sourceFile: string, cacheDir: string, assetId: 
   const realRoot = fs.realpathSync(root);
   const dest = path.resolve(realRoot, `${id}.glb`);
   if (!inside(realRoot, dest)) throw new Error(`缓存路径越出目录：${dest}`);
-  if (fs.existsSync(dest) && fs.lstatSync(dest).isSymbolicLink()) throw new Error(`缓存目标不能是符号链接：${dest}`);
+  if (fs.lstatSync(dest, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new Error(`缓存目标不能是符号链接：${dest}`);
+  }
   fs.copyFileSync(verification.path, dest);
   const cached = verifySimReadyGlb(dest);
   if (!cached.valid || cached.sha256 !== verification.sha256) throw new Error('写入缓存后的 GLB 校验失败');
@@ -282,12 +284,18 @@ export function runSimReadyCatalog(options: SimReadyCatalogOptions = {}): SimRea
   }
   if (options.cacheDir) {
     if (!options.sourcePath) throw new Error('--cache-dir 需要同时提供 --source');
-    cache = cacheSimReadyGlb(
-      options.sourcePath,
-      options.cacheDir,
-      options.assetId || defaultAssetId(options.sourcePath),
-    );
-    verification = verifySimReadyGlb(cache.cachePath, options.expectedSha256);
+    const sourceFile = absolutePath(options.sourcePath, 'glb');
+    const sourceCheck =
+      verification?.path === sourceFile ? verification : verifySimReadyGlb(sourceFile, options.expectedSha256);
+    verification = sourceCheck;
+    if (sourceCheck.valid) {
+      cache = cacheSimReadyGlb(
+        options.sourcePath,
+        options.cacheDir,
+        options.assetId || defaultAssetId(options.sourcePath),
+      );
+      verification = verifySimReadyGlb(cache.cachePath, options.expectedSha256);
+    }
   }
   const credited = new Map<string, SimReadyAssetRecord>();
   for (const hit of matches) credited.set(hit.id, hit);
@@ -313,7 +321,8 @@ export function runSimReadyCatalog(options: SimReadyCatalogOptions = {}): SimRea
     ? writeSimReadyAttributions(options.attributionsPath, [...credited.values()])
     : undefined;
   let libraryEntry: AssetLibraryEntry | undefined;
-  if (options.ingest) {
+  const verificationFailed = verification !== undefined && !verification.valid;
+  if (options.ingest && !verificationFailed) {
     const file = cache?.cachePath || options.sourcePath || options.verifyPath;
     if (!file) throw new Error('--ingest 需要 --source、--verify 或已缓存的 GLB');
     const checked = verification?.path === absolutePath(file, 'glb') ? verification : verifySimReadyGlb(file);
@@ -331,7 +340,7 @@ export function runSimReadyCatalog(options: SimReadyCatalogOptions = {}): SimRea
     });
   }
   return {
-    ok: true,
+    ok: !verificationFailed,
     warehouseCount: SimReadyWarehouseCount,
     license: SimReadyLicense,
     indexed: index.assets.length,

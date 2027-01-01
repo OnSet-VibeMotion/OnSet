@@ -6,6 +6,7 @@ import { GlbJsonChunkType, GlbMagic } from './image-to-3d-helpers';
 import {
   assertCatalogRelativePath,
   assertSimReadyAssetId,
+  cacheSimReadyGlb,
   loadSimReadyIndex,
   runSimReadyCatalog,
   searchSimReadyAssets,
@@ -119,5 +120,34 @@ describe('SimReady budget catalog', () => {
     expect(() =>
       runSimReadyCatalog({ sourcePath: glb, cacheDir: path.join(root, 'cache'), assetId: '../evil' }),
     ).toThrow(/asset id/);
+  });
+
+  it('rejects a dangling cache symlink and refuses to replace a cache when the hash mismatches', () => {
+    const root = tempDir();
+    const glb = path.join(root, 'lamp.glb');
+    fs.writeFileSync(glb, makeValidGlb());
+    const cache = path.join(root, 'cache');
+    fs.mkdirSync(cache);
+    const outside = path.join(root, 'outside', 'missing.glb');
+    const link = path.join(cache, 'sr-desk-lamp.glb');
+    fs.symlinkSync(outside, link);
+    expect(() => cacheSimReadyGlb(glb, cache, 'sr-desk-lamp')).toThrow(/符号链接/);
+    expect(fs.existsSync(outside)).toBe(false);
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+    fs.unlinkSync(link);
+
+    const cached = runSimReadyCatalog({ sourcePath: glb, cacheDir: cache, assetId: 'sr-desk-lamp' });
+    expect(cached.ok).toBe(true);
+    const previous = fs.readFileSync(cached.cache!.cachePath);
+    const failed = runSimReadyCatalog({
+      sourcePath: glb,
+      cacheDir: cache,
+      assetId: 'sr-desk-lamp',
+      expectedSha256: 'b'.repeat(64),
+    });
+    expect(failed.ok).toBe(false);
+    expect(failed.verification?.valid).toBe(false);
+    expect(failed.cache).toBeUndefined();
+    expect(fs.readFileSync(cached.cache!.cachePath).equals(previous)).toBe(true);
   });
 });
