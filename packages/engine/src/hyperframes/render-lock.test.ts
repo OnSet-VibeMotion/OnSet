@@ -35,7 +35,7 @@ describe('hyperframes render-lock', () => {
     );
 
     const fakeHome = tempDir();
-    const readOnlyCliDir = path.join(fakeHome, '.local', 'share', 'onset', 'hyperframes', 'cli-0.10.71');
+    const readOnlyCliDir = path.join(fakeHome, '.local', 'share', 'onset', 'hyperframes', 'cli-0.10.85');
     const resolvedDefault = defaultRenderLockPath({ HOME: fakeHome, [CLIDirEnv]: readOnlyCliDir });
     if (process.platform === 'win32') {
       expect(resolvedDefault).toContain('render.lock');

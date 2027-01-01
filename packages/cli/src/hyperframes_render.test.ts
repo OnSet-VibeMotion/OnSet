@@ -277,7 +277,7 @@ describe('onset hyperframes render (Wave 22A)', () => {
     // Default lock path uses ~/.cache/hyperframes (writable in sandbox) even when CLIDirEnv points elsewhere.
     const defaultLock = hyperframes.defaultRenderLockPath({
       HOME: fakeHome,
-      [hyperframes.CLIDirEnv]: path.join(fakeHome, '.local', 'share', 'onset', 'hyperframes', 'cli-0.10.71'),
+      [hyperframes.CLIDirEnv]: path.join(fakeHome, '.local', 'share', 'onset', 'hyperframes', 'cli-0.10.85'),
     });
     if (process.platform !== 'win32') {
       expect(defaultLock).toBe(path.join(fakeHome, '.cache', 'hyperframes', 'render.lock'));

@@ -26,7 +26,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "dompurify": "3.5.1",
-    "electron": "45.8.2",
+    "electron": "45.8.3",
     "electron-builder": "^26.18.0",
     "electron-updater": "6.8.12",
     "esbuild": "^0.28.2",
@@ -116,7 +116,7 @@
       }
     ],
     "asar": true,
-    "electronVersion": "45.8.2"
+    "electronVersion": "45.8.3"
   },
   "author": "chouheiwa"
 }

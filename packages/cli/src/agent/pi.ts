@@ -155,8 +155,9 @@ export const runAgent: AgentModule['runAgent'] = async (o: RunOptions) => {
     pi.on('tool_result', async (event) => {
       if (event.toolName !== 'read') return;
       // pi 的 read 把解码/缩放失败当成功返回一句省略提示。明确报错，免得模型靠脚本猜画面。
+      // 1.12 起这句是 `Read image file <path> [<mime>]` 再接 `[Image omitted: ...]`，不再以 `Read image file [` 开头。
       const omitted = event.content.some(
-        (c) => c.type === 'text' && c.text.startsWith('Read image file [') && c.text.includes('[Image omitted:'),
+        (c) => c.type === 'text' && c.text.startsWith('Read image file ') && c.text.includes('[Image omitted:'),
       );
       if (!omitted) return;
       return {

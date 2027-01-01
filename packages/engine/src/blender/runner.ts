@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { type BlenderDetection, type DetectBlenderOptions, detectBlender } from './detect';
+import { type BlenderDetection, blenderChildEnv, type DetectBlenderOptions, detectBlender } from './detect';
 import {
   type BlenderDenoisePreset,
   type BlenderDevicePreset,
@@ -193,7 +193,7 @@ export async function runBlender(opts: RunBlenderOptions): Promise<BlenderRunRes
   }
   validateToolArgs(opts.args ?? []);
   const exec = opts.execFileFn ?? defaultExecFile;
-  const env = { ...(opts.env ?? process.env) };
+  const env = blenderChildEnv({ ...(opts.env ?? process.env) }, opts.skipGpu);
   if (opts.executable) env.BLENDER_EXE = opts.executable;
   const detection =
     opts.detection ??
@@ -204,6 +204,7 @@ export async function runBlender(opts: RunBlenderOptions): Promise<BlenderRunRes
       existsSyncFn: opts.existsSyncFn,
       readdirSyncFn: opts.readdirSyncFn,
       projectDir: opts.projectDir,
+      skipGpu: opts.skipGpu,
     }));
   if (!detection.installed || !detection.supported || !detection.executable) return unavailable(detection);
   env.BLENDER_EXE = detection.executable;
