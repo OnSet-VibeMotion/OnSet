@@ -1,7 +1,7 @@
 /**
  * onset skill sync：跨外部 AI Agent 目录自动同步或检查 onset-cli Skill（scopes: ['cli']，MCP +0 B）。
  */
-import { Version } from './cli';
+import { currentEnvironment, Version } from './cli';
 import { defineGroup } from './ops/cli';
 import { bool, str } from './ops/common';
 import { defineOp } from './ops/op';
@@ -11,7 +11,7 @@ defineGroup({
   path: ['skill'],
   summary: '管理外部 AI Agent 的 onset-cli Skill 同步状态',
   description:
-    '检测本机已存在的 ~/.codex、~/.claude、~/.gemini、~/.agents 目录，将 onset-cli Skill 同步为指向当前 @onset-vibemotion/cli 内置副本的受管软链或副本，防止外部 Agent 沿用过期指令。',
+    '检测本机已存在的 ~/.codex、~/.claude、~/.gemini、~/.agents、~/.grok（或 GROK_HOME）目录，将 onset-cli Skill 同步为指向当前 @onset-vibemotion/cli 内置副本的受管软链或副本，防止外部 Agent 沿用过期指令。目录不存在则跳过，不创建。',
 });
 
 function parseMode(raw: string): SkillSyncMode {
@@ -25,7 +25,7 @@ defineOp({
   cli: ['skill', 'sync'],
   scopes: ['cli'],
   summary: '将内置 onset-cli Skill 同步到已存在的外部 Agent 目录（支持 --check 漂移检测）',
-  description: `扫描已存在的外部 Agent 根目录（默认 ~/.codex、~/.claude、~/.gemini、~/.agents，可用 --home 或 ONSET_SKILL_SYNC_HOME 覆盖），
+  description: `扫描已存在的外部 Agent 根目录（默认 ~/.codex、~/.claude、~/.gemini、~/.agents、~/.grok，可用 --home 或 ONSET_SKILL_SYNC_HOME 覆盖），
 将 <agent-dir>/skills/onset-cli 维护为指向当前 @onset-vibemotion/cli 附带 skills/onset-cli 的软链（Windows 或权限受限时自动回退为受管副本）。
 
 绝不会创建不存在的 Agent 目录，也绝不会改动其他无关技能；若目标路径已有非受管目录或文件，默认跳过并标记 unmanaged（显式传 --force 才覆盖）。
@@ -42,7 +42,7 @@ defineOp({
     },
     source: { type: 'string', description: '显式指定 skills/onset-cli 源目录（默认自动探测当前 CLI 附带目录）' },
     home: { type: 'string', description: '覆盖检测用的用户主目录（默认 os.homedir() 或 ONSET_SKILL_SYNC_HOME）' },
-    agents: { type: 'string', description: '逗号分隔的 Agent 目录名（默认 .codex,.claude,.gemini,.agents）' },
+    agents: { type: 'string', description: '逗号分隔的 Agent 目录名（默认 .codex,.claude,.gemini,.agents,.grok）' },
   },
   run: (p, { out }) => {
     const rawAgents = str(p.agents).trim();
@@ -55,6 +55,7 @@ defineOp({
     const report = syncOnsetSkill({
       sourceDir: str(p.source).trim() || undefined,
       homeDir: str(p.home).trim() || undefined,
+      env: currentEnvironment(),
       agents,
       mode: parseMode(str(p.mode)),
       dryRun: bool(p.dry_run),

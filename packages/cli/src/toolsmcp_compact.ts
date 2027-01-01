@@ -2,7 +2,7 @@
  * 静态紧凑模式：直出核心工具精简 Schema、统一 tool_search 检索引擎与 tool_call 扩展执行定义。
  *
  * 顶层工具表全程静态不变（100% 保住 KV Prompt Cache 前缀命中，不发 list_changed），
- * 为全部 9 家编排后端与内置制作人每轮直省 ~75%-78% 工具 Schema Token，同时稳守 agy ACP ~32 KB 声明预算。
+ * 为全部 10 家编排后端与内置制作人每轮直省 ~75%-78% 工具 Schema Token，同时稳守 agy ACP ~32 KB 声明预算。
  */
 import * as studioview from '@onset/engine/studioview';
 import type { ParamValues } from './ops/op';

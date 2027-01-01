@@ -150,7 +150,12 @@ export function accumulateUsage(tool: string, line: string, u: Usage): void {
     u.source = 'codex turn.completed';
     u.basis = BasisTotalInput;
   } else if (
-    (tool === 'claude' || tool === 'qoder' || tool === 'qoder-intl' || tool === 'codebuddy' || tool === 'director') &&
+    (tool === 'claude' ||
+      tool === 'qoder' ||
+      tool === 'qoder-intl' ||
+      tool === 'codebuddy' ||
+      tool === 'grok' ||
+      tool === 'director') &&
     type === 'result'
   ) {
     const reported: SessionTotal = {

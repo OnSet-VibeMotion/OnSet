@@ -1,6 +1,6 @@
 /**
  * 跨 Agent 的 onset-cli Skill 自动同步工具。
- * 检测本机已存在的 Agent 目录（~/.codex、~/.claude、~/.gemini、~/.agents），
+ * 检测本机已存在的 Agent 目录（~/.codex、~/.claude、~/.gemini、~/.agents、~/.grok），
  * 将 <agent-dir>/skills/onset-cli 维护为指向当前 @onset-vibemotion/cli 内置 skills/onset-cli 的受管软链（Windows 或权限受限自动回退受管副本）。
  */
 import fs from 'node:fs';
@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   copySkillDir,
+  GrokAgentHome,
   inspectSkillTarget,
   isSkillSourceDir,
   SkillDirName,
@@ -24,7 +25,7 @@ import {
 export type { SkillLinkKind, SkillSyncMarker, SkillSyncMode, SkillSyncStatus, SkillSyncTargetResult };
 export { SkillDirName, SkillFileName, SkillSyncMarkerFile };
 
-export const DefaultAgentHomes = ['.codex', '.claude', '.gemini', '.agents'] as const;
+export const DefaultAgentHomes = ['.codex', '.claude', '.gemini', '.agents', GrokAgentHome] as const;
 export const SkillSyncHomeEnv = 'ONSET_SKILL_SYNC_HOME';
 export const SkillSyncSourceEnv = 'ONSET_SKILL_SYNC_SOURCE';
 export const SkillSyncAgentsEnv = 'ONSET_SKILL_SYNC_AGENTS';
@@ -109,6 +110,15 @@ export function resolveSkillSourceDir(opts: {
 function resolveHomeDir(explicit: string | undefined, env: Record<string, string>): string {
   const raw = (explicit ?? '').trim() || (env[SkillSyncHomeEnv] ?? '').trim() || env.HOME || env.USERPROFILE || '';
   return path.resolve(raw || os.homedir());
+}
+
+/** Grok 设置了 GROK_HOME 时技能根就是那个目录；没设置时仍是 ~/.grok。目录不存在则调用方跳过，不创建。 */
+function resolveAgentDir(agent: string, homeDir: string, env: Record<string, string>): string {
+  if (agent === GrokAgentHome) {
+    const override = (env.GROK_HOME ?? '').trim();
+    if (override !== '') return path.resolve(override);
+  }
+  return path.join(homeDir, agent);
 }
 
 function resolveAgentNames(explicit: readonly string[] | undefined, env: Record<string, string>): string[] {
@@ -202,7 +212,7 @@ export function syncOnsetSkill(opts: SkillSyncOptions = {}): SkillSyncReport {
 
   const targets: SkillSyncTargetResult[] = [];
   for (const agent of agentNames) {
-    const agentDir = path.join(homeDir, agent);
+    const agentDir = resolveAgentDir(agent, homeDir, env);
     const stat = fs.lstatSync(agentDir, { throwIfNoEntry: false });
     if (!stat || !stat.isDirectory()) continue;
 

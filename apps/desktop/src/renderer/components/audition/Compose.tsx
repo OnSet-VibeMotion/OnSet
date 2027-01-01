@@ -47,7 +47,9 @@ export function Compose({
     return (
       <section className="audition-compose">
         <h3>没有能上场的渲染工具</h3>
-        <p className="muted">这台电脑上还没装能渲染的工具（Claude Code、Codex、Qoder、CodeBuddy、OpenCode 任一家）。</p>
+        <p className="muted">
+          这台电脑上还没装能渲染的工具（Claude Code、Codex、Qoder、CodeBuddy、OpenCode、Grok 任一家）。
+        </p>
       </section>
     );
   }

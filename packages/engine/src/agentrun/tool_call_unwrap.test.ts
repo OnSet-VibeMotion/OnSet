@@ -4,7 +4,7 @@ import { ACPTranslator, isAcpToolsServerCall } from './acp';
 import { codexItemEvents } from './codexapp';
 import { type Event, KindToolCall, KindToolResult, newParser, unwrapOnsetToolCall } from './parse';
 
-describe('unified tool_call / onset_call transparent unwrapping across all 9 backends + director', () => {
+describe('unified tool_call / onset_call transparent unwrapping across all 10 backends + director', () => {
   it('unwraps all backend naming prefixes for both tool_call and legacy onset_call', () => {
     for (const wrappedName of [
       'tool_call',
@@ -17,6 +17,8 @@ describe('unified tool_call / onset_call transparent unwrapping across all 9 bac
       'onset_onset_call',
       'onset.tool_call',
       'onset.onset_call',
+      'onset__tool_call',
+      'onset__onset_call',
     ]) {
       expect(
         unwrapOnsetToolCall(wrappedName, { tool: 'brand_kit_list', arguments: { project_root: '.' } }),
@@ -37,7 +39,7 @@ describe('unified tool_call / onset_call transparent unwrapping across all 9 bac
   });
 
   it('unwraps claude, qoder, qoder-intl, codebuddy, and director stream-json events', () => {
-    for (const backend of ['claude', 'qoder', 'qoder-intl', 'codebuddy', 'director']) {
+    for (const backend of ['claude', 'qoder', 'qoder-intl', 'codebuddy', 'grok', 'director']) {
       const parser = newParser(backend);
       const events = parser.parse(
         JSON.stringify({

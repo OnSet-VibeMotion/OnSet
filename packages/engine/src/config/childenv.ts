@@ -45,6 +45,8 @@ export function childEnvironment(
       'SSL_CERT_FILE',
       'SSL_CERT_DIR',
       'CODEX_HOME',
+      // GROK_HOME 是 Grok 的数据目录（登录态在其中的 auth.json）。改过它时缺了这个变量会回到 ~/.grok。
+      'GROK_HOME',
       // Windows 的系统变量（缺了 SystemRoot 等子进程直接出错，见 envutil.WindowsBaseEnvKeys）；别的系统上没有它们。
       ...WindowsBaseEnvKeys,
       ...passthrough,

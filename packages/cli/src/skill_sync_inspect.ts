@@ -5,6 +5,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
+/** xAI Grok CLI 的默认用户目录名。未设置 GROK_HOME 时同步到 ~/.grok/skills/onset-cli；设置了则写入 $GROK_HOME/skills/onset-cli。目录不存在就跳过，不创建。 */
+export const GrokAgentHome = '.grok';
+
 export const SkillDirName = 'onset-cli';
 export const SkillFileName = 'SKILL.md';
 export const SkillSyncMarkerFile = '.onset-skill-sync.json';

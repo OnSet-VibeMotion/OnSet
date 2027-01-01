@@ -11,6 +11,7 @@ import {
   timestamp,
   writeAttempt,
 } from './attempt';
+import { assertGrokProjectDir, stageGrokMcp } from './grokmcp';
 import { acquireSceneLease } from './lease';
 import { fingerprint, type Inputs, RecordSchemaRenderContract, writeRecord } from './record';
 import { prepareResources } from './resources';
@@ -103,6 +104,8 @@ export function stageRendererWorkspace(
   prompt: string,
   toolsServer?: McpServer,
 ): () => void {
+  // 技能链接会跟着 .grok 符号链接写到镜头外，必须在挂载前拒绝。
+  if (renderer === 'grok') assertGrokProjectDir(sceneDir);
   // qoder 用自己的 Skill 工具加载本镜头的技能（链接只在渲染期间存在，见 stageRendererSkills）。
   const unstageSkills = stageRendererSkills(renderer, sceneDir, resolvedSkills, prompt);
   if (renderer === 'mcode' && toolsServer) {
@@ -118,6 +121,18 @@ export function stageRendererWorkspace(
       unstageMcp();
       unstageSkills();
     };
+  }
+  if (renderer === 'grok' && toolsServer) {
+    try {
+      const unstageMcp = stageGrokMcp(sceneDir, toolsServer);
+      return () => {
+        unstageMcp();
+        unstageSkills();
+      };
+    } catch (err) {
+      unstageSkills();
+      throw err;
+    }
   }
   return unstageSkills;
 }

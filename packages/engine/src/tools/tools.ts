@@ -1,4 +1,19 @@
 export {
+  GrokAuthHint,
+  GrokMcpFile,
+  type GrokModelOption,
+  grokAcpArgv,
+  grokAuthenticated,
+  grokDataDir,
+  grokHeadlessArgv,
+  grokMcpToml,
+  isOursGrokMcp,
+  parseGrokModels,
+  recommendedGrokModels,
+  resolveAgentCommand,
+  resolveGrokBinary,
+} from './grok';
+export {
   ClaudeCacheTTLEnv,
   claudeLikeStream,
   DirectorTool,

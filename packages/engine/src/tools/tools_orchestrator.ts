@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { defaultDir as directorDir, resolveService as directorService } from '../director';
 import { onsetCommand } from '../envutil';
 import { marshal } from '../gojson';
+import { grokAcpArgv, grokHeadlessArgv } from './grok';
 import {
   type AgentOptions,
   claudeOptionSettings,
@@ -104,6 +105,18 @@ export function interactiveInvocation(
     return {
       protocol: 'acp',
       argv: ['agy', 'acp', ...(o.unsafe ? ['--dangerously-skip-permissions'] : [])],
+      env: {},
+    };
+  }
+  // grok 的 -p 没有 --mcp-config（只读 .grok/config.toml）。客户端里不论安全与否都走 ACP，MCP 经 session/new 传入。
+  if (tool === 'grok') {
+    return {
+      protocol: 'acp',
+      argv: grokAcpArgv({
+        unsafe: Boolean(o.unsafe),
+        model: o.model ?? '',
+        effort: effectiveOptions('grok', o.options ?? {}).effort,
+      }),
       env: {},
     };
   }
@@ -349,6 +362,21 @@ export function orchestratorInvocation(
       ];
       return windowsPromptInput('agy', args, o.prompt);
     }
+    case 'grok':
+      return windowsPromptInput(
+        'grok',
+        grokHeadlessArgv({
+          modelArgs: m,
+          prompt: o.prompt,
+          workdir,
+          unsafe: Boolean(o.unsafe),
+          commands: access.commands,
+          mcp: Boolean(o.toolsServer),
+          sessionID,
+          resume: Boolean(o.resume),
+        }),
+        o.prompt,
+      );
     case 'opencode': {
       // opencode 只认项目目录里的 opencode.json，规则集写法实测拦不住命令，
       // 全拒时无头运行直接挂起；安全模式下因此不加限制，见 README。

@@ -54,6 +54,7 @@ import {
 } from './skills';
 import { transcriptTimingWarning } from './timing';
 
+export { stageGrokMcp } from './grokmcp';
 export { type EncodeSceneMotionBlurResult, type EncodeSceneOptions, encodeScene } from './run_encode';
 export {
   type EncodeScenePreviewOptions,
@@ -62,14 +63,7 @@ export {
   previewOutputPath,
 } from './run_preview';
 export { recoverOutput } from './run_recover';
-export {
-  designLog,
-  isSimpleScene,
-  stageAgyMcp,
-  stageMcodeMcp,
-  verifyOutput,
-  type Writer,
-} from './run_verify';
+export { designLog, isSimpleScene, stageAgyMcp, stageMcodeMcp, verifyOutput, type Writer } from './run_verify';
 
 /**
  * 渲染一个镜头：解析技能、拼提示词、启动渲染器（独立进程组，signal 取消时整组终止）、

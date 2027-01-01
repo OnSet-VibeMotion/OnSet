@@ -124,6 +124,8 @@ export const rendererSkillDirs: ReadonlyMap<string, SkillLocations> = new Map([
   ['mcode', { home: '.minimax/skills', project: '.minimax/skills' }],
   // Antigravity CLI（agy）认项目级 .agents/skills 与 .agent/skills，家目录技能在 ~/.gemini/skills；链进 .agent/skills 避开镜头目录里的 .agents/mcp_config.json。
   ['agy', { home: '.gemini/skills', project: '.agent/skills' }],
+  // grok 认 ~/.grok/skills 与项目 .grok/skills。MCP 在同级 .grok/config.toml，和技能目录互不覆盖。
+  ['grok', { home: '.grok/skills', project: '.grok/skills' }],
 ]);
 
 /**

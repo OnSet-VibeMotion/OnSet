@@ -8,7 +8,12 @@ function project(): { skills: string; style: string; scene: string } {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'onset-stage-')));
   const skills = path.join(root, '.agents', 'skills');
   const style = path.join(root, '.agents', 'onset-film-styles', 'lemo-opuscar', 'blueprint');
-  for (const dir of [path.join(skills, 'hyperframes'), path.join(skills, 'scene-kit'), path.join(skills, 'song-explainer'), style]) {
+  for (const dir of [
+    path.join(skills, 'hyperframes'),
+    path.join(skills, 'scene-kit'),
+    path.join(skills, 'song-explainer'),
+    style,
+  ]) {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'SKILL.md'), '---\nname: x\ndescription: x\n---\n');
   }
@@ -44,7 +49,10 @@ describe('qoder renderer skills', () => {
     const prompt = `读 ${skills}/hyperframes/SKILL.md、${skills}/scene-kit/SKILL.md，风格见 ${style}/STYLE.md`;
     const unstage = stageRendererSkills('qoder', scene, resolved, prompt);
     const stage = path.join(scene, QoderSkillsStage);
-    const names = fs.readdirSync(stage).filter((n) => !n.startsWith('.')).sort();
+    const names = fs
+      .readdirSync(stage)
+      .filter((n) => !n.startsWith('.'))
+      .sort();
     // 提示词没点名的 song-explainer 不链；整片风格的键换成文件名能用的写法。
     expect(names).toEqual(['film-style-own', 'hyperframes', 'scene-kit']);
     expect(fs.realpathSync(path.join(stage, 'hyperframes'))).toBe(path.join(skills, 'hyperframes'));
@@ -56,10 +64,17 @@ describe('qoder renderer skills', () => {
   });
 
   // 每家放在自己读项目技能的位置；换了渲染工具，上次那家的链接下次也清掉。
-  it('stages into each renderer\'s own skill folder', () => {
+  it("stages into each renderer's own skill folder", () => {
     const { skills, scene } = project();
     const prompt = `${skills}/hyperframes`;
-    for (const [tool, rel] of [['claude', '.claude/skills'], ['codex', '.codex/skills'], ['codebuddy', '.codebuddy/skills'], ['opencode', '.opencode/skills'], ['agy', '.agent/skills']] as const) {
+    for (const [tool, rel] of [
+      ['claude', '.claude/skills'],
+      ['codex', '.codex/skills'],
+      ['codebuddy', '.codebuddy/skills'],
+      ['opencode', '.opencode/skills'],
+      ['agy', '.agent/skills'],
+      ['grok', '.grok/skills'],
+    ] as const) {
       const unstage = stageRendererSkills(tool, scene, { hyperframes: skills }, prompt);
       expect(fs.lstatSync(path.join(scene, rel, 'hyperframes')).isSymbolicLink(), tool).toBe(true);
       unstage();
@@ -77,7 +92,12 @@ describe('qoder renderer skills', () => {
     const stage = path.join(scene, QoderSkillsStage);
     fs.mkdirSync(path.join(stage, 'mine'), { recursive: true });
     fs.mkdirSync(path.join(stage, 'scene-kit'), { recursive: true });
-    stageRendererSkills('qoder', scene, { hyperframes: skills, 'scene-kit': skills }, `${skills}/hyperframes ${skills}/scene-kit`);
+    stageRendererSkills(
+      'qoder',
+      scene,
+      { hyperframes: skills, 'scene-kit': skills },
+      `${skills}/hyperframes ${skills}/scene-kit`,
+    );
     // 用户自己的同名目录不动，不换成链接。
     expect(fs.lstatSync(path.join(stage, 'scene-kit')).isSymbolicLink()).toBe(false);
     expect(fs.lstatSync(path.join(stage, 'hyperframes')).isSymbolicLink()).toBe(true);
