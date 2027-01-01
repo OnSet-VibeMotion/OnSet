@@ -111,6 +111,8 @@ async function driveACP(ctx: DriveContext): Promise<void> {
   );
   const canLoad = obj(init.agentCapabilities).loadSession === true;
   const cwd = spec.workdir || process.cwd();
+  // 1.0.122：用户 config.toml 的 permission_mode=always-approve 会跳过审批。安全模式在会话上关掉它。
+  const sessionMeta = spec.tool === 'grok' && !spec.unsafe ? { _meta: { yoloMode: false } } : {};
   if (spec.resume && spec.sessionID) {
     if (!canLoad) throw new Error('这个编排工具不支持续接会话（ACP loadSession）');
     loading = true;
@@ -122,6 +124,7 @@ async function driveACP(ctx: DriveContext): Promise<void> {
             sessionId: spec.sessionID,
             cwd,
             mcpServers: acpMcpServers(spec.toolsServer, spec.tool),
+            ...sessionMeta,
           }),
         ),
       );
@@ -135,7 +138,13 @@ async function driveACP(ctx: DriveContext): Promise<void> {
     ctx.result.model = acpModel(loaded);
   } else {
     const created = obj(
-      await race(peer.request('session/new', { cwd, mcpServers: acpMcpServers(spec.toolsServer, spec.tool) })),
+      await race(
+        peer.request('session/new', {
+          cwd,
+          mcpServers: acpMcpServers(spec.toolsServer, spec.tool),
+          ...sessionMeta,
+        }),
+      ),
     );
     sessionID = str(created.sessionId);
     if (sessionID === '') throw new Error('session/new 没有返回 sessionId');

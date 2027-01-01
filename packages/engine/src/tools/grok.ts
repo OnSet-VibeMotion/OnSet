@@ -180,11 +180,16 @@ export function grokHeadlessArgv(spec: GrokHeadlessSpec): string[] {
   return args;
 }
 
-/** ACP：`grok --trust agent … stdio`。--model / --always-approve 在子命令之后，--trust 在之前。 */
+/**
+ * ACP：`grok --trust [--permission-mode default] agent … stdio`。
+ * --permission-mode / --trust 在子命令之前，--model / --always-approve 在之后（1.0.122）。
+ * 安全模式显式 default（ask），盖过用户 config.toml 里的 always-approve。
+ */
 export function grokAcpArgv(o: { unsafe?: boolean; model?: string; effort?: string }): string[] {
   return [
     'grok',
     '--trust',
+    ...(o.unsafe ? [] : ['--permission-mode', 'default']),
     'agent',
     ...(o.unsafe ? ['--always-approve'] : []),
     ...(o.model ? ['--model', o.model] : []),

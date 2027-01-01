@@ -147,7 +147,7 @@ onset setup --json
 
 编排工具与渲染器限制在项目工作区：只被放行文件编辑、制作工具和一组常用命令（只读查看、文本处理、工作区内的复制移动、下载字体与授权素材的 `curl`、跑脚本的 `python3` / `node`，以及当前对齐工具的命令），`.env` 禁读。`sh` / `bash`、`rm`、改权限与安装命令不在其中。
 
-白名单外的命令不会直接被拒：对话框上方弹出卡片问你，可以允许这一次、以后都允许（记进这个项目的 `production/studio/permissions.json`）、以后都不用问，或拒绝。「以后都不用问」打开设置里的「自动批准」：之后不再弹卡片、直接允许，对话里留一行「已自动允许」记下跑了什么；自动批准可以全局开，也可以只给某个项目开，在设置里随时关掉。工具自己的沙箱（例如 codex 的 workspace-write）照旧生效。这几家编排工具都会这样问：claude、qoder（国内版与国际版）经一个审批服务；codebuddy、opencode、codex、MiniMax Code、Antigravity CLI、Grok 改用双向协议（`codebuddy --acp`、`opencode acp`、`codex app-server`、`mcode acp`、`agy acp`、`grok agent`）。MiniMax Code 的 ACP 不报 token，它编排的那几轮用量记为未读到。opencode 与 codebuddy 被拒后会直接结束这一轮，对话里会说明，可以告诉它换个做法再继续。还要固定放行别的命令就写进项目配置的 `ORCHESTRATOR_ALLOW_COMMANDS`（逗号分隔的命令前缀，如 `uv run, pnpm, magick`）。放行解释器意味着脚本能做任何事，安全模式防的是误操作和越界命令，不可信的输入仍不要交给编排工具。
+白名单外的命令不会直接被拒：对话框上方弹出卡片问你，可以允许这一次、以后都允许（记进这个项目的 `production/studio/permissions.json`）、以后都不用问，或拒绝。「以后都不用问」打开设置里的「自动批准」：之后不再弹卡片、直接允许，对话里留一行「已自动允许」记下跑了什么；自动批准可以全局开，也可以只给某个项目开，在设置里随时关掉。工具自己的沙箱（例如 codex 的 workspace-write）照旧生效。这几家编排工具都会这样问：claude、qoder（国内版与国际版）经一个审批服务；codebuddy、opencode、codex、MiniMax Code、Antigravity CLI、Grok 改用双向协议（`codebuddy --acp`、`opencode acp`、`codex app-server`、`mcode acp`、`agy acp`、`grok --permission-mode default agent`）。MiniMax Code 的 ACP 不报 token，它编排的那几轮用量记为未读到。opencode 与 codebuddy 被拒后会直接结束这一轮，对话里会说明，可以告诉它换个做法再继续。还要固定放行别的命令就写进项目配置的 `ORCHESTRATOR_ALLOW_COMMANDS`（逗号分隔的命令前缀，如 `uv run, pnpm, magick`）。放行解释器意味着脚本能做任何事，安全模式防的是误操作和越界命令，不可信的输入仍不要交给编排工具。
 
 ## 用量
 

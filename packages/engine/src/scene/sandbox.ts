@@ -16,6 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { dataDir } from '../envutil';
+import { grokDataDir } from '../tools/grok';
 
 /** 系统自带的 sandbox-exec；只有 macOS 有。 */
 export const SandboxExec = '/usr/bin/sandbox-exec';
@@ -172,7 +173,7 @@ export interface RendererHome {
  * .codex/skills，codebuddy 读 .codebuddy/skills，opencode 读 .agents/skills、.claude/skills、.opencode/skill(s)，qoder 读
  * .qoder-cn/skills（国际版 .qoder/skills）与 .agents/skills；家目录里的这些一律藏起来，镜头要用的技能由 stageRendererSkills 链进镜头目录。
  */
-export function rendererHome(tool: string, home: string): RendererHome {
+export function rendererHome(tool: string, home: string, env: Record<string, string | undefined> = {}): RendererHome {
   const h = (...p: string[]) => path.join(home, ...p);
   const agents = h('.agents', 'skills');
   switch (tool) {
@@ -233,9 +234,16 @@ export function rendererHome(tool: string, home: string): RendererHome {
           agents,
         ],
       };
-    // grok 的登录态与会话在 ~/.grok（auth.json 要能读）。用户级技能藏起来，镜头技能由 stageRendererSkills 链进镜头目录。
-    case 'grok':
-      return { state: [h('.grok')], files: [], hidden: [h('.grok', 'skills'), agents] };
+    // grok 的登录态与会话在 GROK_HOME（缺省 ~/.grok）。用户技能与全局 config.toml 藏起来：
+    // 项目配置只按同名替换 MCP（1.0.122 inspect），藏起用户文件后渲染只剩镜头里暂存的 onset。
+    case 'grok': {
+      const root = grokDataDir({ HOME: home, USERPROFILE: home, GROK_HOME: env.GROK_HOME });
+      return {
+        state: root === '' ? [] : [root],
+        files: [],
+        hidden: root === '' ? [agents] : [path.join(root, 'skills'), path.join(root, 'config.toml'), agents],
+      };
+    }
     default:
       return { state: [], files: [], hidden: [] };
   }

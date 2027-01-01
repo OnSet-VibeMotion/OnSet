@@ -245,7 +245,7 @@ A command outside the allowlist is not simply refused. A card appears above the 
 Every orchestrator asks this way:
 
 - claude and qoder (both editions) go through an approval service.
-- codebuddy, opencode, codex, MiniMax Code, Antigravity CLI, and Grok switch to a two-way protocol (`codebuddy --acp`, `opencode acp`, `codex app-server`, `mcode acp`, `agy acp`, `grok agent`). MiniMax Code reports no token counts over ACP, so its orchestrator turns are recorded with usage unknown.
+- codebuddy, opencode, codex, MiniMax Code, Antigravity CLI, and Grok switch to a two-way protocol (`codebuddy --acp`, `opencode acp`, `codex app-server`, `mcode acp`, `agy acp`, `grok --permission-mode default agent`). MiniMax Code reports no token counts over ACP, so its orchestrator turns are recorded with usage unknown.
 
 opencode and codebuddy end the turn after a denial. The chat says so, and you can tell it to try another way.
 

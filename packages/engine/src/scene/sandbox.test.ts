@@ -152,6 +152,25 @@ describe('renderer sandbox', () => {
       expect(own.hidden, tool).toContain(path.join('/h', '.agents', 'skills'));
     }
     expect(rendererHome('claude', '/h').files).toEqual([path.join('/h', '.claude.json')]);
+    expect(rendererHome('grok', '/h').state).toEqual([path.join('/h', '.grok')]);
+    expect(rendererHome('grok', '/h').hidden).toEqual(
+      expect.arrayContaining([path.join('/h', '.grok', 'skills'), path.join('/h', '.grok', 'config.toml')]),
+    );
+    const custom = rendererHome('grok', '/h', { GROK_HOME: '/data/grok' });
+    expect(custom.state).toEqual(['/data/grok']);
+    expect(custom.hidden).toEqual(
+      expect.arrayContaining(['/data/grok/skills', '/data/grok/config.toml', path.join('/h', '.agents', 'skills')]),
+    );
+    const profile = sandboxProfile({
+      sceneDir: '/s',
+      projectRoot: '/p',
+      env: { HOME: '/h', GROK_HOME: '/h/grok-state' },
+      toolStateDirs: custom.state,
+      hiddenDirs: rendererHome('grok', '/h', { GROK_HOME: '/h/grok-state' }).hidden,
+      readDirs: [],
+    });
+    expect(profile).toContain('/h/grok-state');
+    expect(profile).toContain('config.toml');
   });
 
   it('only exists on macOS', () => {

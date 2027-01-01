@@ -7,11 +7,20 @@ import { GrokMcpFile, grokMcpToml, isOursGrokMcp, type McpServer } from '../tool
  * grok 无头模式没有 --mcp-config，从工作目录的 .grok/config.toml 读 MCP。
  * 渲染期间在镜头目录放一份 onset 工具服务，渲染完按原文删掉。别人的配置不覆盖。
  */
+/** `.grok` 或 `.grok/skills` 是符号链接时拒绝，避免技能挂载写到镜头目录外面。 */
+export function assertGrokProjectDir(sceneDir: string): void {
+  for (const rel of ['.grok', path.join('.grok', 'skills')]) {
+    const target = path.join(sceneDir, rel);
+    if (fs.lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Error(`${rel} 不能是符号链接：${target}`);
+    }
+  }
+}
+
 export function stageGrokMcp(sceneDir: string, server: McpServer): () => void {
   const file = path.join(sceneDir, GrokMcpFile);
   const dir = path.dirname(file);
-  if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink())
-    throw new Error(`${path.dirname(GrokMcpFile)} 不能是符号链接：${dir}`);
+  assertGrokProjectDir(sceneDir);
   if (fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink())
     throw new Error(`${GrokMcpFile} 不能是符号链接：${file}`);
   let existing: string | null = null;

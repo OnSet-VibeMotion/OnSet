@@ -45,19 +45,20 @@ export function buildConfine(params: ConfineParams): (command: Invocation) => In
     argv[0] = resolveAgentCommand(argv[0]!, baseEnv.PATH ?? '', baseEnv);
     if (!osSandbox) return { ...command, argv };
     const home = childEnv.HOME ?? baseEnv.HOME ?? '';
-    const own = rendererHome(renderer, home);
+    const own = rendererHome(renderer, home, childEnv);
+    const absolute = (dirs: string[]) => dirs.filter((dir) => path.isAbsolute(dir));
     const profile = sandboxProfile({
       sceneDir: s.directory,
       projectRoot,
       env: { ...baseEnv, ...childEnv },
       toolStateDirs: [
-        ...(home ? own.state : []),
+        ...absolute(own.state),
         ...(renderer === director.Tool
           ? [director.rendererDir(director.defaultDir({ ...process.env, ...baseEnv }))]
           : []),
       ],
-      toolStateFiles: home ? own.files : [],
-      hiddenDirs: home ? own.hidden : [],
+      toolStateFiles: absolute(own.files),
+      hiddenDirs: absolute(own.hidden),
       ...(s.audition
         ? {
             isolatedProject: {

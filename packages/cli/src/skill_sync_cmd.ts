@@ -1,7 +1,7 @@
 /**
  * onset skill sync：跨外部 AI Agent 目录自动同步或检查 onset-cli Skill（scopes: ['cli']，MCP +0 B）。
  */
-import { Version } from './cli';
+import { currentEnvironment, Version } from './cli';
 import { defineGroup } from './ops/cli';
 import { bool, str } from './ops/common';
 import { defineOp } from './ops/op';
@@ -11,7 +11,7 @@ defineGroup({
   path: ['skill'],
   summary: '管理外部 AI Agent 的 onset-cli Skill 同步状态',
   description:
-    '检测本机已存在的 ~/.codex、~/.claude、~/.gemini、~/.agents、~/.grok 目录，将 onset-cli Skill 同步为指向当前 @onset-vibemotion/cli 内置副本的受管软链或副本，防止外部 Agent 沿用过期指令。',
+    '检测本机已存在的 ~/.codex、~/.claude、~/.gemini、~/.agents、~/.grok（或 GROK_HOME）目录，将 onset-cli Skill 同步为指向当前 @onset-vibemotion/cli 内置副本的受管软链或副本，防止外部 Agent 沿用过期指令。目录不存在则跳过，不创建。',
 });
 
 function parseMode(raw: string): SkillSyncMode {
@@ -55,6 +55,7 @@ defineOp({
     const report = syncOnsetSkill({
       sourceDir: str(p.source).trim() || undefined,
       homeDir: str(p.home).trim() || undefined,
+      env: currentEnvironment(),
       agents,
       mode: parseMode(str(p.mode)),
       dryRun: bool(p.dry_run),

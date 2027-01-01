@@ -117,32 +117,40 @@ describe('cross-agent onset-cli skill sync', () => {
     const src = makeFakeSkillSource(path.join(root, 'pkg'), '# onset-cli cli test\n');
     fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
 
-    const checkRes = await runCli(['skill', 'sync', '--check', '--source', src, '--home', home, '--json']);
-    expect(checkRes.code, checkRes.stderr).toBe(0);
-    const checkJson = JSON.parse(checkRes.stdout);
-    expect(checkJson.ok).toBe(true);
-    expect(checkJson.data.summary.missing).toBe(1);
+    const previousHome = process.env.GROK_HOME;
+    process.env.GROK_HOME = path.join(root, 'missing-grok-home');
+    let checkRes: { code: number; stdout: string; stderr: string };
+    try {
+      checkRes = await runCli(['skill', 'sync', '--check', '--source', src, '--home', home, '--json']);
+      expect(checkRes.code, checkRes.stderr).toBe(0);
+      const checkJson = JSON.parse(checkRes.stdout);
+      expect(checkJson.ok).toBe(true);
+      expect(checkJson.data.summary.missing).toBe(1);
 
-    const syncRes = await runCli(['skill', 'sync', '--source', src, '--home', home, '--json']);
-    expect(syncRes.code, syncRes.stderr).toBe(0);
-    expect(JSON.parse(syncRes.stdout).data.summary.updated).toBe(1);
+      const syncRes = await runCli(['skill', 'sync', '--source', src, '--home', home, '--json']);
+      expect(syncRes.code, syncRes.stderr).toBe(0);
+      expect(JSON.parse(syncRes.stdout).data.summary.updated).toBe(1);
 
-    const binDir = path.join(root, 'bin');
-    const fakeBundle = path.join(root, 'pkg', 'dist', 'onset.cjs');
-    fs.mkdirSync(path.dirname(fakeBundle), { recursive: true });
-    fs.writeFileSync(fakeBundle, '// fake\n');
-    const noSync = await runCli([
-      'install-cli',
-      '--dir',
-      binDir,
-      '--target',
-      fakeBundle,
-      '--dry-run',
-      '--no-skill-sync',
-      '--json',
-    ]);
-    expect(noSync.code, noSync.stderr).toBe(0);
-    expect(JSON.parse(noSync.stdout).data.skill_sync).toBeUndefined();
+      const binDir = path.join(root, 'bin');
+      const fakeBundle = path.join(root, 'pkg', 'dist', 'onset.cjs');
+      fs.mkdirSync(path.dirname(fakeBundle), { recursive: true });
+      fs.writeFileSync(fakeBundle, '// fake\n');
+      const noSync = await runCli([
+        'install-cli',
+        '--dir',
+        binDir,
+        '--target',
+        fakeBundle,
+        '--dry-run',
+        '--no-skill-sync',
+        '--json',
+      ]);
+      expect(noSync.code, noSync.stderr).toBe(0);
+      expect(JSON.parse(noSync.stdout).data.skill_sync).toBeUndefined();
+    } finally {
+      if (previousHome === undefined) delete process.env.GROK_HOME;
+      else process.env.GROK_HOME = previousHome;
+    }
 
     // Exact +0 B MCP Core delta guard
     const tools = describeTools('orchestrator');
@@ -160,5 +168,39 @@ describe('cross-agent onset-cli skill sync', () => {
     expect(fs.lstatSync(target).isSymbolicLink()).toBe(true);
     expect(fs.realpathSync(target)).toBe(fs.realpathSync(src));
     expect(fs.existsSync(path.join(home, '.codex'))).toBe(false);
+  });
+
+  it('follows GROK_HOME when it exists and does not create a missing one', () => {
+    const root = tempDir();
+    const home = path.join(root, 'home');
+    const grokHome = path.join(root, 'grok-home');
+    const missing = path.join(root, 'missing-grok');
+    const src = makeFakeSkillSource(path.join(root, 'pkg'), '# onset-cli grok home\n');
+    fs.mkdirSync(path.join(home, '.grok'), { recursive: true });
+    fs.mkdirSync(grokHome, { recursive: true });
+
+    const skipped = syncOnsetSkill({
+      sourceDir: src,
+      homeDir: home,
+      env: { GROK_HOME: missing },
+      agents: ['.grok'],
+    });
+    expect(skipped.summary.total).toBe(0);
+    expect(fs.existsSync(missing)).toBe(false);
+    expect(fs.existsSync(path.join(home, '.grok', 'skills', 'onset-cli'))).toBe(false);
+
+    const synced = syncOnsetSkill({
+      sourceDir: src,
+      homeDir: home,
+      env: { GROK_HOME: grokHome },
+      agents: ['.grok'],
+      cliVersion: '2.19.4',
+    });
+    expect(synced.summary).toMatchObject({ total: 1, updated: 1 });
+    const target = path.join(grokHome, 'skills', 'onset-cli');
+    expect(synced.targets[0]?.target_path).toBe(target);
+    expect(fs.lstatSync(target).isSymbolicLink()).toBe(true);
+    expect(fs.realpathSync(target)).toBe(fs.realpathSync(src));
+    expect(fs.existsSync(path.join(home, '.grok', 'skills', 'onset-cli'))).toBe(false);
   });
 });

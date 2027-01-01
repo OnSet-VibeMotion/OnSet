@@ -154,7 +154,14 @@ describe('grok argv and mcp', () => {
     expect(
       interactiveInvocation('grok', { unsafe: true, model: 'grok-4.7', options: { effort: 'low' } })!.argv,
     ).toEqual(grokAcpArgv({ unsafe: true, model: 'grok-4.7', effort: 'low' }));
-    expect(interactiveInvocation('grok', {})!.argv).toEqual(['grok', '--trust', 'agent', 'stdio']);
+    expect(interactiveInvocation('grok', {})!.argv).toEqual([
+      'grok',
+      '--trust',
+      '--permission-mode',
+      'default',
+      'agent',
+      'stdio',
+    ]);
     const renderer = rendererInvocation(
       'grok',
       'scene',

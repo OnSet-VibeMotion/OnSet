@@ -112,6 +112,15 @@ function resolveHomeDir(explicit: string | undefined, env: Record<string, string
   return path.resolve(raw || os.homedir());
 }
 
+/** Grok 设置了 GROK_HOME 时技能根就是那个目录；没设置时仍是 ~/.grok。目录不存在则调用方跳过，不创建。 */
+function resolveAgentDir(agent: string, homeDir: string, env: Record<string, string>): string {
+  if (agent === GrokAgentHome) {
+    const override = (env.GROK_HOME ?? '').trim();
+    if (override !== '') return path.resolve(override);
+  }
+  return path.join(homeDir, agent);
+}
+
 function resolveAgentNames(explicit: readonly string[] | undefined, env: Record<string, string>): string[] {
   if (explicit && explicit.length > 0) {
     return explicit.map((s) => s.trim()).filter(Boolean);
@@ -203,7 +212,7 @@ export function syncOnsetSkill(opts: SkillSyncOptions = {}): SkillSyncReport {
 
   const targets: SkillSyncTargetResult[] = [];
   for (const agent of agentNames) {
-    const agentDir = path.join(homeDir, agent);
+    const agentDir = resolveAgentDir(agent, homeDir, env);
     const stat = fs.lstatSync(agentDir, { throwIfNoEntry: false });
     if (!stat || !stat.isDirectory()) continue;
 
